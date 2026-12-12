@@ -608,7 +608,7 @@ class StreamInput {
         // frueher minimal daneben gelernt wurde (-0.06 bei echtem Ruhewert
         // -0.03), ohne den 6170/6171-Fehler (gehaltener Stick wird gelernt).
         if stickCentreReady {
-            let nearZero = max(abs(lx), abs(ly), abs(rx), abs(ry)) < 0.08
+            let nearZero = max(max(abs(lx), abs(ly)), max(abs(rx), abs(ry))) < 0.08
             if nearZero {
                 let a: Float = 0.01
                 stickCentre.lx += (lx - stickCentre.lx) * a
