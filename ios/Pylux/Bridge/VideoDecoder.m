@@ -106,6 +106,10 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:m forKey:@"px.superRes"];
         } else if ([k isEqualToString:@"placebo"]) {
             [ud2 setInteger:([v intValue] > 0 ? 1 : 0) forKey:@"px.placebo"];
+        } else if ([k isEqualToString:@"stickFilter"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.stickFilter"];
+        } else if ([k isEqualToString:@"stickRecal"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.stickRecal"];
         }
     }
     [[NSFileManager defaultManager] removeItemAtPath:pp error:nil];

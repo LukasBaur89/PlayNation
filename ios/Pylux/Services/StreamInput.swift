@@ -586,7 +586,7 @@ class StreamInput {
                 // gespeichertes Zentrum mit |Wert| >= 0.35 wurde zwangslaeufig
                 // gelernt, waehrend der Stick gehalten wurde, und verschiebt
                 // danach jede Achse dauerhaft (Kamera laeuft von allein).
-                let implausible = stored.contains { abs($0) >= 0.35 }
+                let implausible = stored.contains { abs($0) >= 0.12 }
                 if !bad && !implausible {
                     stickCentre = (Float(stored[0]), Float(stored[1]),
                                    Float(stored[2]), Float(stored[3]))
@@ -651,7 +651,7 @@ class StreamInput {
         // genau 1.0 gespeichert - der Stick stand danach dauerhaft auf Vollaus-
         // schlag nach unten.)
         if max(abs(stickCentre.lx), abs(stickCentre.ly),
-               abs(stickCentre.rx), abs(stickCentre.ry)) >= 0.45 {
+               abs(stickCentre.rx), abs(stickCentre.ry)) >= 0.12 {
             stickCentre = (0, 0, 0, 0)
             stickCentreReady = false
             stickLearnCount = 0

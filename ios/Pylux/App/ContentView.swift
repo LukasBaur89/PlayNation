@@ -155,6 +155,10 @@ func pxApplyBestSettings() {
     d.set(false, forKey: "px.useKeyboardAsGamepad")
     d.set(false, forKey: "px.alwaysRequestKeyFrame")
     d.set(1, forKey: "px.gamepadRefreshRate")
+    // 6247: Spitzenfilter standardmaessig AN. Der rechte Stick meldet im
+    // Ruhezustand Ausreisser bis +-1.0 (gemessen); ohne Filter geht jede
+    // Spitze als Vollausschlag an die Konsole.
+    d.set(1, forKey: "px.stickFilter")
     d.set(1, forKey: "px.bufferedFrames")
     d.synchronize()
 }
