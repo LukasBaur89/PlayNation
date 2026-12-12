@@ -24,6 +24,7 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .onAppear {
             pxApplyHdr120Defaults()
+            pxApplyImageQuality6248()
             let storedNpsso = SecureStore.shared.npsso
             if !storedNpsso.isEmpty {
                 isLoggedIn = true
@@ -132,17 +133,27 @@ func pxApplyBestSettings() {
 
     d.set(1, forKey: "px.renderer")
     d.set(0, forKey: "px.decoder")
-    d.set(2, forKey: "px.superRes")
-    d.set(true, forKey: "px.metalFX")
+    // 6248: gemessene Bildkette. MagicSR Balanced 2x + RCAS -0.10 +
+    // kantenmaskierte Entkoernung 0.5 (siehe pxApplyImageQuality6248).
+    d.set(4, forKey: "px.superRes")
+    d.set(0, forKey: "px.placebo")
+    d.set(false, forKey: "px.metalFX")
+    d.set(false, forKey: "px.metalFXWanted")
     d.set(0, forKey: "px.mfxSplit")
     d.set(false, forKey: "px.forceHdr")
     d.set(1, forKey: "px.renderingPreset")
     d.set(0, forKey: "px.customShader")
     d.set(0, forKey: "px.fsr1")
-    d.set(0.2, forKey: "px.fsr1Sharpness")
+    d.set(-0.10, forKey: "px.fsr1Sharpness")
+    d.set(false, forKey: "px.magicLanczos")
+    d.set(0.0, forKey: "px.magicDenoise")
+    d.set(0.5, forKey: "px.magicDenoiseOut")
+    d.set(0.004, forKey: "px.magicDnLo")
+    d.set(0.04, forKey: "px.magicDnHi")
+    d.set(60, forKey: "px.displayHz")
+    d.set(0, forKey: "px.frameGeneration")
     d.set(true, forKey: "px.vsync")
     d.set(1, forKey: "px.framePacing")
-    d.set(0, forKey: "px.frameGeneration")
     d.set(0, forKey: "px.framePresentation")
     d.set(true, forKey: "px.errorConcealment")
     d.set(true, forKey: "px.bitstreamParsing")
@@ -281,6 +292,43 @@ func pxApplyHdr120Defaults() {
     d.synchronize()
 }
 
+/// 6248: gemessene Bildkette (12.12.2026, GPU-Dump 3840x2160 -> 2732x1537).
+///
+/// MagicSR Balanced 2x ist der KI-Upscaler (DLSS-artig, raeumlich):
+/// 1920x1080 -> 3840x2160. Danach RCAS -0.10 und eine leichte, nur auf
+/// flache Flaechen wirkende Entkoernung auf Zielgroesse.
+///
+/// Messung gegen den bisherigen Stand (MagicSR Balanced + RCAS -0.05):
+///   RCAS -0.10   Textur +8,0 %  Tiefe +2,3 %  Alias +3,4 %  Korn -2,1 %
+///   dnOut 0.5    Korn -26,2 %   Textur -2,6 % (nur Flaechen, Kanten bleiben)
+/// Zusammen: mehr Textur/Tiefe als vorher, deutlich weniger Korn, Alias weiter
+/// unter dem der MetalFX-2x-Kette. Der Display-Downscale (magicLanczos aus)
+/// war in allen drei Metriken besser als Lanczos/Bilinear/Box.
+func pxApplyImageQuality6248() {
+    let d = UserDefaults.standard
+    let key = "px.imageQuality6248"
+    guard !d.bool(forKey: key) else { return }
+
+    d.set(4, forKey: "px.superRes")          // MagicSR Balanced (KI, 2x)
+    d.set(0, forKey: "px.placebo")           // GPU-Pfad, nicht libplacebo
+    d.set(0.0, forKey: "px.cas")             // CAS im Placebo-Pfad: aus
+    d.set(false, forKey: "px.magicLanczos")  // Anzeige skaliert (gemessen besser)
+    d.set(-0.10, forKey: "px.fsr1Sharpness") // RCAS: +8 % Textur gegenueber -0.05
+    d.set(0.0, forKey: "px.magicDenoise")    // vor der KI nachweislich wirkungslos
+    d.set(0.5, forKey: "px.magicDenoiseOut") // -26 % Korn, -2,6 % Textur
+    d.set(0.004, forKey: "px.magicDnLo")
+    d.set(0.04, forKey: "px.magicDnHi")
+    d.set(false, forKey: "px.metalFX")
+    d.set(false, forKey: "px.metalFXWanted")
+    d.set(0, forKey: "px.frameGeneration")   // keine synthetischen Bilder
+    d.set(60, forKey: "px.displayHz")
+    d.set(true, forKey: "px.hdr10")
+    d.set(2, forKey: "px.bitrateMode")
+    d.set(80000, forKey: "px.bitrateValue")
+    d.set(true, forKey: key)
+    d.synchronize()
+}
+
 struct PXBestSettingsButton: View {
     @State private var applied = false
 
@@ -294,7 +342,7 @@ struct PXBestSettingsButton: View {
         .alert("Beste Werte gesetzt", isPresented: $applied) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text("1080p, 60 FPS, 100 Mbit, HEVC + HDR, FSR1 aus (PXPlay-Standard).")
+            Text("1080p, 60 FPS, 80 Mbit, HEVC + HDR, MagicSR Balanced + RCAS + Entkörnungsstufe.")
         }
     }
 }
