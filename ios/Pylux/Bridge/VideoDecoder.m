@@ -89,6 +89,11 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 2.0f) f = 2.0f;
             [ud2 setFloat:f forKey:@"px.magicDenoiseOut"];
+        } else if ([k isEqualToString:@"postSharp"] || [k isEqualToString:@"px.magicPostSharp"]) {
+            float f = [v floatValue];
+            if (f < -0.6f) f = -0.6f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.magicPostSharp"];
         } else if ([k isEqualToString:@"dnLo"] || [k isEqualToString:@"px.magicDnLo"]) {
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
@@ -184,7 +189,11 @@ static void PXMagicDiag(CVPixelBufferRef pb, int w, int h, int mode) {
                              @"dnhi": @([[NSUserDefaults standardUserDefaults]
                                          objectForKey:@"px.magicDnHi"]
                                         ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.magicDnHi"]
-                                        : 0.010) };
+                                        : 0.010),
+                             @"post": @([[NSUserDefaults standardUserDefaults]
+                                        objectForKey:@"px.magicPostSharp"]
+                                       ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.magicPostSharp"]
+                                       : 0.0) };
         NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
         NSData *json = [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
         if (docs.length && json)
@@ -677,6 +686,10 @@ static NSString *PXFSRShaderSource(void) {
     id<MTLTexture> _texMagView;
     int _magViewW;
     int _magViewH;
+    // 6251: Nachschaerfung auf der Anzeige-Zielgroesse (nach dem Downscale).
+    id<MTLTexture> _texPost;
+    int _postW;
+    int _postH;
     MTLPixelFormat _intermediateFormat;
     BOOL _srcTenBit;
     int _texW, _texH, _outW, _outH;
@@ -761,6 +774,10 @@ static NSString *PXFSRShaderSource(void) {
     _texDn2 = nil;
     _texRcas = nil;
     _texFinal = nil;
+    _texMagView = nil;
+    _magViewW = _magViewH = 0;
+    _texPost = nil;
+    _postW = _postH = 0;
     _scaler = nil;
     _texW = _texH = _outW = _outH = 0;
 #ifdef PX_HAVE_MAGICSR
@@ -1178,6 +1195,41 @@ static NSString *PXFSRShaderSource(void) {
                 MPSImageLanczosScale *ls = [[MPSImageLanczosScale alloc] initWithDevice:_device];
                 [ls encodeToCommandBuffer:cb sourceTexture:_texFinal destinationTexture:_texMagView];
                 storeTex = _texMagView;
+            }
+        }
+
+        // 6251: zweite, schwache RCAS-Stufe GENAU auf der Anzeige-Zielgroesse.
+        // Die erste RCAS laeuft bei 3840x2160; der Downscale danach nimmt einen
+        // Teil der Schaerfung wieder weg. Diese Stufe stellt sie auf 2732x1537
+        // wieder her, mit demselben Halo-Clamp. Nur wenn wirklich verkleinert
+        // wurde (sonst waere es eine ungewollte Doppel-Schaerfung).
+        float postPref = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.magicPostSharp"]
+                       ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.magicPostSharp"] : 0.0f;
+        if (postPref < -0.6f) postPref = -0.6f;
+        if (postPref > 1.0f) postPref = 1.0f;
+        if (fabsf(postPref) > 0.005f && (storeW != outW || storeH != outH)) {
+            if (!_texPost || _postW != storeW || _postH != storeH) {
+                _texPost = nil;
+                MTLTextureDescriptor *td = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                 width:storeW height:storeH mipmapped:NO];
+                td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                td.storageMode = MTLStorageModePrivate;
+                _texPost = [_device newTextureWithDescriptor:td];
+                _postW = storeW;
+                _postH = storeH;
+            }
+            if (_texPost) {
+                uint32_t postSize[2] = { (uint32_t)storeW, (uint32_t)storeH };
+                float postSharp = exp2f(-postPref);
+                enc = [cb computeCommandEncoder];
+                [enc setTexture:storeTex atIndex:0];
+                [enc setTexture:_texPost atIndex:1];
+                [enc setBytes:&postSharp length:sizeof(postSharp) atIndex:0];
+                [enc setBytes:&postSize length:sizeof(postSize) atIndex:1];
+                [self dispatch:enc pipe:_rcasPipe w:storeW h:storeH];
+                [enc endEncoding];
+                storeTex = _texPost;
             }
         }
 
