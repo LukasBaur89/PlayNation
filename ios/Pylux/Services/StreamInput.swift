@@ -601,7 +601,23 @@ class StreamInput {
                 defaults.removeObject(forKey: key)
             }
         }
-        guard !stickCentreReady else { return }
+        // 6249: kleiner, langsamer Restabgleich. Nur wenn ALLE Achsen fast
+        // exakt in der Mitte stehen (< 0.08), wandert das Zentrum dem echten
+        // Ruhepunkt nach. Ein gehaltener Stick (>= 0.08) aendert nichts; die
+        // Deadzone verdeckt den Rest. Damit verschwindet auch ein Zentrum, das
+        // frueher minimal daneben gelernt wurde (-0.06 bei echtem Ruhewert
+        // -0.03), ohne den 6170/6171-Fehler (gehaltener Stick wird gelernt).
+        if stickCentreReady {
+            let nearZero = max(abs(lx), abs(ly), abs(rx), abs(ry)) < 0.08
+            if nearZero {
+                let a: Float = 0.01
+                stickCentre.lx += (lx - stickCentre.lx) * a
+                stickCentre.ly += (ly - stickCentre.ly) * a
+                stickCentre.rx += (rx - stickCentre.rx) * a
+                stickCentre.ry += (ry - stickCentre.ry) * a
+            }
+            return
+        }
 
         // No controller data at all yet: exactly zero on every axis. Learning
         // from this is what produced the (0,0,0,0) centre.
@@ -726,6 +742,12 @@ class StreamInput {
                 d.set([Double(stickCentre.lx), Double(stickCentre.ly),
                        Double(stickCentre.rx), Double(stickCentre.ry)],
                       forKey: "px.stickCentreUsed")
+                // 6249: den langsam nachgezogenen Restpunkt auch sichern.
+                if let ck = stickCentreKey {
+                    d.set([Double(stickCentre.lx), Double(stickCentre.ly),
+                           Double(stickCentre.rx), Double(stickCentre.ry)],
+                          forKey: ck)
+                }
                 // 6240: Klartextdatei fuer die Ferndiagnose. UserDefaults werden
                 // von cfprefsd verzoegert geschrieben (ein Push von aussen wird
                 // dadurch sogar ueberschrieben), eine Datei ist sofort da.
@@ -746,8 +768,18 @@ class StreamInput {
             let st = UserDefaults.standard.integer(forKey: "px.stickFilter") != 0
                 ? stableSticks(lx: rawLX, ly: rawLY, rx: rawRX, ry: rawRY)
                 : (lx: rawLX, ly: rawLY, rx: rawRX, ry: rawRY)
-            let l = applyDeadzone(st.lx - stickCentre.lx, st.ly - stickCentre.ly, 0.20)
-            let r = applyDeadzone(st.rx - stickCentre.rx, st.ry - stickCentre.ry, 0.20)
+            // 6249: getrennte Deadzones. Ein verschlissener rechter Stick ruht
+            // haeufig 0.05-0.20 ausserhalb der Mitte; 0.22 blendet das aus,
+            // ohne das linke Laufen/Feinzielen zu beschneiden. Live via
+            // params.txt (dzL/dzR) einstellbar.
+            let dzLraw = UserDefaults.standard.object(forKey: "px.stickDeadzoneL") != nil
+                ? UserDefaults.standard.float(forKey: "px.stickDeadzoneL") : 0.20
+            let dzRraw = UserDefaults.standard.object(forKey: "px.stickDeadzoneR") != nil
+                ? UserDefaults.standard.float(forKey: "px.stickDeadzoneR") : 0.22
+            let dzL = max(0.05, min(0.40, dzLraw))
+            let dzR = max(0.05, min(0.40, dzRraw))
+            let l = applyDeadzone(st.lx - stickCentre.lx, st.ly - stickCentre.ly, dzL)
+            let r = applyDeadzone(st.rx - stickCentre.rx, st.ry - stickCentre.ry, dzR)
             state.left_x = axis16(l.x)
             state.left_y = axis16(-l.y)
             state.right_x = axis16(r.x)

@@ -108,6 +108,16 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] > 0 ? 1 : 0) forKey:@"px.placebo"];
         } else if ([k isEqualToString:@"stickFilter"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.stickFilter"];
+        } else if ([k isEqualToString:@"dzL"] || [k isEqualToString:@"stickDeadzoneL"]) {
+            float f = [v floatValue];
+            if (f < 0.05f) f = 0.05f;
+            if (f > 0.40f) f = 0.40f;
+            [ud2 setFloat:f forKey:@"px.stickDeadzoneL"];
+        } else if ([k isEqualToString:@"dzR"] || [k isEqualToString:@"stickDeadzoneR"]) {
+            float f = [v floatValue];
+            if (f < 0.05f) f = 0.05f;
+            if (f > 0.40f) f = 0.40f;
+            [ud2 setFloat:f forKey:@"px.stickDeadzoneR"];
         } else if ([k isEqualToString:@"stickRecal"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.stickRecal"];
         }

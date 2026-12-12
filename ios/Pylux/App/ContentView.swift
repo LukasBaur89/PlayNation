@@ -25,6 +25,7 @@ struct ContentView: View {
         .onAppear {
             pxApplyHdr120Defaults()
             pxApplyImageQuality6248()
+            pxApplyStickFix6249()
             let storedNpsso = SecureStore.shared.npsso
             if !storedNpsso.isEmpty {
                 isLoggedIn = true
@@ -236,8 +237,9 @@ func pxApplyHdr120Defaults() {
     // fallback. Both are live over remote.json (cas / fgFallback).
     d.set(0.25, forKey: "px.cas")
     d.set(1, forKey: "px.fgFallback")
-    // 6201: stick spike filter off by default - it added a poll of input latency
-    d.set(0, forKey: "px.stickFilter")
+    // 6249: Spitzenfilter AN. Der rechte DualSense-Stick meldet im Ruhezustand
+    // Ausreisser bis +-1.0; ohne Filter wird jede Spitze ein Vollausschlag.
+    d.set(1, forKey: "px.stickFilter")
 
     // 6176: quality first. EWA Lanczos instead of MetalFX Spatial, no
     // sharpening on the 1080p stream (it only made encoder noise visible),
@@ -325,6 +327,27 @@ func pxApplyImageQuality6248() {
     d.set(true, forKey: "px.hdr10")
     d.set(2, forKey: "px.bitrateMode")
     d.set(80000, forKey: "px.bitrateValue")
+    d.set(true, forKey: key)
+    d.synchronize()
+}
+
+/// 6249: Controller-Drift des rechten Sticks.
+///
+/// Gemessen am Gerät: der rechte Stick ruht bei -0.03 bis -0.06 (Y) und
+/// meldet sporadisch Spitzen bis +-1.0. Beides zusammen erzeugt den
+/// "Kamera zieht nach oben"-Effekt. Fix:
+///   - Spitzenfilter (5er-Median + Slew) an,
+///   - getrennte Deadzones (rechts 0.22 statt 0.20),
+///   - einmalige Neukalibrierung des Ruhepunkts.
+/// Live tunen: params.txt mit dzL=... / dzR=... (0.05-0.40), stickRecal=1.
+func pxApplyStickFix6249() {
+    let d = UserDefaults.standard
+    let key = "px.stickFix6249"
+    guard !d.bool(forKey: key) else { return }
+    d.set(1, forKey: "px.stickFilter")
+    d.set(0.20, forKey: "px.stickDeadzoneL")
+    d.set(0.22, forKey: "px.stickDeadzoneR")
+    d.set(1, forKey: "px.stickRecal")
     d.set(true, forKey: key)
     d.synchronize()
 }
