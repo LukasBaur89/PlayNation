@@ -844,6 +844,17 @@ static NSString *PXFSRShaderSource(void) {
     ctrl.width = (unsigned)sw;
     ctrl.height = (unsigned)sh;
     int rc = mc_nscaler_control(&_magicHandle, MC_NSCALER_CMD_SET_PARAM, &ctrl, NULL);
+    if ((rc != 0 || !_magicHandle) && (sharpen != 0 || msaa != 0)) {
+        // 6253: Kein schwarzes Bild, falls das Modell eine Stufe nicht kennt.
+        os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR,
+                         "[Upscale] MagicSR reject sharpen=%u msaa=%u (rc=%d) - Fallback ohne",
+                         sharpen, msaa, rc);
+        if (_magicHandle) { mc_nscaler_disable(_magicHandle); _magicHandle = NULL; }
+        sharpen = 0; msaa = 0;
+        ctrl.spatial_sharpen_level = 0;
+        ctrl.enable_msaa = 0;
+        rc = mc_nscaler_control(&_magicHandle, MC_NSCALER_CMD_SET_PARAM, &ctrl, NULL);
+    }
     if (rc != 0 || !_magicHandle) {
         os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR,
                          "[Upscale] MagicSR init failed rc=%d (%s)", rc, mc_nscaler_version());
