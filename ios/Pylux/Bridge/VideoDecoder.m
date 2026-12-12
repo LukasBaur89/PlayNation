@@ -94,6 +94,13 @@ static void PXApplyLiveParams(void) {
             if (f < -0.6f) f = -0.6f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.magicPostSharp"];
+        } else if ([k isEqualToString:@"magicSharpen"] || [k isEqualToString:@"px.magicSharpenLevel"]) {
+            int m = [v intValue];
+            if (m < 0) m = 0;
+            if (m > 5) m = 5;
+            [ud2 setInteger:m forKey:@"px.magicSharpenLevel"];
+        } else if ([k isEqualToString:@"magicMSAA"] || [k isEqualToString:@"px.magicMSAA"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.magicMSAA"];
         } else if ([k isEqualToString:@"dnLo"] || [k isEqualToString:@"px.magicDnLo"]) {
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
@@ -193,7 +200,9 @@ static void PXMagicDiag(CVPixelBufferRef pb, int w, int h, int mode) {
                              @"post": @([[NSUserDefaults standardUserDefaults]
                                         objectForKey:@"px.magicPostSharp"]
                                        ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.magicPostSharp"]
-                                       : 0.0) };
+                                       : 0.0),
+                             @"sp": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.magicSharpenLevel"]),
+                             @"msaa": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.magicMSAA"]) };
         NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
         NSData *json = [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
         if (docs.length && json)
@@ -702,6 +711,8 @@ static NSString *PXFSRShaderSource(void) {
     void *_magicHandle;
     int _magicSrcW, _magicSrcH, _magicOutW, _magicOutH;
     int _magicMode;
+    unsigned _magicSharpen;
+    unsigned _magicMSAA;
 #endif
 }
 
@@ -787,6 +798,8 @@ static NSString *PXFSRShaderSource(void) {
     }
     _magicSrcW = _magicSrcH = _magicOutW = _magicOutH = 0;
     _magicMode = 0;
+    _magicSharpen = 0;
+    _magicMSAA = 0;
 #endif
 }
 
@@ -796,8 +809,12 @@ static NSString *PXFSRShaderSource(void) {
 // Metal upscaler. The caller owns the RGBA8 textures; the model file is
 // loaded from the app bundle.
 - (BOOL)ensureMagicSR:(int)sw srcH:(int)sh outW:(int)ow outH:(int)oh mode:(int)mode {
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    unsigned sharpen = (unsigned)MAX(0, MIN(5, (int)[ud integerForKey:@"px.magicSharpenLevel"]));
+    unsigned msaa = [ud integerForKey:@"px.magicMSAA"] != 0 ? 1u : 0u;
     if (_magicHandle && _magicSrcW == sw && _magicSrcH == sh &&
-        _magicOutW == ow && _magicOutH == oh && _magicMode == mode) {
+        _magicOutW == ow && _magicOutH == oh && _magicMode == mode &&
+        _magicSharpen == sharpen && _magicMSAA == msaa) {
         return YES;
     }
     if (_magicHandle) {
@@ -817,7 +834,12 @@ static NSString *PXFSRShaderSource(void) {
     ctrl.alg_mode = (mode == 4) ? SR_BALANCED_MODE_FOR_IMAGE : SR_SPEED_MODE_FOR_IMAGE;
     ctrl.backend = MAGIC_BACKEND_METAL;
     ctrl.log_level = MAGIC_LOG_ERROR;
-    ctrl.spatial_sharpen_level = 0;
+    // 6252: vendor-eigene Qualitaetsstufen. spatial_sharpen_level 0..5 ist
+    // eine RCAS/LUT-Stufe INNERHALB des Modells (besser als eine Schaerfung
+    // nach dem Upscale). enable_msaa schaltet EASU2x + Lanczos3HV davor,
+    // also echtes Supersampling fuer Anti-Aliasing.
+    ctrl.spatial_sharpen_level = sharpen;
+    ctrl.enable_msaa = msaa;
     ctrl.gpu_context.device = (__bridge void *)_device;
     ctrl.width = (unsigned)sw;
     ctrl.height = (unsigned)sh;
@@ -831,8 +853,10 @@ static NSString *PXFSRShaderSource(void) {
     _magicSrcW = sw; _magicSrcH = sh;
     _magicOutW = ow; _magicOutH = oh;
     _magicMode = mode;
-    os_log(g_vdec_log, "[Upscale] MagicSR ready %dx%d -> %dx%d (%s)",
-           sw, sh, ow, oh, (mode == 4) ? "balanced" : "speed");
+    _magicSharpen = sharpen;
+    _magicMSAA = msaa;
+    os_log(g_vdec_log, "[Upscale] MagicSR ready %dx%d -> %dx%d (%s, sharpen %u, msaa %u)",
+           sw, sh, ow, oh, (mode == 4) ? "balanced" : "speed", sharpen, msaa);
     return YES;
 }
 #endif
