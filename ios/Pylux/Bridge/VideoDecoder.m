@@ -101,6 +101,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:m forKey:@"px.magicSharpenLevel"];
         } else if ([k isEqualToString:@"magicMSAA"] || [k isEqualToString:@"px.magicMSAA"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.magicMSAA"];
+        } else if ([k isEqualToString:@"temporal"] || [k isEqualToString:@"px.magicTemporal"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.magicTemporal"];
         } else if ([k isEqualToString:@"dnLo"] || [k isEqualToString:@"px.magicDnLo"]) {
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
@@ -202,7 +204,8 @@ static void PXMagicDiag(CVPixelBufferRef pb, int w, int h, int mode) {
                                        ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.magicPostSharp"]
                                        : 0.0),
                              @"sp": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.magicSharpenLevel"]),
-                             @"msaa": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.magicMSAA"]) };
+                             @"msaa": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.magicMSAA"]),
+                             @"temporal": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.magicTemporal"]) };
         NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
         NSData *json = [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
         if (docs.length && json)
@@ -713,6 +716,8 @@ static NSString *PXFSRShaderSource(void) {
     int _magicMode;
     unsigned _magicSharpen;
     unsigned _magicMSAA;
+    BOOL _magicTemporal;
+    unsigned _magicTemporalFrames;
 #endif
 }
 
@@ -800,6 +805,8 @@ static NSString *PXFSRShaderSource(void) {
     _magicMode = 0;
     _magicSharpen = 0;
     _magicMSAA = 0;
+    _magicTemporal = NO;
+    _magicTemporalFrames = 0;
 #endif
 }
 
@@ -808,13 +815,13 @@ static NSString *PXFSRShaderSource(void) {
 // cannot express a neural model, so this is the optional experimental
 // Metal upscaler. The caller owns the RGBA8 textures; the model file is
 // loaded from the app bundle.
-- (BOOL)ensureMagicSR:(int)sw srcH:(int)sh outW:(int)ow outH:(int)oh mode:(int)mode {
+- (BOOL)ensureMagicSR:(int)sw srcH:(int)sh outW:(int)ow outH:(int)oh mode:(int)mode temporal:(BOOL)temporal {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     unsigned sharpen = (unsigned)MAX(0, MIN(5, (int)[ud integerForKey:@"px.magicSharpenLevel"]));
     unsigned msaa = [ud integerForKey:@"px.magicMSAA"] != 0 ? 1u : 0u;
     if (_magicHandle && _magicSrcW == sw && _magicSrcH == sh &&
         _magicOutW == ow && _magicOutH == oh && _magicMode == mode &&
-        _magicSharpen == sharpen && _magicMSAA == msaa) {
+        _magicSharpen == sharpen && _magicMSAA == msaa && _magicTemporal == temporal) {
         return YES;
     }
     if (_magicHandle) {
@@ -831,7 +838,14 @@ static NSString *PXFSRShaderSource(void) {
     ctrl.input_type = INPUT_TEXTURE_RGB8Unorm;
     strncpy(ctrl.model_path, model.fileSystemRepresentation, sizeof(ctrl.model_path) - 1);
     ctrl.scaler_factor = (float)ow / (float)sw;
-    ctrl.alg_mode = (mode == 4) ? SR_BALANCED_MODE_FOR_IMAGE : SR_SPEED_MODE_FOR_IMAGE;
+    if (temporal) {
+        // Forschungsoption: temporaler MagicSR-Pfad. Braucht Motion Vectors +
+        // Depth; der erste Prototyp uebergibt Null-Ressourcen und faellt bei
+        // Ablehnung automatisch auf den spatialen Pfad zurueck.
+        ctrl.alg_mode = (mode == 4) ? SR_BALANCED_MODE_FOR_GRAPHIC : SR_SPEED_MODE_FOR_GRAPHIC;
+    } else {
+        ctrl.alg_mode = (mode == 4) ? SR_BALANCED_MODE_FOR_IMAGE : SR_SPEED_MODE_FOR_IMAGE;
+    }
     ctrl.backend = MAGIC_BACKEND_METAL;
     ctrl.log_level = MAGIC_LOG_ERROR;
     // 6252: vendor-eigene Qualitaetsstufen. spatial_sharpen_level 0..5 ist
@@ -866,6 +880,7 @@ static NSString *PXFSRShaderSource(void) {
     _magicMode = mode;
     _magicSharpen = sharpen;
     _magicMSAA = msaa;
+    _magicTemporal = temporal;
     os_log(g_vdec_log, "[Upscale] MagicSR ready %dx%d -> %dx%d (%s, sharpen %u, msaa %u)",
            sw, sh, ow, oh, (mode == 4) ? "balanced" : "speed", sharpen, msaa);
     return YES;
@@ -1145,7 +1160,17 @@ static NSString *PXFSRShaderSource(void) {
                 return NULL;
             }
             id<MTLCommandBuffer> cb2 = [_queue commandBuffer];
-            if (![self ensureMagicSR:sw srcH:sh outW:outW outH:outH mode:superRes]) {
+            NSUserDefaults *magicDefaults = [NSUserDefaults standardUserDefaults];
+            BOOL useTemporal = [magicDefaults boolForKey:@"px.magicTemporal"];
+            BOOL magicReady = [self ensureMagicSR:sw srcH:sh outW:outW outH:outH mode:superRes temporal:useTemporal];
+            if (!magicReady && useTemporal) {
+                os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR,
+                                 "[Upscale] Temporal MagicSR init failed - Fallback spatial");
+                [magicDefaults setInteger:0 forKey:@"px.magicTemporal"];
+                useTemporal = NO;
+                magicReady = [self ensureMagicSR:sw srcH:sh outW:outW outH:outH mode:superRes temporal:NO];
+            }
+            if (!magicReady) {
                 if (oyRef) CFRelease(oyRef);
                 if (ocRef) CFRelease(ocRef);
                 CFRelease(yRef); CFRelease(cRef);
@@ -1154,8 +1179,22 @@ static NSString *PXFSRShaderSource(void) {
             }
             mc_nscaler_input_frame_t inFrame;
             mc_nscaler_output_frame_t outFrame;
+            temporal_frame_t tf;
             memset(&inFrame, 0, sizeof(inFrame));
             memset(&outFrame, 0, sizeof(outFrame));
+            memset(&tf, 0, sizeof(tf));
+            if (useTemporal) {
+                // Forschungsoption: erster Prototyp ohne echte Motion Vectors /
+                // Depth. Wenn die Library das ablehnt, wird unten automatisch
+                // auf den spatialen Pfad zurueckgeschaltet.
+                tf.struct_size = (uint32_t)sizeof(tf);
+                tf.frame_time_delta_ms = 16.667f;
+                tf.motion_vector_scale_x = 1.0f;
+                tf.motion_vector_scale_y = 1.0f;
+                tf.reset_history = (_magicTemporalFrames == 0) ? 1 : 0;
+                _magicTemporalFrames++;
+                inFrame.frame = &tf;
+            }
             inFrame.handle.pointer = (__bridge void *)srcTex;
             inFrame.format = (uint32_t)MTLPixelFormatRGBA8Unorm;
             inFrame.width = (unsigned)sw;
@@ -1167,6 +1206,18 @@ static NSString *PXFSRShaderSource(void) {
             outFrame.height = (unsigned)outH;
             mc_nscaler_input_frame_t *in2[2] = { &inFrame, NULL };
             int rc = mc_nscaler_enable(&_magicHandle, in2, &outFrame);
+            if (rc != 0 && useTemporal) {
+                os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR,
+                                 "[Upscale] Temporal MagicSR rejected rc=%d - Fallback spatial", rc);
+                if (_magicHandle) { mc_nscaler_disable(_magicHandle); _magicHandle = NULL; }
+                if ([self ensureMagicSR:sw srcH:sh outW:outW outH:outH mode:superRes temporal:NO]) {
+                    inFrame.frame = NULL;
+                    rc = mc_nscaler_enable(&_magicHandle, in2, &outFrame);
+                    if (rc == 0) {
+                        [magicDefaults setInteger:0 forKey:@"px.magicTemporal"];
+                    }
+                }
+            }
             if (rc != 0) {
                 static BOOL loggedMagicError = NO;
                 if (!loggedMagicError) {
