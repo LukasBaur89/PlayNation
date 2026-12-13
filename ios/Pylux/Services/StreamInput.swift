@@ -527,9 +527,22 @@ class StreamInput {
             clearPhysicalTouchpad()
         }
         applyMotion(to: &gamepad, controller: controller)
+        // 6269: Der Touch-Overlay wird per MAX_ABS mit dem Gamepad gemischt.
+        // Ein liegengebliebener/unsichtbarer Overlay-Stick (z.B. Handballen am
+        // Rand) gewinnt dann gegen den ruhenden physischen Stick und zieht die
+        // Kamera dauerhaft nach oben - auch wenn der Controller 0 sendet.
+        // Mit angeschlossenem Controller haben deshalb dessen Achsen Vorrang;
+        // der Overlay liefert nur noch Buttons/Touchpad.
+        var overlay = touchOverlayState
+        if controller != nil {
+            overlay.left_x = 0
+            overlay.left_y = 0
+            overlay.right_x = 0
+            overlay.right_y = 0
+        }
         var merged = ChiakiControllerState()
         chiaki_controller_state_set_idle(&merged)
-        chiaki_controller_state_or(&merged, &gamepad, &touchOverlayState)
+        chiaki_controller_state_or(&merged, &gamepad, &overlay)
         chiaki_controller_state_or(&controllerState, &merged, &physicalTouchpadState)
         notifyIfChanged()
         // 6179: what we actually SEND, not just what the stick reports. If the
