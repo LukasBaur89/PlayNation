@@ -784,6 +784,10 @@ private struct ImagePanelView: View {
     @AppStorage("px.hdrAuto") private var hdrAuto = true
     @AppStorage("px.cleanStrength") private var clean = 0.5
     @AppStorage("px.deblock") private var deblock = 0.0
+    @AppStorage("px.adaptiveSharp") private var adaptiveSharp = 0.0
+    @AppStorage("px.chromaBilateral") private var chroma = false
+    @AppStorage("px.temporalDenoise") private var temporal = 0.0
+    @AppStorage("px.easu") private var easu = false
     @AppStorage("px.edgeAA") private var edgeAA = 1
     @AppStorage("px.aaStrength") private var aaStrength = 0.30
     @AppStorage("px.smaa") private var smaa = true
@@ -821,6 +825,7 @@ private struct ImagePanelView: View {
                 slider("Denoise", $denoise, 0...1.5, String(format: "%.2f", denoise))
                 slider("Clean", $clean, 0...1, String(format: "%.2f", clean))
                 slider("Deblock", $deblock, 0...1, String(format: "%.2f", deblock))
+                slider("Adaptiv", $adaptiveSharp, 0...1, String(format: "%.2f", adaptiveSharp))
                 slider("Text-AA", Binding(
                     get: { edgeAA != 0 ? aaStrength : 0 },
                     set: { v in
@@ -854,6 +859,22 @@ private struct ImagePanelView: View {
                      (superRes >= 3 ? "MagicSR (AI, 8-bit)" : "MetalFX (10-bit)"))
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundColor(.white.opacity(0.55))
+                Spacer()
+            }
+
+            HStack(spacing: 14) {
+                Toggle("Chroma", isOn: $chroma)
+                    .toggleStyle(.switch).font(.system(size: 12)).foregroundColor(.white)
+                Toggle("Deblock", isOn: Binding(
+                    get: { deblock > 0.01 },
+                    set: { deblock = $0 ? 0.3 : 0.0 }
+                )).toggleStyle(.switch).font(.system(size: 12)).foregroundColor(.white)
+                Toggle("Temporal", isOn: Binding(
+                    get: { temporal > 0.01 },
+                    set: { temporal = $0 ? 0.4 : 0.0 }
+                )).toggleStyle(.switch).font(.system(size: 12)).foregroundColor(.white)
+                Toggle("EASU", isOn: $easu)
+                    .toggleStyle(.switch).font(.system(size: 12)).foregroundColor(.white)
                 Spacer()
             }
 

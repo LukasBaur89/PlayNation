@@ -85,6 +85,11 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.easu"];
         } else if ([k isEqualToString:@"smaa"] || [k isEqualToString:@"px.smaa"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.smaa"];
+        } else if ([k isEqualToString:@"adaptiveSharp"] || [k isEqualToString:@"px.adaptiveSharp"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.adaptiveSharp"];
         } else if ([k isEqualToString:@"deblock"] || [k isEqualToString:@"px.deblock"]) {
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
@@ -814,6 +819,29 @@ static NSString *PXFSRShaderSource(void) {
      "    dst.write(float4(o, 1.0), gid);\n"
      "}\n"
      "\n"
+     "// 6290: kantenadaptives Sharpening. Flache Flaechen und Rauschen\n"
+     "// bleiben unangetastet; nur echte Konturen werden nachgeschaerft.\n"
+     "kernel void px_adaptive(texture2d<float, access::read> src [[texture(0)]],\n"
+     "                        texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                        constant uint2 &size [[buffer(0)]],\n"
+     "                        constant float &strength [[buffer(1)]],\n"
+     "                        uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    int2 p = int2(gid); int2 mx = int2(size) - 1;\n"
+     "    float3 c = src.read(uint2(p)).rgb;\n"
+     "    float3 u = src.read(uint2(clamp(p + int2(0, -1), int2(0), mx))).rgb;\n"
+     "    float3 d = src.read(uint2(clamp(p + int2(0, 1), int2(0), mx))).rgb;\n"
+     "    float3 l = src.read(uint2(clamp(p + int2(-1, 0), int2(0), mx))).rgb;\n"
+     "    float3 r = src.read(uint2(clamp(p + int2(1, 0), int2(0), mx))).rgb;\n"
+     "    float3 w3 = float3(0.2126f, 0.7152f, 0.0722f);\n"
+     "    float lc = dot(c, w3);\n"
+     "    float grad = fabs(dot(l, w3) - dot(r, w3)) + fabs(dot(u, w3) - dot(d, w3));\n"
+     "    float gate = smoothstep(0.020f, 0.120f, grad);\n"
+     "    float3 blur = (c * 4.0f + u + d + l + r) / 8.0f;\n"
+     "    float3 outc = c + (c - blur) * (strength * gate);\n"
+     "    dst.write(float4(clamp(outc, 0.0f, 1.0f), 1.0f), gid);\n"
+     "}\n"
+     "\n"
      "// 6289: leichter Deblocker an 8x8-Codec-Kanten. Nur wenn der Sprung\n"
      "// klein ist (Blockkante), echte Motivkanten bleiben unangetastet.\n"
      "kernel void px_deblock(texture2d<float, access::read> src [[texture(0)]],\n"
@@ -1083,6 +1111,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _easuPipe;
     id<MTLComputePipelineState> _dnPipe;
     id<MTLComputePipelineState> _cleanPipe;
+    id<MTLComputePipelineState> _adaptPipe;
     id<MTLComputePipelineState> _deblockPipe;
     id<MTLComputePipelineState> _tdenPipe;
     id<MTLComputePipelineState> _aaPipe;
@@ -1095,6 +1124,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLTexture> _texDn;
     id<MTLTexture> _texDn2;
     id<MTLTexture> _texClean;
+    id<MTLTexture> _texAdapt;
+    int _adaptW, _adaptH;
     id<MTLTexture> _texDeblock;
     id<MTLTexture> _texHistA;
     id<MTLTexture> _texHistB;
@@ -1176,6 +1207,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _easuPipe = [self pipeline:lib name:@"px_easu"];
     _dnPipe = [self pipeline:lib name:@"px_denoise"];
     _cleanPipe = [self pipeline:lib name:@"px_clean"];
+    _adaptPipe = [self pipeline:lib name:@"px_adaptive"];
     _deblockPipe = [self pipeline:lib name:@"px_deblock"];
     _tdenPipe = [self pipeline:lib name:@"px_tdenoise"];
     _aaPipe = [self pipeline:lib name:@"px_edgeaa"];
@@ -2027,6 +2059,35 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 [self dispatch:enc pipe:_smaaFinalPipe w:storeW h:storeH];
                 [enc endEncoding];
                 storeTex = _texSmaaOut;
+            }
+        }
+
+        // 6290: kantenadaptives Sharpening auf der finalen Groesse.
+        float adAmt = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveSharp"]
+                    ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.adaptiveSharp"] : 0.0f;
+        if (adAmt < 0.0f) adAmt = 0.0f;
+        if (adAmt > 1.0f) adAmt = 1.0f;
+        if (adAmt > 0.005f && _adaptPipe) {
+            if (!_texAdapt || _adaptW != storeW || _adaptH != storeH) {
+                _texAdapt = nil;
+                MTLTextureDescriptor *td = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:_intermediateFormat
+                                                 width:storeW height:storeH mipmapped:NO];
+                td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                td.storageMode = MTLStorageModePrivate;
+                _texAdapt = [_device newTextureWithDescriptor:td];
+                _adaptW = storeW; _adaptH = storeH;
+            }
+            if (_texAdapt) {
+                uint32_t asz[2] = { (uint32_t)storeW, (uint32_t)storeH };
+                enc = [cb computeCommandEncoder];
+                [enc setTexture:storeTex atIndex:0];
+                [enc setTexture:_texAdapt atIndex:1];
+                [enc setBytes:&asz length:sizeof(asz) atIndex:0];
+                [enc setBytes:&adAmt length:sizeof(adAmt) atIndex:1];
+                [self dispatch:enc pipe:_adaptPipe w:storeW h:storeH];
+                [enc endEncoding];
+                storeTex = _texAdapt;
             }
         }
 
