@@ -83,6 +83,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:f forKey:@"px.cleanStrength"];
         } else if ([k isEqualToString:@"easu"] || [k isEqualToString:@"px.easu"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.easu"];
+        } else if ([k isEqualToString:@"smaa"] || [k isEqualToString:@"px.smaa"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.smaa"];
         } else if ([k isEqualToString:@"temporalDenoise"] || [k isEqualToString:@"tdenoise"] ||
                    [k isEqualToString:@"px.temporalDenoise"]) {
             float f = [v floatValue];
@@ -829,6 +831,170 @@ static NSString *PXFSRShaderSource(void) {
      "}\n";
 }
 
+// 6283: SMAA 1x als separate Metal-Library. Ein Compile-Fehler kann den
+// Hauptpfad nicht mehr zerstoeren; bei Fehler bleibt _smaaReady = NO.
+static NSString *PXSMAAShaderSource(void) {
+    return
+    "#include <metal_stdlib>\n"
+    "using namespace metal;\n"
+    "constant float3 kLuma = float3(0.2126f, 0.7152f, 0.0722f);\n"
+    "\n"
+    "kernel void px_smaa_edges(texture2d<float, access::sample> color [[texture(0)]],\n"
+    "                          texture2d<float, access::write> edges [[texture(1)]],\n"
+    "                          constant uint2 &size [[buffer(0)]],\n"
+    "                          uint2 gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+    "    constexpr sampler smp(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    float2 uv = (float2(gid) + 0.5f) / float2(size);\n"
+    "    float2 pt = 1.0f / float2(size);\n"
+    "    float L = dot(color.sample(smp, uv).rgb, kLuma);\n"
+    "    float Ll = dot(color.sample(smp, uv + float2(-pt.x, 0.0f)).rgb, kLuma);\n"
+    "    float Lt = dot(color.sample(smp, uv + float2(0.0f, -pt.y)).rgb, kLuma);\n"
+    "    float Lr = dot(color.sample(smp, uv + float2(pt.x, 0.0f)).rgb, kLuma);\n"
+    "    float Lb = dot(color.sample(smp, uv + float2(0.0f, pt.y)).rgb, kLuma);\n"
+    "    float Lll = dot(color.sample(smp, uv + float2(-2.0f * pt.x, 0.0f)).rgb, kLuma);\n"
+    "    float Ltt = dot(color.sample(smp, uv + float2(0.0f, -2.0f * pt.y)).rgb, kLuma);\n"
+    "    float4 delta;\n"
+    "    delta.x = fabs(L - Ll);\n"
+    "    delta.y = fabs(L - Lt);\n"
+    "    delta.z = fabs(L - Lr);\n"
+    "    delta.w = fabs(L - Lb);\n"
+    "    float2 edges2 = step(float2(0.05f), float2(delta.x, delta.y));\n"
+    "    if (edges2.x + edges2.y < 0.5f) { edges.write(float4(0.0f), gid); return; }\n"
+    "    float maxDelta = max(max(delta.x, delta.y), max(delta.z, delta.w));\n"
+    "    float finalDelta = max(maxDelta, max(fabs(Ll - Lll), fabs(Lt - Ltt)));\n"
+    "    edges2 *= step(finalDelta, 2.0f * float2(delta.x, delta.y));\n"
+    "    edges.write(float4(edges2, 0.0f, 1.0f), gid);\n"
+    "}\n"
+    "\n"
+    "static float smaa_search_len(texture2d<float, access::sample> search, sampler smp, float2 e, float offset) {\n"
+    "    float2 scale = float2(66.0f, 33.0f) * float2(0.5f, -1.0f);\n"
+    "    float2 bias = float2(66.0f, 33.0f) * float2(offset, 1.0f);\n"
+    "    scale += float2(-1.0f, 1.0f);\n"
+    "    bias += float2(0.5f, -0.5f);\n"
+    "    scale *= 1.0f / float2(64.0f, 16.0f);\n"
+    "    bias *= 1.0f / float2(64.0f, 16.0f);\n"
+    "    return search.sample(smp, scale * e + bias).r;\n"
+    "}\n"
+    "\n"
+    "static float smaa_x_left(texture2d<float, access::sample> edges, texture2d<float, access::sample> search, sampler smp, float2 tc, float end, float4 m) {\n"
+    "    float2 e = float2(0.0f, 1.0f);\n"
+    "    int guard = 0;\n"
+    "    while (tc.x > end && e.g > 0.8281f && e.r < 0.5f && guard < 20) { e = edges.sample(smp, tc).rg; tc = float2(-2.0f * m.x, 0.0f) + tc; guard++; }\n"
+    "    float off = 3.25f - (255.0f / 127.0f) * smaa_search_len(search, smp, e, 0.0f);\n"
+    "    return m.x * off + tc.x;\n"
+    "}\n"
+    "static float smaa_x_right(texture2d<float, access::sample> edges, texture2d<float, access::sample> search, sampler smp, float2 tc, float end, float4 m) {\n"
+    "    float2 e = float2(0.0f, 1.0f);\n"
+    "    int guard = 0;\n"
+    "    while (tc.x < end && e.g > 0.8281f && e.r < 0.5f && guard < 20) { e = edges.sample(smp, tc).rg; tc = float2(2.0f * m.x, 0.0f) + tc; guard++; }\n"
+    "    float off = 3.25f - (255.0f / 127.0f) * smaa_search_len(search, smp, e, 0.5f);\n"
+    "    return -m.x * off + tc.x;\n"
+    "}\n"
+    "static float smaa_y_up(texture2d<float, access::sample> edges, texture2d<float, access::sample> search, sampler smp, float2 tc, float end, float4 m) {\n"
+    "    float2 e = float2(1.0f, 0.0f);\n"
+    "    int guard = 0;\n"
+    "    while (tc.y > end && e.r > 0.8281f && e.g < 0.5f && guard < 20) { e = edges.sample(smp, tc).rg; tc = float2(0.0f, -2.0f * m.y) + tc; guard++; }\n"
+    "    float off = 3.25f - (255.0f / 127.0f) * smaa_search_len(search, smp, e.gr, 0.0f);\n"
+    "    return m.y * off + tc.y;\n"
+    "}\n"
+    "static float smaa_y_down(texture2d<float, access::sample> edges, texture2d<float, access::sample> search, sampler smp, float2 tc, float end, float4 m) {\n"
+    "    float2 e = float2(1.0f, 0.0f);\n"
+    "    int guard = 0;\n"
+    "    while (tc.y < end && e.r > 0.8281f && e.g < 0.5f && guard < 20) { e = edges.sample(smp, tc).rg; tc = float2(0.0f, 2.0f * m.y) + tc; guard++; }\n"
+    "    float off = 3.25f - (255.0f / 127.0f) * smaa_search_len(search, smp, e.gr, 0.5f);\n"
+    "    return -m.y * off + tc.y;\n"
+    "}\n"
+    "static float2 smaa_area(texture2d<float, access::sample> area, sampler smp, float2 dist, float e1, float e2) {\n"
+    "    float2 tc = 16.0f * round(4.0f * float2(e1, e2)) + dist;\n"
+    "    tc = float2(1.0f / 256.0f, 1.0f / 1024.0f) * (tc + 0.5f);\n"
+    "    return area.sample(smp, tc).rg;\n"
+    "}\n"
+    "\n"
+    "kernel void px_smaa_weights(texture2d<float, access::sample> edges [[texture(0)]],\n"
+    "                            texture2d<float, access::sample> area [[texture(1)]],\n"
+    "                            texture2d<float, access::sample> search [[texture(2)]],\n"
+    "                            texture2d<float, access::write> outW [[texture(3)]],\n"
+    "                            constant float4 &m [[buffer(0)]],\n"
+    "                            uint2 gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= uint(m.z) || gid.y >= uint(m.w)) return;\n"
+    "    constexpr sampler smp(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    float2 uv = (float2(gid) + 0.5f) / float2(m.z, m.w);\n"
+    "    float4 off0 = float4(uv.x - 0.25f * m.x, uv.y - 0.125f * m.y, uv.x + 1.25f * m.x, uv.y - 0.125f * m.y);\n"
+    "    float4 off1 = float4(uv.x - 0.125f * m.x, uv.y - 0.25f * m.y, uv.x - 0.125f * m.x, uv.y + 1.25f * m.y);\n"
+    "    float4 off2 = float4(off0.x - 16.0f * m.x, off0.z + 16.0f * m.x, off1.y - 16.0f * m.y, off1.w + 16.0f * m.y);\n"
+    "    float4 weights = float4(0.0f);\n"
+    "    float2 e = edges.sample(smp, uv).rg;\n"
+    "    if (e.g > 0.0f) {\n"
+    "        float xl = smaa_x_left(edges, search, smp, off0.xy, off2.x, m);\n"
+    "        float xr = smaa_x_right(edges, search, smp, off0.zw, off2.y, m);\n"
+    "        float2 d = abs(round(float2(m.z, m.w) * float2(xl, xr) - uv * float2(m.z, m.w)));\n"
+    "        float e1 = edges.sample(smp, float2(xl, off1.y)).r;\n"
+    "        float e2 = edges.sample(smp, float2(xr, off1.y), level(0), int2(1, 0)).r;\n"
+    "        weights.rg = smaa_area(area, smp, sqrt(d), e1, e2);\n"
+    "    }\n"
+    "    if (e.r > 0.0f) {\n"
+    "        float yu = smaa_y_up(edges, search, smp, off1.xy, off2.z, m);\n"
+    "        float yd = smaa_y_down(edges, search, smp, off1.zw, off2.w, m);\n"
+    "        float2 d = abs(round(float2(m.z, m.w) * float2(yu, yd) - uv * float2(m.z, m.w)));\n"
+    "        float e1 = edges.sample(smp, float2(off0.x, yu)).g;\n"
+    "        float e2 = edges.sample(smp, float2(off0.x, yd), level(0), int2(0, 1)).g;\n"
+    "        weights.ba = smaa_area(area, smp, sqrt(d), e1, e2);\n"
+    "    }\n"
+    "    outW.write(weights, gid);\n"
+    "}\n"
+    "\n"
+    "kernel void px_smaa_final(texture2d<float, access::sample> color [[texture(0)]],\n"
+    "                          texture2d<float, access::sample> weights [[texture(1)]],\n"
+    "                          texture2d<float, access::write> dst [[texture(2)]],\n"
+    "                          constant float4 &m [[buffer(0)]],\n"
+    "                          uint2 gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= uint(m.z) || gid.y >= uint(m.w)) return;\n"
+    "    constexpr sampler smp(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    float2 uv = (float2(gid) + 0.5f) / float2(m.z, m.w);\n"
+    "    float4 a;\n"
+    "    a.x = weights.sample(smp, uv + float2(m.x, 0.0f)).a;\n"
+    "    a.y = weights.sample(smp, uv + float2(0.0f, -m.y)).g;\n"
+    "    float2 cc = weights.sample(smp, uv).xz;\n"
+    "    a.w = cc.x; a.z = cc.y;\n"
+    "    if (dot(a, float4(1.0f)) < 1e-5f) { dst.write(color.sample(smp, uv), gid); return; }\n"
+    "    float4 bo = float4(0.0f, a.y, 0.0f, a.w);\n"
+    "    float2 bw = float2(a.y, a.w);\n"
+    "    if (max(a.x, a.z) > max(a.y, a.w)) { bo = float4(a.x, 0.0f, a.z, 0.0f); bw = float2(a.x, a.z); }\n"
+    "    bw /= dot(bw, float2(1.0f));\n"
+    "    float4 bc = bo * float4(m.x, m.y, -m.x, -m.y) + uv.xyxy;\n"
+    "    float3 outc = bw.x * color.sample(smp, bc.xy).rgb + bw.y * color.sample(smp, bc.zw).rgb;\n"
+    "    dst.write(float4(outc, 1.0f), gid);\n"
+    "}\n";
+}
+
+static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
+    UIImage *img = [UIImage imageNamed:name];
+    if (!img || !img.CGImage) return nil;
+    size_t w = CGImageGetWidth(img.CGImage);
+    size_t h = CGImageGetHeight(img.CGImage);
+    if (!w || !h) return nil;
+    uint8_t *data = calloc(w * h * 4, 1);
+    if (!data) return nil;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(data, w, h, 8, w * 4, cs,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (!ctx) { free(data); return nil; }
+    CGContextTranslateCTM(ctx, 0, (CGFloat)h);
+    CGContextScaleCTM(ctx, 1, -1);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), img.CGImage);
+    CGContextRelease(ctx);
+    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                                                 width:w height:h mipmapped:NO];
+    td.usage = MTLTextureUsageShaderRead;
+    td.storageMode = MTLStorageModeShared;
+    id<MTLTexture> tex = [dev newTextureWithDescriptor:td];
+    if (tex) [tex replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:0 withBytes:data bytesPerRow:w * 4];
+    free(data);
+    return tex;
+}
+
 @interface PXFSRRenderer : NSObject
 + (instancetype)shared;
 - (CVPixelBufferRef)render:(CVPixelBufferRef)src
@@ -889,6 +1055,16 @@ static NSString *PXFSRShaderSource(void) {
     OSType _poolFmt;
     BOOL _ready;
     BOOL _loggedError;
+    BOOL _smaaReady;
+    id<MTLComputePipelineState> _smaaEdgePipe;
+    id<MTLComputePipelineState> _smaaWeightPipe;
+    id<MTLComputePipelineState> _smaaFinalPipe;
+    id<MTLTexture> _texSmaaEdges;
+    id<MTLTexture> _texSmaaWeights;
+    id<MTLTexture> _texSmaaOut;
+    id<MTLTexture> _texSmaaArea;
+    id<MTLTexture> _texSmaaSearch;
+    int _smaaW, _smaaH;
 #ifdef PX_HAVE_MAGICSR
     void *_magicHandle;
     int _magicSrcW, _magicSrcH, _magicOutW, _magicOutH;
@@ -934,6 +1110,25 @@ static NSString *PXFSRShaderSource(void) {
     if (!_yuvPipe || !_bgraPipe || !_p010Pipe || !_rcasPipe || !_dnPipe) {
         os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[Upscale] Pipeline creation failed");
         return self;
+    }
+    // SMAA in eigener Library: Fehler hier deaktivieren nur SMAA.
+    _smaaReady = NO;
+    NSError *smaaErr = nil;
+    id<MTLLibrary> smaaLib = [_device newLibraryWithSource:PXSMAAShaderSource() options:nil error:&smaaErr];
+    if (smaaLib) {
+        _smaaEdgePipe = [self pipeline:smaaLib name:@"px_smaa_edges"];
+        _smaaWeightPipe = [self pipeline:smaaLib name:@"px_smaa_weights"];
+        _smaaFinalPipe = [self pipeline:smaaLib name:@"px_smaa_final"];
+        _texSmaaArea = PXLoadSmaaTexture(_device, @"smaa-area");
+        _texSmaaSearch = PXLoadSmaaTexture(_device, @"smaa-search");
+        _smaaReady = (_smaaEdgePipe && _smaaWeightPipe && _smaaFinalPipe &&
+                      _texSmaaArea && _texSmaaSearch);
+        os_log(g_vdec_log, "[Upscale] SMAA ready=%d area=%dx%d search=%dx%d",
+               _smaaReady, (int)_texSmaaArea.width, (int)_texSmaaArea.height,
+               (int)_texSmaaSearch.width, (int)_texSmaaSearch.height);
+    } else {
+        os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[Upscale] SMAA compile failed: %{public}@",
+                         smaaErr.localizedDescription);
     }
     CVReturn cvr = CVMetalTextureCacheCreate(kCFAllocatorDefault, NULL, _device, NULL, &_texCache);
     if (cvr != kCVReturnSuccess) {
@@ -1639,7 +1834,11 @@ static NSString *PXFSRShaderSource(void) {
         // 6264: kantenbasiertes Anti-Aliasing (SMAA-artig, konservativ).
         // Nur mittlere Kanten werden entlang der Kante geglaettet; Flächen und
         // starke Konturen bleiben unangetastet. Danach laeuft die Entkoernung.
+        BOOL smaaOn = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.smaa"]
+                    ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.smaa"] : NO;
+        smaaOn = smaaOn && _smaaReady;
         BOOL aaOn = [[NSUserDefaults standardUserDefaults] integerForKey:@"px.edgeAA"] != 0;
+        if (smaaOn) aaOn = NO; // nicht doppelt glaetten
         float aaStr = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.aaStrength"]
                     ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.aaStrength"] : 0.55f;
         if (aaStr < 0.0f) aaStr = 0.0f;
@@ -1670,6 +1869,63 @@ static NSString *PXFSRShaderSource(void) {
                 [self dispatch:enc pipe:_aaPipe w:storeW h:storeH];
                 [enc endEncoding];
                 storeTex = _texAA;
+            }
+        }
+
+        // 6283: SMAA 1x (Edges -> Weights -> Neighborhood Blend).
+        if (smaaOn) {
+            if (!_texSmaaEdges || _smaaW != storeW || _smaaH != storeH) {
+                _texSmaaEdges = nil;
+                _texSmaaWeights = nil;
+                _texSmaaOut = nil;
+                MTLTextureDescriptor *ed = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:MTLPixelFormatRG8Unorm
+                                                 width:storeW height:storeH mipmapped:NO];
+                ed.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                ed.storageMode = MTLStorageModePrivate;
+                _texSmaaEdges = [_device newTextureWithDescriptor:ed];
+                MTLTextureDescriptor *wd = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                 width:storeW height:storeH mipmapped:NO];
+                wd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                wd.storageMode = MTLStorageModePrivate;
+                _texSmaaWeights = [_device newTextureWithDescriptor:wd];
+                MTLTextureDescriptor *od = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:_intermediateFormat
+                                                 width:storeW height:storeH mipmapped:NO];
+                od.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                od.storageMode = MTLStorageModePrivate;
+                _texSmaaOut = [_device newTextureWithDescriptor:od];
+                _smaaW = storeW; _smaaH = storeH;
+            }
+            if (_texSmaaEdges && _texSmaaWeights && _texSmaaOut) {
+                uint32_t sz[2] = { (uint32_t)storeW, (uint32_t)storeH };
+                enc = [cb computeCommandEncoder];
+                [enc setTexture:storeTex atIndex:0];
+                [enc setTexture:_texSmaaEdges atIndex:1];
+                [enc setBytes:&sz length:sizeof(sz) atIndex:0];
+                [self dispatch:enc pipe:_smaaEdgePipe w:storeW h:storeH];
+                [enc endEncoding];
+
+                float m[4] __attribute__((aligned(16))) = { 1.0f / (float)storeW, 1.0f / (float)storeH,
+                               (float)storeW, (float)storeH };
+                enc = [cb computeCommandEncoder];
+                [enc setTexture:_texSmaaEdges atIndex:0];
+                [enc setTexture:_texSmaaArea atIndex:1];
+                [enc setTexture:_texSmaaSearch atIndex:2];
+                [enc setTexture:_texSmaaWeights atIndex:3];
+                [enc setBytes:&m length:sizeof(m) atIndex:0];
+                [self dispatch:enc pipe:_smaaWeightPipe w:storeW h:storeH];
+                [enc endEncoding];
+
+                enc = [cb computeCommandEncoder];
+                [enc setTexture:storeTex atIndex:0];
+                [enc setTexture:_texSmaaWeights atIndex:1];
+                [enc setTexture:_texSmaaOut atIndex:2];
+                [enc setBytes:&m length:sizeof(m) atIndex:0];
+                [self dispatch:enc pipe:_smaaFinalPipe w:storeW h:storeH];
+                [enc endEncoding];
+                storeTex = _texSmaaOut;
             }
         }
 

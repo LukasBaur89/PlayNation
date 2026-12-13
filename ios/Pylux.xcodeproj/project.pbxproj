@@ -66,6 +66,8 @@
 		A5000013 /* LicenseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5000003 /* LicenseView.swift */; };
 		B7000011 /* libmagic_sr.a in Frameworks */ = {isa = PBXBuildFile; fileRef = B7000001 /* libmagic_sr.a */; };
 		B7000012 /* magic_sr_gpu_params.bin in Resources */ = {isa = PBXBuildFile; fileRef = B7000002 /* magic_sr_gpu_params.bin */; };
+		C9000001 /* smaa-area.png in Resources */ = {isa = PBXBuildFile; fileRef = C9000003 /* smaa-area.png */; };
+		C9000002 /* smaa-search.png in Resources */ = {isa = PBXBuildFile; fileRef = C9000004 /* smaa-search.png */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -142,6 +144,8 @@
 		A6000001 /* AppReviewHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppReviewHelper.swift; sourceTree = "<group>"; };
 		B7000001 /* libmagic_sr.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libmagic_sr.a; sourceTree = "<group>"; };
 		B7000002 /* magic_sr_gpu_params.bin */ = {isa = PBXFileReference; lastKnownFileType = file; path = magic_sr_gpu_params.bin; sourceTree = "<group>"; };
+		C9000003 /* smaa-area.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "smaa-area.png"; sourceTree = "<group>"; };
+		C9000004 /* smaa-search.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "smaa-search.png"; sourceTree = "<group>"; };
 		B7000003 /* mc_interface.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = mc_interface.h; sourceTree = "<group>"; };
 		B7000004 /* mc_error.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = mc_error.h; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -176,6 +180,7 @@
 				A2000003 /* Models */,
 				A2000004 /* Services */,
 				A2000005 /* Views */,
+				C9000005 /* Smaa */,
 				A1000014 /* Assets.xcassets */,
 				A1000015 /* Pylux.entitlements */,
 				A4000005 /* donation_prompt_phrases.json */,
@@ -191,6 +196,15 @@
 				A1000000 /* Pylux.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		C9000005 /* Smaa */ = {
+			isa = PBXGroup;
+			children = (
+				C9000003 /* smaa-area.png */,
+				C9000004 /* smaa-search.png */,
+			);
+			path = Pylux/Smaa;
 			sourceTree = "<group>";
 		};
 		B7000010 /* MagicSR */ = {
@@ -374,6 +388,8 @@
 				A5000011 /* agpl_license.txt in Resources */,
 				A5000012 /* disclaimer.txt in Resources */,
 				B7000012 /* magic_sr_gpu_params.bin in Resources */,
+				C9000001 /* smaa-area.png in Resources */,
+				C9000002 /* smaa-search.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
