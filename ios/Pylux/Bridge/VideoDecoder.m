@@ -48,6 +48,9 @@ static dispatch_queue_t gPXFSRQueue;
 
 // 6223: Diagnose fuer den FSR/MagicSR-Ausgabepfad (dort laeuft libplacebo nicht).
 static BOOL g_pWantShot;
+// 6261: tatsaechlicher Zustand des temporalen Pfads (nicht nur die Pref).
+static int g_pTemporalActive = 0;
+static int g_pTemporalRc = 0;
 
 // 6244: Live-Kanal fuer ALLE Ausgabepfade. Vorher wurde params.txt nur im
 // FSR/MagicSR-Durchlauf gelesen - deshalb liess sich der Ausgabemodus von dort
@@ -205,7 +208,8 @@ static void PXMagicDiag(CVPixelBufferRef pb, int w, int h, int mode) {
                                        : 0.0),
                              @"sp": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.magicSharpenLevel"]),
                              @"msaa": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.magicMSAA"]),
-                             @"temporal": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.magicTemporal"]) };
+                             @"temporal": @(g_pTemporalActive),
+                             @"trc": @(g_pTemporalRc) };
         NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
         NSData *json = [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
         if (docs.length && json)
@@ -702,6 +706,11 @@ static NSString *PXFSRShaderSource(void) {
     id<MTLTexture> _texPost;
     int _postW;
     int _postH;
+    // 6261: Platzhalter-Ressourcen fuer den temporalen Pfad (Phase 2a).
+    id<MTLTexture> _mvTex;
+    id<MTLTexture> _depthTex;
+    int _tempW;
+    int _tempH;
     MTLPixelFormat _intermediateFormat;
     BOOL _srcTenBit;
     int _texW, _texH, _outW, _outH;
@@ -794,6 +803,9 @@ static NSString *PXFSRShaderSource(void) {
     _magViewW = _magViewH = 0;
     _texPost = nil;
     _postW = _postH = 0;
+    _mvTex = nil;
+    _depthTex = nil;
+    _tempW = _tempH = 0;
     _scaler = nil;
     _texW = _texH = _outW = _outH = 0;
 #ifdef PX_HAVE_MAGICSR
@@ -1187,12 +1199,48 @@ static NSString *PXFSRShaderSource(void) {
                 // Forschungsoption: erster Prototyp ohne echte Motion Vectors /
                 // Depth. Wenn die Library das ablehnt, wird unten automatisch
                 // auf den spatialen Pfad zurueckgeschaltet.
+                if (!_mvTex || _tempW != sw || _tempH != sh) {
+                    MTLTextureDescriptor *md = [MTLTextureDescriptor
+                        texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float
+                                                     width:sw height:sh mipmapped:NO];
+                    md.usage = MTLTextureUsageShaderRead;
+                    md.storageMode = MTLStorageModeShared;
+                    _mvTex = [_device newTextureWithDescriptor:md];
+                    MTLTextureDescriptor *dd = [MTLTextureDescriptor
+                        texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float
+                                                     width:sw height:sh mipmapped:NO];
+                    dd.usage = MTLTextureUsageShaderRead;
+                    dd.storageMode = MTLStorageModeShared;
+                    _depthTex = [_device newTextureWithDescriptor:dd];
+                    _tempW = sw; _tempH = sh;
+                    if (_mvTex) {
+                        NSMutableData *z = [NSMutableData dataWithLength:(NSUInteger)sw * sh * 4];
+                        [_mvTex replaceRegion:MTLRegionMake2D(0, 0, sw, sh) mipmapLevel:0
+                                  withBytes:z.bytes bytesPerRow:(NSUInteger)sw * 4];
+                    }
+                    if (_depthTex) {
+                        NSUInteger row = (NSUInteger)sw * 4;
+                        NSMutableData *one = [NSMutableData dataWithLength:row * (NSUInteger)sh];
+                        float *p = (float *)one.mutableBytes;
+                        for (NSUInteger i = 0; i < (NSUInteger)sw * sh; i++) p[i] = 1.0f;
+                        [_depthTex replaceRegion:MTLRegionMake2D(0, 0, sw, sh) mipmapLevel:0
+                                       withBytes:one.bytes bytesPerRow:row];
+                    }
+                }
                 tf.struct_size = (uint32_t)sizeof(tf);
                 tf.frame_time_delta_ms = 16.667f;
                 tf.motion_vector_scale_x = 1.0f;
                 tf.motion_vector_scale_y = 1.0f;
                 tf.reset_history = (_magicTemporalFrames == 0) ? 1 : 0;
                 _magicTemporalFrames++;
+                if (_mvTex) {
+                    tf.motion.handle.pointer = (__bridge void *)_mvTex;
+                    tf.motion.format = (uint32_t)MTLPixelFormatRG16Float;
+                }
+                if (_depthTex) {
+                    tf.depth.handle.pointer = (__bridge void *)_depthTex;
+                    tf.depth.format = (uint32_t)MTLPixelFormatR32Float;
+                }
                 inFrame.frame = &tf;
             }
             inFrame.handle.pointer = (__bridge void *)srcTex;
@@ -1209,15 +1257,19 @@ static NSString *PXFSRShaderSource(void) {
             if (rc != 0 && useTemporal) {
                 os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR,
                                  "[Upscale] Temporal MagicSR rejected rc=%d - Fallback spatial", rc);
+                g_pTemporalRc = rc;
                 if (_magicHandle) { mc_nscaler_disable(_magicHandle); _magicHandle = NULL; }
                 if ([self ensureMagicSR:sw srcH:sh outW:outW outH:outH mode:superRes temporal:NO]) {
                     inFrame.frame = NULL;
                     rc = mc_nscaler_enable(&_magicHandle, in2, &outFrame);
                     if (rc == 0) {
                         [magicDefaults setInteger:0 forKey:@"px.magicTemporal"];
+                        useTemporal = NO;
                     }
                 }
             }
+            g_pTemporalActive = (rc == 0 && useTemporal) ? 1 : 0;
+            if (rc == 0) g_pTemporalRc = 0;
             if (rc != 0) {
                 static BOOL loggedMagicError = NO;
                 if (!loggedMagicError) {
