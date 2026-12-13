@@ -204,7 +204,7 @@
 				C9000003 /* smaa-area.png */,
 				C9000004 /* smaa-search.png */,
 			);
-			path = Pylux/Smaa;
+			path = Smaa;
 			sourceTree = "<group>";
 		};
 		B7000010 /* MagicSR */ = {
