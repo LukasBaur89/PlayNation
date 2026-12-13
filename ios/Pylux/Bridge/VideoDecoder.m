@@ -161,6 +161,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:m forKey:@"px.stickConfirm"];
         } else if ([k isEqualToString:@"invertRY"] || [k isEqualToString:@"px.invertRY"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.invertRY"];
+        } else if ([k isEqualToString:@"hdrAuto"] || [k isEqualToString:@"px.hdrAuto"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.hdrAuto"];
         } else if ([k hasPrefix:@"audioEQ"] || [k hasPrefix:@"px.audioEQ"]) {
             NSString *num = [k hasPrefix:@"px.audioEQ"] ? [k substringFromIndex:10] : [k substringFromIndex:7];
             int idx = [num intValue];
@@ -994,6 +996,9 @@ static NSString *PXFSRShaderSource(void) {
 - (void)ensureTexturesSrcW:(int)sw srcH:(int)sh outW:(int)ow outH:(int)oh tenBit:(BOOL)tenBit {
     int superRes = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.superRes"];
     BOOL magic = (superRes == 3 || superRes == 4);
+    NSNumber *hdrAutoNum = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.hdrAuto"];
+    BOOL hdrAuto = hdrAutoNum ? [hdrAutoNum boolValue] : YES;
+    if (magic && tenBit && hdrAuto) magic = NO; // HDR: 10-Bit-MetalFX statt 8-Bit-MagicSR
     if (magic) tenBit = NO; // MagicSR image path is RGBA8/LDR
     MTLPixelFormat want = magic ? MTLPixelFormatRGBA8Unorm
                                 : (tenBit ? MTLPixelFormatBGR10A2Unorm : MTLPixelFormatBGRA8Unorm);
@@ -1100,10 +1105,15 @@ static NSString *PXFSRShaderSource(void) {
         int sh = (int)CVPixelBufferGetHeight(src);
         if (sw <= 0 || sh <= 0) return NULL;
         int superRes = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.superRes"];
-        BOOL magic = (superRes == 3 || superRes == 4);
         OSType fmt = CVPixelBufferGetPixelFormatType(src);
         BOOL tenBit = (fmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
                        fmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange);
+        // 6275: MagicSR kann nur 8-Bit-LDR. Bei HDR-Quellen (PQ/BT.2020) wuerde
+        // es die 10-Bit-PQ-Werte quantisieren und die Farben verschieben.
+        // Automatisch auf den 10-Bit-MetalFX-Pfad wechseln; abschaltbar.
+        NSNumber *hdrAutoNum = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.hdrAuto"];
+        BOOL hdrAuto = hdrAutoNum ? [hdrAutoNum boolValue] : YES;
+        BOOL magic = (superRes == 3 || superRes == 4) && !(tenBit && hdrAuto);
         static BOOL loggedSourceFormat = NO;
         if (!loggedSourceFormat) {
             loggedSourceFormat = YES;
@@ -1147,6 +1157,9 @@ static NSString *PXFSRShaderSource(void) {
         BOOL lanczosOn = YES;
         NSNumber *lzNum = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.magicLanczos"];
         if (lzNum) lanczosOn = [lzNum boolValue];
+        // 10-Bit-Downscale ueber MPS erwies sich als fehlerhaft (Farb-/Pegel-
+        // sprung); HDR bleibt bei voller MetalFX-Ausgabe, das Display skaliert.
+        if (tenBit && hdrAuto) lanczosOn = NO;
         int storeW = outW, storeH = outH;
         if (lanczosOn) {
             CGSize bs = UIScreen.mainScreen.bounds.size;
