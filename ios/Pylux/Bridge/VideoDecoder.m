@@ -1549,11 +1549,15 @@ static NSString *PXFSRShaderSource(void) {
                     ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.aaStrength"] : 0.55f;
         if (aaStr < 0.0f) aaStr = 0.0f;
         if (aaStr > 1.0f) aaStr = 1.0f;
-        if (aaOn && _aaPipe && _intermediateFormat == MTLPixelFormatRGBA8Unorm) {
+        // 6279: auch im 10-Bit-HDR-Pfad anwenden. Der Pass schreibt float4 in
+        // dieselbe Zielformat-Familie; sauber fuer RGBA8 und BGR10A2.
+        BOOL aaFmtOK = (_intermediateFormat == MTLPixelFormatRGBA8Unorm ||
+                        _intermediateFormat == MTLPixelFormatBGR10A2Unorm);
+        if (aaOn && _aaPipe && aaFmtOK) {
             if (!_texAA || _aaW != storeW || _aaH != storeH) {
                 _texAA = nil;
                 MTLTextureDescriptor *td = [MTLTextureDescriptor
-                    texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                    texture2DDescriptorWithPixelFormat:_intermediateFormat
                                                  width:storeW height:storeH mipmapped:NO];
                 td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
                 td.storageMode = MTLStorageModePrivate;
