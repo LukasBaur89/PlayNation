@@ -161,6 +161,35 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:m forKey:@"px.stickConfirm"];
         } else if ([k isEqualToString:@"invertRY"] || [k isEqualToString:@"px.invertRY"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.invertRY"];
+        } else if ([k hasPrefix:@"audioEQ"] || [k hasPrefix:@"px.audioEQ"]) {
+            NSString *num = [k hasPrefix:@"px.audioEQ"] ? [k substringFromIndex:10] : [k substringFromIndex:7];
+            int idx = [num intValue];
+            float f = [v floatValue];
+            if (idx >= 0 && idx < 10 && f >= -12.0f && f <= 12.0f) {
+                [ud2 setFloat:f forKey:[NSString stringWithFormat:@"px.audioEQ%d", idx]];
+            }
+        } else if ([k isEqualToString:@"audioBass"] || [k isEqualToString:@"px.audioBass"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 12.0f) f = 12.0f;
+            [ud2 setFloat:f forKey:@"px.audioBass"];
+        } else if ([k isEqualToString:@"audioRoom"] || [k isEqualToString:@"px.audioRoom"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.audioRoom"];
+        } else if ([k isEqualToString:@"audioWidth"] || [k isEqualToString:@"px.audioWidth"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.5f) f = 1.5f;
+            [ud2 setFloat:f forKey:@"px.audioWidth"];
+        } else if ([k isEqualToString:@"audioBassComp"] || [k isEqualToString:@"px.audioBassComp"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.audioBassComp"];
+        } else if ([k isEqualToString:@"audio3D"] || [k isEqualToString:@"px.audio3D"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.audio3D"];
         }
     }
     [[NSFileManager defaultManager] removeItemAtPath:pp error:nil];

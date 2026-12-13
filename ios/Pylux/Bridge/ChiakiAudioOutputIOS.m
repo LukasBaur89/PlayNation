@@ -227,17 +227,22 @@ static void px_dsp_process(PXAudioDSP *d, int16_t *io, size_t frames) {
         float lowR = px_bq(&d->lp[1], r);
         float lowEnv = fmaxf(fabsf(lowL), fabsf(lowR));
         d->env = lowEnv > d->env ? lowEnv : d->env * 0.9993f;
+        // Schwelle bewusst hoch: der Shelf-Boost soll hoerbar bleiben.
+        // Erst echte Pegelspitzen (> -5 dBFS im Tiefton) werden begrenzt,
+        // nicht jeder normale Bass - sonst hebt der Limiter den Boost auf.
         float targetGr = 1.0f;
-        if (bassComp > 0.001f && d->env > 0.20f) {
-            targetGr = powf(0.20f / d->env, 0.45f);
+        if (bassComp > 0.001f && d->env > 0.55f) {
+            targetGr = powf(0.55f / d->env, 0.60f);
         }
         // Schnelle Attacke, langsame Release: verhindert Pumpen und
         // Klirren bei tiefen, langen Bassnoten.
         if (targetGr < d->gr) d->gr += (targetGr - d->gr) * 0.010f;
         else d->gr += (targetGr - d->gr) * 0.0006f;
         float g = 1.0f + (d->gr - 1.0f) * bassComp;
-        l = (l - lowL) + lowL * g;
-        r = (r - lowR) + lowR * g;
+        // Etwas Make-up, damit begrenzte Spitzen nicht leiser wirken.
+        float makeup = 1.0f + (1.0f - g) * 0.20f;
+        l = (l - lowL) + lowL * g * makeup;
+        r = (r - lowR) + lowR * g * makeup;
 
         // Breite (M/S), danach Crossfeed + Early Reflections + Raum.
         float mid = (l + r) * 0.5f;
@@ -408,6 +413,20 @@ static void px_params_tick(PyluxChiakiAudioOutput *ao) {
         ao->paramsDirty = 1;
     }
     pthread_mutex_unlock(&ao->param_mtx);
+
+    // Diagnose: wird der DSP wirklich verarbeitet und welcher Bass kommt an?
+    static int lastReady = -1;
+    static float lastAppliedBass = -999.0f;
+    int ready = ao->dsp.ready;
+    if (ready != lastReady) {
+        lastReady = ready;
+        [[NSUserDefaults standardUserDefaults] setBool:(ready != 0) forKey:@"px.audioDSP"];
+    }
+    float appliedBass = ao->dsp.params.bassDb;
+    if (fabsf(appliedBass - lastAppliedBass) > 0.01f) {
+        lastAppliedBass = appliedBass;
+        [[NSUserDefaults standardUserDefaults] setFloat:appliedBass forKey:@"px.audioAppliedBass"];
+    }
 }
 
 static void audio_teardown(PyluxChiakiAudioOutput *ao) {
