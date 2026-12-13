@@ -136,7 +136,7 @@ func pxApplyBestSettings() {
     d.set(0, forKey: "px.decoder")
     // 6248: gemessene Bildkette. MagicSR Balanced 2x + RCAS -0.10 +
     // kantenmaskierte Entkoernung 0.5 (siehe pxApplyImageQuality6248).
-    d.set(4, forKey: "px.superRes")
+    d.set(3, forKey: "px.superRes")
     d.set(0, forKey: "px.placebo")
     d.set(false, forKey: "px.metalFX")
     d.set(false, forKey: "px.metalFXWanted")
@@ -145,10 +145,11 @@ func pxApplyBestSettings() {
     d.set(1, forKey: "px.renderingPreset")
     d.set(0, forKey: "px.customShader")
     d.set(0, forKey: "px.fsr1")
-    d.set(-0.10, forKey: "px.fsr1Sharpness")
+    d.set(-0.15, forKey: "px.fsr1Sharpness")
     d.set(false, forKey: "px.magicLanczos")
     d.set(0.0, forKey: "px.magicDenoise")
-    d.set(0.5, forKey: "px.magicDenoiseOut")
+    d.set(1.0, forKey: "px.magicDenoiseOut")
+    d.set(1, forKey: "px.magicSharpenLevel")
     d.set(0.004, forKey: "px.magicDnLo")
     d.set(0.04, forKey: "px.magicDnHi")
     d.set(60, forKey: "px.displayHz")
@@ -311,13 +312,14 @@ func pxApplyImageQuality6248() {
     let key = "px.imageQuality6248"
     guard !d.bool(forKey: key) else { return }
 
-    d.set(4, forKey: "px.superRes")          // MagicSR Balanced (KI, 2x)
+    d.set(3, forKey: "px.superRes")          // MagicSR Speed (KI, 2x)
     d.set(0, forKey: "px.placebo")           // GPU-Pfad, nicht libplacebo
     d.set(0.0, forKey: "px.cas")             // CAS im Placebo-Pfad: aus
     d.set(false, forKey: "px.magicLanczos")  // Anzeige skaliert (gemessen besser)
-    d.set(-0.10, forKey: "px.fsr1Sharpness") // RCAS: +8 % Textur gegenueber -0.05
+    d.set(-0.15, forKey: "px.fsr1Sharpness") // RCAS
+    d.set(1, forKey: "px.magicSharpenLevel") // Vendor-Sharpen 1: +22,8 % Textur
     d.set(0.0, forKey: "px.magicDenoise")    // vor der KI nachweislich wirkungslos
-    d.set(0.5, forKey: "px.magicDenoiseOut") // -26 % Korn, -2,6 % Textur
+    d.set(1.0, forKey: "px.magicDenoiseOut") // -24 % Korn bei voller Textur
     d.set(0.004, forKey: "px.magicDnLo")
     d.set(0.04, forKey: "px.magicDnHi")
     d.set(false, forKey: "px.metalFX")
