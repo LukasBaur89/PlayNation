@@ -786,6 +786,7 @@ private struct ImagePanelView: View {
     @AppStorage("px.edgeAA") private var edgeAA = 1
     @AppStorage("px.aaStrength") private var aaStrength = 0.30
     @AppStorage("px.smaa") private var smaa = true
+    @AppStorage("px.smaaQuality") private var smaaQuality = 2
 
     var body: some View {
         VStack(spacing: 9) {
@@ -853,6 +854,15 @@ private struct ImagePanelView: View {
                     .foregroundColor(.white.opacity(0.55))
                 Spacer()
             }
+
+            Picker("SMAA-Qualität", selection: $smaaQuality) {
+                Text("Niedrig").tag(0)
+                Text("Mittel").tag(1)
+                Text("Hoch").tag(2)
+                Text("Ultra").tag(3)
+            }
+            .pickerStyle(.segmented)
+            .font(.system(size: 11))
         }
         .padding(14)
         .background(
@@ -878,6 +888,7 @@ private struct ImagePanelView: View {
         u.set(0, forKey: "px.edgeAA")
         u.set(0.30, forKey: "px.aaStrength")
         u.set(true, forKey: "px.smaa")
+        u.set(2, forKey: "px.smaaQuality")
         u.set(1, forKey: "px.magicMSAA")
         // AI explizit -> HDR-Auto aus (8-Bit-Pfad zeigt bei HDR die Farbverschiebung).
         // HDR-Profil -> Auto an (10-Bit bleibt korrekt).

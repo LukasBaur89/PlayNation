@@ -85,6 +85,11 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.easu"];
         } else if ([k isEqualToString:@"smaa"] || [k isEqualToString:@"px.smaa"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.smaa"];
+        } else if ([k isEqualToString:@"smaaQuality"] || [k isEqualToString:@"px.smaaQuality"]) {
+            int q = [v intValue];
+            if (q < 0) q = 0;
+            if (q > 3) q = 3;
+            [ud2 setInteger:q forKey:@"px.smaaQuality"];
         } else if ([k isEqualToString:@"temporalDenoise"] || [k isEqualToString:@"tdenoise"] ||
                    [k isEqualToString:@"px.temporalDenoise"]) {
             float f = [v floatValue];
@@ -842,6 +847,7 @@ static NSString *PXSMAAShaderSource(void) {
     @"kernel void px_smaa_edges(texture2d<float, access::sample> color [[texture(0)]],\n"
     @"                          texture2d<float, access::write> edges [[texture(1)]],\n"
     @"                          constant uint2 &size [[buffer(0)]],\n"
+    @"                          constant float &threshold [[buffer(1)]],\n"
     @"                          uint2 gid [[thread_position_in_grid]]) {\n"
     @"    if (gid.x >= size.x || gid.y >= size.y) return;\n"
     @"    constexpr sampler smp(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -859,7 +865,7 @@ static NSString *PXSMAAShaderSource(void) {
     @"    delta.y = fabs(L - Lt);\n"
     @"    delta.z = fabs(L - Lr);\n"
     @"    delta.w = fabs(L - Lb);\n"
-    @"    float2 edges2 = step(float2(0.05f), float2(delta.x, delta.y));\n"
+    @"    float2 edges2 = step(float2(threshold), float2(delta.x, delta.y));\n"
     @"    if (edges2.x + edges2.y < 0.5f) { edges.write(float4(0.0f), gid); return; }\n"
     @"    float maxDelta = max(max(delta.x, delta.y), max(delta.z, delta.w));\n"
     @"    float finalDelta = max(maxDelta, max(fabs(Ll - Lll), fabs(Lt - Ltt)));\n"
@@ -877,31 +883,31 @@ static NSString *PXSMAAShaderSource(void) {
     @"    return search.sample(smp, scale * e + bias).r;\n"
     @"}\n"
     @"\n"
-    @"static float smaa_x_left(texture2d<float, access::sample> edges, texture2d<float, access::sample> search, sampler smp, float2 tc, float end, float4 m) {\n"
+    @"static float smaa_x_left(texture2d<float, access::sample> edges, texture2d<float, access::sample> search, sampler smp, float2 tc, float end, float4 m, int maxSteps) {\n"
     @"    float2 e = float2(0.0f, 1.0f);\n"
     @"    int guard = 0;\n"
-    @"    while (tc.x > end && e.g > 0.8281f && e.r < 0.5f && guard < 20) { e = edges.sample(smp, tc).rg; tc = float2(-2.0f * m.x, 0.0f) + tc; guard++; }\n"
+    @"    while (tc.x > end && e.g > 0.8281f && e.r < 0.5f && guard < maxSteps) { e = edges.sample(smp, tc).rg; tc = float2(-2.0f * m.x, 0.0f) + tc; guard++; }\n"
     @"    float off = 3.25f - (255.0f / 127.0f) * smaa_search_len(search, smp, e, 0.0f);\n"
     @"    return m.x * off + tc.x;\n"
     @"}\n"
-    @"static float smaa_x_right(texture2d<float, access::sample> edges, texture2d<float, access::sample> search, sampler smp, float2 tc, float end, float4 m) {\n"
+    @"static float smaa_x_right(texture2d<float, access::sample> edges, texture2d<float, access::sample> search, sampler smp, float2 tc, float end, float4 m, int maxSteps) {\n"
     @"    float2 e = float2(0.0f, 1.0f);\n"
     @"    int guard = 0;\n"
-    @"    while (tc.x < end && e.g > 0.8281f && e.r < 0.5f && guard < 20) { e = edges.sample(smp, tc).rg; tc = float2(2.0f * m.x, 0.0f) + tc; guard++; }\n"
+    @"    while (tc.x < end && e.g > 0.8281f && e.r < 0.5f && guard < maxSteps) { e = edges.sample(smp, tc).rg; tc = float2(2.0f * m.x, 0.0f) + tc; guard++; }\n"
     @"    float off = 3.25f - (255.0f / 127.0f) * smaa_search_len(search, smp, e, 0.5f);\n"
     @"    return -m.x * off + tc.x;\n"
     @"}\n"
-    @"static float smaa_y_up(texture2d<float, access::sample> edges, texture2d<float, access::sample> search, sampler smp, float2 tc, float end, float4 m) {\n"
+    @"static float smaa_y_up(texture2d<float, access::sample> edges, texture2d<float, access::sample> search, sampler smp, float2 tc, float end, float4 m, int maxSteps) {\n"
     @"    float2 e = float2(1.0f, 0.0f);\n"
     @"    int guard = 0;\n"
-    @"    while (tc.y > end && e.r > 0.8281f && e.g < 0.5f && guard < 20) { e = edges.sample(smp, tc).rg; tc = float2(0.0f, -2.0f * m.y) + tc; guard++; }\n"
+    @"    while (tc.y > end && e.r > 0.8281f && e.g < 0.5f && guard < maxSteps) { e = edges.sample(smp, tc).rg; tc = float2(0.0f, -2.0f * m.y) + tc; guard++; }\n"
     @"    float off = 3.25f - (255.0f / 127.0f) * smaa_search_len(search, smp, e.gr, 0.0f);\n"
     @"    return m.y * off + tc.y;\n"
     @"}\n"
-    @"static float smaa_y_down(texture2d<float, access::sample> edges, texture2d<float, access::sample> search, sampler smp, float2 tc, float end, float4 m) {\n"
+    @"static float smaa_y_down(texture2d<float, access::sample> edges, texture2d<float, access::sample> search, sampler smp, float2 tc, float end, float4 m, int maxSteps) {\n"
     @"    float2 e = float2(1.0f, 0.0f);\n"
     @"    int guard = 0;\n"
-    @"    while (tc.y < end && e.r > 0.8281f && e.g < 0.5f && guard < 20) { e = edges.sample(smp, tc).rg; tc = float2(0.0f, 2.0f * m.y) + tc; guard++; }\n"
+    @"    while (tc.y < end && e.r > 0.8281f && e.g < 0.5f && guard < maxSteps) { e = edges.sample(smp, tc).rg; tc = float2(0.0f, 2.0f * m.y) + tc; guard++; }\n"
     @"    float off = 3.25f - (255.0f / 127.0f) * smaa_search_len(search, smp, e.gr, 0.5f);\n"
     @"    return -m.y * off + tc.y;\n"
     @"}\n"
@@ -916,6 +922,7 @@ static NSString *PXSMAAShaderSource(void) {
     @"                            texture2d<float, access::sample> search [[texture(2)]],\n"
     @"                            texture2d<float, access::write> outW [[texture(3)]],\n"
     @"                            constant float4 &m [[buffer(0)]],\n"
+    @"                            constant int &maxSteps [[buffer(1)]],\n"
     @"                            uint2 gid [[thread_position_in_grid]]) {\n"
     @"    if (gid.x >= uint(m.z) || gid.y >= uint(m.w)) return;\n"
     @"    constexpr sampler smp(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -926,16 +933,16 @@ static NSString *PXSMAAShaderSource(void) {
     @"    float4 weights = float4(0.0f);\n"
     @"    float2 e = edges.sample(smp, uv).rg;\n"
     @"    if (e.g > 0.0f) {\n"
-    @"        float xl = smaa_x_left(edges, search, smp, off0.xy, off2.x, m);\n"
-    @"        float xr = smaa_x_right(edges, search, smp, off0.zw, off2.y, m);\n"
+    @"        float xl = smaa_x_left(edges, search, smp, off0.xy, off2.x, m, maxSteps);\n"
+    @"        float xr = smaa_x_right(edges, search, smp, off0.zw, off2.y, m, maxSteps);\n"
     @"        float2 d = abs(round(float2(m.z, m.w) * float2(xl, xr) - uv * float2(m.z, m.w)));\n"
     @"        float e1 = edges.sample(smp, float2(xl, off1.y)).r;\n"
     @"        float e2 = edges.sample(smp, float2(xr, off1.y), level(0), int2(1, 0)).r;\n"
     @"        weights.rg = smaa_area(area, smp, sqrt(d), e1, e2);\n"
     @"    }\n"
     @"    if (e.r > 0.0f) {\n"
-    @"        float yu = smaa_y_up(edges, search, smp, off1.xy, off2.z, m);\n"
-    @"        float yd = smaa_y_down(edges, search, smp, off1.zw, off2.w, m);\n"
+    @"        float yu = smaa_y_up(edges, search, smp, off1.xy, off2.z, m, maxSteps);\n"
+    @"        float yd = smaa_y_down(edges, search, smp, off1.zw, off2.w, m, maxSteps);\n"
     @"        float2 d = abs(round(float2(m.z, m.w) * float2(yu, yd) - uv * float2(m.z, m.w)));\n"
     @"        float e1 = edges.sample(smp, float2(off0.x, yu)).g;\n"
     @"        float e2 = edges.sample(smp, float2(off0.x, yd), level(0), int2(0, 1)).g;\n"
@@ -1900,10 +1907,16 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             }
             if (_texSmaaEdges && _texSmaaWeights && _texSmaaOut) {
                 uint32_t sz[2] = { (uint32_t)storeW, (uint32_t)storeH };
+                int q = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.smaaQuality"];
+                if (q < 0) q = 0;
+                if (q > 3) q = 3;
+                float threshold = (q == 0) ? 0.10f : ((q == 1) ? 0.075f : 0.05f);
+                int maxSteps = (q == 0) ? 4 : ((q == 1) ? 8 : ((q == 2) ? 16 : 32));
                 enc = [cb computeCommandEncoder];
                 [enc setTexture:storeTex atIndex:0];
                 [enc setTexture:_texSmaaEdges atIndex:1];
                 [enc setBytes:&sz length:sizeof(sz) atIndex:0];
+                [enc setBytes:&threshold length:sizeof(threshold) atIndex:1];
                 [self dispatch:enc pipe:_smaaEdgePipe w:storeW h:storeH];
                 [enc endEncoding];
 
@@ -1915,6 +1928,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 [enc setTexture:_texSmaaSearch atIndex:2];
                 [enc setTexture:_texSmaaWeights atIndex:3];
                 [enc setBytes:&m length:sizeof(m) atIndex:0];
+                [enc setBytes:&maxSteps length:sizeof(maxSteps) atIndex:1];
                 [self dispatch:enc pipe:_smaaWeightPipe w:storeW h:storeH];
                 [enc endEncoding];
 
