@@ -81,6 +81,8 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.cleanStrength"];
+        } else if ([k isEqualToString:@"easu"] || [k isEqualToString:@"px.easu"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.easu"];
         } else if ([k isEqualToString:@"temporalDenoise"] || [k isEqualToString:@"tdenoise"] ||
                    [k isEqualToString:@"px.temporalDenoise"]) {
             float f = [v floatValue];
@@ -843,6 +845,7 @@ static NSString *PXFSRShaderSource(void) {
     id<MTLComputePipelineState> _bgraPipe;
     id<MTLComputePipelineState> _p010Pipe;
     id<MTLComputePipelineState> _rcasPipe;
+    id<MTLComputePipelineState> _easuPipe;
     id<MTLComputePipelineState> _dnPipe;
     id<MTLComputePipelineState> _cleanPipe;
     id<MTLComputePipelineState> _tdenPipe;
@@ -923,6 +926,7 @@ static NSString *PXFSRShaderSource(void) {
     _bgraPipe = [self pipeline:lib name:@"px_store_bgra"];
     _p010Pipe = [self pipeline:lib name:@"px_store_p010"];
     _rcasPipe = [self pipeline:lib name:@"px_rcas"];
+    _easuPipe = [self pipeline:lib name:@"px_easu"];
     _dnPipe = [self pipeline:lib name:@"px_denoise"];
     _cleanPipe = [self pipeline:lib name:@"px_clean"];
     _tdenPipe = [self pipeline:lib name:@"px_tdenoise"];
@@ -1527,10 +1531,36 @@ static NSString *PXFSRShaderSource(void) {
             return NULL;
 #endif
         } else {
-            // 2b. MetalFX spatial upscale (PXPlay's Apple renderer path: 1.5x / 2.0x).
-            _scaler.colorTexture = srcTex;
-            _scaler.outputTexture = _texRcas;
-            [_scaler encodeToCommandBuffer:cb];
+            // 6282: FSR1 EASU als kantenadaptiver 10-Bit-Upscaler (HDR).
+            // Ersetzt MetalFX, wenn px.easu=1; bei Problemen einfach auf 0.
+            BOOL easuOn = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.easu"]
+                        ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.easu"] : YES;
+            if (easuOn && _easuPipe && tenBit) {
+                float c0[4] = { (float)sw / (float)outW, (float)sh / (float)outH,
+                                0.5f * (float)sw / (float)outW - 0.5f,
+                                0.5f * (float)sh / (float)outH - 0.5f };
+                float c1[4] = { 1.0f / (float)sw, 1.0f / (float)sh,
+                                1.0f / (float)sw, -1.0f / (float)sh };
+                float c2[4] = { -1.0f / (float)sw, 2.0f / (float)sh,
+                                 1.0f / (float)sw, 2.0f / (float)sh };
+                float c3[4] = { 0.0f, 4.0f / (float)sh, 0.0f, 0.0f };
+                uint32_t ez[2] = { (uint32_t)outW, (uint32_t)outH };
+                enc = [cb computeCommandEncoder];
+                [enc setTexture:srcTex atIndex:0];
+                [enc setTexture:_texRcas atIndex:1];
+                [enc setBytes:c0 length:sizeof(c0) atIndex:0];
+                [enc setBytes:c1 length:sizeof(c1) atIndex:1];
+                [enc setBytes:c2 length:sizeof(c2) atIndex:2];
+                [enc setBytes:c3 length:sizeof(c3) atIndex:3];
+                [enc setBytes:&ez length:sizeof(ez) atIndex:4];
+                [self dispatch:enc pipe:_easuPipe w:outW h:outH];
+                [enc endEncoding];
+            } else {
+                // 2b. MetalFX spatial upscale (PXPlay's Apple renderer path: 1.5x / 2.0x).
+                _scaler.colorTexture = srcTex;
+                _scaler.outputTexture = _texRcas;
+                [_scaler encodeToCommandBuffer:cb];
+            }
         }
 
         // 3. FSR1 RCAS sharpening (PXPlay default fsrSharpening 0.2 -> exp2(-0.2))
