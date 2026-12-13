@@ -44,6 +44,7 @@ struct StreamView: View {
     @State private var onScreenControls: Bool
     @State private var touchpadOnly: Bool
     @State private var showStats: Bool
+    @State private var showAudioPanel = false
     @State private var statsText: String = ""
     /// Previous cumulative dropped-frame total so the overlay can show drops *this tick*
     /// (per second) instead of a lifetime total. -1 = uninitialized.
@@ -149,6 +150,18 @@ struct StreamView: View {
                     Spacer()
                 }
                 .transition(.opacity)
+            }
+
+            // 6270: Live-Audio-Panel (EQ, Bass, Raum) ohne Stream zu verlassen.
+            if showAudioPanel {
+                VStack {
+                    Spacer()
+                    AudioPanelView(onClose: { showAudioPanel = false })
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 86)
+                }
+                .transition(.move(edge: .bottom))
+                .zIndex(40)
             }
 
             // Bottom overlay bar (matches Android's stream overlay)
@@ -344,6 +357,11 @@ struct StreamView: View {
                 }
                 remoteIcon("speaker.plus.fill") {
                     streamVolume = min(1.5, streamVolume + 0.1)
+                    scheduleHideOverlay()
+                }
+                // 6270: Live-Audio (10-Band-EQ, Bass, Raum/3D).
+                remoteIcon("waveform") {
+                    showAudioPanel.toggle()
                     scheduleHideOverlay()
                 }
             }
@@ -560,5 +578,173 @@ private struct LoginPinEntryView: View {
         }
         let kbInWindow = window.convert(keyboardFrameScreen, from: nil)
         return max(0, window.bounds.maxY - kbInWindow.minY)
+    }
+}
+
+// MARK: - 6270: Live-Audio-Panel
+
+/// Kompaktes Panel fuer den laufenden Stream: 10-Band-PEQ, Bass-Shelf,
+/// Bass-Limiter und HRTF-Raum. Alle Regler schreiben direkt in
+/// UserDefaults; der Audio-Callback uebernimmt sie binnen 200 ms.
+private struct AudioPanelView: View {
+    let onClose: () -> Void
+
+    @AppStorage("px.audioEQ0") private var eq0 = 0.0
+    @AppStorage("px.audioEQ1") private var eq1 = 0.0
+    @AppStorage("px.audioEQ2") private var eq2 = 0.0
+    @AppStorage("px.audioEQ3") private var eq3 = 0.0
+    @AppStorage("px.audioEQ4") private var eq4 = 0.0
+    @AppStorage("px.audioEQ5") private var eq5 = 0.0
+    @AppStorage("px.audioEQ6") private var eq6 = 0.0
+    @AppStorage("px.audioEQ7") private var eq7 = 0.0
+    @AppStorage("px.audioEQ8") private var eq8 = 0.0
+    @AppStorage("px.audioEQ9") private var eq9 = 0.0
+    @AppStorage("px.audioBass") private var bass = 0.0
+    @AppStorage("px.audioRoom") private var room = 0.30
+    @AppStorage("px.audioWidth") private var width = 1.0
+    @AppStorage("px.audioBassComp") private var bassComp = 0.6
+    @AppStorage("px.audio3D") private var spatial = false
+
+    private let columns = [GridItem(.flexible()), GridItem(.flexible())]
+
+    var body: some View {
+        VStack(spacing: 9) {
+            HStack(spacing: 8) {
+                Image(systemName: "waveform")
+                    .foregroundColor(.cyan)
+                Text("Audio")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                Text("10-Band · Bass · 3D-Raum")
+                    .font(.system(size: 11))
+                    .foregroundColor(.white.opacity(0.55))
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 20))
+                        .foregroundColor(.white.opacity(0.65))
+                }
+                .buttonStyle(.plain)
+            }
+
+            LazyVGrid(columns: columns, spacing: 5) {
+                band("32", $eq0)
+                band("64", $eq1)
+                band("125", $eq2)
+                band("250", $eq3)
+                band("500", $eq4)
+                band("1k", $eq5)
+                band("2k", $eq6)
+                band("4k", $eq7)
+                band("8k", $eq8)
+                band("16k", $eq9)
+            }
+
+            HStack(spacing: 14) {
+                macro("Bass", $bass, 0...12, String(format: "%+.0f dB", bass))
+                macro("Raum", $room, 0...1, String(format: "%.0f %%", room * 100))
+                macro("Breite", $width, 0...1.5, String(format: "%.2f", width))
+            }
+
+            HStack(spacing: 16) {
+                Toggle("3D-Raum", isOn: $spatial)
+                    .toggleStyle(.switch)
+                    .font(.system(size: 12))
+                    .foregroundColor(.white)
+                Toggle("Bass-Limiter", isOn: Binding(
+                    get: { bassComp > 0.01 },
+                    set: { bassComp = $0 ? 0.7 : 0.0 }
+                ))
+                .toggleStyle(.switch)
+                .font(.system(size: 12))
+                .foregroundColor(.white)
+                Spacer(minLength: 4)
+                preset("Flat")
+                preset("XM4")
+                preset("Bass")
+                preset("Raum")
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color.black.opacity(0.72))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(Color.white.opacity(0.12), lineWidth: 1)
+        )
+    }
+
+    private func band(_ label: String, _ value: Binding<Double>) -> some View {
+        HStack(spacing: 5) {
+            Text(label)
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundColor(.white.opacity(0.65))
+                .frame(width: 26, alignment: .trailing)
+            Slider(value: value, in: -12...12)
+                .tint(.cyan)
+            Text(String(format: "%+.0f", value.wrappedValue))
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundColor(.white.opacity(0.8))
+                .frame(width: 22, alignment: .leading)
+        }
+    }
+
+    private func macro(_ label: String, _ value: Binding<Double>,
+                       _ range: ClosedRange<Double>, _ readout: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Text(label)
+                    .font(.system(size: 11, weight: .medium))
+                Spacer(minLength: 2)
+                Text(readout)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.6))
+            }
+            Slider(value: value, in: range)
+                .tint(.cyan)
+        }
+        .foregroundColor(.white)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func preset(_ name: String) -> some View {
+        Button(name) { applyPreset(name) }
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(Color.white.opacity(0.14)))
+            .buttonStyle(.plain)
+    }
+
+    private func applyPreset(_ name: String) {
+        var eq = [Double](repeating: 0, count: 10)
+        var b = 0.0
+        var r = 0.30
+        var w = 1.0
+        var comp = 0.6
+        switch name {
+        case "XM4":
+            eq = [2, 1, 0, -1, 0, 1, 1.5, 1, 0.5, 0]
+            b = 4; r = 0.35; w = 1.1; comp = 0.75
+        case "Bass":
+            eq = [4, 5, 3, 0, 0, 0, 0, 0, 0, 0]
+            b = 8; r = 0.30; w = 1.0; comp = 0.9
+        case "Raum":
+            eq = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            b = 2; r = 0.65; w = 1.2; comp = 0.6
+        default:
+            break
+        }
+        let u = UserDefaults.standard
+        for i in 0..<10 { u.set(eq[i], forKey: "px.audioEQ\(i)") }
+        u.set(b, forKey: "px.audioBass")
+        u.set(r, forKey: "px.audioRoom")
+        u.set(w, forKey: "px.audioWidth")
+        u.set(comp, forKey: "px.audioBassComp")
+        u.set(true, forKey: "px.audio3D")
     }
 }
