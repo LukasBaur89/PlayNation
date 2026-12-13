@@ -113,13 +113,6 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.aaStrength"];
-        } else if ([k isEqualToString:@"mlaa"] || [k isEqualToString:@"px.mlaa"]) {
-            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.mlaa"];
-        } else if ([k isEqualToString:@"mlaaStrength"] || [k isEqualToString:@"px.mlaaStrength"]) {
-            float f = [v floatValue];
-            if (f < 0.0f) f = 0.0f;
-            if (f > 1.0f) f = 1.0f;
-            [ud2 setFloat:f forKey:@"px.mlaaStrength"];
         } else if ([k isEqualToString:@"dnLo"] || [k isEqualToString:@"px.magicDnLo"]) {
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
@@ -242,11 +235,7 @@ static void PXMagicDiag(CVPixelBufferRef pb, int w, int h, int mode) {
                              @"aa": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.edgeAA"]),
                              @"aaS": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.aaStrength"]
                                       ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.aaStrength"]
-                                      : 0.0),
-                             @"mlaa": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.mlaa"]),
-                             @"mlaaS": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.mlaaStrength"]
-                                       ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.mlaaStrength"]
-                                       : 1.0) };
+                                      : 0.0) };
         NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
         NSData *json = [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
         if (docs.length && json)
@@ -733,109 +722,6 @@ static NSString *PXFSRShaderSource(void) {
      "    }\n"
      "    float w = strength * smoothstep(0.020, 0.06, edge) * (1.0 - smoothstep(0.14, 0.22, edge));\n"
      "    dst.write(float4(mix(c, avg, w), 1.0), gid);\n"
-     "}\n"
-     "inline float mlaa_lum(texture2d<float, access::read> t, int2 p, int2 mx) {\n"
-     "    float3 c = t.read(uint2(clamp(p, int2(0), mx))).rgb;\n"
-     "    return dot(c, float3(0.299, 0.587, 0.114));\n"
-     "}\n"
-     "inline int mlaa_sep(texture2d<float, access::read> t, int2 p, int2 mx) {\n"
-     "    float c = mlaa_lum(t, p, mx);\n"
-     "    float u = mlaa_lum(t, p + int2(0, -1), mx);\n"
-     "    float r = mlaa_lum(t, p + int2(1, 0), mx);\n"
-     "    int v = 0;\n"
-     "    if (fabs(c - u) > (1.0 / 32.0)) v |= 1;\n"
-     "    if (fabs(c - r) > (1.0 / 32.0)) v |= 2;\n"
-     "    return v;\n"
-     "}\n"
-     "inline int2 mlaa_counts(texture2d<float, access::read> t, int2 p, int2 mx) {\n"
-     "    const int STOP = 4;\n"
-     "    const int MAXLEN = 3;\n"
-     "    const int MASK = 7;\n"
-     "    int pixel = mlaa_sep(t, p, mx);\n"
-     "    int ec0 = 0, ec1 = 0, ec2 = 0, ec3 = 0;\n"
-     "    if ((pixel & 3) != 0) {\n"
-     "        int found0 = (pixel & 1) ? -1 : 0;\n"
-     "        int found1 = (pixel & 1) ? -1 : 0;\n"
-     "        int found2 = (pixel & 2) ? -1 : 0;\n"
-     "        int found3 = (pixel & 2) ? -1 : 0;\n"
-     "        int stop0 = found0 ? STOP : 0;\n"
-     "        int stop1 = found1 ? STOP : 0;\n"
-     "        int stop2 = found2 ? STOP : 0;\n"
-     "        int stop3 = found3 ? STOP : 0;\n"
-     "        for (int i = 1; i <= MAXLEN; ++i) {\n"
-     "            int m0 = mlaa_sep(t, p + int2(-i, 0), mx);\n"
-     "            int m1 = mlaa_sep(t, p + int2( i, 0), mx);\n"
-     "            int m2 = mlaa_sep(t, p + int2(0,  i), mx);\n"
-     "            int m3 = mlaa_sep(t, p + int2(0, -i), mx);\n"
-     "            found0 &= (m0 & 1);\n"
-     "            found1 &= (m1 & 1);\n"
-     "            found2 &= (m2 & 2);\n"
-     "            found3 &= (m3 & 2);\n"
-     "            ec0 = found0 ? ec0 + 1 : (ec0 | stop0);\n"
-     "            ec1 = found1 ? ec1 + 1 : (ec1 | stop1);\n"
-     "            ec2 = found2 ? ec2 + 1 : (ec2 | stop2);\n"
-     "            ec3 = found3 ? ec3 + 1 : (ec3 | stop3);\n"
-     "        }\n"
-     "    }\n"
-     "    int h = ((ec0 & MASK) << 3) | (ec1 & MASK);\n"
-     "    int v = ((ec2 & MASK) << 3) | (ec3 & MASK);\n"
-     "    return int2(h, v);\n"
-     "}\n"
-     "inline float3 mlaa_blend(texture2d<float, access::read> t, int count, int2 pos, int2 dir,\n"
-     "                         int2 ortho, bool inverse, float3 color, int2 mx) {\n"
-     "    const int STOP = 4;\n"
-     "    const int MAXLEN = 3;\n"
-     "    const int MASK = 7;\n"
-     "    if ((count & (STOP << 3)) == 0 && (count & STOP) == 0) return color;\n"
-     "    int negCount = (count >> 3) & MASK;\n"
-     "    int posCount = count & MASK;\n"
-     "    negCount = negCount & (STOP - 1);\n"
-     "    posCount = posCount & (STOP - 1);\n"
-     "    float3 adj = t.read(uint2(clamp(pos + dir, int2(0), mx))).rgb;\n"
-     "    if (negCount + posCount == 0) {\n"
-     "        return sqrt(mix(color * color, adj * adj, 1.0 / 8.0));\n"
-     "    }\n"
-     "    if ((count & STOP) == 0) posCount = MAXLEN + 1;\n"
-     "    if ((count & (STOP << 3)) == 0) negCount = MAXLEN + 1;\n"
-     "    float len = (float)(negCount + posCount + 1);\n"
-     "    float mid = len * 0.5;\n"
-     "    float dist = (float)negCount;\n"
-     "    int shape = 0;\n"
-     "    if (fabs(mlaa_lum(t, pos - ortho * negCount, mx) - mlaa_lum(t, pos - ortho * (negCount + 1), mx)) > (1.0 / 32.0)) shape |= 1;\n"
-     "    if (fabs(mlaa_lum(t, pos + ortho * posCount, mx) - mlaa_lum(t, pos + ortho * (posCount + 1), mx)) > (1.0 / 32.0)) shape |= 2;\n"
-     "    bool cond;\n"
-     "    if (inverse) {\n"
-     "        cond = ((shape == 2 && (float)negCount <= mid) || (shape == 1 && (float)negCount >= mid) || shape == 0);\n"
-     "    } else {\n"
-     "        cond = ((shape == 2 && (float)negCount >= mid) || (shape == 1 && (float)negCount <= mid) || shape == 3);\n"
-     "    }\n"
-     "    if (cond) {\n"
-     "        float h0 = fabs((len - dist) / len - 0.5);\n"
-     "        float h1 = fabs((len - dist - 1.0) / len - 0.5);\n"
-     "        float area = 0.5 * (h0 + h1);\n"
-     "        return sqrt(mix(color * color, adj * adj, area));\n"
-     "    }\n"
-     "    return color;\n"
-     "}\n"
-     "kernel void px_mlaa(texture2d<float, access::read> src [[texture(0)]],\n"
-     "                    texture2d<float, access::write> dst [[texture(1)]],\n"
-     "                    constant uint2 &size [[buffer(0)]],\n"
-     "                    constant float &strength [[buffer(1)]],\n"
-     "                    uint2 gid [[thread_position_in_grid]]) {\n"
-     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
-     "    int2 p = int2(gid);\n"
-     "    int2 mx = int2(size) - 1;\n"
-     "    float3 col = src.read(gid).rgb;\n"
-     "    int2 c = mlaa_counts(src, p, mx);\n"
-     "    int2 cu = mlaa_counts(src, p + int2(0, 1), mx);\n"
-     "    int2 cr = mlaa_counts(src, p + int2(-1, 0), mx);\n"
-     "    float3 out = col;\n"
-     "    if (c.x != 0) out = mlaa_blend(src, c.x, p, int2(0, -1), int2(1, 0), false, out, mx);\n"
-     "    if (cu.x != 0) out = mlaa_blend(src, cu.x, p + int2(0, 1), int2(0, 0), int2(1, 0), true, out, mx);\n"
-     "    if (c.y != 0) out = mlaa_blend(src, c.y, p, int2(1, 0), int2(0, -1), false, out, mx);\n"
-     "    if (cr.y != 0) out = mlaa_blend(src, cr.y, p + int2(-1, 0), int2(0, 0), int2(0, -1), true, out, mx);\n"
-     "    dst.write(float4(mix(col, out, strength), 1.0), gid);\n"
-     "}\n"
      "}\n";
 }
 
@@ -857,7 +743,6 @@ static NSString *PXFSRShaderSource(void) {
     id<MTLComputePipelineState> _rcasPipe;
     id<MTLComputePipelineState> _dnPipe;
     id<MTLComputePipelineState> _aaPipe;
-    id<MTLComputePipelineState> _mlaaPipe;
     id<MTLFXSpatialScaler> _scaler;
     CVMetalTextureCacheRef _texCache;
     id<MTLTexture> _texYUV;
@@ -871,8 +756,6 @@ static NSString *PXFSRShaderSource(void) {
     id<MTLTexture> _texDnOut2;
     id<MTLTexture> _texAA;
     int _aaW, _aaH;
-    id<MTLTexture> _texMLAA;
-    int _mlaaW, _mlaaH;
     int _dnOutW, _dnOutH;
     id<MTLTexture> _texMagView;
     int _magViewW;
@@ -933,7 +816,6 @@ static NSString *PXFSRShaderSource(void) {
     _rcasPipe = [self pipeline:lib name:@"px_rcas"];
     _dnPipe = [self pipeline:lib name:@"px_denoise"];
     _aaPipe = [self pipeline:lib name:@"px_edgeaa"];
-    _mlaaPipe = [self pipeline:lib name:@"px_mlaa"];
     if (!_yuvPipe || !_bgraPipe || !_p010Pipe || !_rcasPipe || !_dnPipe) {
         os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[Upscale] Pipeline creation failed");
         return self;
@@ -982,8 +864,6 @@ static NSString *PXFSRShaderSource(void) {
     _postW = _postH = 0;
     _texAA = nil;
     _aaW = _aaH = 0;
-    _texMLAA = nil;
-    _mlaaW = _mlaaH = 0;
     _mvTex = nil;
     _depthTex = nil;
     _tempW = _tempH = 0;
@@ -1582,37 +1462,6 @@ static NSString *PXFSRShaderSource(void) {
                 [self dispatch:enc pipe:_aaPipe w:storeW h:storeH];
                 [enc endEncoding];
                 storeTex = _texAA;
-            }
-        }
-
-        // 6266: MLAA mit Mustererkennung (Kantenlaengen + Z-/U-Formen).
-        BOOL mlaaOn = [[NSUserDefaults standardUserDefaults] integerForKey:@"px.mlaa"] != 0;
-        float mlaaStr = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.mlaaStrength"]
-                      ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.mlaaStrength"] : 1.0f;
-        if (mlaaStr < 0.0f) mlaaStr = 0.0f;
-        if (mlaaStr > 1.0f) mlaaStr = 1.0f;
-        if (mlaaOn && _mlaaPipe && _intermediateFormat == MTLPixelFormatRGBA8Unorm) {
-            if (!_texMLAA || _mlaaW != storeW || _mlaaH != storeH) {
-                _texMLAA = nil;
-                MTLTextureDescriptor *td = [MTLTextureDescriptor
-                    texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                 width:storeW height:storeH mipmapped:NO];
-                td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-                td.storageMode = MTLStorageModePrivate;
-                _texMLAA = [_device newTextureWithDescriptor:td];
-                _mlaaW = storeW;
-                _mlaaH = storeH;
-            }
-            if (_texMLAA) {
-                uint32_t mlaaSize[2] = { (uint32_t)storeW, (uint32_t)storeH };
-                enc = [cb computeCommandEncoder];
-                [enc setTexture:storeTex atIndex:0];
-                [enc setTexture:_texMLAA atIndex:1];
-                [enc setBytes:&mlaaSize length:sizeof(mlaaSize) atIndex:0];
-                [enc setBytes:&mlaaStr length:sizeof(mlaaStr) atIndex:1];
-                [self dispatch:enc pipe:_mlaaPipe w:storeW h:storeH];
-                [enc endEncoding];
-                storeTex = _texMLAA;
             }
         }
 
