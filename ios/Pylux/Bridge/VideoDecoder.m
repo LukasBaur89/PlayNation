@@ -85,6 +85,11 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.easu"];
         } else if ([k isEqualToString:@"smaa"] || [k isEqualToString:@"px.smaa"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.smaa"];
+        } else if ([k isEqualToString:@"deblock"] || [k isEqualToString:@"px.deblock"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.deblock"];
         } else if ([k isEqualToString:@"chromaBilateral"] || [k isEqualToString:@"px.chromaBilateral"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.chromaBilateral"];
         } else if ([k isEqualToString:@"smaaQuality"] || [k isEqualToString:@"px.smaaQuality"]) {
@@ -809,6 +814,39 @@ static NSString *PXFSRShaderSource(void) {
      "    dst.write(float4(o, 1.0), gid);\n"
      "}\n"
      "\n"
+     "// 6289: leichter Deblocker an 8x8-Codec-Kanten. Nur wenn der Sprung\n"
+     "// klein ist (Blockkante), echte Motivkanten bleiben unangetastet.\n"
+     "kernel void px_deblock(texture2d<float, access::read> src [[texture(0)]],\n"
+     "                       texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                       constant uint2 &size [[buffer(0)]],\n"
+     "                       constant float &strength [[buffer(1)]],\n"
+     "                       uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    float3 c = src.read(gid).rgb;\n"
+     "    float lc = dot(c, float3(0.2126, 0.7152, 0.0722));\n"
+     "    float3 sum = c;\n"
+     "    float n = 1.0;\n"
+     "    int2 p = int2(gid);\n"
+     "    int2 mx = int2(size) - 1;\n"
+     "    if ((p.x % 8) == 0) {\n"
+     "        float3 s = src.read(uint2(clamp(p + int2(-1, 0), int2(0), mx))).rgb;\n"
+     "        if (fabs(dot(s, float3(0.2126, 0.7152, 0.0722)) - lc) < 0.06f) { sum += s; n += 1.0; }\n"
+     "    }\n"
+     "    if ((p.x % 8) == 7) {\n"
+     "        float3 s = src.read(uint2(clamp(p + int2(1, 0), int2(0), mx))).rgb;\n"
+     "        if (fabs(dot(s, float3(0.2126, 0.7152, 0.0722)) - lc) < 0.06f) { sum += s; n += 1.0; }\n"
+     "    }\n"
+     "    if ((p.y % 8) == 0) {\n"
+     "        float3 s = src.read(uint2(clamp(p + int2(0, -1), int2(0), mx))).rgb;\n"
+     "        if (fabs(dot(s, float3(0.2126, 0.7152, 0.0722)) - lc) < 0.06f) { sum += s; n += 1.0; }\n"
+     "    }\n"
+     "    if ((p.y % 8) == 7) {\n"
+     "        float3 s = src.read(uint2(clamp(p + int2(0, 1), int2(0), mx))).rgb;\n"
+     "        if (fabs(dot(s, float3(0.2126, 0.7152, 0.0722)) - lc) < 0.06f) { sum += s; n += 1.0; }\n"
+     "    }\n"
+     "    dst.write(float4(mix(c, sum / n, strength), 1.0), gid);\n"
+     "}\n"
+     "\n"
      "// 6281: bewegungsadaptives temporales Denoise. Bei ruhigen Pixeln wird\n"
      "// mit dem vorherigen Frame gemittelt (Rauschen sinkt), bei Bewegung nicht.\n"
      "kernel void px_tdenoise(texture2d<float, access::read> cur [[texture(0)]],\n"
@@ -1045,6 +1083,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _easuPipe;
     id<MTLComputePipelineState> _dnPipe;
     id<MTLComputePipelineState> _cleanPipe;
+    id<MTLComputePipelineState> _deblockPipe;
     id<MTLComputePipelineState> _tdenPipe;
     id<MTLComputePipelineState> _aaPipe;
     id<MTLFXSpatialScaler> _scaler;
@@ -1056,6 +1095,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLTexture> _texDn;
     id<MTLTexture> _texDn2;
     id<MTLTexture> _texClean;
+    id<MTLTexture> _texDeblock;
     id<MTLTexture> _texHistA;
     id<MTLTexture> _texHistB;
     int _histW, _histH;
@@ -1136,6 +1176,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _easuPipe = [self pipeline:lib name:@"px_easu"];
     _dnPipe = [self pipeline:lib name:@"px_denoise"];
     _cleanPipe = [self pipeline:lib name:@"px_clean"];
+    _deblockPipe = [self pipeline:lib name:@"px_deblock"];
     _tdenPipe = [self pipeline:lib name:@"px_tdenoise"];
     _aaPipe = [self pipeline:lib name:@"px_edgeaa"];
     if (!_yuvPipe || !_bgraPipe || !_p010Pipe || !_rcasPipe || !_dnPipe) {
@@ -1198,6 +1239,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _texDn = nil;
     _texDn2 = nil;
     _texClean = nil;
+    _texDeblock = nil;
     _texHistA = nil;
     _texHistB = nil;
     _histValid = NO;
@@ -1337,6 +1379,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         _texDn = [_device newTextureWithDescriptor:dd];
         _texDn2 = [_device newTextureWithDescriptor:dd];
         _texClean = [_device newTextureWithDescriptor:dd];
+        _texDeblock = [_device newTextureWithDescriptor:dd];
         _texHistA = [_device newTextureWithDescriptor:dd];
         _texHistB = [_device newTextureWithDescriptor:dd];
         _histW = sw; _histH = sh; _histValid = NO;
@@ -1592,6 +1635,23 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             [self dispatch:enc pipe:_cleanPipe w:sw h:sh];
             [enc endEncoding];
             srcTex = _texClean;
+        }
+
+        // 6289: Deblocker (nur Codec-Blockkanten, keine Motivkanten).
+        float dbAmt = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.deblock"]
+                    ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.deblock"] : 0.0f;
+        if (dbAmt < 0.0f) dbAmt = 0.0f;
+        if (dbAmt > 1.0f) dbAmt = 1.0f;
+        if (dbAmt > 0.005f && _deblockPipe && _texDeblock) {
+            uint32_t dbSize[2] = { (uint32_t)sw, (uint32_t)sh };
+            enc = [cb computeCommandEncoder];
+            [enc setTexture:srcTex atIndex:0];
+            [enc setTexture:_texDeblock atIndex:1];
+            [enc setBytes:&dbSize length:sizeof(dbSize) atIndex:0];
+            [enc setBytes:&dbAmt length:sizeof(dbAmt) atIndex:1];
+            [self dispatch:enc pipe:_deblockPipe w:sw h:sh];
+            [enc endEncoding];
+            srcTex = _texDeblock;
         }
 
         // 6281: temporales Denoise. Nur bei ruhigen Pixeln mischen; bei
