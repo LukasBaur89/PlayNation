@@ -783,6 +783,8 @@ private struct ImagePanelView: View {
     @AppStorage("px.magicMSAA") private var msaa = 1
     @AppStorage("px.hdrAuto") private var hdrAuto = true
     @AppStorage("px.cleanStrength") private var clean = 0.5
+    @AppStorage("px.edgeAA") private var edgeAA = 1
+    @AppStorage("px.aaStrength") private var aaStrength = 0.30
 
     var body: some View {
         VStack(spacing: 9) {
@@ -815,6 +817,13 @@ private struct ImagePanelView: View {
                 slider("RCAS", $rcas, -0.40...0.10, String(format: "%.2f", rcas))
                 slider("Denoise", $denoise, 0...1.5, String(format: "%.2f", denoise))
                 slider("Clean", $clean, 0...1, String(format: "%.2f", clean))
+                slider("Text-AA", Binding(
+                    get: { edgeAA != 0 ? aaStrength : 0 },
+                    set: { v in
+                        if v < 0.01 { edgeAA = 0; aaStrength = 0 }
+                        else { edgeAA = 1; aaStrength = v }
+                    }
+                ), 0...0.6, String(format: "%.2f", edgeAA != 0 ? aaStrength : 0))
                 slider("Vendor", Binding(
                     get: { Double(sharpen) },
                     set: { sharpen = Int($0.rounded()) }
@@ -861,6 +870,8 @@ private struct ImagePanelView: View {
         u.set(ai ? -0.15 : -0.20, forKey: "px.fsr1Sharpness")
         u.set(1.0, forKey: "px.magicDenoiseOut")
         u.set(native ? 0.3 : 0.5, forKey: "px.cleanStrength")
+        u.set(1, forKey: "px.edgeAA")
+        u.set(0.30, forKey: "px.aaStrength")
         u.set(1, forKey: "px.magicMSAA")
         // AI explizit -> HDR-Auto aus (8-Bit-Pfad zeigt bei HDR die Farbverschiebung).
         // HDR-Profil -> Auto an (10-Bit bleibt korrekt).
