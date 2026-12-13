@@ -13,6 +13,7 @@
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 #import <os/log.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <mach/mach.h>
 #include <stdio.h>
 #include <string.h>
@@ -1193,6 +1194,14 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
 @implementation PXFSRRenderer {
     id<MTLDevice> _device;
     id<MTLCommandQueue> _queue;
+    id<MTLCommandQueue> _aiQueue;
+    id<MTLTexture> _texAiUpA;
+    id<MTLTexture> _texAiUpB;
+    _Atomic int _aiBusy;
+    _Atomic int _aiHave;
+    _Atomic int _aiReadIdx;
+    _Atomic int _aiWriteIdx;
+    BOOL _aiFailed;
     id<MTLComputePipelineState> _yuvPipe;
     id<MTLComputePipelineState> _bgraPipe;
     id<MTLComputePipelineState> _p010Pipe;
@@ -1293,6 +1302,11 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         return self;
     }
     _queue = [_device newCommandQueue];
+    _aiQueue = [_device newCommandQueue];
+    atomic_init(&_aiBusy, 0);
+    atomic_init(&_aiHave, 0);
+    atomic_init(&_aiReadIdx, 0);
+    atomic_init(&_aiWriteIdx, 0);
     NSError *err = nil;
     id<MTLLibrary> lib = [_device newLibraryWithSource:PXFSRShaderSource() options:nil error:&err];
     if (!lib) {
@@ -1384,6 +1398,10 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _texPqOut = nil;
     _texAiSdr = nil;
     _texAiUp = nil;
+    _texAiUpA = nil;
+    _texAiUpB = nil;
+    atomic_store(&_aiHave, 0);
+    atomic_store(&_aiBusy, 0);
     _texMagView = nil;
     _magViewW = _magViewH = 0;
     _texPost = nil;
@@ -1850,16 +1868,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
 
         if (aiDetail) {
 #ifdef PX_HAVE_MAGICSR
-            BOOL detailOk = (_tonemapPipe && _detailPipe);
-            // 6298: AI-Detail nur bis Anzeigegroesse rechnen. Das Detail wird
-            // spaeter auf das 4K-HDR-Bild gesampelt; die AI-Kosten halbieren sich.
-            int aiW = outW;
-            int aiH = outH;
-            if (aiW > 2732) {
-                aiW = 2732;
-                aiH = (int)lround((double)aiW * (double)sh / (double)sw);
-                if (aiH < 180) { aiH = 180; }
-            }
+            BOOL detailOk = (_tonemapPipe && _detailPipe && _aiQueue && !_aiFailed);
             if (detailOk && (!_texAiSdr || _aiSdrW != sw || _aiSdrH != sh)) {
                 _texAiSdr = nil;
                 MTLTextureDescriptor *td = [MTLTextureDescriptor
@@ -1870,17 +1879,21 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 _texAiSdr = [_device newTextureWithDescriptor:td];
                 _aiSdrW = sw; _aiSdrH = sh;
             }
-            if (detailOk && (!_texAiUp || _aiUpW != aiW || _aiUpH != aiH)) {
-                _texAiUp = nil;
+            if (detailOk && (!_texAiUpA || !_texAiUpB || _aiUpW != outW || _aiUpH != outH)) {
+                _texAiUpA = nil;
+                _texAiUpB = nil;
                 MTLTextureDescriptor *td = [MTLTextureDescriptor
                     texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                 width:aiW height:aiH mipmapped:NO];
+                                                 width:outW height:outH mipmapped:NO];
                 td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
                 td.storageMode = MTLStorageModePrivate;
-                _texAiUp = [_device newTextureWithDescriptor:td];
-                _aiUpW = aiW; _aiUpH = aiH;
+                _texAiUpA = [_device newTextureWithDescriptor:td];
+                _texAiUpB = [_device newTextureWithDescriptor:td];
+                _aiUpW = outW; _aiUpH = outH;
+                atomic_store(&_aiHave, 0);
             }
-            if (detailOk && _texAiSdr && _texAiUp) {
+            // 6300: asynchrones AI-Detail. Der Hauptpfad wartet nie auf MagicSR.
+            if (detailOk && _texAiSdr && _texAiUpA && _texAiUpB && atomic_load(&_aiBusy) == 0) {
                 uint32_t asz[2] = { (uint32_t)sw, (uint32_t)sh };
                 enc = [cb computeCommandEncoder];
                 [enc setTexture:srcTex atIndex:0];
@@ -1890,8 +1903,12 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 [enc endEncoding];
                 [cb commit];
                 [cb waitUntilCompleted];
-                id<MTLCommandBuffer> cb2 = [_queue commandBuffer];
-                if ([self ensureMagicSR:sw srcH:sh outW:aiW outH:aiH mode:superRes temporal:NO]) {
+                cb = [_queue commandBuffer];
+
+                if ([self ensureMagicSR:sw srcH:sh outW:outW outH:outH mode:superRes temporal:NO]) {
+                    int wi = atomic_load(&_aiWriteIdx);
+                    id<MTLTexture> outTex = wi ? _texAiUpB : _texAiUpA;
+                    id<MTLCommandBuffer> aiCb = [_aiQueue commandBuffer];
                     mc_nscaler_input_frame_t inFrame;
                     mc_nscaler_output_frame_t outFrame;
                     memset(&inFrame, 0, sizeof(inFrame));
@@ -1900,44 +1917,51 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                     inFrame.format = (uint32_t)MTLPixelFormatRGBA8Unorm;
                     inFrame.width = (unsigned)sw;
                     inFrame.height = (unsigned)sh;
-                    inFrame.command_buffer = (__bridge void *)cb2;
-                    outFrame.handle.pointer = (__bridge void *)_texAiUp;
+                    inFrame.command_buffer = (__bridge void *)aiCb;
+                    outFrame.handle.pointer = (__bridge void *)outTex;
                     outFrame.format = (uint32_t)MTLPixelFormatRGBA8Unorm;
-                    outFrame.width = (unsigned)aiW;
-                    outFrame.height = (unsigned)aiH;
+                    outFrame.width = (unsigned)outW;
+                    outFrame.height = (unsigned)outH;
                     mc_nscaler_input_frame_t *in2[2] = { &inFrame, NULL };
                     int rc = mc_nscaler_enable(&_magicHandle, in2, &outFrame);
                     if (rc == 0) {
-                        [cb2 commit];
-                        [cb2 waitUntilCompleted];
-                        cb = [_queue commandBuffer];
-                        _scaler.colorTexture = srcTex;
-                        _scaler.outputTexture = _texFinal;
-                        [_scaler encodeToCommandBuffer:cb];
-                        float dstr = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiDetailStrength"]
-                                   ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.aiDetailStrength"] : 0.5f;
-                        if (dstr < 0.0f) dstr = 0.0f;
-                        if (dstr > 1.0f) dstr = 1.0f;
-                        uint32_t dsz[2] = { (uint32_t)outW, (uint32_t)outH };
-                        enc = [cb computeCommandEncoder];
-                        [enc setTexture:_texFinal atIndex:0];
-                        [enc setTexture:_texAiUp atIndex:1];
-                        [enc setTexture:_texRcas atIndex:2];
-                        [enc setBytes:&dsz length:sizeof(dsz) atIndex:0];
-                        [enc setBytes:&dstr length:sizeof(dstr) atIndex:1];
-                        [self dispatch:enc pipe:_detailPipe w:outW h:outH];
-                        [enc endEncoding];
+                        atomic_store(&_aiBusy, 1);
+                        atomic_store(&_aiWriteIdx, wi ? 0 : 1);
+                        [aiCb addCompletedHandler:^(id<MTLCommandBuffer> buf) {
+                            if (buf.error) { atomic_store(&_aiBusy, 0); return; }
+                            atomic_store(&_aiReadIdx, wi);
+                            atomic_store(&_aiHave, 1);
+                            atomic_store(&_aiBusy, 0);
+                        }];
+                        [aiCb commit];
                     } else {
-                        detailOk = NO;
+                        _aiFailed = YES;
                     }
                 } else {
-                    detailOk = NO;
+                    _aiFailed = YES;
                 }
-            } else {
-                detailOk = NO;
             }
-            if (!detailOk) {
-                cb = [_queue commandBuffer];
+
+            if (atomic_load(&_aiHave) != 0) {
+                int ri = atomic_load(&_aiReadIdx);
+                id<MTLTexture> aiTex = ri ? _texAiUpB : _texAiUpA;
+                _scaler.colorTexture = srcTex;
+                _scaler.outputTexture = _texFinal;
+                [_scaler encodeToCommandBuffer:cb];
+                float dstr = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiDetailStrength"]
+                           ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.aiDetailStrength"] : 0.5f;
+                if (dstr < 0.0f) dstr = 0.0f;
+                if (dstr > 1.0f) dstr = 1.0f;
+                uint32_t dsz[2] = { (uint32_t)outW, (uint32_t)outH };
+                enc = [cb computeCommandEncoder];
+                [enc setTexture:_texFinal atIndex:0];
+                [enc setTexture:aiTex atIndex:1];
+                [enc setTexture:_texRcas atIndex:2];
+                [enc setBytes:&dsz length:sizeof(dsz) atIndex:0];
+                [enc setBytes:&dstr length:sizeof(dstr) atIndex:1];
+                [self dispatch:enc pipe:_detailPipe w:outW h:outH];
+                [enc endEncoding];
+            } else {
                 _scaler.colorTexture = srcTex;
                 _scaler.outputTexture = _texRcas;
                 [_scaler encodeToCommandBuffer:cb];
