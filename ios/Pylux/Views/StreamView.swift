@@ -785,7 +785,7 @@ private struct ImagePanelView: View {
     @AppStorage("px.cleanStrength") private var clean = 0.5
     @AppStorage("px.deblock") private var deblock = 0.0
     @AppStorage("px.adaptiveSharp") private var adaptiveSharp = 0.0
-    @AppStorage("px.casStrength") private var casStrength = 0.0
+    @AppStorage("px.casStrength") private var casStrength = 0.4
     @AppStorage("px.chromaBilateral") private var chroma = false
     @AppStorage("px.temporalDenoise") private var temporal = 0.0
     @AppStorage("px.easu") private var easu = false
@@ -915,6 +915,7 @@ private struct ImagePanelView: View {
         u.set(true, forKey: "px.smaa")
         u.set(1, forKey: "px.smaaQuality")
         u.set(0.0, forKey: "px.deblock")
+        u.set(0.4, forKey: "px.casStrength")
         u.set(1, forKey: "px.magicMSAA")
         // AI explizit -> HDR-Auto aus (8-Bit-Pfad zeigt bei HDR die Farbverschiebung).
         // HDR-Profil -> Auto an (10-Bit bleibt korrekt).
