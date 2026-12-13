@@ -98,6 +98,13 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 2.0f) f = 2.0f;
             [ud2 setFloat:f forKey:@"px.magicDenoiseOut"];
+        } else if ([k isEqualToString:@"bitrate"] || [k isEqualToString:@"bitrateValue"] ||
+                   [k isEqualToString:@"px.bitrateValue"]) {
+            int br = [v intValue];
+            if (br < 2000) br = 2000;
+            if (br > 200000) br = 200000;
+            [ud2 setInteger:br forKey:@"px.bitrateValue"];
+            [ud2 setInteger:2 forKey:@"px.bitrateMode"];
         } else if ([k isEqualToString:@"postSharp"] || [k isEqualToString:@"px.magicPostSharp"]) {
             float f = [v floatValue];
             if (f < -0.6f) f = -0.6f;
