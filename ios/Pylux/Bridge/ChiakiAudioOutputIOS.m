@@ -202,9 +202,10 @@ static void px_dsp_process(PXAudioDSP *d, int16_t *io, size_t frames) {
     if (!d->ready || d->channels != 2) return;
     const PXAudioParams p = d->params;
     const int mask = d->delayLen - 1;
-    const int itd = (int)(0.00035f * (float)d->rate * p.width);
-    const float cfGain = 0.16f * p.width;
-    const float room = p.room;
+    const float width = p.spatial ? p.width : 1.0f;
+    const int itd = (int)(0.00035f * (float)d->rate * width);
+    const float cfGain = p.spatial ? (0.16f * width) : 0.0f;
+    const float room = p.spatial ? p.room : 0.0f;
     const float bassComp = p.bassComp;
 
     for (size_t n = 0; n < frames; n++) {
@@ -230,14 +231,17 @@ static void px_dsp_process(PXAudioDSP *d, int16_t *io, size_t frames) {
         if (bassComp > 0.001f && d->env > 0.20f) {
             targetGr = powf(0.20f / d->env, 0.45f);
         }
-        d->gr += (targetGr - d->gr) * 0.08f;
+        // Schnelle Attacke, langsame Release: verhindert Pumpen und
+        // Klirren bei tiefen, langen Bassnoten.
+        if (targetGr < d->gr) d->gr += (targetGr - d->gr) * 0.010f;
+        else d->gr += (targetGr - d->gr) * 0.0006f;
         float g = 1.0f + (d->gr - 1.0f) * bassComp;
         l = (l - lowL) + lowL * g;
         r = (r - lowR) + lowR * g;
 
         // Breite (M/S), danach Crossfeed + Early Reflections + Raum.
         float mid = (l + r) * 0.5f;
-        float side = (l - r) * 0.5f * p.width;
+        float side = (l - r) * 0.5f * width;
         l = mid + side;
         r = mid - side;
 
