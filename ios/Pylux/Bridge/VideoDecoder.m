@@ -1851,6 +1851,15 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         if (aiDetail) {
 #ifdef PX_HAVE_MAGICSR
             BOOL detailOk = (_tonemapPipe && _detailPipe);
+            // 6298: AI-Detail nur bis Anzeigegroesse rechnen. Das Detail wird
+            // spaeter auf das 4K-HDR-Bild gesampelt; die AI-Kosten halbieren sich.
+            int aiW = outW;
+            int aiH = outH;
+            if (aiW > 2732) {
+                aiW = 2732;
+                aiH = (int)lround((double)aiW * (double)sh / (double)sw);
+                if (aiH < 180) { aiH = 180; }
+            }
             if (detailOk && (!_texAiSdr || _aiSdrW != sw || _aiSdrH != sh)) {
                 _texAiSdr = nil;
                 MTLTextureDescriptor *td = [MTLTextureDescriptor
@@ -1861,15 +1870,15 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 _texAiSdr = [_device newTextureWithDescriptor:td];
                 _aiSdrW = sw; _aiSdrH = sh;
             }
-            if (detailOk && (!_texAiUp || _aiUpW != outW || _aiUpH != outH)) {
+            if (detailOk && (!_texAiUp || _aiUpW != aiW || _aiUpH != aiH)) {
                 _texAiUp = nil;
                 MTLTextureDescriptor *td = [MTLTextureDescriptor
                     texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                 width:outW height:outH mipmapped:NO];
+                                                 width:aiW height:aiH mipmapped:NO];
                 td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
                 td.storageMode = MTLStorageModePrivate;
                 _texAiUp = [_device newTextureWithDescriptor:td];
-                _aiUpW = outW; _aiUpH = outH;
+                _aiUpW = aiW; _aiUpH = aiH;
             }
             if (detailOk && _texAiSdr && _texAiUp) {
                 uint32_t asz[2] = { (uint32_t)sw, (uint32_t)sh };
@@ -1882,7 +1891,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 [cb commit];
                 [cb waitUntilCompleted];
                 id<MTLCommandBuffer> cb2 = [_queue commandBuffer];
-                if ([self ensureMagicSR:sw srcH:sh outW:outW outH:outH mode:superRes temporal:NO]) {
+                if ([self ensureMagicSR:sw srcH:sh outW:aiW outH:aiH mode:superRes temporal:NO]) {
                     mc_nscaler_input_frame_t inFrame;
                     mc_nscaler_output_frame_t outFrame;
                     memset(&inFrame, 0, sizeof(inFrame));
@@ -1894,8 +1903,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                     inFrame.command_buffer = (__bridge void *)cb2;
                     outFrame.handle.pointer = (__bridge void *)_texAiUp;
                     outFrame.format = (uint32_t)MTLPixelFormatRGBA8Unorm;
-                    outFrame.width = (unsigned)outW;
-                    outFrame.height = (unsigned)outH;
+                    outFrame.width = (unsigned)aiW;
+                    outFrame.height = (unsigned)aiH;
                     mc_nscaler_input_frame_t *in2[2] = { &inFrame, NULL };
                     int rc = mc_nscaler_enable(&_magicHandle, in2, &outFrame);
                     if (rc == 0) {
