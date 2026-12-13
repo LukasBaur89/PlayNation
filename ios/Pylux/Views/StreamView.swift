@@ -779,7 +779,7 @@ private struct ImagePanelView: View {
     @AppStorage("px.magicLanczos") private var lanczos = false
     @AppStorage("px.magicPostSharp") private var postSharp = 0.0
     @AppStorage("px.fsr1Sharpness") private var rcas = -0.15
-    @AppStorage("px.magicDenoiseOut") private var denoise = 1.0
+    @AppStorage("px.magicDenoiseOut") private var denoise = 0.75
     @AppStorage("px.magicMSAA") private var msaa = 1
     @AppStorage("px.hdrAuto") private var hdrAuto = true
     @AppStorage("px.cleanStrength") private var clean = 0.5
@@ -908,7 +908,7 @@ private struct ImagePanelView: View {
         u.set(native, forKey: "px.magicLanczos")
         u.set(native ? -0.10 : 0.0, forKey: "px.magicPostSharp")
         u.set(ai ? -0.15 : -0.20, forKey: "px.fsr1Sharpness")
-        u.set(1.0, forKey: "px.magicDenoiseOut")
+        u.set(0.75, forKey: "px.magicDenoiseOut")
         u.set(native ? 0.3 : 0.5, forKey: "px.cleanStrength")
         u.set(0, forKey: "px.edgeAA")
         u.set(0.30, forKey: "px.aaStrength")
