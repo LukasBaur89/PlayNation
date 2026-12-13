@@ -106,6 +106,13 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.magicMSAA"];
         } else if ([k isEqualToString:@"temporal"] || [k isEqualToString:@"px.magicTemporal"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.magicTemporal"];
+        } else if ([k isEqualToString:@"edgeAA"] || [k isEqualToString:@"px.edgeAA"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.edgeAA"];
+        } else if ([k isEqualToString:@"aaStrength"] || [k isEqualToString:@"px.aaStrength"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.aaStrength"];
         } else if ([k isEqualToString:@"dnLo"] || [k isEqualToString:@"px.magicDnLo"]) {
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
@@ -214,7 +221,11 @@ static void PXMagicDiag(CVPixelBufferRef pb, int w, int h, int mode) {
                              @"sp": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.magicSharpenLevel"]),
                              @"msaa": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.magicMSAA"]),
                              @"temporal": @(g_pTemporalActive),
-                             @"trc": @(g_pTemporalRc) };
+                             @"trc": @(g_pTemporalRc),
+                             @"aa": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.edgeAA"]),
+                             @"aaS": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.aaStrength"]
+                                      ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.aaStrength"]
+                                      : 0.0) };
         NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
         NSData *json = [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
         if (docs.length && json)
@@ -672,6 +683,35 @@ static NSString *PXFSRShaderSource(void) {
      "    float flatness = 1.0 - smoothstep(dlo, dhi, abs(l - fl));\n"
      "    float outl = mix(l, fl, amt * flatness);\n"
      "    dst.write(float4(clamp(c + (outl - l), 0.0, 1.0), 1.0), gid);\n"
+     "}\n"
+     "\n"
+     "kernel void px_edgeaa(texture2d<float, access::read> src [[texture(0)]],\n"
+     "                      texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                      constant uint2 &size [[buffer(0)]],\n"
+     "                      constant float &strength [[buffer(1)]],\n"
+     "                      uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    int2 p = int2(gid);\n"
+     "    int2 mx = int2(size) - 1;\n"
+     "    float3 c = src.read(uint2(p)).rgb;\n"
+     "    float lL = dot(src.read(uint2(clamp(p + int2(-1, 0), int2(0), mx))).rgb, float3(0.2126, 0.7152, 0.0722));\n"
+     "    float lR = dot(src.read(uint2(clamp(p + int2( 1, 0), int2(0), mx))).rgb, float3(0.2126, 0.7152, 0.0722));\n"
+     "    float lU = dot(src.read(uint2(clamp(p + int2(0, -1), int2(0), mx))).rgb, float3(0.2126, 0.7152, 0.0722));\n"
+     "    float lD = dot(src.read(uint2(clamp(p + int2(0,  1), int2(0), mx))).rgb, float3(0.2126, 0.7152, 0.0722));\n"
+     "    float gx = fabs(lR - lL);\n"
+     "    float gy = fabs(lD - lU);\n"
+     "    float edge = max(gx, gy);\n"
+     "    if (edge < 0.020 || edge > 0.22) { dst.write(float4(c, 1.0), gid); return; }\n"
+     "    float3 avg;\n"
+     "    if (gx > gy) {\n"
+     "        avg = (src.read(uint2(clamp(p + int2(0, -1), int2(0), mx))).rgb + c +\n"
+     "               src.read(uint2(clamp(p + int2(0, 1), int2(0), mx))).rgb) / 3.0;\n"
+     "    } else {\n"
+     "        avg = (src.read(uint2(clamp(p + int2(-1, 0), int2(0), mx))).rgb + c +\n"
+     "               src.read(uint2(clamp(p + int2(1, 0), int2(0), mx))).rgb) / 3.0;\n"
+     "    }\n"
+     "    float w = strength * smoothstep(0.020, 0.06, edge) * (1.0 - smoothstep(0.14, 0.22, edge));\n"
+     "    dst.write(float4(mix(c, avg, w), 1.0), gid);\n"
      "}\n";
 }
 
@@ -692,6 +732,7 @@ static NSString *PXFSRShaderSource(void) {
     id<MTLComputePipelineState> _p010Pipe;
     id<MTLComputePipelineState> _rcasPipe;
     id<MTLComputePipelineState> _dnPipe;
+    id<MTLComputePipelineState> _aaPipe;
     id<MTLFXSpatialScaler> _scaler;
     CVMetalTextureCacheRef _texCache;
     id<MTLTexture> _texYUV;
@@ -703,6 +744,8 @@ static NSString *PXFSRShaderSource(void) {
     // 6241: Entkoernung auf der fertigen Zielgroesse (nach der Skalierung)
     id<MTLTexture> _texDnOut;
     id<MTLTexture> _texDnOut2;
+    id<MTLTexture> _texAA;
+    int _aaW, _aaH;
     int _dnOutW, _dnOutH;
     id<MTLTexture> _texMagView;
     int _magViewW;
@@ -762,6 +805,7 @@ static NSString *PXFSRShaderSource(void) {
     _p010Pipe = [self pipeline:lib name:@"px_store_p010"];
     _rcasPipe = [self pipeline:lib name:@"px_rcas"];
     _dnPipe = [self pipeline:lib name:@"px_denoise"];
+    _aaPipe = [self pipeline:lib name:@"px_edgeaa"];
     if (!_yuvPipe || !_bgraPipe || !_p010Pipe || !_rcasPipe || !_dnPipe) {
         os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[Upscale] Pipeline creation failed");
         return self;
@@ -808,6 +852,8 @@ static NSString *PXFSRShaderSource(void) {
     _magViewW = _magViewH = 0;
     _texPost = nil;
     _postW = _postH = 0;
+    _texAA = nil;
+    _aaW = _aaH = 0;
     _mvTex = nil;
     _depthTex = nil;
     _tempW = _tempH = 0;
@@ -1373,6 +1419,39 @@ static NSString *PXFSRShaderSource(void) {
                 [self dispatch:enc pipe:_rcasPipe w:storeW h:storeH];
                 [enc endEncoding];
                 storeTex = _texPost;
+            }
+        }
+
+        // 6264: kantenbasiertes Anti-Aliasing (SMAA-artig, konservativ).
+        // Nur mittlere Kanten werden entlang der Kante geglaettet; Flächen und
+        // starke Konturen bleiben unangetastet. Danach laeuft die Entkoernung.
+        BOOL aaOn = [[NSUserDefaults standardUserDefaults] integerForKey:@"px.edgeAA"] != 0;
+        float aaStr = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.aaStrength"]
+                    ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.aaStrength"] : 0.55f;
+        if (aaStr < 0.0f) aaStr = 0.0f;
+        if (aaStr > 1.0f) aaStr = 1.0f;
+        if (aaOn && _aaPipe && _intermediateFormat == MTLPixelFormatRGBA8Unorm) {
+            if (!_texAA || _aaW != storeW || _aaH != storeH) {
+                _texAA = nil;
+                MTLTextureDescriptor *td = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                 width:storeW height:storeH mipmapped:NO];
+                td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                td.storageMode = MTLStorageModePrivate;
+                _texAA = [_device newTextureWithDescriptor:td];
+                _aaW = storeW;
+                _aaH = storeH;
+            }
+            if (_texAA) {
+                uint32_t aaSize[2] = { (uint32_t)storeW, (uint32_t)storeH };
+                enc = [cb computeCommandEncoder];
+                [enc setTexture:storeTex atIndex:0];
+                [enc setTexture:_texAA atIndex:1];
+                [enc setBytes:&aaSize length:sizeof(aaSize) atIndex:0];
+                [enc setBytes:&aaStr length:sizeof(aaStr) atIndex:1];
+                [self dispatch:enc pipe:_aaPipe w:storeW h:storeH];
+                [enc endEncoding];
+                storeTex = _texAA;
             }
         }
 
