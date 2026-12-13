@@ -137,6 +137,11 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:f forKey:@"px.stickDeadzoneR"];
         } else if ([k isEqualToString:@"stickRecal"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.stickRecal"];
+        } else if ([k isEqualToString:@"stickMode"] || [k isEqualToString:@"px.stickFilterMode"]) {
+            int m = [v intValue];
+            if (m < 0) m = 0;
+            if (m > 2) m = 2;
+            [ud2 setInteger:m forKey:@"px.stickFilterMode"];
         }
     }
     [[NSFileManager defaultManager] removeItemAtPath:pp error:nil];

@@ -82,6 +82,13 @@ class StreamInput {
     private var lastStable = (lx: Float(0), ly: Float(0), rx: Float(0), ry: Float(0))
     private var spikeRejects = 0
     private var stickDebugTick = 0
+    // 6262: alternativer Filtermodus. 1 = Median+Slew (bisher),
+    // 2 = Ausreisser verwerfen, bestaetigte Bewegung sofort uebernehmen.
+    private var stickPending = (lx: Float(0), ly: Float(0), rx: Float(0), ry: Float(0))
+    private var stickPendingCount = 0
+    private var lastRawR = (x: Float(0), y: Float(0))
+    private var lastSentR = (x: Float(0), y: Float(0))
+    private var controllerDrops = 0
     // 6202: input timing probe. Measures what the app contributes to latency:
     // how often the 60 Hz poll actually runs, the longest gap between two poll
     // callbacks (main-thread stalls), how many controller events arrive, and how
@@ -117,6 +124,13 @@ class StreamInput {
             "maxGapMs": gap,
             "sendMs": sendAvg,
             "t": Date().timeIntervalSince1970,
+            "mode": UserDefaults.standard.object(forKey: "px.stickFilterMode") != nil
+                ? UserDefaults.standard.integer(forKey: "px.stickFilterMode") : 1,
+            "rawR": [Double(lastRawR.x), Double(lastRawR.y)],
+            "sentR": [Double(lastSentR.x), Double(lastSentR.y)],
+            "filtered": spikeRejects,
+            "drops": controllerDrops,
+            "eventAgeMs": (CFAbsoluteTimeGetCurrent() - lastInputEvent) * 1000.0,
         ]
         DispatchQueue.global(qos: .utility).async {
             guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
@@ -139,6 +153,12 @@ class StreamInput {
 
     private func stableSticks(lx: Float, ly: Float, rx: Float, ry: Float)
         -> (lx: Float, ly: Float, rx: Float, ry: Float) {
+        let mode = UserDefaults.standard.object(forKey: "px.stickFilterMode") != nil
+            ? UserDefaults.standard.integer(forKey: "px.stickFilterMode") : 1
+        if mode == 0 {
+            lastStable = (lx, ly, rx, ry)
+            return lastStable
+        }
         // 6198: no latency on normal input. A jump of 0.35 or less between two
         // polls is ordinary stick movement - pass it straight through. Only a
         // larger step can be a Bluetooth spike, and only that goes through the
@@ -167,6 +187,31 @@ class StreamInput {
                  ly: median5(rawHistL.map { $0.1 }),
                  rx: median5(rawHistR.map { $0.0 }),
                  ry: median5(rawHistR.map { $0.1 }))
+        if mode == 2 {
+            // 6262: Ausreisser nicht "anschleichen", sondern verwerfen.
+            // Bleibt die neue Lage mehrere Abtastungen lang bestehen, wird sie
+            // sofort voll uebernommen. Ein echter schneller Ausschlag fuehlt
+            // sich dadurch nach ~25 ms entschieden an, ein Spike gar nicht.
+            let delta = max(max(abs(f.lx - lastStable.lx), abs(f.ly - lastStable.ly)),
+                            max(abs(f.rx - lastStable.rx), abs(f.ry - lastStable.ry)))
+            if delta < 0.12 {
+                return lastStable
+            }
+            let same = max(max(abs(f.lx - stickPending.lx), abs(f.ly - stickPending.ly)),
+                           max(abs(f.rx - stickPending.rx), abs(f.ry - stickPending.ry))) < 0.12
+            if same {
+                stickPendingCount += 1
+            } else {
+                stickPending = f
+                stickPendingCount = 1
+            }
+            if stickPendingCount >= 3 {
+                lastStable = f
+                stickPendingCount = 0
+                return lastStable
+            }
+            return lastStable
+        }
         // Ein echter Ausschlag braucht mehrere Abtastungen; 0.35 pro Poll ist
         // bei 120 Hz in 25 ms durchgefahren und damit nicht fuehlbar.
         let limit: Float = 0.35
@@ -287,6 +332,7 @@ class StreamInput {
     }
 
     @objc private func controllerDidDisconnect(_ notification: Notification) {
+        controllerDrops += 1
         if notification.object as? GCController === attachedController ||
            notification.object as? GCController === strongController {
             attachedController = nil
@@ -780,6 +826,8 @@ class StreamInput {
             let dzR = max(0.05, min(0.40, dzRraw))
             let l = applyDeadzone(st.lx - stickCentre.lx, st.ly - stickCentre.ly, dzL)
             let r = applyDeadzone(st.rx - stickCentre.rx, st.ry - stickCentre.ry, dzR)
+            lastRawR = (rawRX, rawRY)
+            lastSentR = (r.x, r.y)
             state.left_x = axis16(l.x)
             state.left_y = axis16(-l.y)
             state.right_x = axis16(r.x)
