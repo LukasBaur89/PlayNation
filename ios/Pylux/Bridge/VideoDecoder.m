@@ -83,6 +83,13 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:f forKey:@"px.cleanStrength"];
         } else if ([k isEqualToString:@"aiHdr"] || [k isEqualToString:@"px.aiHdr"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.aiHdr"];
+        } else if ([k isEqualToString:@"aiDetail"] || [k isEqualToString:@"px.aiDetail"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.aiDetail"];
+        } else if ([k isEqualToString:@"aiDetailStrength"] || [k isEqualToString:@"px.aiDetailStrength"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.aiDetailStrength"];
         } else if ([k isEqualToString:@"easu"] || [k isEqualToString:@"px.easu"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.easu"];
         } else if ([k isEqualToString:@"smaa"] || [k isEqualToString:@"px.smaa"]) {
@@ -576,6 +583,42 @@ static NSString *PXFSRShaderSource(void) {
      "    float2 uv = (float2(gid) + 0.5f) / float2(size);\n"
      "    float3 c = pow(saturate(src.sample(s, uv).rgb), 1.4285714f);\n"
      "    dst.write(float4(c, 1.0f), gid);\n"
+     "}\n"
+     "\n"
+     "kernel void px_tonemap_gamma(texture2d<float, access::sample> src [[texture(0)]],\n"
+     "                             texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                             constant uint2 &size [[buffer(0)]],\n"
+     "                             uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float2 uv = (float2(gid) + 0.5f) / float2(size);\n"
+     "    float3 c = pow(saturate(src.sample(s, uv).rgb), 0.70f);\n"
+     "    dst.write(float4(c, 1.0f), gid);\n"
+     "}\n"
+     "\n"
+     "// 6297: Luma-Detail-Transfer. HDR bleibt HDR; nur die AI-Hochfrequenz\n"
+     "// (Kanten/Textur) wird addiert. Keine Helligkeits-/Farbverschiebung.\n"
+     "kernel void px_detail_transfer(texture2d<float, access::sample> hdr [[texture(0)]],\n"
+     "                               texture2d<float, access::sample> ai [[texture(1)]],\n"
+     "                               texture2d<float, access::write> dst [[texture(2)]],\n"
+     "                               constant uint2 &size [[buffer(0)]],\n"
+     "                               constant float &strength [[buffer(1)]],\n"
+     "                               uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float2 uv = (float2(gid) + 0.5f) / float2(size);\n"
+     "    float2 pt = 1.0f / float2(size);\n"
+     "    float3 h = hdr.sample(s, uv).rgb;\n"
+     "    float3 w3 = float3(0.2126f, 0.7152f, 0.0722f);\n"
+     "    float al = dot(ai.sample(s, uv).rgb, w3);\n"
+     "    float blur = 0.0f;\n"
+     "    blur += dot(ai.sample(s, uv + float2(-pt.x, 0.0f)).rgb, w3);\n"
+     "    blur += dot(ai.sample(s, uv + float2( pt.x, 0.0f)).rgb, w3);\n"
+     "    blur += dot(ai.sample(s, uv + float2(0.0f, -pt.y)).rgb, w3);\n"
+     "    blur += dot(ai.sample(s, uv + float2(0.0f,  pt.y)).rgb, w3);\n"
+     "    blur *= 0.25f;\n"
+     "    float detail = (al - blur) * strength;\n"
+     "    dst.write(float4(clamp(h + detail, 0.0f, 1.0f), 1.0f), gid);\n"
      "}\n"
      "\n"
      "inline void px_easu_set(thread float2 &dir, thread float &len, float2 pp,\n"
@@ -1155,6 +1198,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _p010Pipe;
     id<MTLComputePipelineState> _rcasPipe;
     id<MTLComputePipelineState> _pqInvPipe;
+    id<MTLComputePipelineState> _tonemapPipe;
+    id<MTLComputePipelineState> _detailPipe;
     id<MTLComputePipelineState> _easuPipe;
     id<MTLComputePipelineState> _dnPipe;
     id<MTLComputePipelineState> _cleanPipe;
@@ -1171,6 +1216,9 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLTexture> _texFinal;
     id<MTLTexture> _texPqOut;
     int _pqW, _pqH;
+    id<MTLTexture> _texAiSdr;
+    id<MTLTexture> _texAiUp;
+    int _aiSdrW, _aiSdrH, _aiUpW, _aiUpH;
     id<MTLTexture> _texDn;
     id<MTLTexture> _texDn2;
     id<MTLTexture> _texClean;
@@ -1256,6 +1304,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _p010Pipe = [self pipeline:lib name:@"px_store_p010"];
     _rcasPipe = [self pipeline:lib name:@"px_rcas"];
     _pqInvPipe = [self pipeline:lib name:@"px_pq_inverse"];
+    _tonemapPipe = [self pipeline:lib name:@"px_tonemap_gamma"];
+    _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
     _easuPipe = [self pipeline:lib name:@"px_easu"];
     _dnPipe = [self pipeline:lib name:@"px_denoise"];
     _cleanPipe = [self pipeline:lib name:@"px_clean"];
@@ -1332,6 +1382,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _texRcas = nil;
     _texFinal = nil;
     _texPqOut = nil;
+    _texAiSdr = nil;
+    _texAiUp = nil;
     _texMagView = nil;
     _magViewW = _magViewH = 0;
     _texPost = nil;
@@ -1566,6 +1618,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         // (PQ-Gamma), danach wird zurueck nach PQ gerechnet.
         BOOL aiHdr = tenBit && ([[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiHdr"]
                      ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.aiHdr"] : NO);
+        BOOL aiDetail = tenBit && !aiHdr && ([[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiDetail"]
+                       ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.aiDetail"] : NO);
         BOOL magic = (superRes == 3 || superRes == 4) && (!tenBit || aiHdr);
         if (magic && tenBit && hdrAuto && !aiHdr) magic = NO;
         static BOOL loggedSourceFormat = NO;
@@ -1794,7 +1848,97 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             _histValid = YES;
         }
 
-        if (magic) {
+        if (aiDetail) {
+#ifdef PX_HAVE_MAGICSR
+            BOOL detailOk = (_tonemapPipe && _detailPipe);
+            if (detailOk && (!_texAiSdr || _aiSdrW != sw || _aiSdrH != sh)) {
+                _texAiSdr = nil;
+                MTLTextureDescriptor *td = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                 width:sw height:sh mipmapped:NO];
+                td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                td.storageMode = MTLStorageModePrivate;
+                _texAiSdr = [_device newTextureWithDescriptor:td];
+                _aiSdrW = sw; _aiSdrH = sh;
+            }
+            if (detailOk && (!_texAiUp || _aiUpW != outW || _aiUpH != outH)) {
+                _texAiUp = nil;
+                MTLTextureDescriptor *td = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                 width:outW height:outH mipmapped:NO];
+                td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                td.storageMode = MTLStorageModePrivate;
+                _texAiUp = [_device newTextureWithDescriptor:td];
+                _aiUpW = outW; _aiUpH = outH;
+            }
+            if (detailOk && _texAiSdr && _texAiUp) {
+                uint32_t asz[2] = { (uint32_t)sw, (uint32_t)sh };
+                enc = [cb computeCommandEncoder];
+                [enc setTexture:srcTex atIndex:0];
+                [enc setTexture:_texAiSdr atIndex:1];
+                [enc setBytes:&asz length:sizeof(asz) atIndex:0];
+                [self dispatch:enc pipe:_tonemapPipe w:sw h:sh];
+                [enc endEncoding];
+                [cb commit];
+                [cb waitUntilCompleted];
+                id<MTLCommandBuffer> cb2 = [_queue commandBuffer];
+                if ([self ensureMagicSR:sw srcH:sh outW:outW outH:outH mode:superRes temporal:NO]) {
+                    mc_nscaler_input_frame_t inFrame;
+                    mc_nscaler_output_frame_t outFrame;
+                    memset(&inFrame, 0, sizeof(inFrame));
+                    memset(&outFrame, 0, sizeof(outFrame));
+                    inFrame.handle.pointer = (__bridge void *)_texAiSdr;
+                    inFrame.format = (uint32_t)MTLPixelFormatRGBA8Unorm;
+                    inFrame.width = (unsigned)sw;
+                    inFrame.height = (unsigned)sh;
+                    inFrame.command_buffer = (__bridge void *)cb2;
+                    outFrame.handle.pointer = (__bridge void *)_texAiUp;
+                    outFrame.format = (uint32_t)MTLPixelFormatRGBA8Unorm;
+                    outFrame.width = (unsigned)outW;
+                    outFrame.height = (unsigned)outH;
+                    mc_nscaler_input_frame_t *in2[2] = { &inFrame, NULL };
+                    int rc = mc_nscaler_enable(&_magicHandle, in2, &outFrame);
+                    if (rc == 0) {
+                        [cb2 commit];
+                        [cb2 waitUntilCompleted];
+                        cb = [_queue commandBuffer];
+                        _scaler.colorTexture = srcTex;
+                        _scaler.outputTexture = _texFinal;
+                        [_scaler encodeToCommandBuffer:cb];
+                        float dstr = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiDetailStrength"]
+                                   ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.aiDetailStrength"] : 0.5f;
+                        if (dstr < 0.0f) dstr = 0.0f;
+                        if (dstr > 1.0f) dstr = 1.0f;
+                        uint32_t dsz[2] = { (uint32_t)outW, (uint32_t)outH };
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:_texFinal atIndex:0];
+                        [enc setTexture:_texAiUp atIndex:1];
+                        [enc setTexture:_texRcas atIndex:2];
+                        [enc setBytes:&dsz length:sizeof(dsz) atIndex:0];
+                        [enc setBytes:&dstr length:sizeof(dstr) atIndex:1];
+                        [self dispatch:enc pipe:_detailPipe w:outW h:outH];
+                        [enc endEncoding];
+                    } else {
+                        detailOk = NO;
+                    }
+                } else {
+                    detailOk = NO;
+                }
+            } else {
+                detailOk = NO;
+            }
+            if (!detailOk) {
+                cb = [_queue commandBuffer];
+                _scaler.colorTexture = srcTex;
+                _scaler.outputTexture = _texRcas;
+                [_scaler encodeToCommandBuffer:cb];
+            }
+#else
+            _scaler.colorTexture = srcTex;
+            _scaler.outputTexture = _texRcas;
+            [_scaler encodeToCommandBuffer:cb];
+#endif
+        } else if (magic) {
 #ifdef PX_HAVE_MAGICSR
             // 2a. MagicSR AI upscale. The YUV pass is committed first (the
             // same serial queue keeps ordering); the model then records into
