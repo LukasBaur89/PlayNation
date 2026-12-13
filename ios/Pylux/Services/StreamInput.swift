@@ -86,6 +86,11 @@ class StreamInput {
     // 2 = Ausreisser verwerfen, bestaetigte Bewegung sofort uebernehmen.
     private var stickPending = (lx: Float(0), ly: Float(0), rx: Float(0), ry: Float(0))
     private var stickPendingCount = 0
+    // 6263: breiter, stabiler Restabgleich (bias bis 0.22).
+    private var restMin = (lx: Float(2), ly: Float(2), rx: Float(2), ry: Float(2))
+    private var restMax = (lx: Float(-2), ly: Float(-2), rx: Float(-2), ry: Float(-2))
+    private var restSum = (lx: Float(0), ly: Float(0), rx: Float(0), ry: Float(0))
+    private var restCount = 0
     private var lastRawR = (x: Float(0), y: Float(0))
     private var lastSentR = (x: Float(0), y: Float(0))
     private var controllerDrops = 0
@@ -617,12 +622,14 @@ class StreamInput {
             stickCentreReady = false
             stickLearnCount = 0
             stickCentre = (0, 0, 0, 0)
+            restCount = 0
         }
 
         if stickCentreKey != key {
             stickCentreKey = key
             stickCentreReady = false
             stickLearnCount = 0
+            restCount = 0
             stickLearnSum = (0, 0, 0, 0)
             stickLearnMin = (2, 2, 2, 2)
             stickLearnMax = (-2, -2, -2, -2)
@@ -654,13 +661,36 @@ class StreamInput {
         // frueher minimal daneben gelernt wurde (-0.06 bei echtem Ruhewert
         // -0.03), ohne den 6170/6171-Fehler (gehaltener Stick wird gelernt).
         if stickCentreReady {
-            let nearZero = max(max(abs(lx), abs(ly)), max(abs(rx), abs(ry))) < 0.08
-            if nearZero {
-                let a: Float = 0.01
-                stickCentre.lx += (lx - stickCentre.lx) * a
-                stickCentre.ly += (ly - stickCentre.ly) * a
-                stickCentre.rx += (rx - stickCentre.rx) * a
-                stickCentre.ry += (ry - stickCentre.ry) * a
+            let mag = max(max(abs(lx), abs(ly)), max(abs(rx), abs(ry)))
+            if mag < 0.22 {
+                if restCount == 0 {
+                    restMin = (lx, ly, rx, ry); restMax = (lx, ly, rx, ry)
+                    restSum = (lx, ly, rx, ry); restCount = 1
+                } else {
+                    restMin.lx = min(restMin.lx, lx); restMin.ly = min(restMin.ly, ly)
+                    restMin.rx = min(restMin.rx, rx); restMin.ry = min(restMin.ry, ry)
+                    restMax.lx = max(restMax.lx, lx); restMax.ly = max(restMax.ly, ly)
+                    restMax.rx = max(restMax.rx, rx); restMax.ry = max(restMax.ry, ry)
+                    restSum.lx += lx; restSum.ly += ly; restSum.rx += rx; restSum.ry += ry
+                    restCount += 1
+                }
+                let span = max(max(restMax.lx - restMin.lx, restMax.ly - restMin.ly),
+                               max(restMax.rx - restMin.rx, restMax.ry - restMin.ry))
+                if restCount >= 45 && span < 0.03 {
+                    let n = Float(restCount)
+                    let avg = (lx: restSum.lx / n, ly: restSum.ly / n,
+                               rx: restSum.rx / n, ry: restSum.ry / n)
+                    let a: Float = 0.05
+                    stickCentre.lx += (avg.lx - stickCentre.lx) * a
+                    stickCentre.ly += (avg.ly - stickCentre.ly) * a
+                    stickCentre.rx += (avg.rx - stickCentre.rx) * a
+                    stickCentre.ry += (avg.ry - stickCentre.ry) * a
+                    restCount = 0
+                } else if span >= 0.03 {
+                    restCount = 0
+                }
+            } else {
+                restCount = 0
             }
             return
         }
@@ -717,6 +747,7 @@ class StreamInput {
             stickCentre = (0, 0, 0, 0)
             stickCentreReady = false
             stickLearnCount = 0
+            restCount = 0
             stickLearnSum = (0, 0, 0, 0)
             stickLearnMin = (2, 2, 2, 2)
             stickLearnMax = (-2, -2, -2, -2)
