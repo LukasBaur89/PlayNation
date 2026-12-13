@@ -2153,10 +2153,14 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                     ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.magicDenoiseOut"] : 0.0f;
         if (dnOut < 0.0f) dnOut = 0.0f;
         if (dnOut > 2.0f) dnOut = 2.0f;
-        if (dnOut > 0.005f && _dnPipe && _intermediateFormat == MTLPixelFormatRGBA8Unorm) {
+        // 6294: dnOut auch im 10-Bit-HDR-Pfad. Der Denoiser arbeitet auf
+        // float4 und die Zieltextur uebernimmt das Zwischenformat.
+        BOOL dnFmtOK = (_intermediateFormat == MTLPixelFormatRGBA8Unorm ||
+                        _intermediateFormat == MTLPixelFormatBGR10A2Unorm);
+        if (dnOut > 0.005f && _dnPipe && dnFmtOK) {
             if (!_texDnOut || _dnOutW != storeW || _dnOutH != storeH) {
                 MTLTextureDescriptor *td = [MTLTextureDescriptor
-                    texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                    texture2DDescriptorWithPixelFormat:_intermediateFormat
                                                  width:storeW height:storeH mipmapped:NO];
                 td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
                 td.storageMode = MTLStorageModePrivate;
