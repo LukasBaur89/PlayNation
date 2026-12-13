@@ -792,6 +792,8 @@ private struct ImagePanelView: View {
     @AppStorage("px.aiHdr") private var aiHdr = false
     @AppStorage("px.aiDetail") private var aiDetail = false
     @AppStorage("px.aiDetailStrength") private var aiDetailStrength = 0.5
+    @AppStorage("px.nis") private var nis = false
+    @AppStorage("px.nisSharp") private var nisSharp = 0.5
     @AppStorage("px.edgeAA") private var edgeAA = 1
     @AppStorage("px.aaStrength") private var aaStrength = 0.30
     @AppStorage("px.smaa") private var smaa = true
@@ -830,6 +832,7 @@ private struct ImagePanelView: View {
                 slider("Clean", $clean, 0...1, String(format: "%.2f", clean))
                 slider("CAS", $casStrength, 0...1, String(format: "%.2f", casStrength))
                 slider("AI-Detail", $aiDetailStrength, 0...1, String(format: "%.2f", aiDetailStrength))
+                slider("NIS", $nisSharp, 0...1, String(format: "%.2f", nisSharp))
                 slider("Deblock", $deblock, 0...1, String(format: "%.2f", deblock))
                 slider("Adaptiv", $adaptiveSharp, 0...1, String(format: "%.2f", adaptiveSharp))
                 slider("Text-AA", Binding(
@@ -885,7 +888,11 @@ private struct ImagePanelView: View {
                     .toggleStyle(.switch).font(.system(size: 12)).foregroundColor(.white)
                 Toggle("AI-Detail", isOn: Binding(
                     get: { aiDetail },
-                    set: { aiDetail = $0; if $0 { aiHdr = false } }
+                    set: { aiDetail = $0; if $0 { aiHdr = false; nis = false } }
+                )).toggleStyle(.switch).font(.system(size: 12)).foregroundColor(.white)
+                Toggle("NIS", isOn: Binding(
+                    get: { nis },
+                    set: { nis = $0; if $0 { aiDetail = false; aiHdr = false } }
                 )).toggleStyle(.switch).font(.system(size: 12)).foregroundColor(.white)
                 Spacer()
             }

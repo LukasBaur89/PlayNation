@@ -2,6 +2,7 @@
 // VideoToolbox-based H.264/HEVC decoder
 
 #import "VideoDecoder.h"
+#import "Pylux-Swift.h"
 #import <VideoToolbox/VideoToolbox.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
@@ -84,6 +85,13 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:f forKey:@"px.cleanStrength"];
         } else if ([k isEqualToString:@"aiHdr"] || [k isEqualToString:@"px.aiHdr"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.aiHdr"];
+        } else if ([k isEqualToString:@"nis"] || [k isEqualToString:@"px.nis"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.nis"];
+        } else if ([k isEqualToString:@"nisSharp"] || [k isEqualToString:@"px.nisSharp"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.nisSharp"];
         } else if ([k isEqualToString:@"aiDetail"] || [k isEqualToString:@"px.aiDetail"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.aiDetail"];
         } else if ([k isEqualToString:@"aiDetailEvery"] || [k isEqualToString:@"px.aiDetailEvery"]) {
@@ -589,6 +597,16 @@ static NSString *PXFSRShaderSource(void) {
      "    float2 uv = (float2(gid) + 0.5f) / float2(size);\n"
      "    float3 c = pow(saturate(src.sample(s, uv).rgb), 1.4285714f);\n"
      "    dst.write(float4(c, 1.0f), gid);\n"
+     "}\n"
+     "\n"
+     "kernel void px_copy_hdr16(texture2d<float, access::sample> src [[texture(0)]],\n"
+     "                          texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                          constant uint2 &size [[buffer(0)]],\n"
+     "                          uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float2 uv = (float2(gid) + 0.5f) / float2(size);\n"
+     "    dst.write(float4(src.sample(s, uv).rgb, 1.0f), gid);\n"
      "}\n"
      "\n"
      "kernel void px_tonemap_gamma(texture2d<float, access::sample> src [[texture(0)]],\n"
@@ -1214,7 +1232,12 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _rcasPipe;
     id<MTLComputePipelineState> _pqInvPipe;
     id<MTLComputePipelineState> _tonemapPipe;
+    id<MTLComputePipelineState> _copyHdrPipe;
     id<MTLComputePipelineState> _detailPipe;
+    NISBridge *_nis;
+    id<MTLTexture> _texNisIn;
+    id<MTLTexture> _texNisOut;
+    int _nisInW, _nisInH, _nisOutW, _nisOutH;
     id<MTLComputePipelineState> _easuPipe;
     id<MTLComputePipelineState> _dnPipe;
     id<MTLComputePipelineState> _cleanPipe;
@@ -1325,6 +1348,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _rcasPipe = [self pipeline:lib name:@"px_rcas"];
     _pqInvPipe = [self pipeline:lib name:@"px_pq_inverse"];
     _tonemapPipe = [self pipeline:lib name:@"px_tonemap_gamma"];
+    _copyHdrPipe = [self pipeline:lib name:@"px_copy_hdr16"];
     _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
     _easuPipe = [self pipeline:lib name:@"px_easu"];
     _dnPipe = [self pipeline:lib name:@"px_denoise"];
@@ -1402,6 +1426,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _texRcas = nil;
     _texFinal = nil;
     _texPqOut = nil;
+    _texNisIn = nil;
+    _texNisOut = nil;
     _texAiSdr = nil;
     _texAiUp = nil;
     _texAiUpA = nil;
@@ -1872,6 +1898,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             _histValid = YES;
         }
 
+        id<MTLTexture> preSharpTex = _texRcas;
         if (aiDetail) {
 #ifdef PX_HAVE_MAGICSR
             BOOL detailOk = (_tonemapPipe && _detailPipe && _aiQueue && !_aiFailed);
@@ -2149,10 +2176,55 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 [self dispatch:enc pipe:_easuPipe w:outW h:outH];
                 [enc endEncoding];
             } else {
-                // 2b. MetalFX spatial upscale (PXPlay's Apple renderer path: 1.5x / 2.0x).
-                _scaler.colorTexture = srcTex;
-                _scaler.outputTexture = _texRcas;
-                [_scaler encodeToCommandBuffer:cb];
+                // 2b. NIS (Metal) als edge-adaptiver HDR-Upscaler, sonst MetalFX.
+                BOOL nisOn = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.nis"]
+                           ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.nis"] : NO;
+                BOOL nisReady = NO;
+                if (nisOn && _copyHdrPipe) {
+                    if (!_texNisIn || _nisInW != sw || _nisInH != sh) {
+                        _texNisIn = nil;
+                        MTLTextureDescriptor *td = [MTLTextureDescriptor
+                            texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                                         width:sw height:sh mipmapped:NO];
+                        td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                        td.storageMode = MTLStorageModePrivate;
+                        _texNisIn = [_device newTextureWithDescriptor:td];
+                        _nisInW = sw; _nisInH = sh;
+                    }
+                    if (!_texNisOut || _nisOutW != outW || _nisOutH != outH) {
+                        _texNisOut = nil;
+                        MTLTextureDescriptor *td = [MTLTextureDescriptor
+                            texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float
+                                                         width:outW height:outH mipmapped:NO];
+                        td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                        td.storageMode = MTLStorageModePrivate;
+                        _texNisOut = [_device newTextureWithDescriptor:td];
+                        _nisOutW = outW; _nisOutH = outH;
+                    }
+                    float nsharp = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.nisSharp"]
+                                 ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.nisSharp"] : 0.5f;
+                    if (!_nis) {
+                        _nis = [[NISBridge alloc] initWithDevice:_device inW:sw inH:sh outW:outW outH:outH
+                                                      sharpness:nsharp hdr:2];
+                    }
+                    if (_nis && _texNisIn && _texNisOut) {
+                        uint32_t nsz[2] = { (uint32_t)sw, (uint32_t)sh };
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:srcTex atIndex:0];
+                        [enc setTexture:_texNisIn atIndex:1];
+                        [enc setBytes:&nsz length:sizeof(nsz) atIndex:0];
+                        [self dispatch:enc pipe:_copyHdrPipe w:sw h:sh];
+                        [enc endEncoding];
+                        [_nis encode:cb input:_texNisIn output:_texNisOut];
+                        preSharpTex = _texNisOut;
+                        nisReady = YES;
+                    }
+                }
+                if (!nisReady) {
+                    _scaler.colorTexture = srcTex;
+                    _scaler.outputTexture = _texRcas;
+                    [_scaler encodeToCommandBuffer:cb];
+                }
             }
         }
 
@@ -2167,7 +2239,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         if (rcasPref > 1.0f) rcasPref = 1.0f;
         float rcasSharp = exp2f(-rcasPref);
         enc = [cb computeCommandEncoder];
-        [enc setTexture:_texRcas atIndex:0];
+        [enc setTexture:preSharpTex atIndex:0];
         [enc setTexture:_texFinal atIndex:1];
         [enc setBytes:&rcasSharp length:sizeof(rcasSharp) atIndex:0];
         [enc setBytes:&outSize length:sizeof(outSize) atIndex:1];

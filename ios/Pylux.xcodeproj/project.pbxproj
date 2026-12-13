@@ -38,6 +38,7 @@
 		A1000129 /* PyluxLoginService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000130 /* PyluxLoginService.swift */; };
 		A1000131 /* LoginWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000132 /* LoginWebView.swift */; };
 		A1000140 /* ChiakiAudioOutputIOS.m in Sources */ = {isa = PBXBuildFile; fileRef = A1000142 /* ChiakiAudioOutputIOS.m */; };
+		C9100001 /* NISBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9100002 /* NISBridge.swift */; };
 		A1000145 /* PyluxAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000146 /* PyluxAppDelegate.swift */; };
 		A1000147 /* StreamTouchControlsOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000148 /* StreamTouchControlsOverlay.swift */; };
 		A1000151 /* StreamRumbleFeedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000152 /* StreamRumbleFeedback.swift */; };
@@ -144,6 +145,7 @@
 		A6000001 /* AppReviewHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppReviewHelper.swift; sourceTree = "<group>"; };
 		B7000001 /* libmagic_sr.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libmagic_sr.a; sourceTree = "<group>"; };
 		B7000002 /* magic_sr_gpu_params.bin */ = {isa = PBXFileReference; lastKnownFileType = file; path = magic_sr_gpu_params.bin; sourceTree = "<group>"; };
+		C9100002 /* NISBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NISBridge.swift; sourceTree = "<group>"; };
 		C9000003 /* smaa-area.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "smaa-area.png"; sourceTree = "<group>"; };
 		C9000004 /* smaa-search.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "smaa-search.png"; sourceTree = "<group>"; };
 		B7000003 /* mc_interface.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = mc_interface.h; sourceTree = "<group>"; };
@@ -237,6 +239,7 @@
 				A1000017 /* ChiakiSessionBridge.m */,
 				A1000141 /* ChiakiAudioOutputIOS.h */,
 				A1000142 /* ChiakiAudioOutputIOS.m */,
+				C9100002 /* NISBridge.swift */,
 				A1000190 /* PyluxChiakiLog.h */,
 				A1000191 /* PyluxChiakiLog.m */,
 				A1000100 /* DiscoveryBridge.h */,
@@ -408,6 +411,7 @@
 				A1000192 /* PyluxChiakiLog.m in Sources */,
 				A1000005 /* ChiakiSessionBridge.m in Sources */,
 				A1000140 /* ChiakiAudioOutputIOS.m in Sources */,
+				C9100001 /* NISBridge.swift in Sources */,
 				A1000007 /* VideoDecoder.m in Sources */,
 				A1000300 /* placebo_framegen.cpp in Sources */,
 				A1000008 /* SessionEventReceiver.m in Sources */,
