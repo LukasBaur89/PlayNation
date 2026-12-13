@@ -787,7 +787,7 @@ private struct ImagePanelView: View {
     @AppStorage("px.edgeAA") private var edgeAA = 1
     @AppStorage("px.aaStrength") private var aaStrength = 0.30
     @AppStorage("px.smaa") private var smaa = true
-    @AppStorage("px.smaaQuality") private var smaaQuality = 2
+    @AppStorage("px.smaaQuality") private var smaaQuality = 1
 
     var body: some View {
         VStack(spacing: 9) {
@@ -890,8 +890,8 @@ private struct ImagePanelView: View {
         u.set(0, forKey: "px.edgeAA")
         u.set(0.30, forKey: "px.aaStrength")
         u.set(true, forKey: "px.smaa")
-        u.set(2, forKey: "px.smaaQuality")
-        u.set(0.3, forKey: "px.deblock")
+        u.set(1, forKey: "px.smaaQuality")
+        u.set(0.0, forKey: "px.deblock")
         u.set(1, forKey: "px.magicMSAA")
         // AI explizit -> HDR-Auto aus (8-Bit-Pfad zeigt bei HDR die Farbverschiebung).
         // HDR-Profil -> Auto an (10-Bit bleibt korrekt).
