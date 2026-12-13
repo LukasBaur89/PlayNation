@@ -86,6 +86,11 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.aiHdr"];
         } else if ([k isEqualToString:@"aiDetail"] || [k isEqualToString:@"px.aiDetail"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.aiDetail"];
+        } else if ([k isEqualToString:@"aiDetailEvery"] || [k isEqualToString:@"px.aiDetailEvery"]) {
+            int n = [v intValue];
+            if (n < 1) n = 1;
+            if (n > 4) n = 4;
+            [ud2 setInteger:n forKey:@"px.aiDetailEvery"];
         } else if ([k isEqualToString:@"aiDetailStrength"] || [k isEqualToString:@"px.aiDetailStrength"]) {
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
@@ -1202,6 +1207,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _Atomic int _aiReadIdx;
     _Atomic int _aiWriteIdx;
     BOOL _aiFailed;
+    int _aiFrame;
     id<MTLComputePipelineState> _yuvPipe;
     id<MTLComputePipelineState> _bgraPipe;
     id<MTLComputePipelineState> _p010Pipe;
@@ -1893,7 +1899,14 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 atomic_store(&_aiHave, 0);
             }
             // 6300: asynchrones AI-Detail. Der Hauptpfad wartet nie auf MagicSR.
-            if (detailOk && _texAiSdr && _texAiUpA && _texAiUpB && atomic_load(&_aiBusy) == 0) {
+            // 6301: optional nur alle N Frames neu rechnen, Detail bleibt stehen.
+            int every = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiDetailEvery"]
+                      ? (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.aiDetailEvery"] : 2;
+            if (every < 1) every = 1;
+            if (every > 4) every = 4;
+            BOOL runAI = (atomic_load(&_aiHave) == 0) || ((_aiFrame % every) == 0);
+            _aiFrame++;
+            if (detailOk && _texAiSdr && _texAiUpA && _texAiUpB && atomic_load(&_aiBusy) == 0 && runAI) {
                 uint32_t asz[2] = { (uint32_t)sw, (uint32_t)sh };
                 enc = [cb computeCommandEncoder];
                 [enc setTexture:srcTex atIndex:0];
