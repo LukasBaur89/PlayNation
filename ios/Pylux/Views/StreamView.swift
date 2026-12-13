@@ -789,6 +789,7 @@ private struct ImagePanelView: View {
     @AppStorage("px.chromaBilateral") private var chroma = false
     @AppStorage("px.temporalDenoise") private var temporal = 0.0
     @AppStorage("px.easu") private var easu = false
+    @AppStorage("px.aiHdr") private var aiHdr = false
     @AppStorage("px.edgeAA") private var edgeAA = 1
     @AppStorage("px.aaStrength") private var aaStrength = 0.30
     @AppStorage("px.smaa") private var smaa = true
@@ -876,6 +877,8 @@ private struct ImagePanelView: View {
                     set: { temporal = $0 ? 0.4 : 0.0 }
                 )).toggleStyle(.switch).font(.system(size: 12)).foregroundColor(.white)
                 Toggle("EASU", isOn: $easu)
+                    .toggleStyle(.switch).font(.system(size: 12)).foregroundColor(.white)
+                Toggle("AI-HDR", isOn: $aiHdr)
                     .toggleStyle(.switch).font(.system(size: 12)).foregroundColor(.white)
                 Spacer()
             }

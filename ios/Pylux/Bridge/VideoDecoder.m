@@ -81,6 +81,8 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.cleanStrength"];
+        } else if ([k isEqualToString:@"aiHdr"] || [k isEqualToString:@"px.aiHdr"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.aiHdr"];
         } else if ([k isEqualToString:@"easu"] || [k isEqualToString:@"px.easu"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.easu"];
         } else if ([k isEqualToString:@"smaa"] || [k isEqualToString:@"px.smaa"]) {
@@ -513,6 +515,7 @@ static NSString *PXFSRShaderSource(void) {
      "                           constant int &tenBit [[buffer(1)]],\n"
      "                           constant int &use2020 [[buffer(2)]],\n"
      "                           constant int &chromaMode [[buffer(3)]],\n"
+     "                           constant int &tonemapAI [[buffer(4)]],\n"
      "                           uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -560,7 +563,19 @@ static NSString *PXFSRShaderSource(void) {
      "        rgb.g = yy - 0.1873 * cb - 0.4681 * cr;\n"
      "        rgb.b = yy + 1.8556 * cb;\n"
      "    }\n"
+     "    if (tonemapAI != 0) rgb = pow(saturate(rgb), 0.70f);\n"
      "    outTex.write(float4(saturate(rgb), 1.0), gid);\n"
+     "}\n"
+     "\n"
+     "kernel void px_pq_inverse(texture2d<float, access::sample> src [[texture(0)]],\n"
+     "                          texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                          constant uint2 &size [[buffer(0)]],\n"
+     "                          uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float2 uv = (float2(gid) + 0.5f) / float2(size);\n"
+     "    float3 c = pow(saturate(src.sample(s, uv).rgb), 1.4285714f);\n"
+     "    dst.write(float4(c, 1.0f), gid);\n"
      "}\n"
      "\n"
      "inline void px_easu_set(thread float2 &dir, thread float &len, float2 pp,\n"
@@ -1139,6 +1154,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _bgraPipe;
     id<MTLComputePipelineState> _p010Pipe;
     id<MTLComputePipelineState> _rcasPipe;
+    id<MTLComputePipelineState> _pqInvPipe;
     id<MTLComputePipelineState> _easuPipe;
     id<MTLComputePipelineState> _dnPipe;
     id<MTLComputePipelineState> _cleanPipe;
@@ -1153,6 +1169,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLTexture> _texEasu;
     id<MTLTexture> _texRcas;
     id<MTLTexture> _texFinal;
+    id<MTLTexture> _texPqOut;
+    int _pqW, _pqH;
     id<MTLTexture> _texDn;
     id<MTLTexture> _texDn2;
     id<MTLTexture> _texClean;
@@ -1237,6 +1255,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _bgraPipe = [self pipeline:lib name:@"px_store_bgra"];
     _p010Pipe = [self pipeline:lib name:@"px_store_p010"];
     _rcasPipe = [self pipeline:lib name:@"px_rcas"];
+    _pqInvPipe = [self pipeline:lib name:@"px_pq_inverse"];
     _easuPipe = [self pipeline:lib name:@"px_easu"];
     _dnPipe = [self pipeline:lib name:@"px_denoise"];
     _cleanPipe = [self pipeline:lib name:@"px_clean"];
@@ -1312,6 +1331,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _histValid = NO;
     _texRcas = nil;
     _texFinal = nil;
+    _texPqOut = nil;
     _texMagView = nil;
     _magViewW = _magViewH = 0;
     _texPost = nil;
@@ -1416,10 +1436,12 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
 
 - (void)ensureTexturesSrcW:(int)sw srcH:(int)sh outW:(int)ow outH:(int)oh tenBit:(BOOL)tenBit {
     int superRes = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.superRes"];
-    BOOL magic = (superRes == 3 || superRes == 4);
     NSNumber *hdrAutoNum = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.hdrAuto"];
     BOOL hdrAuto = hdrAutoNum ? [hdrAutoNum boolValue] : YES;
-    if (magic && tenBit && hdrAuto) magic = NO; // HDR: 10-Bit-MetalFX statt 8-Bit-MagicSR
+    BOOL aiHdr = tenBit && ([[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiHdr"]
+                 ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.aiHdr"] : NO);
+    BOOL magic = (superRes == 3 || superRes == 4) && (!tenBit || aiHdr);
+    if (magic && tenBit && hdrAuto && !aiHdr) magic = NO; // HDR: 10-Bit-MetalFX statt 8-Bit-MagicSR
     if (magic) tenBit = NO; // MagicSR image path is RGBA8/LDR
     MTLPixelFormat want = magic ? MTLPixelFormatRGBA8Unorm
                                 : (tenBit ? MTLPixelFormatBGR10A2Unorm : MTLPixelFormatBGRA8Unorm);
@@ -1540,7 +1562,12 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         // Automatisch auf den 10-Bit-MetalFX-Pfad wechseln; abschaltbar.
         NSNumber *hdrAutoNum = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.hdrAuto"];
         BOOL hdrAuto = hdrAutoNum ? [hdrAutoNum boolValue] : YES;
-        BOOL magic = (superRes == 3 || superRes == 4) && !(tenBit && hdrAuto);
+        // 6296: AI-HDR-Option. MagicSR bekommt ein wahrnehmungsnahes Bild
+        // (PQ-Gamma), danach wird zurueck nach PQ gerechnet.
+        BOOL aiHdr = tenBit && ([[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiHdr"]
+                     ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.aiHdr"] : NO);
+        BOOL magic = (superRes == 3 || superRes == 4) && (!tenBit || aiHdr);
+        if (magic && tenBit && hdrAuto && !aiHdr) magic = NO;
         static BOOL loggedSourceFormat = NO;
         if (!loggedSourceFormat) {
             loggedSourceFormat = YES;
@@ -1638,10 +1665,12 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         int use2020 = tenBit ? 1 : 0;
         int chromaMode = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.chromaBilateral"]
                        ? ([[NSUserDefaults standardUserDefaults] boolForKey:@"px.chromaBilateral"] ? 1 : 0) : 1;
+        int tonemapAI = aiHdr ? 1 : 0;
         [enc setBytes:&srcSize length:sizeof(srcSize) atIndex:0];
         [enc setBytes:&ten length:sizeof(ten) atIndex:1];
         [enc setBytes:&use2020 length:sizeof(use2020) atIndex:2];
         [enc setBytes:&chromaMode length:sizeof(chromaMode) atIndex:3];
+        [enc setBytes:&tonemapAI length:sizeof(tonemapAI) atIndex:4];
         [self dispatch:enc pipe:_yuvPipe w:sw h:sh];
 
         [enc endEncoding];
@@ -2196,6 +2225,31 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                     [enc endEncoding];
                     storeTex = _texDnOut2;
                 }
+            }
+        }
+
+        // 6296: AI-HDR. MagicSR arbeitet auf dem gamma-angehobenen PQ-Bild;
+        // hier wird das Ergebnis wieder nach PQ codiert.
+        if (aiHdr && _pqInvPipe) {
+            if (!_texPqOut || _pqW != storeW || _pqH != storeH) {
+                _texPqOut = nil;
+                MTLTextureDescriptor *td = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:MTLPixelFormatBGR10A2Unorm
+                                                 width:storeW height:storeH mipmapped:NO];
+                td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                td.storageMode = MTLStorageModePrivate;
+                _texPqOut = [_device newTextureWithDescriptor:td];
+                _pqW = storeW; _pqH = storeH;
+            }
+            if (_texPqOut) {
+                uint32_t psz[2] = { (uint32_t)storeW, (uint32_t)storeH };
+                enc = [cb computeCommandEncoder];
+                [enc setTexture:storeTex atIndex:0];
+                [enc setTexture:_texPqOut atIndex:1];
+                [enc setBytes:&psz length:sizeof(psz) atIndex:0];
+                [self dispatch:enc pipe:_pqInvPipe w:storeW h:storeH];
+                [enc endEncoding];
+                storeTex = _texPqOut;
             }
         }
 
