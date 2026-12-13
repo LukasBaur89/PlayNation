@@ -85,6 +85,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.easu"];
         } else if ([k isEqualToString:@"smaa"] || [k isEqualToString:@"px.smaa"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.smaa"];
+        } else if ([k isEqualToString:@"chromaBilateral"] || [k isEqualToString:@"px.chromaBilateral"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.chromaBilateral"];
         } else if ([k isEqualToString:@"smaaQuality"] || [k isEqualToString:@"px.smaaQuality"]) {
             int q = [v intValue];
             if (q < 0) q = 0;
@@ -495,12 +497,34 @@ static NSString *PXFSRShaderSource(void) {
      "                           constant uint2 &size [[buffer(0)]],\n"
      "                           constant int &tenBit [[buffer(1)]],\n"
      "                           constant int &use2020 [[buffer(2)]],\n"
+     "                           constant int &chromaMode [[buffer(3)]],\n"
      "                           uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
      "    float2 uv = (float2(gid) + 0.5) / float2(size);\n"
      "    float y = texY.sample(s, uv).r;\n"
-     "    float2 c = texC.sample(s, uv).rg;\n"
+     "    float2 c;\n"
+     "    if (chromaMode != 0) {\n"
+     "        // 6288: luma-gefuehrtes Chroma (joint bilateral). Verhindert\n"
+     "        // Farbsaume an Kanten, ohne flaechige Farbverlaeufe zu kippen.\n"
+     "        float2 cpx = 1.0 / float2(texC.get_width(), texC.get_height());\n"
+     "        float2 acc = float2(0.0);\n"
+     "        float wacc = 0.0;\n"
+     "        for (int j = -1; j <= 1; j += 2) {\n"
+     "            for (int i = -1; i <= 1; i += 2) {\n"
+     "                float2 off = float2((float)i * 0.25 * cpx.x, (float)j * 0.25 * cpx.y);\n"
+     "                float2 cc = texC.sample(s, uv + off).rg;\n"
+     "                float yy = texY.sample(s, uv + off).r;\n"
+     "                float d = yy - y;\n"
+     "                float w = exp(-(d * d) / 0.0015);\n"
+     "                acc += cc * w;\n"
+     "                wacc += w;\n"
+     "            }\n"
+     "        }\n"
+     "        c = acc / max(wacc, 1e-4);\n"
+     "    } else {\n"
+     "        c = texC.sample(s, uv).rg;\n"
+     "    }\n"
      "    float yy, cb, cr;\n"
      "    if (tenBit != 0) {\n"
      "        yy = (y * 1023.0 - 64.0) / 876.0;\n"
@@ -1501,9 +1525,12 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         uint32_t srcSize[2] = { (uint32_t)sw, (uint32_t)sh };
         int ten = tenBit ? 1 : 0;
         int use2020 = tenBit ? 1 : 0;
+        int chromaMode = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.chromaBilateral"]
+                       ? ([[NSUserDefaults standardUserDefaults] boolForKey:@"px.chromaBilateral"] ? 1 : 0) : 1;
         [enc setBytes:&srcSize length:sizeof(srcSize) atIndex:0];
         [enc setBytes:&ten length:sizeof(ten) atIndex:1];
         [enc setBytes:&use2020 length:sizeof(use2020) atIndex:2];
+        [enc setBytes:&chromaMode length:sizeof(chromaMode) atIndex:3];
         [self dispatch:enc pipe:_yuvPipe w:sw h:sh];
 
         [enc endEncoding];
