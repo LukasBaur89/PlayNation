@@ -81,6 +81,12 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.cleanStrength"];
+        } else if ([k isEqualToString:@"temporalDenoise"] || [k isEqualToString:@"tdenoise"] ||
+                   [k isEqualToString:@"px.temporalDenoise"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 0.8f) f = 0.8f;
+            [ud2 setFloat:f forKey:@"px.temporalDenoise"];
         } else if ([k isEqualToString:@"magicDenoise"] || [k isEqualToString:@"px.magicDenoise"]) {
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
@@ -770,6 +776,27 @@ static NSString *PXFSRShaderSource(void) {
      "    dst.write(float4(o, 1.0), gid);\n"
      "}\n"
      "\n"
+     "// 6281: bewegungsadaptives temporales Denoise. Bei ruhigen Pixeln wird\n"
+     "// mit dem vorherigen Frame gemittelt (Rauschen sinkt), bei Bewegung nicht.\n"
+     "kernel void px_tdenoise(texture2d<float, access::read> cur [[texture(0)]],\n"
+     "                        texture2d<float, access::read> hist [[texture(1)]],\n"
+     "                        texture2d<float, access::write> dst [[texture(2)]],\n"
+     "                        constant uint2 &size [[buffer(0)]],\n"
+     "                        constant float &strength [[buffer(1)]],\n"
+     "                        constant int &valid [[buffer(2)]],\n"
+     "                        uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    float3 c = cur.read(gid).rgb;\n"
+     "    if (valid == 0) { dst.write(float4(c, 1.0), gid); return; }\n"
+     "    float3 h = hist.read(gid).rgb;\n"
+     "    float lc = dot(c, float3(0.2126, 0.7152, 0.0722));\n"
+     "    float lh = dot(h, float3(0.2126, 0.7152, 0.0722));\n"
+     "    float d = lc - lh;\n"
+     "    float w = strength * exp(-(d * d) / 0.0015f);\n"
+     "    float3 o = mix(c, h, w);\n"
+     "    dst.write(float4(o, 1.0), gid);\n"
+     "}\n"
+     "\n"
      "kernel void px_edgeaa(texture2d<float, access::read> src [[texture(0)]],\n"
      "                      texture2d<float, access::write> dst [[texture(1)]],\n"
      "                      constant uint2 &size [[buffer(0)]],\n"
@@ -818,6 +845,7 @@ static NSString *PXFSRShaderSource(void) {
     id<MTLComputePipelineState> _rcasPipe;
     id<MTLComputePipelineState> _dnPipe;
     id<MTLComputePipelineState> _cleanPipe;
+    id<MTLComputePipelineState> _tdenPipe;
     id<MTLComputePipelineState> _aaPipe;
     id<MTLFXSpatialScaler> _scaler;
     CVMetalTextureCacheRef _texCache;
@@ -828,6 +856,10 @@ static NSString *PXFSRShaderSource(void) {
     id<MTLTexture> _texDn;
     id<MTLTexture> _texDn2;
     id<MTLTexture> _texClean;
+    id<MTLTexture> _texHistA;
+    id<MTLTexture> _texHistB;
+    int _histW, _histH;
+    BOOL _histValid;
     // 6241: Entkoernung auf der fertigen Zielgroesse (nach der Skalierung)
     id<MTLTexture> _texDnOut;
     id<MTLTexture> _texDnOut2;
@@ -893,6 +925,7 @@ static NSString *PXFSRShaderSource(void) {
     _rcasPipe = [self pipeline:lib name:@"px_rcas"];
     _dnPipe = [self pipeline:lib name:@"px_denoise"];
     _cleanPipe = [self pipeline:lib name:@"px_clean"];
+    _tdenPipe = [self pipeline:lib name:@"px_tdenoise"];
     _aaPipe = [self pipeline:lib name:@"px_edgeaa"];
     if (!_yuvPipe || !_bgraPipe || !_p010Pipe || !_rcasPipe || !_dnPipe) {
         os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[Upscale] Pipeline creation failed");
@@ -935,6 +968,9 @@ static NSString *PXFSRShaderSource(void) {
     _texDn = nil;
     _texDn2 = nil;
     _texClean = nil;
+    _texHistA = nil;
+    _texHistB = nil;
+    _histValid = NO;
     _texRcas = nil;
     _texFinal = nil;
     _texMagView = nil;
@@ -1071,6 +1107,9 @@ static NSString *PXFSRShaderSource(void) {
         _texDn = [_device newTextureWithDescriptor:dd];
         _texDn2 = [_device newTextureWithDescriptor:dd];
         _texClean = [_device newTextureWithDescriptor:dd];
+        _texHistA = [_device newTextureWithDescriptor:dd];
+        _texHistB = [_device newTextureWithDescriptor:dd];
+        _histW = sw; _histH = sh; _histValid = NO;
         _texW = sw; _texH = sh;
         _scaler = nil;
     }
@@ -1320,6 +1359,32 @@ static NSString *PXFSRShaderSource(void) {
             [self dispatch:enc pipe:_cleanPipe w:sw h:sh];
             [enc endEncoding];
             srcTex = _texClean;
+        }
+
+        // 6281: temporales Denoise. Nur bei ruhigen Pixeln mischen; bei
+        // Bewegung bleibt das aktuelle Bild stehen (keine Geister).
+        float tdnAmt = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.temporalDenoise"]
+                     ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.temporalDenoise"] : 0.0f;
+        if (tdnAmt < 0.0f) tdnAmt = 0.0f;
+        if (tdnAmt > 0.8f) tdnAmt = 0.8f;
+        if (tdnAmt > 0.005f && _tdenPipe && _texHistA && _texHistB) {
+            uint32_t tdnSize[2] = { (uint32_t)sw, (uint32_t)sh };
+            int valid = _histValid ? 1 : 0;
+            id<MTLTexture> outTex = _texHistB;
+            enc = [cb computeCommandEncoder];
+            [enc setTexture:srcTex atIndex:0];
+            [enc setTexture:_texHistA atIndex:1];
+            [enc setTexture:outTex atIndex:2];
+            [enc setBytes:&tdnSize length:sizeof(tdnSize) atIndex:0];
+            [enc setBytes:&tdnAmt length:sizeof(tdnAmt) atIndex:1];
+            [enc setBytes:&valid length:sizeof(valid) atIndex:2];
+            [self dispatch:enc pipe:_tdenPipe w:sw h:sh];
+            [enc endEncoding];
+            srcTex = outTex;
+            id<MTLTexture> tmp = _texHistA;
+            _texHistA = _texHistB;
+            _texHistB = tmp;
+            _histValid = YES;
         }
 
         if (magic) {
