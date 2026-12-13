@@ -869,10 +869,16 @@ class StreamInput {
             let r = applyDeadzone(st.rx - stickCentre.rx, ry, dzR)
             lastRawR = (rawRX, rawRY)
             lastSentR = (r.x, r.y)
+            // 6268: Y-Achse des rechten Sticks optional umdrehen. Manche
+            // Spiele/Profile erwarten die Kameraachse andersherum; ohne
+            // In-Game-Option ist das der einzige Weg, "unten = unten" zu
+            // erzwingen. Live via params.txt (invertRY=0/1).
+            let invertRY = UserDefaults.standard.object(forKey: "px.invertRY") != nil
+                ? UserDefaults.standard.bool(forKey: "px.invertRY") : false
             state.left_x = axis16(l.x)
             state.left_y = axis16(-l.y)
             state.right_x = axis16(r.x)
-            state.right_y = axis16(-r.y)
+            state.right_y = axis16(invertRY ? r.y : -r.y)
         } else if let micro = controller.microGamepad {
             if micro.buttonA.isPressed { state.buttons |= UInt32(1 << 0) }
             if micro.buttonX.isPressed { state.buttons |= UInt32(1 << 2) }

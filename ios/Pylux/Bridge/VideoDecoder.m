@@ -159,6 +159,8 @@ static void PXApplyLiveParams(void) {
             if (m < 2) m = 2;
             if (m > 10) m = 10;
             [ud2 setInteger:m forKey:@"px.stickConfirm"];
+        } else if ([k isEqualToString:@"invertRY"] || [k isEqualToString:@"px.invertRY"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.invertRY"];
         }
     }
     [[NSFileManager defaultManager] removeItemAtPath:pp error:nil];
