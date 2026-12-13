@@ -210,7 +210,9 @@ class StreamInput {
                 stickPending = f
                 stickPendingCount = 1
             }
-            if stickPendingCount >= 3 {
+            let need = UserDefaults.standard.object(forKey: "px.stickConfirm") != nil
+                ? max(2, min(10, UserDefaults.standard.integer(forKey: "px.stickConfirm"))) : 3
+            if stickPendingCount >= need {
                 lastStable = f
                 stickPendingCount = 0
                 return lastStable
@@ -855,8 +857,16 @@ class StreamInput {
                 ? UserDefaults.standard.float(forKey: "px.stickDeadzoneR") : 0.22
             let dzL = max(0.05, min(0.40, dzLraw))
             let dzR = max(0.05, min(0.40, dzRraw))
+            // 6265: reine Y-Deadzone gegen den positiven Drift des rechten
+            // Sticks. X bleibt voll responsiv; nur die vertikale Ruhe wird
+            // groesser ausgeblendet.
+            let dzRYraw = UserDefaults.standard.object(forKey: "px.stickDeadzoneRY") != nil
+                ? UserDefaults.standard.float(forKey: "px.stickDeadzoneRY") : 0.0
+            let dzRY = max(0.0, min(0.40, dzRYraw))
+            var ry = st.ry - stickCentre.ry
+            if abs(ry) < dzRY { ry = 0 }
             let l = applyDeadzone(st.lx - stickCentre.lx, st.ly - stickCentre.ly, dzL)
-            let r = applyDeadzone(st.rx - stickCentre.rx, st.ry - stickCentre.ry, dzR)
+            let r = applyDeadzone(st.rx - stickCentre.rx, ry, dzR)
             lastRawR = (rawRX, rawRY)
             lastSentR = (r.x, r.y)
             state.left_x = axis16(l.x)

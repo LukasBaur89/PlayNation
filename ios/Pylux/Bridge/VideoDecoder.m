@@ -142,6 +142,11 @@ static void PXApplyLiveParams(void) {
             if (f < 0.05f) f = 0.05f;
             if (f > 0.40f) f = 0.40f;
             [ud2 setFloat:f forKey:@"px.stickDeadzoneR"];
+        } else if ([k isEqualToString:@"dzRY"] || [k isEqualToString:@"stickDeadzoneRY"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 0.40f) f = 0.40f;
+            [ud2 setFloat:f forKey:@"px.stickDeadzoneRY"];
         } else if ([k isEqualToString:@"stickRecal"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.stickRecal"];
         } else if ([k isEqualToString:@"stickMode"] || [k isEqualToString:@"px.stickFilterMode"]) {
@@ -149,6 +154,11 @@ static void PXApplyLiveParams(void) {
             if (m < 0) m = 0;
             if (m > 2) m = 2;
             [ud2 setInteger:m forKey:@"px.stickFilterMode"];
+        } else if ([k isEqualToString:@"stickConfirm"] || [k isEqualToString:@"px.stickConfirm"]) {
+            int m = [v intValue];
+            if (m < 2) m = 2;
+            if (m > 10) m = 10;
+            [ud2 setInteger:m forKey:@"px.stickConfirm"];
         }
     }
     [[NSFileManager defaultManager] removeItemAtPath:pp error:nil];
