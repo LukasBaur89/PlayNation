@@ -75,7 +75,13 @@ static void PXApplyLiveParams(void) {
         NSString *v = [[ln substringFromIndex:eq.location + 1]
                        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
         NSUserDefaults *ud2 = [NSUserDefaults standardUserDefaults];
-        if ([k isEqualToString:@"magicDenoise"] || [k isEqualToString:@"px.magicDenoise"]) {
+        if ([k isEqualToString:@"clean"] || [k isEqualToString:@"cleanStrength"] ||
+            [k isEqualToString:@"px.cleanStrength"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.cleanStrength"];
+        } else if ([k isEqualToString:@"magicDenoise"] || [k isEqualToString:@"px.magicDenoise"]) {
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
             if (f > 2.0f) f = 2.0f;
@@ -728,6 +734,35 @@ static NSString *PXFSRShaderSource(void) {
      "    dst.write(float4(clamp(c + (outl - l), 0.0, 1.0), 1.0), gid);\n"
      "}\n"
      "\n"
+     "// 6276: bilateraler Reiniger gegen Moskito-Rauschen/Blockkanten.\n"
+     "// Kanten bleiben stehen, weil nur Nachbarn mit aehnlicher Luma mischen.\n"
+     "kernel void px_clean(texture2d<float, access::read> src [[texture(0)]],\n"
+     "                      texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                      constant uint2 &size [[buffer(0)]],\n"
+     "                      constant float &strength [[buffer(1)]],\n"
+     "                      uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    int2 p = int2(gid);\n"
+     "    int2 mx = int2(size) - 1;\n"
+     "    float3 c = src.read(uint2(p)).rgb;\n"
+     "    float lc = dot(c, float3(0.2126, 0.7152, 0.0722));\n"
+     "    float3 sum = float3(0.0);\n"
+     "    float wsum = 0.0;\n"
+     "    for (int dy = -1; dy <= 1; dy++) {\n"
+     "        for (int dx = -1; dx <= 1; dx++) {\n"
+     "            int2 q = clamp(p + int2(dx, dy), int2(0), mx);\n"
+     "            float3 s = src.read(uint2(q)).rgb;\n"
+     "            float ls = dot(s, float3(0.2126, 0.7152, 0.0722));\n"
+     "            float d = ls - lc;\n"
+     "            float w = exp(-(d * d) / 0.0018f);\n"
+     "            sum += s * w;\n"
+     "            wsum += w;\n"
+     "        }\n"
+     "    }\n"
+     "    float3 o = mix(c, sum / max(wsum, 1e-4f), strength);\n"
+     "    dst.write(float4(o, 1.0), gid);\n"
+     "}\n"
+     "\n"
      "kernel void px_edgeaa(texture2d<float, access::read> src [[texture(0)]],\n"
      "                      texture2d<float, access::write> dst [[texture(1)]],\n"
      "                      constant uint2 &size [[buffer(0)]],\n"
@@ -775,6 +810,7 @@ static NSString *PXFSRShaderSource(void) {
     id<MTLComputePipelineState> _p010Pipe;
     id<MTLComputePipelineState> _rcasPipe;
     id<MTLComputePipelineState> _dnPipe;
+    id<MTLComputePipelineState> _cleanPipe;
     id<MTLComputePipelineState> _aaPipe;
     id<MTLFXSpatialScaler> _scaler;
     CVMetalTextureCacheRef _texCache;
@@ -784,6 +820,7 @@ static NSString *PXFSRShaderSource(void) {
     id<MTLTexture> _texFinal;
     id<MTLTexture> _texDn;
     id<MTLTexture> _texDn2;
+    id<MTLTexture> _texClean;
     // 6241: Entkoernung auf der fertigen Zielgroesse (nach der Skalierung)
     id<MTLTexture> _texDnOut;
     id<MTLTexture> _texDnOut2;
@@ -848,6 +885,7 @@ static NSString *PXFSRShaderSource(void) {
     _p010Pipe = [self pipeline:lib name:@"px_store_p010"];
     _rcasPipe = [self pipeline:lib name:@"px_rcas"];
     _dnPipe = [self pipeline:lib name:@"px_denoise"];
+    _cleanPipe = [self pipeline:lib name:@"px_clean"];
     _aaPipe = [self pipeline:lib name:@"px_edgeaa"];
     if (!_yuvPipe || !_bgraPipe || !_p010Pipe || !_rcasPipe || !_dnPipe) {
         os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[Upscale] Pipeline creation failed");
@@ -889,6 +927,7 @@ static NSString *PXFSRShaderSource(void) {
     _texYUV = nil;
     _texDn = nil;
     _texDn2 = nil;
+    _texClean = nil;
     _texRcas = nil;
     _texFinal = nil;
     _texMagView = nil;
@@ -1024,6 +1063,7 @@ static NSString *PXFSRShaderSource(void) {
         dd.storageMode = MTLStorageModePrivate;
         _texDn = [_device newTextureWithDescriptor:dd];
         _texDn2 = [_device newTextureWithDescriptor:dd];
+        _texClean = [_device newTextureWithDescriptor:dd];
         _texW = sw; _texH = sh;
         _scaler = nil;
     }
@@ -1255,6 +1295,24 @@ static NSString *PXFSRShaderSource(void) {
                 [enc endEncoding];
                 srcTex = _texDn2;
             }
+        }
+
+        // 6276: bilateraler Reiniger (Moskito-Rauschen, Blockkanten). Optional,
+        // live ueber px.cleanStrength; laeuft vor jedem Upscaler.
+        float cleanAmt = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.cleanStrength"]
+                       ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.cleanStrength"] : 0.0f;
+        if (cleanAmt < 0.0f) cleanAmt = 0.0f;
+        if (cleanAmt > 1.0f) cleanAmt = 1.0f;
+        if (cleanAmt > 0.005f && _cleanPipe && _texClean) {
+            uint32_t cleanSize[2] = { (uint32_t)sw, (uint32_t)sh };
+            enc = [cb computeCommandEncoder];
+            [enc setTexture:srcTex atIndex:0];
+            [enc setTexture:_texClean atIndex:1];
+            [enc setBytes:&cleanSize length:sizeof(cleanSize) atIndex:0];
+            [enc setBytes:&cleanAmt length:sizeof(cleanAmt) atIndex:1];
+            [self dispatch:enc pipe:_cleanPipe w:sw h:sh];
+            [enc endEncoding];
+            srcTex = _texClean;
         }
 
         if (magic) {
