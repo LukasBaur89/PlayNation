@@ -304,8 +304,12 @@ typedef struct PyluxChiakiAudioOutput {
     PXAudioParams params;
     int paramsDirty;
     pthread_mutex_t param_mtx;
-    dispatch_source_t paramTimer;
 } PyluxChiakiAudioOutput;
+
+// Ein globaler Parameter-Timer reicht (es gibt immer nur einen Stream).
+// Dispatch-Quellen duerfen unter ARC nicht in einem C-Struct liegen.
+static dispatch_source_t g_audio_param_timer;
+static PyluxChiakiAudioOutput *g_audio_param_owner;
 
 static size_t ring_space(PyluxChiakiAudioOutput *a) {
     return a->ring_cap - a->byte_count;
@@ -478,16 +482,19 @@ void *ios_chiaki_audio_output_create(void) {
 
     // Parameter-Poller: liest die Live-Regler alle 200 ms und markiert sie
     // fuer den Audio-Thread. Laeuft auf dem Main-Queue, nie im Callback.
-    ao->paramTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-                                            dispatch_get_main_queue());
-    if (ao->paramTimer) {
-        dispatch_source_set_timer(ao->paramTimer,
-                                  dispatch_time(DISPATCH_TIME_NOW, 200ull * NSEC_PER_MSEC),
-                                  200ull * NSEC_PER_MSEC, 50ull * NSEC_PER_MSEC);
-        dispatch_source_set_event_handler(ao->paramTimer, ^{
-            px_params_tick(ao);
-        });
-        dispatch_resume(ao->paramTimer);
+    g_audio_param_owner = ao;
+    if (!g_audio_param_timer) {
+        g_audio_param_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+                                                     dispatch_get_main_queue());
+        if (g_audio_param_timer) {
+            dispatch_source_set_timer(g_audio_param_timer,
+                                      dispatch_time(DISPATCH_TIME_NOW, 200ull * NSEC_PER_MSEC),
+                                      200ull * NSEC_PER_MSEC, 50ull * NSEC_PER_MSEC);
+            dispatch_source_set_event_handler(g_audio_param_timer, ^{
+                px_params_tick(g_audio_param_owner);
+            });
+            dispatch_resume(g_audio_param_timer);
+        }
     }
     return ao;
 }
@@ -496,10 +503,7 @@ void ios_chiaki_audio_output_free(void *ptr) {
     if (!ptr)
         return;
     PyluxChiakiAudioOutput *ao = ptr;
-    if (ao->paramTimer) {
-        dispatch_source_cancel(ao->paramTimer);
-        ao->paramTimer = nil;
-    }
+    if (g_audio_param_owner == ao) g_audio_param_owner = NULL;
     run_on_main(^{
         audio_teardown(ao);
     });
