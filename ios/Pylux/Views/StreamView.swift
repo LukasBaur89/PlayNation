@@ -45,6 +45,7 @@ struct StreamView: View {
     @State private var touchpadOnly: Bool
     @State private var showStats: Bool
     @State private var showAudioPanel = false
+    @State private var showImagePanel = false
     @State private var statsText: String = ""
     /// Previous cumulative dropped-frame total so the overlay can show drops *this tick*
     /// (per second) instead of a lifetime total. -1 = uninitialized.
@@ -150,6 +151,18 @@ struct StreamView: View {
                     Spacer()
                 }
                 .transition(.opacity)
+            }
+
+            // 6274: Live-Bildpanel mit Profilen (AI / HDR / nativ).
+            if showImagePanel {
+                VStack {
+                    Spacer()
+                    ImagePanelView(onClose: { showImagePanel = false })
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 86)
+                }
+                .transition(.move(edge: .bottom))
+                .zIndex(41)
             }
 
             // 6270: Live-Audio-Panel (EQ, Bass, Raum) ohne Stream zu verlassen.
@@ -361,7 +374,14 @@ struct StreamView: View {
                 }
                 // 6270: Live-Audio (10-Band-EQ, Bass, Raum/3D).
                 remoteIcon("waveform") {
+                    showImagePanel = false
                     showAudioPanel.toggle()
+                    scheduleHideOverlay()
+                }
+                // 6274: Live-Bildprofile (AI / HDR / native Schaerfe).
+                remoteIcon("camera.filters") {
+                    showAudioPanel = false
+                    showImagePanel.toggle()
                     scheduleHideOverlay()
                 }
             }
@@ -746,5 +766,119 @@ private struct AudioPanelView: View {
         u.set(w, forKey: "px.audioWidth")
         u.set(comp, forKey: "px.audioBassComp")
         u.set(true, forKey: "px.audio3D")
+    }
+}
+
+// MARK: - 6274: Live-Bildpanel
+
+private struct ImagePanelView: View {
+    let onClose: () -> Void
+
+    @AppStorage("px.superRes") private var superRes = 3
+    @AppStorage("px.magicSharpenLevel") private var sharpen = 1
+    @AppStorage("px.magicLanczos") private var lanczos = false
+    @AppStorage("px.magicPostSharp") private var postSharp = 0.0
+    @AppStorage("px.fsr1Sharpness") private var rcas = -0.15
+    @AppStorage("px.magicDenoiseOut") private var denoise = 1.0
+    @AppStorage("px.magicMSAA") private var msaa = 1
+
+    var body: some View {
+        VStack(spacing: 9) {
+            HStack(spacing: 8) {
+                Image(systemName: "camera.filters")
+                    .foregroundColor(.cyan)
+                Text("Bild")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                Text("AI · HDR · native Schärfe")
+                    .font(.system(size: 11))
+                    .foregroundColor(.white.opacity(0.55))
+                Spacer()
+                Button(action: onClose) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 20))
+                        .foregroundColor(.white.opacity(0.65))
+                }
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 8) {
+                profile("AI Scharf") { setProfile(ai: true, native: false) }
+                profile("AI Nativ") { setProfile(ai: true, native: true) }
+                profile("HDR 10") { setProfile(ai: false, native: false) }
+                profile("HDR Nativ") { setProfile(ai: false, native: true) }
+            }
+
+            HStack(spacing: 14) {
+                slider("RCAS", $rcas, -0.40...0.10, String(format: "%.2f", rcas))
+                slider("Denoise", $denoise, 0...1.5, String(format: "%.2f", denoise))
+                slider("Vendor", Binding(
+                    get: { Double(sharpen) },
+                    set: { sharpen = Int($0.rounded()) }
+                ), 0...3, "\(sharpen)")
+            }
+
+            HStack(spacing: 16) {
+                Toggle("MSAA", isOn: Binding(
+                    get: { msaa != 0 },
+                    set: { msaa = $0 ? 1 : 0 }
+                ))
+                .toggleStyle(.switch)
+                .font(.system(size: 12))
+                .foregroundColor(.white)
+                Text(superRes >= 3 ? "MagicSR (AI, 8-bit)" : "MetalFX (10-bit HDR)")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.55))
+                Spacer()
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color.black.opacity(0.72))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(Color.white.opacity(0.12), lineWidth: 1)
+        )
+    }
+
+    private func setProfile(ai: Bool, native: Bool) {
+        let u = UserDefaults.standard
+        u.set(ai ? 3 : 2, forKey: "px.superRes")
+        u.set(ai ? 1 : 0, forKey: "px.magicSharpenLevel")
+        u.set(native, forKey: "px.magicLanczos")
+        u.set(native ? -0.10 : 0.0, forKey: "px.magicPostSharp")
+        u.set(ai ? -0.15 : -0.20, forKey: "px.fsr1Sharpness")
+        u.set(1.0, forKey: "px.magicDenoiseOut")
+        u.set(1, forKey: "px.magicMSAA")
+    }
+
+    private func profile(_ name: String, _ action: @escaping () -> Void) -> some View {
+        Button(name, action: action)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundColor(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color.white.opacity(0.14)))
+            .buttonStyle(.plain)
+    }
+
+    private func slider(_ label: String, _ value: Binding<Double>,
+                        _ range: ClosedRange<Double>, _ readout: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Text(label).font(.system(size: 11, weight: .medium))
+                Spacer(minLength: 2)
+                Text(readout)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundColor(.white.opacity(0.6))
+            }
+            Slider(value: value, in: range)
+                .tint(.cyan)
+        }
+        .foregroundColor(.white)
+        .frame(maxWidth: .infinity)
     }
 }
