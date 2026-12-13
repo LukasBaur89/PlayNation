@@ -785,6 +785,7 @@ private struct ImagePanelView: View {
     @AppStorage("px.cleanStrength") private var clean = 0.5
     @AppStorage("px.deblock") private var deblock = 0.0
     @AppStorage("px.adaptiveSharp") private var adaptiveSharp = 0.0
+    @AppStorage("px.casStrength") private var casStrength = 0.0
     @AppStorage("px.chromaBilateral") private var chroma = false
     @AppStorage("px.temporalDenoise") private var temporal = 0.0
     @AppStorage("px.easu") private var easu = false
@@ -824,6 +825,7 @@ private struct ImagePanelView: View {
                 slider("RCAS", $rcas, -0.40...0.10, String(format: "%.2f", rcas))
                 slider("Denoise", $denoise, 0...1.5, String(format: "%.2f", denoise))
                 slider("Clean", $clean, 0...1, String(format: "%.2f", clean))
+                slider("CAS", $casStrength, 0...1, String(format: "%.2f", casStrength))
                 slider("Deblock", $deblock, 0...1, String(format: "%.2f", deblock))
                 slider("Adaptiv", $adaptiveSharp, 0...1, String(format: "%.2f", adaptiveSharp))
                 slider("Text-AA", Binding(

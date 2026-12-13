@@ -85,6 +85,11 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.easu"];
         } else if ([k isEqualToString:@"smaa"] || [k isEqualToString:@"px.smaa"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.smaa"];
+        } else if ([k isEqualToString:@"casStrength"] || [k isEqualToString:@"px.casStrength"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.casStrength"];
         } else if ([k isEqualToString:@"adaptiveSharp"] || [k isEqualToString:@"px.adaptiveSharp"]) {
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
@@ -819,6 +824,28 @@ static NSString *PXFSRShaderSource(void) {
      "    dst.write(float4(o, 1.0), gid);\n"
      "}\n"
      "\n"
+     "// 6291: AMD Contrast Adaptive Sharpening (CAS) auf 1080p. Billig,\n"
+     "// kantenadaptiv, keine globalen Halos.\n"
+     "kernel void px_cas(texture2d<float, access::read> src [[texture(0)]],\n"
+     "                   texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                   constant uint2 &size [[buffer(0)]],\n"
+     "                   constant float &sharp [[buffer(1)]],\n"
+     "                   uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    int2 p = int2(gid); int2 mx = int2(size) - 1;\n"
+     "    float3 c = src.read(uint2(p)).rgb;\n"
+     "    float3 n = src.read(uint2(clamp(p + int2(0, -1), int2(0), mx))).rgb;\n"
+     "    float3 e = src.read(uint2(clamp(p + int2(1, 0), int2(0), mx))).rgb;\n"
+     "    float3 s = src.read(uint2(clamp(p + int2(0, 1), int2(0), mx))).rgb;\n"
+     "    float3 w = src.read(uint2(clamp(p + int2(-1, 0), int2(0), mx))).rgb;\n"
+     "    float3 mn = min(min(min(n, e), min(s, w)), c);\n"
+     "    float3 mxv = max(max(max(n, e), max(s, w)), c);\n"
+     "    float3 amp = sqrt(saturate(min(mn, 1.0f - mxv) / max(mxv, 1e-4f)));\n"
+     "    float3 wgt = -amp * (sharp * 0.25f);\n"
+     "    float3 outc = (c + (n + e + s + w) * wgt) / (1.0f + 4.0f * wgt);\n"
+     "    dst.write(float4(clamp(outc, 0.0f, 1.0f), 1.0f), gid);\n"
+     "}\n"
+     "\n"
      "// 6290: kantenadaptives Sharpening. Flache Flaechen und Rauschen\n"
      "// bleiben unangetastet; nur echte Konturen werden nachgeschaerft.\n"
      "kernel void px_adaptive(texture2d<float, access::read> src [[texture(0)]],\n"
@@ -1111,6 +1138,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _easuPipe;
     id<MTLComputePipelineState> _dnPipe;
     id<MTLComputePipelineState> _cleanPipe;
+    id<MTLComputePipelineState> _casPipe;
     id<MTLComputePipelineState> _adaptPipe;
     id<MTLComputePipelineState> _deblockPipe;
     id<MTLComputePipelineState> _tdenPipe;
@@ -1124,6 +1152,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLTexture> _texDn;
     id<MTLTexture> _texDn2;
     id<MTLTexture> _texClean;
+    id<MTLTexture> _texCas;
     id<MTLTexture> _texAdapt;
     int _adaptW, _adaptH;
     id<MTLTexture> _texDeblock;
@@ -1207,6 +1236,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _easuPipe = [self pipeline:lib name:@"px_easu"];
     _dnPipe = [self pipeline:lib name:@"px_denoise"];
     _cleanPipe = [self pipeline:lib name:@"px_clean"];
+    _casPipe = [self pipeline:lib name:@"px_cas"];
     _adaptPipe = [self pipeline:lib name:@"px_adaptive"];
     _deblockPipe = [self pipeline:lib name:@"px_deblock"];
     _tdenPipe = [self pipeline:lib name:@"px_tdenoise"];
@@ -1271,6 +1301,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _texDn = nil;
     _texDn2 = nil;
     _texClean = nil;
+    _texCas = nil;
     _texDeblock = nil;
     _texHistA = nil;
     _texHistB = nil;
@@ -1411,6 +1442,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         _texDn = [_device newTextureWithDescriptor:dd];
         _texDn2 = [_device newTextureWithDescriptor:dd];
         _texClean = [_device newTextureWithDescriptor:dd];
+        _texCas = [_device newTextureWithDescriptor:dd];
         _texDeblock = [_device newTextureWithDescriptor:dd];
         _texHistA = [_device newTextureWithDescriptor:dd];
         _texHistB = [_device newTextureWithDescriptor:dd];
@@ -1667,6 +1699,23 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             [self dispatch:enc pipe:_cleanPipe w:sw h:sh];
             [enc endEncoding];
             srcTex = _texClean;
+        }
+
+        // 6291: AMD CAS auf 1080p (kantenadaptiv, billig).
+        float casAmt = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.casStrength"]
+                     ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.casStrength"] : 0.0f;
+        if (casAmt < 0.0f) casAmt = 0.0f;
+        if (casAmt > 1.0f) casAmt = 1.0f;
+        if (casAmt > 0.005f && _casPipe && _texCas) {
+            uint32_t casSize[2] = { (uint32_t)sw, (uint32_t)sh };
+            enc = [cb computeCommandEncoder];
+            [enc setTexture:srcTex atIndex:0];
+            [enc setTexture:_texCas atIndex:1];
+            [enc setBytes:&casSize length:sizeof(casSize) atIndex:0];
+            [enc setBytes:&casAmt length:sizeof(casAmt) atIndex:1];
+            [self dispatch:enc pipe:_casPipe w:sw h:sh];
+            [enc endEncoding];
+            srcTex = _texCas;
         }
 
         // 6289: Deblocker (nur Codec-Blockkanten, keine Motivkanten).
