@@ -2,8 +2,23 @@
 // VideoToolbox-based H.264/HEVC decoder
 
 #import "VideoDecoder.h"
-#import "Pylux-Swift.h"
 #import <VideoToolbox/VideoToolbox.h>
+
+// 6302: von Swift implementiert (NISBridge.swift). Lokale Deklaration, damit
+// der ObjC-Teil nicht vom generierten Swift-Header abhaengt.
+@protocol MTLDevice;
+@protocol MTLCommandBuffer;
+@protocol MTLTexture;
+@class NISBridge;
+@interface NISBridge : NSObject
+- (nullable instancetype)initWithDevice:(id<MTLDevice>)device
+                                    inW:(NSInteger)inW inH:(NSInteger)inH
+                                   outW:(NSInteger)outW outH:(NSInteger)outH
+                              sharpness:(float)sharpness hdr:(NSInteger)hdr;
+- (void)encode:(id<MTLCommandBuffer>)cb
+         input:(id<MTLTexture>)input
+        output:(id<MTLTexture>)output;
+@end
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreImage/CoreImage.h>
