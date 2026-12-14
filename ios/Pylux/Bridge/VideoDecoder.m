@@ -121,6 +121,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:f forKey:@"px.casStrength"];
         } else if ([k isEqualToString:@"freeze"] || [k isEqualToString:@"px.freeze"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.freeze"];
+        } else if ([k isEqualToString:@"casLuma"] || [k isEqualToString:@"px.casLuma"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.casLuma"];
         } else if ([k isEqualToString:@"refine"] || [k isEqualToString:@"px.refine"]) {
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
@@ -925,6 +927,7 @@ static NSString *PXFSRShaderSource(void) {
      "                   texture2d<float, access::write> dst [[texture(1)]],\n"
      "                   constant uint2 &size [[buffer(0)]],\n"
      "                   constant float &sharp [[buffer(1)]],\n"
+     "                   constant int &lumaOnly [[buffer(2)]],\n"
      "                   uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
      "    int2 p = int2(gid); int2 mx = int2(size) - 1;\n"
@@ -933,54 +936,29 @@ static NSString *PXFSRShaderSource(void) {
      "    float3 e = src.read(uint2(clamp(p + int2(1, 0), int2(0), mx))).rgb;\n"
      "    float3 s = src.read(uint2(clamp(p + int2(0, 1), int2(0), mx))).rgb;\n"
      "    float3 w = src.read(uint2(clamp(p + int2(-1, 0), int2(0), mx))).rgb;\n"
-     "    // 6309: CAS nur auf Luma. Frueher wurde pro Farbkanal geschaerft, was\n"
-     "    // an 4:2:0-Kanten gruen/magenta Farbsaeume erzeugt hat. Die Korrektur\n"
-     "    // wird als ein Luma-Delta auf alle Kanaele addiert: gleiche Schaerfe,\n"
-     "    // gleiche Helligkeit, aber keine Farbkante.\n"
      "    float3 w3 = float3(0.2126f, 0.7152f, 0.0722f);\n"
-     "    float lc = dot(c, w3), ln = dot(n, w3), le = dot(e, w3);\n"
-     "    float ls = dot(s, w3), lw = dot(w, w3);\n"
-     "    float mn = min(min(min(ln, le), min(ls, lw)), lc);\n"
-     "    float mxv = max(max(max(ln, le), max(ls, lw)), lc);\n"
-     "    float amp = sqrt(saturate(min(mn, 1.0f - mxv) / max(mxv, 1e-4f)));\n"
-     "    // 6293: Luma-Gate. Schatten nicht schaerfen (Rauschen), Highlights\n"
-     "    // nicht schaerfen (Neon-Halos), nur die Mittentoene.\n"
-     "    float gate = smoothstep(0.02f, 0.18f, lc) * (1.0f - smoothstep(0.72f, 0.98f, lc));\n"
-     "    float wgt = -amp * (sharp * gate * 0.25f);\n"
-     "    float lout = (lc + (ln + le + ls + lw) * wgt) / (1.0f + 4.0f * wgt);\n"
-     "    float3 outc = c + float3(lout - lc);\n"
-     "    dst.write(float4(clamp(outc, 0.0f, 1.0f), 1.0f), gid);\n"
-     "}\n"
-     "\n"
-          "// 6307: Refine auf Ausgabegroesse. Luma-only, Korrektur hart auf einen\n"
-     "// Anteil des lokalen Kontrasts begrenzt -> Halo ist konstruktiv begrenzt.\n"
-     "kernel void px_refine(texture2d<float, access::read> src [[texture(0)]],\n"
-     "                      texture2d<float, access::write> dst [[texture(1)]],\n"
-     "                      constant uint2 &size [[buffer(0)]],\n"
-     "                      constant float &amount [[buffer(1)]],\n"
-     "                      uint2 gid [[thread_position_in_grid]]) {\n"
-     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
-     "    int2 p = int2(gid); int2 mxp = int2(size) - 1;\n"
-     "    float3 c = src.read(uint2(p)).rgb;\n"
-     "    float3 u = src.read(uint2(clamp(p + int2(0, -1), int2(0), mxp))).rgb;\n"
-     "    float3 d = src.read(uint2(clamp(p + int2(0, 1), int2(0), mxp))).rgb;\n"
-     "    float3 l = src.read(uint2(clamp(p + int2(-1, 0), int2(0), mxp))).rgb;\n"
-     "    float3 r = src.read(uint2(clamp(p + int2(1, 0), int2(0), mxp))).rgb;\n"
-     "    float3 w3 = float3(0.2126f, 0.7152f, 0.0722f);\n"
-     "    float lc = dot(c, w3);\n"
-     "    float lu = dot(u, w3), ld = dot(d, w3), ll = dot(l, w3), lr = dot(r, w3);\n"
-     "    float mn = min(min(min(lc, lu), min(ld, ll)), lr);\n"
-     "    float mx = max(max(max(lc, lu), max(ld, ll)), lr);\n"
-     "    float range = mx - mn;\n"
-     "    // Hochpass auf Luma (5-Tap-Laplace), danach auf den lokalen Kontrast\n"
-     "    // begrenzt: maximal 35 Prozent Ueberschwingen, also kein Halo-Kranz.\n"
-     "    float hp = lc - 0.25f * (lu + ld + ll + lr);\n"
-     "    float gate = smoothstep(0.0015f, 0.020f, range);\n"
-     "    float lim = 0.35f * range + 0.0008f;\n"
-     "    float delta = clamp(hp * (amount * gate), -lim, lim);\n"
-     "    // Schatten/Highlights eines PQ-Bildes nicht anfassen (Rauschen, Neon).\n"
-     "    float lg = smoothstep(0.06f, 0.20f, lc) * (1.0f - smoothstep(0.80f, 0.96f, lc));\n"
-     "    float3 outc = c + float3(delta * lg);\n"
+     "    float3 outc;\n"
+     "    if (lumaOnly != 0) {\n"
+     "        // 6309: nur Luma schaerfen -> keine Farbsaeume an 4:2:0-Kanten.\n"
+     "        float lc = dot(c, w3), ln = dot(n, w3), le = dot(e, w3);\n"
+     "        float ls = dot(s, w3), lw = dot(w, w3);\n"
+     "        float mn = min(min(min(ln, le), min(ls, lw)), lc);\n"
+     "        float mxv = max(max(max(ln, le), max(ls, lw)), lc);\n"
+     "        float amp = sqrt(saturate(min(mn, 1.0f - mxv) / max(mxv, 1e-4f)));\n"
+     "        float gate = smoothstep(0.02f, 0.18f, lc) * (1.0f - smoothstep(0.72f, 0.98f, lc));\n"
+     "        float wgt = -amp * (sharp * gate * 0.25f);\n"
+     "        float lout = (lc + (ln + le + ls + lw) * wgt) / (1.0f + 4.0f * wgt);\n"
+     "        outc = c + float3(lout - lc);\n"
+     "    } else {\n"
+     "        // Bewaehrter Pfad: pro Kanal (Stand 6291-6308).\n"
+     "        float3 mn = min(min(min(n, e), min(s, w)), c);\n"
+     "        float3 mxv = max(max(max(n, e), max(s, w)), c);\n"
+     "        float3 amp = sqrt(saturate(min(mn, 1.0f - mxv) / max(mxv, 1e-4f)));\n"
+     "        float lum = dot(c, w3);\n"
+     "        float gate = smoothstep(0.02f, 0.18f, lum) * (1.0f - smoothstep(0.72f, 0.98f, lum));\n"
+     "        float3 wgt = -amp * (sharp * gate * 0.25f);\n"
+     "        outc = (c + (n + e + s + w) * wgt) / (1.0f + 4.0f * wgt);\n"
+     "    }\n"
      "    dst.write(float4(clamp(outc, 0.0f, 1.0f), 1.0f), gid);\n"
      "}\n"
      "\n"
@@ -1923,6 +1901,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             [enc setTexture:_texCas atIndex:1];
             [enc setBytes:&casSize length:sizeof(casSize) atIndex:0];
             [enc setBytes:&casAmt length:sizeof(casAmt) atIndex:1];
+            int casLuma = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.casLuma"] ? 1 : 0;
+            [enc setBytes:&casLuma length:sizeof(casLuma) atIndex:2];
             [self dispatch:enc pipe:_casPipe w:sw h:sh];
             [enc endEncoding];
             srcTex = _texCas;
