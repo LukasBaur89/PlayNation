@@ -4,21 +4,12 @@
 #import "VideoDecoder.h"
 #import <VideoToolbox/VideoToolbox.h>
 
-// 6302: von Swift implementiert (NISBridge.swift). Lokale Deklaration, damit
-// der ObjC-Teil nicht vom generierten Swift-Header abhaengt.
-@protocol MTLDevice;
-@protocol MTLCommandBuffer;
-@protocol MTLTexture;
-@class NISBridge;
-@interface NISBridge : NSObject
-- (nullable instancetype)initWithDevice:(id<MTLDevice>)device
-                                    inW:(NSInteger)inW inH:(NSInteger)inH
-                                   outW:(NSInteger)outW outH:(NSInteger)outH
-                              sharpness:(float)sharpness hdr:(NSInteger)hdr;
-- (void)encode:(id<MTLCommandBuffer>)cb
-         input:(id<MTLTexture>)input
-        output:(id<MTLTexture>)output;
-@end
+// 6304: NIS liegt in Swift (NISBridge.swift) und wird ueber C-Funktionen
+// angesprochen. So haengt der ObjC-Teil nicht vom generierten Swift-Header ab.
+extern void *px_nis_create(void *device, int inW, int inH, int outW, int outH,
+                           float sharpness, int hdr);
+extern void px_nis_encode(void *handle, void *cb, void *inTex, void *outTex);
+extern void px_nis_destroy(void *handle);
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreImage/CoreImage.h>
@@ -1249,7 +1240,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _tonemapPipe;
     id<MTLComputePipelineState> _copyHdrPipe;
     id<MTLComputePipelineState> _detailPipe;
-    NISBridge *_nis;
+    void *_nisHandle;
+    int _nisCfgInW, _nisCfgInH, _nisCfgOutW, _nisCfgOutH;
     id<MTLTexture> _texNisIn;
     id<MTLTexture> _texNisOut;
     int _nisInW, _nisInH, _nisOutW, _nisOutH;
@@ -1443,6 +1435,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _texPqOut = nil;
     _texNisIn = nil;
     _texNisOut = nil;
+    if (_nisHandle) { px_nis_destroy(_nisHandle); _nisHandle = NULL; }
     _texAiSdr = nil;
     _texAiUp = nil;
     _texAiUpA = nil;
@@ -2218,11 +2211,19 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                     }
                     float nsharp = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.nisSharp"]
                                  ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.nisSharp"] : 0.5f;
-                    if (!_nis) {
-                        _nis = [[NISBridge alloc] initWithDevice:_device inW:sw inH:sh outW:outW outH:outH
-                                                      sharpness:nsharp hdr:2];
+                    if (_nisHandle && (_nisCfgInW != sw || _nisCfgInH != sh ||
+                                       _nisCfgOutW != outW || _nisCfgOutH != outH)) {
+                        px_nis_destroy(_nisHandle);
+                        _nisHandle = NULL;
                     }
-                    if (_nis && _texNisIn && _texNisOut) {
+                    if (!_nisHandle) {
+                        _nisHandle = px_nis_create((__bridge void *)_device, sw, sh, outW, outH, nsharp, 2);
+                        if (_nisHandle) {
+                            _nisCfgInW = sw; _nisCfgInH = sh;
+                            _nisCfgOutW = outW; _nisCfgOutH = outH;
+                        }
+                    }
+                    if (_nisHandle && _texNisIn && _texNisOut) {
                         uint32_t nsz[2] = { (uint32_t)sw, (uint32_t)sh };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcTex atIndex:0];
@@ -2230,7 +2231,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                         [enc setBytes:&nsz length:sizeof(nsz) atIndex:0];
                         [self dispatch:enc pipe:_copyHdrPipe w:sw h:sh];
                         [enc endEncoding];
-                        [_nis encode:cb input:_texNisIn output:_texNisOut];
+                        px_nis_encode(_nisHandle, (__bridge void *)cb,
+                                      (__bridge void *)_texNisIn, (__bridge void *)_texNisOut);
                         preSharpTex = _texNisOut;
                         nisReady = YES;
                     }

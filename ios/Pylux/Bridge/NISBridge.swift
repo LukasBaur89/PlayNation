@@ -626,14 +626,16 @@ public struct NISError: Error, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
-// MARK: - ObjC-Bridge für den Metal-Renderer
+// MARK: - C-Bridge fuer den Metal-Renderer (VideoDecoder.m)
 
-@objcMembers
-final class NISBridge: NSObject {
+/// Haelt den Swift-Upscaler fuer den ObjC-Renderer. Nur ueber die C-Funktionen
+/// unten erreichbar, damit der ObjC-Teil nicht vom generierten Swift-Header
+/// abhaengt.
+public final class NISBridge: NSObject {
     private let upscaler: NISUpscaler
 
-    @objc init?(device: MTLDevice, inW: Int, inH: Int, outW: Int, outH: Int,
-          sharpness: Float, hdr: Int) {
+    public init?(device: MTLDevice, inW: Int, inH: Int, outW: Int, outH: Int,
+                 sharpness: Float, hdr: Int) {
         guard let u = try? NISUpscaler(
             device: device,
             inputSize: MTLSize(width: inW, height: inH, depth: 1),
@@ -645,7 +647,39 @@ final class NISBridge: NSObject {
         super.init()
     }
 
-    func encode(_ cb: MTLCommandBuffer, input: MTLTexture, output: MTLTexture) {
+    public func encode(_ cb: MTLCommandBuffer, input: MTLTexture, output: MTLTexture) {
         upscaler.encode(commandBuffer: cb, input: input, output: output)
     }
+}
+
+@_cdecl("px_nis_create")
+public func px_nis_create(_ devicePtr: UnsafeMutableRawPointer?,
+                          _ inW: Int32, _ inH: Int32,
+                          _ outW: Int32, _ outH: Int32,
+                          _ sharpness: Float, _ hdr: Int32) -> UnsafeMutableRawPointer? {
+    guard let dp = devicePtr else { return nil }
+    let dev = Unmanaged<AnyObject>.fromOpaque(dp).takeUnretainedValue() as! MTLDevice
+    guard let b = NISBridge(device: dev, inW: Int(inW), inH: Int(inH),
+                            outW: Int(outW), outH: Int(outH),
+                            sharpness: sharpness, hdr: Int(hdr)) else { return nil }
+    return Unmanaged.passRetained(b).toOpaque()
+}
+
+@_cdecl("px_nis_encode")
+public func px_nis_encode(_ handle: UnsafeMutableRawPointer?,
+                          _ cbPtr: UnsafeMutableRawPointer?,
+                          _ inPtr: UnsafeMutableRawPointer?,
+                          _ outPtr: UnsafeMutableRawPointer?) {
+    guard let h = handle, let c = cbPtr, let i = inPtr, let o = outPtr else { return }
+    let b = Unmanaged<NISBridge>.fromOpaque(h).takeUnretainedValue()
+    let cb = Unmanaged<AnyObject>.fromOpaque(c).takeUnretainedValue() as! MTLCommandBuffer
+    let inp = Unmanaged<AnyObject>.fromOpaque(i).takeUnretainedValue() as! MTLTexture
+    let out = Unmanaged<AnyObject>.fromOpaque(o).takeUnretainedValue() as! MTLTexture
+    b.encode(cb, input: inp, output: out)
+}
+
+@_cdecl("px_nis_destroy")
+public func px_nis_destroy(_ handle: UnsafeMutableRawPointer?) {
+    guard let h = handle else { return }
+    Unmanaged<NISBridge>.fromOpaque(h).release()
 }
