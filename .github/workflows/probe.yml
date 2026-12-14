@@ -1,18 +1,14 @@
-name: Toolchain Probe
-
+name: Runner Probe
 on:
   workflow_dispatch:
-
 jobs:
-  probe:
-    runs-on: macos-15-intel
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Header
-        run: |
-          export DEVELOPER_DIR=/Applications/Xcode_26.3.app
-          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          H="$SDK/System/Library/Frameworks/VideoToolbox.framework/Headers"
-          echo "===== Frame ====="
-          cat "$H/VTFrameProcessorFrame.h"
-          echo "===== Params ====="
-          cat "$H/VTFrameProcessorParameters.h"
+      - run: echo linux-ok
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - run: echo mac-ok && uname -m && ls -d /Applications/Xcode*.app
