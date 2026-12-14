@@ -119,6 +119,8 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.casStrength"];
+        } else if ([k isEqualToString:@"freeze"] || [k isEqualToString:@"px.freeze"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.freeze"];
         } else if ([k isEqualToString:@"refine"] || [k isEqualToString:@"px.refine"]) {
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
@@ -1277,6 +1279,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _tonemapPipe;
     id<MTLComputePipelineState> _copyHdrPipe;
     id<MTLComputePipelineState> _detailPipe;
+    CVPixelBufferRef _frozen;
     void *_nisHandle;
     int _nisCfgInW, _nisCfgInH, _nisCfgOutW, _nisCfgOutH;
     float _nisCfgSharp;
@@ -1476,6 +1479,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _texRcas = nil;
     _texFinal = nil;
     _texPqOut = nil;
+    if (_frozen) { CVPixelBufferRelease(_frozen); _frozen = NULL; }
     _texRefine = nil;
     _texNisIn = nil;
     _texNisOut = nil;
@@ -1702,6 +1706,16 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
 
 - (CVPixelBufferRef)render:(CVPixelBufferRef)src width:(int)outW height:(int)outH sharpness:(float)sharp {
     if (!_ready || !src || outW <= 0 || outH <= 0) return NULL;
+    // 6308: Mess-Freeze. Bei px.freeze=1 wird immer derselbe Quellframe
+    // verarbeitet, damit A/B-Vergleiche wirklich dasselbe Bild vergleichen.
+    BOOL fz = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.freeze"];
+    if (fz) {
+        if (!_frozen) _frozen = CVPixelBufferRetain(src);
+        src = _frozen;
+    } else if (_frozen) {
+        CVPixelBufferRelease(_frozen);
+        _frozen = NULL;
+    }
     if (CVPixelBufferGetPlaneCount(src) < 2) return NULL;
     @synchronized (self) {
         int sw = (int)CVPixelBufferGetWidth(src);
