@@ -190,6 +190,8 @@ typedef struct ChiakiSessionBridgeMetrics {
     double rtt_ms;
     int width;
     int height;
+    double target_bitrate_raw;    // CONNECTIONQUALITY target as sent (usually kbit/s)
+    double upstream_bitrate_raw;  // CONNECTIONQUALITY upstream as sent
 } ChiakiSessionBridgeMetrics;
 
 /**

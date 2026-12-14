@@ -180,6 +180,27 @@ class StreamInput {
             return lastStable
         }
 
+        // 6321: Nachhaltiger Ausschlag (zwei Abtastungen in dieselbe Richtung,
+        // je >0.35 von der Ruhelage) wird sofort uebernommen, statt Median +
+        // Confirm abzuwarten (bei need=6 bis ~66 ms Verzug am Bewegungsbeginn).
+        // Gemessene Bluetooth-Spitzen wechseln die Richtung (+0.88 -> -0.76)
+        // und fallen dadurch nicht hier durch.
+        let prevIdx = (rawHistIdx + 4) % 5
+        let prevL = rawHistL[prevIdx]
+        let prevR = rawHistR[prevIdx]
+        func sustained(_ cur: Float, _ prev: Float, _ base: Float) -> Bool {
+            (cur - base > 0.35 && prev - base > 0.35) || (cur - base < -0.35 && prev - base < -0.35)
+        }
+        if sustained(lx, prevL.0, lastStable.lx) || sustained(ly, prevL.1, lastStable.ly)
+            || sustained(rx, prevR.0, lastStable.rx) || sustained(ry, prevR.1, lastStable.ry) {
+            rawHistL[rawHistIdx] = (lx, ly)
+            rawHistR[rawHistIdx] = (rx, ry)
+            rawHistIdx = (rawHistIdx + 1) % 5
+            lastStable = (lx, ly, rx, ry)
+            stickPendingCount = 0
+            return lastStable
+        }
+
         rawHistL[rawHistIdx] = (lx, ly)
         rawHistR[rawHistIdx] = (rx, ry)
         rawHistIdx = (rawHistIdx + 1) % 5
@@ -211,7 +232,7 @@ class StreamInput {
                 stickPendingCount = 1
             }
             let need = UserDefaults.standard.object(forKey: "px.stickConfirm") != nil
-                ? max(2, min(10, UserDefaults.standard.integer(forKey: "px.stickConfirm"))) : 3
+                ? max(2, min(3, UserDefaults.standard.integer(forKey: "px.stickConfirm"))) : 2
             if stickPendingCount >= need {
                 lastStable = f
                 stickPendingCount = 0

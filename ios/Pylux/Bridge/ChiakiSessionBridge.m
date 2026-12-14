@@ -398,7 +398,8 @@ void chiaki_session_bridge_get_metrics(ChiakiSessionRef ref, ChiakiSessionBridge
     if (!s->session) return;
     chiaki_session_get_stream_metrics_ex(s->session,
         &out->bitrate_mbps, &out->packet_loss, &out->dropped_frames,
-        &out->fps, &out->rtt_ms, &out->width, &out->height);
+        &out->fps, &out->rtt_ms, &out->width, &out->height,
+        &out->target_bitrate_raw, &out->upstream_bitrate_raw);
 }
 
 int chiaki_session_bridge_set_login_pin(ChiakiSessionRef ref, const uint8_t *pin, size_t pin_size)

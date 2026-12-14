@@ -78,6 +78,8 @@ typedef struct chiaki_stream_connection_t
 	char *remote_disconnect_reason;
 
 	double measured_bitrate;
+	double measured_target_bitrate; /* raw CONNECTIONQUALITY target as sent by console */
+	double measured_upstream_bitrate; /* raw CONNECTIONQUALITY upstream */
 
 	/**
 	 * Live stream metrics for an optional on-screen stats overlay. These are

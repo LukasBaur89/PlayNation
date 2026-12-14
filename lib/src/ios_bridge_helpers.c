@@ -71,15 +71,19 @@ CHIAKI_EXPORT void chiaki_session_set_service_type_ex(ChiakiSession *session, Ch
 
 CHIAKI_EXPORT void chiaki_session_get_stream_metrics_ex(ChiakiSession *session,
 		double *bitrate_mbps, double *packet_loss, uint64_t *dropped_frames,
-		double *fps, double *rtt_ms, int *width, int *height)
+		double *fps, double *rtt_ms, int *width, int *height,
+		double *target_bitrate_raw, double *upstream_bitrate_raw)
 {
 	double v_bitrate = 0.0, v_loss = 0.0, v_fps = 0.0, v_rtt = 0.0;
+	double v_target = 0.0, v_upstream = 0.0;
 	uint64_t v_drops = 0;
 	int v_w = 0, v_h = 0;
 	if(session)
 	{
 		ChiakiStreamConnection *sc = &session->stream_connection;
 		v_bitrate = sc->measured_bitrate;
+		v_target = sc->measured_target_bitrate;
+		v_upstream = sc->measured_upstream_bitrate;
 		v_loss = sc->congestion_control.packet_loss;
 		v_fps = sc->measured_fps;
 		v_rtt = sc->measured_rtt_ms;
@@ -106,4 +110,6 @@ CHIAKI_EXPORT void chiaki_session_get_stream_metrics_ex(ChiakiSession *session,
 	if(rtt_ms) *rtt_ms = v_rtt;
 	if(width) *width = v_w;
 	if(height) *height = v_h;
+	if(target_bitrate_raw) *target_bitrate_raw = v_target;
+	if(upstream_bitrate_raw) *upstream_bitrate_raw = v_upstream;
 }

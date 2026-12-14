@@ -58,6 +58,8 @@ struct StreamMetrics {
     let rttMs: Double
     let width: Int
     let height: Int
+    let targetBitrateRaw: Double
+    let upstreamBitrateRaw: Double
 }
 
 @MainActor
@@ -247,7 +249,9 @@ final class StreamSession: ObservableObject {
             fps: m.fps,
             rttMs: m.rtt_ms,
             width: Int(m.width),
-            height: Int(m.height)
+            height: Int(m.height),
+            targetBitrateRaw: m.target_bitrate_raw,
+            upstreamBitrateRaw: m.upstream_bitrate_raw
         )
     }
 
@@ -270,6 +274,8 @@ final class StreamSession: ObservableObject {
                 d.set(m.rttMs, forKey: "px.statRtt")
                 d.set(m.width, forKey: "px.statW")
                 d.set(m.height, forKey: "px.statH")
+                d.set(m.targetBitrateRaw, forKey: "px.statTargetBrRaw")
+                d.set(m.upstreamBitrateRaw, forKey: "px.statUpstreamBrRaw")
                 d.set(Date().timeIntervalSince1970, forKey: "px.statAt")
             }
         }

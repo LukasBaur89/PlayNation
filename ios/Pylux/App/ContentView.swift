@@ -1072,6 +1072,7 @@ vec4 hook() {
                     PXLiveOption(1, "Upscaler A/B (links EWA · rechts MetalFX)"),
                     PXLiveOption(2, "Look A/B (roh · gefiltert)")], fallback: 0)
                 PXLiveToggle("MetalFX direkt auf Panelgröße (2732×1537 statt 2× + Downscale)", key: "px.mfxPanel", fallback: true)
+                PXLiveToggle("Float-Zwischenformat RGBA16F (experimentell, Standard aus)", key: "px.floatMid", fallback: false)
                 PXLiveToggle("16-Bit-Zwischenpuffer (mfx16; SDR im Code derzeit aus, HDR immer an)", key: "px.mfx16", fallback: false)
                 PXLivePicker("Qualitätspreset (renderingPreset)", key: "px.renderingPreset", options: [
                     PXLiveOption(0, "Standard"), PXLiveOption(1, "Hohe Qualität (HQ)"),

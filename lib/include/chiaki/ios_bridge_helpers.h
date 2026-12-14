@@ -65,7 +65,8 @@ CHIAKI_EXPORT void chiaki_session_set_service_type_ex(ChiakiSession *session, Ch
 // need. Cheap best-effort read with no locking (same as the other clients' polling).
 CHIAKI_EXPORT void chiaki_session_get_stream_metrics_ex(ChiakiSession *session,
 		double *bitrate_mbps, double *packet_loss, uint64_t *dropped_frames,
-		double *fps, double *rtt_ms, int *width, int *height);
+		double *fps, double *rtt_ms, int *width, int *height,
+		double *target_bitrate_raw, double *upstream_bitrate_raw);
 
 #ifdef __cplusplus
 }

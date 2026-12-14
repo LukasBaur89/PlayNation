@@ -588,7 +588,7 @@ static NSString *PXFSRShaderSource(void) {
      "        rgb.g = yy - 0.1873 * cb - 0.4681 * cr;\n"
      "        rgb.b = yy + 1.8556 * cb;\n"
      "    }\n"
-     "    outTex.write(float4(saturate(rgb), 1.0), gid);\n"
+     "    outTex.write(float4(rgb, 1.0), gid); // 6321: kein vorzeitiges Clamp; Unorm-Texturen klemmen beim Schreiben selbst\n"
      "}\n"
      "\n"
      "kernel void px_copy_hdr16(texture2d<float, access::sample> src [[texture(0)]],\n"
@@ -1592,8 +1592,27 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     // Tone-Mapping entfernt: MagicSR laeuft nur auf echten 8-Bit-SDR-Quellen.
     BOOL magic = (superRes == 3 || superRes == 4) && !tenBit;
     if (magic) tenBit = NO; // MagicSR image path is RGBA8/LDR
+    // 6321: optionales Float-Zwischenformat (px.floatMid, Standard AUS). Die
+    // Sonden-Abfrage laeuft einmalig und merkt sich das Ergebnis in Defaults.
+    NSUserDefaults *udF = [NSUserDefaults standardUserDefaults];
+    if (tenBit && !magic && [udF boolForKey:@"px.floatMid"]
+        && [udF objectForKey:@"px.floatMidOK"] == nil && @available(iOS 16.0, *)) {
+        MTLFXSpatialScalerDescriptor *probe = [[MTLFXSpatialScalerDescriptor alloc] init];
+        probe.inputWidth = sw; probe.inputHeight = sh;
+        probe.outputWidth = ow; probe.outputHeight = oh;
+        probe.colorTextureFormat = MTLPixelFormatRGBA16Float;
+        probe.outputTextureFormat = MTLPixelFormatRGBA16Float;
+        probe.colorProcessingMode = MTLFXSpatialScalerColorProcessingModeLinear;
+        id<MTLFXSpatialScaler> probeScaler = [probe newSpatialScalerWithDevice:_device];
+        [udF setBool:(probeScaler != nil) forKey:@"px.floatMidOK"];
+    }
+    BOOL wantFloat = tenBit && !magic && [udF boolForKey:@"px.floatMid"]
+                     && [udF boolForKey:@"px.floatMidOK"];
+    BOOL fmtFallback = [udF boolForKey:@"px.mfxFmtFallback"];
     MTLPixelFormat want = magic ? MTLPixelFormatRGBA8Unorm
-                                : (tenBit ? MTLPixelFormatBGR10A2Unorm : MTLPixelFormatBGRA8Unorm);
+                                : (wantFloat ? MTLPixelFormatRGBA16Float
+                                             : (fmtFallback ? MTLPixelFormatBGRA8Unorm
+                                                            : (tenBit ? MTLPixelFormatBGR10A2Unorm : MTLPixelFormatBGRA8Unorm)));
     if (_srcTenBit != tenBit || _intermediateFormat != want) {
         _srcTenBit = tenBit;
         [self resetTextures];
@@ -1652,10 +1671,18 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             desc.colorProcessingMode = hdrFmt ? MTLFXSpatialScalerColorProcessingModeLinear
                                              : MTLFXSpatialScalerColorProcessingModePerceptual;
             _scaler = [desc newSpatialScalerWithDevice:_device];
-            if (!_scaler && _intermediateFormat == MTLPixelFormatBGR10A2Unorm) {
+            if (!_scaler && _intermediateFormat == MTLPixelFormatRGBA16Float) {
+                // 6321: Float wurde sondiert, scheitert aber mit dieser Groesse -> BGR10A2.
+                os_log(g_vdec_log, "[Upscale] RGBA16F MetalFX unsupported, falling back to BGR10A2");
+                [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"px.floatMidOK"];
+                [self resetTextures];
+                [self ensureTexturesSrcW:sw srcH:sh outW:ow outH:oh tenBit:tenBit];
+            } else if (!_scaler && _intermediateFormat == MTLPixelFormatBGR10A2Unorm) {
                 // Some iPadOS builds reject 10-bit MetalFX; fall back to 8-bit
                 // instead of losing the upscaler entirely.
                 os_log(g_vdec_log, "[Upscale] BGR10A2 MetalFX unsupported, falling back to BGRA8");
+                // 6321: Fallback merken, sonst dreht sich die Rekursion im Kreis.
+                [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"px.mfxFmtFallback"];
                 _intermediateFormat = MTLPixelFormatBGRA8Unorm;
                 [self resetTextures];
                 [self ensureTexturesSrcW:sw srcH:sh outW:ow outH:oh tenBit:tenBit];
@@ -2371,7 +2398,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         // 6279: auch im 10-Bit-HDR-Pfad anwenden. Der Pass schreibt float4 in
         // dieselbe Zielformat-Familie; sauber fuer RGBA8 und BGR10A2.
         BOOL aaFmtOK = (_intermediateFormat == MTLPixelFormatRGBA8Unorm ||
-                        _intermediateFormat == MTLPixelFormatBGR10A2Unorm);
+                        _intermediateFormat == MTLPixelFormatBGR10A2Unorm ||
+                         _intermediateFormat == MTLPixelFormatRGBA16Float);
         if (aaOn && _aaPipe && aaFmtOK) {
             if (!_texAA || _aaW != storeW || _aaH != storeH) {
                 _texAA = nil;
@@ -2534,7 +2562,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         // 6294: dnOut auch im 10-Bit-HDR-Pfad. Der Denoiser arbeitet auf
         // float4 und die Zieltextur uebernimmt das Zwischenformat.
         BOOL dnFmtOK = (_intermediateFormat == MTLPixelFormatRGBA8Unorm ||
-                        _intermediateFormat == MTLPixelFormatBGR10A2Unorm);
+                        _intermediateFormat == MTLPixelFormatBGR10A2Unorm ||
+                         _intermediateFormat == MTLPixelFormatRGBA16Float);
         if (dnOut > 0.005f && _dnPipe && dnFmtOK) {
             if (!_texDnOut || _dnOutW != storeW || _dnOutH != storeH) {
                 MTLTextureDescriptor *td = [MTLTextureDescriptor
@@ -2597,7 +2626,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         // 6234: optionaler Bilddump direkt aus der fertigen Textur
         id<MTLBuffer> shotBuf = nil;
         size_t shotPitch = 0;
-        if (g_pWantShot) {
+        if (g_pWantShot && _intermediateFormat != MTLPixelFormatRGBA16Float) {
             g_pWantShot = NO;
             shotPitch = (size_t)storeW * 4;
             shotBuf = [_device newBufferWithLength:shotPitch * (size_t)storeH
@@ -4482,6 +4511,8 @@ static void PXPerfTickSample(void) {
         // the live metrics - the preferences plist is cached and can be hours
         // stale, which made bitrate checks unreliable.
         @"br":       @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.statBitrate"]),
+        @"targetBr": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.statTargetBrRaw"]),
+        @"upBr":     @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.statUpstreamBrRaw"]),
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
         @"brMode":   @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateMode"]),
         // 6213: effektive Present-Tiefe, damit die Latenz-Aenderung messbar ist
