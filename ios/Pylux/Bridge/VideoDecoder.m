@@ -123,6 +123,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.freeze"];
         } else if ([k isEqualToString:@"aiDetail1x"] || [k isEqualToString:@"px.aiDetail1x"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.aiDetail1x"];
+        } else if ([k isEqualToString:@"smaaPost"] || [k isEqualToString:@"px.smaaPost"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.smaaPost"];
         } else if ([k isEqualToString:@"smaaPre"] || [k isEqualToString:@"px.smaaPre"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.smaaPre"];
         } else if ([k isEqualToString:@"casLuma"] || [k isEqualToString:@"px.casLuma"]) {
@@ -2499,7 +2501,9 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
 
         // 6283: SMAA 1x (Edges -> Weights -> Neighborhood Blend).
         // 6311: entfaellt, wenn bereits auf Quellaufloesung geglaettet wurde.
-        if (smaaOn && !smaaPreDone) {
+        BOOL smaaPostOn = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.smaaPost"]
+                        ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.smaaPost"] : YES;
+        if (smaaOn && (!smaaPreDone || smaaPostOn)) {
             if (!_texSmaaEdges || _smaaW != storeW || _smaaH != storeH) {
                 _texSmaaEdges = nil;
                 _texSmaaWeights = nil;
