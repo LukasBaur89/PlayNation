@@ -129,6 +129,11 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.smaaPre"];
         } else if ([k isEqualToString:@"casLuma"] || [k isEqualToString:@"px.casLuma"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.casLuma"];
+        } else if ([k isEqualToString:@"clar"] || [k isEqualToString:@"px.clar"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.clar"];
         } else if ([k isEqualToString:@"refine"] || [k isEqualToString:@"px.refine"]) {
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
@@ -969,6 +974,32 @@ static NSString *PXFSRShaderSource(void) {
      "    dst.write(float4(clamp(outc, 0.0f, 1.0f), 1.0f), gid);\n"
      "}\n"
      "\n"
+     "// 6314: Klarheit (Lokalkontrast, 5x5). Nur Luma, Amplitude begrenzt;\n"
+     "// gibt dem Bild Tiefe, ohne Kanten zu uebersch?rfen oder Farbe zu kippen.\n"
+     "kernel void px_clarity_metal(texture2d<float, access::read> src [[texture(0)]],\n"
+     "                       texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                       constant uint2 &size [[buffer(0)]],\n"
+     "                       constant float &amount [[buffer(1)]],\n"
+     "                       uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    int2 p = int2(gid); int2 mx = int2(size) - 1;\n"
+     "    float3 c = src.read(uint2(p)).rgb;\n"
+     "    float3 w3 = float3(0.2126f, 0.7152f, 0.0722f);\n"
+     "    float lc = dot(c, w3);\n"
+     "    float sum = 0.0f;\n"
+     "    for (int dy = -2; dy <= 2; dy++) {\n"
+     "        for (int dx = -2; dx <= 2; dx++) {\n"
+     "            float3 t = src.read(uint2(clamp(p + int2(dx, dy), int2(0), mx))).rgb;\n"
+     "            sum += dot(t, w3);\n"
+     "        }\n"
+     "    }\n"
+     "    float avg = sum * (1.0f / 25.0f);\n"
+     "    // Schatten und Spitzlichter nicht anheben (Rauschen/Klipping).\n"
+     "    float g = smoothstep(0.04f, 0.14f, lc) * (1.0f - smoothstep(0.82f, 0.97f, lc));\n"
+     "    float delta = clamp((lc - avg) * amount * g, -0.12f, 0.12f);\n"
+     "    dst.write(float4(clamp(c + float3(delta), 0.0f, 1.0f), 1.0f), gid);\n"
+     "}\n"
+     "\n"
 "// 6290: kantenadaptives Sharpening. Flache Flaechen und Rauschen\n"
      "// bleiben unangetastet; nur echte Konturen werden nachgeschaerft.\n"
      "kernel void px_adaptive(texture2d<float, access::read> src [[texture(0)]],\n"
@@ -1284,6 +1315,9 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _cleanPipe;
     id<MTLComputePipelineState> _casPipe;
     id<MTLComputePipelineState> _refinePipe;
+    id<MTLComputePipelineState> _clarityPipe;
+    id<MTLTexture> _texClarity;
+    int _clarW, _clarH;
     id<MTLTexture> _texRefine;
     int _refineW, _refineH;
     id<MTLComputePipelineState> _adaptPipe;
@@ -1403,6 +1437,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _cleanPipe = [self pipeline:lib name:@"px_clean"];
     _casPipe = [self pipeline:lib name:@"px_cas"];
     _refinePipe = [self pipeline:lib name:@"px_refine"];
+    _clarityPipe = [self pipeline:lib name:@"px_clarity_metal"];
     _adaptPipe = [self pipeline:lib name:@"px_adaptive"];
     _deblockPipe = [self pipeline:lib name:@"px_deblock"];
     _tdenPipe = [self pipeline:lib name:@"px_tdenoise"];
@@ -1476,6 +1511,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _texFinal = nil;
     _texPqOut = nil;
     if (_frozen) { CVPixelBufferRelease(_frozen); _frozen = NULL; }
+    _texClarity = nil;
     _texSmaaPreEdges = nil;
     _texSmaaPreWeights = nil;
     _texSmaaPreOut = nil;
@@ -1980,6 +2016,35 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             [self dispatch:enc pipe:_casPipe w:sw h:sh];
             [enc endEncoding];
             srcTex = _texCas;
+        }
+
+        // 6314: Klarheit auf Quellaufloesung (billig, wirkt nach der Skalierung).
+        float clAmt = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.clar"]
+                    ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.clar"] : 0.0f;
+        if (clAmt < 0.0f) clAmt = 0.0f;
+        if (clAmt > 1.0f) clAmt = 1.0f;
+        if (clAmt > 0.005f && _clarityPipe) {
+            if (!_texClarity || _clarW != sw || _clarH != sh) {
+                _texClarity = nil;
+                MTLTextureDescriptor *td = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:_intermediateFormat
+                                                 width:sw height:sh mipmapped:NO];
+                td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                td.storageMode = MTLStorageModePrivate;
+                _texClarity = [_device newTextureWithDescriptor:td];
+                _clarW = sw; _clarH = sh;
+            }
+            if (_texClarity) {
+                uint32_t csz[2] = { (uint32_t)sw, (uint32_t)sh };
+                enc = [cb computeCommandEncoder];
+                [enc setTexture:srcTex atIndex:0];
+                [enc setTexture:_texClarity atIndex:1];
+                [enc setBytes:&csz length:sizeof(csz) atIndex:0];
+                [enc setBytes:&clAmt length:sizeof(clAmt) atIndex:1];
+                [self dispatch:enc pipe:_clarityPipe w:sw h:sh];
+                [enc endEncoding];
+                srcTex = _texClarity;
+            }
         }
 
         // 6289: Deblocker (nur Codec-Blockkanten, keine Motivkanten).
