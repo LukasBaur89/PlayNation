@@ -889,11 +889,11 @@ vec4 hook() {
         prefs.save()
     }
 
-    /// Alle Bildfilter aus: Durchreich-Basis (superRes 3 = MetalFX, sonst nichts).
+    /// Alle Bildfilter aus: Durchreich-Basis (superRes 0 = direkt, sonst nichts).
     private func resetImageFilters() {
         let d = UserDefaults.standard
         let zeros: [String] = [
-            "px.casStrength", "px.clar", "px.adaptiveSharp", "px.refine", "px.fsr1Sharpness",
+            "px.casStrength", "px.clar", "px.adaptiveSharp", "px.refine",
             "px.magicSharpenLevel", "px.magicMSAA", "px.magicPostSharp", "px.cleanStrength",
             "px.magicDenoise", "px.magicDenoiseOut", "px.temporalDenoise", "px.deblock",
             "px.sharpness", "px.texture", "px.denoise", "px.cas", "px.clarity", "px.prCAS",
@@ -915,12 +915,25 @@ vec4 hook() {
         d.set(0.002, forKey: "px.denoiseLo")
         d.set(0.010, forKey: "px.denoiseHi")
         d.set(true, forKey: "px.smaaPost")
-        d.set(3, forKey: "px.superRes")
+        d.set(0, forKey: "px.superRes")
         d.set(0, forKey: "px.upscaler")
         d.set(true, forKey: "px.metalFX")
         d.set(true, forKey: "px.metalFXWanted")
         d.set(true, forKey: "px.hdrAuto")
         d.set(0, forKey: "px.magicPostSharp")
+        // 6319: fsr1Sharpness = 1.0 schaltet RCAS komplett aus.
+        d.set(1.0, forKey: "px.fsr1Sharpness")
+    }
+
+    /// 6319: MetalFX 2x ohne jeden weiteren Filter (RCAS aus, kein Dither, sonst nichts).
+    private func resetMetalFXClean() {
+        resetImageFilters()
+        let d = UserDefaults.standard
+        d.set(3, forKey: "px.superRes")
+        d.set(1.0, forKey: "px.fsr1Sharpness")
+        d.set(0, forKey: "px.upscaler")
+        d.set(true, forKey: "px.metalFX")
+        d.set(true, forKey: "px.metalFXWanted")
     }
 
     private func resetAllVideoDefaults() {
@@ -1071,7 +1084,7 @@ vec4 hook() {
                 PXLiveToggle("MagicSR MSAA (EASU2x + Lanczos3HV davor)", key: "px.magicMSAA", fallback: false)
                 PXLiveToggle("MagicSR Lanczos (auf Displaygröße verkleinern)", key: "px.magicLanczos", fallback: true)
                 PXLiveToggle("MagicSR temporal", key: "px.magicTemporal", fallback: false)
-                PXLiveSlider("RCAS (kleiner = schärfer)", key: "px.fsr1Sharpness", range: -0.6...1, step: 0.05, fallback: 0.2)
+                PXLiveSlider("RCAS (1.0 = aus, kleiner = schärfer)", key: "px.fsr1Sharpness", range: -0.6...1, step: 0.05, fallback: 0.2)
                 PXLiveSlider("Post-Schärfe (nach Downscale)", key: "px.magicPostSharp", range: -0.6...1, step: 0.05, fallback: 0)
                 PXLiveSlider("CAS (1080p, kantenadaptiv)", key: "px.casStrength", range: 0...1, step: 0.05, fallback: 0)
                 PXLiveToggle("CAS nur Luma", key: "px.casLuma", fallback: false)
@@ -1160,8 +1173,11 @@ vec4 hook() {
 
             // MARK: Reset
             Section {
-                Button("Alle Bildfilter aus (Durchreich-Basis: superRes 3, sonst nichts)") {
+                Button("Alle Bildfilter aus (Durchreich-Basis: superRes 0, direkt)") {
                     resetImageFilters()
+                }
+                Button("MetalFX 2× sauber (superRes 3, RCAS 1.0 = aus, sonst nichts)") {
+                    resetMetalFXClean()
                 }
                 Button("Einstellungen zurücksetzen", role: .destructive) {
                     resetAllVideoDefaults()

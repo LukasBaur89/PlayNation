@@ -808,8 +808,8 @@ static NSString *PXFSRShaderSource(void) {
      "                          uint2 ip [[thread_position_in_grid]]) {\n"
      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
      "    float4 c = src.read(ip);\n"
-     "    float n = (px_hash(ip) - 0.5) / 255.0;\n"
-     "    dst.write(float4(saturate(c.rgb + n), 1.0), ip);\n"
+     // 6319: kein synthetisches Korn mehr im Store.
+     "    dst.write(float4(saturate(c.rgb), 1.0), ip);\n"
      "}\n"
      "\n"
      "kernel void px_store_p010(texture2d<float, access::read> src [[texture(0)]],\n"
@@ -820,8 +820,8 @@ static NSString *PXFSRShaderSource(void) {
      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
      "    float3 rgb = src.read(ip).rgb;\n"
      "    float y = 0.2627 * rgb.r + 0.6780 * rgb.g + 0.0593 * rgb.b;\n"
-     "    float dtr = px_hash(ip) - 0.5;\n"
-     "    float y10 = clamp(64.0 + 876.0 * y + dtr, 64.0, 940.0);\n"
+     // 6319: kein Dither-Rauschen mehr im 10-Bit-Store.
+     "    float y10 = clamp(64.0 + 876.0 * y, 64.0, 940.0);\n"
      "    dstY.write(float4(y10 / 1023.0, 0.0, 0.0, 1.0), ip);\n"
      "    if ((ip.x & 1u) == 0u && (ip.y & 1u) == 0u) {\n"
      "        int2 mx = int2(size) - 1;\n"
@@ -834,8 +834,8 @@ static NSString *PXFSRShaderSource(void) {
      "        float yy = 0.2627 * avg.r + 0.6780 * avg.g + 0.0593 * avg.b;\n"
      "        float cb = (avg.b - yy) / 1.8814;\n"
      "        float cr = (avg.r - yy) / 1.4746;\n"
-     "        float c10b = clamp(512.0 + 896.0 * cb + dtr * 0.5, 64.0, 960.0);\n"
-     "        float c10r = clamp(512.0 + 896.0 * cr + dtr * 0.5, 64.0, 960.0);\n"
+     "        float c10b = clamp(512.0 + 896.0 * cb, 64.0, 960.0);\n"
+     "        float c10r = clamp(512.0 + 896.0 * cr, 64.0, 960.0);\n"
      "        dstC.write(float4(c10b / 1023.0, c10r / 1023.0, 0.0, 1.0), uint2(ip.x / 2u, ip.y / 2u));\n"
      "    }\n"
      "}\n"
@@ -2282,23 +2282,27 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         // 3. FSR1 RCAS sharpening (PXPlay default fsrSharpening 0.2 -> exp2(-0.2))
         uint32_t outSize[2] = { (uint32_t)outW, (uint32_t)outH };
         // 6227: Staerke aus px.fsr1Sharpness (0..1, kleiner = schaerfer).
+        // 6319: 1.0 = RCAS komplett aus (reiner MetalFX-Pfad, keine Schaerfung).
         float rcasPref = 0.2f;
         NSNumber *rcasNum = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.fsr1Sharpness"];
         if (rcasNum) rcasPref = [rcasNum floatValue];
         // 6236: Bereich nach oben geoeffnet (negativ = staerker als RCAS-Maximum)
         if (rcasPref < -0.6f) rcasPref = -0.6f;
         if (rcasPref > 1.0f) rcasPref = 1.0f;
-        float rcasSharp = exp2f(-rcasPref);
-        enc = [cb computeCommandEncoder];
-        [enc setTexture:preSharpTex atIndex:0];
-        [enc setTexture:_texFinal atIndex:1];
-        [enc setBytes:&rcasSharp length:sizeof(rcasSharp) atIndex:0];
-        [enc setBytes:&outSize length:sizeof(outSize) atIndex:1];
-        [self dispatch:enc pipe:_rcasPipe w:outW h:outH];
-        [enc endEncoding];
+        id<MTLTexture> storeTex = preSharpTex;
+        if (rcasPref < 0.999f) {
+            float rcasSharp = exp2f(-rcasPref);
+            enc = [cb computeCommandEncoder];
+            [enc setTexture:preSharpTex atIndex:0];
+            [enc setTexture:_texFinal atIndex:1];
+            [enc setBytes:&rcasSharp length:sizeof(rcasSharp) atIndex:0];
+            [enc setBytes:&outSize length:sizeof(outSize) atIndex:1];
+            [self dispatch:enc pipe:_rcasPipe w:outW h:outH];
+            [enc endEncoding];
+            storeTex = _texFinal;
+        }
 
         // 6230: wenn die Zielgroesse kleiner ist, selbst mit Lanczos verkleinern
-        id<MTLTexture> storeTex = _texFinal;
         if (storeW != outW || storeH != outH) {
             if (!_texMagView || _magViewW != storeW || _magViewH != storeH) {
                 _texMagView = nil;
@@ -2312,7 +2316,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             }
             if (_texMagView) {
                 MPSImageLanczosScale *ls = [[MPSImageLanczosScale alloc] initWithDevice:_device];
-                [ls encodeToCommandBuffer:cb sourceTexture:_texFinal destinationTexture:_texMagView];
+                [ls encodeToCommandBuffer:cb sourceTexture:storeTex destinationTexture:_texMagView];
                 storeTex = _texMagView;
             }
         }
