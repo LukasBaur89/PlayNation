@@ -119,6 +119,11 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.casStrength"];
+        } else if ([k isEqualToString:@"refine"] || [k isEqualToString:@"px.refine"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.refine"];
         } else if ([k isEqualToString:@"adaptiveSharp"] || [k isEqualToString:@"px.adaptiveSharp"]) {
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
@@ -938,7 +943,39 @@ static NSString *PXFSRShaderSource(void) {
      "    dst.write(float4(clamp(outc, 0.0f, 1.0f), 1.0f), gid);\n"
      "}\n"
      "\n"
-     "// 6290: kantenadaptives Sharpening. Flache Flaechen und Rauschen\n"
+          "// 6307: Refine auf Ausgabegroesse. Luma-only, Korrektur hart auf einen\n"
+     "// Anteil des lokalen Kontrasts begrenzt -> Halo ist konstruktiv begrenzt.\n"
+     "kernel void px_refine(texture2d<float, access::read> src [[texture(0)]],\n"
+     "                      texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                      constant uint2 &size [[buffer(0)]],\n"
+     "                      constant float &amount [[buffer(1)]],\n"
+     "                      uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    int2 p = int2(gid); int2 mxp = int2(size) - 1;\n"
+     "    float3 c = src.read(uint2(p)).rgb;\n"
+     "    float3 u = src.read(uint2(clamp(p + int2(0, -1), int2(0), mxp))).rgb;\n"
+     "    float3 d = src.read(uint2(clamp(p + int2(0, 1), int2(0), mxp))).rgb;\n"
+     "    float3 l = src.read(uint2(clamp(p + int2(-1, 0), int2(0), mxp))).rgb;\n"
+     "    float3 r = src.read(uint2(clamp(p + int2(1, 0), int2(0), mxp))).rgb;\n"
+     "    float3 w3 = float3(0.2126f, 0.7152f, 0.0722f);\n"
+     "    float lc = dot(c, w3);\n"
+     "    float lu = dot(u, w3), ld = dot(d, w3), ll = dot(l, w3), lr = dot(r, w3);\n"
+     "    float mn = min(min(min(lc, lu), min(ld, ll)), lr);\n"
+     "    float mx = max(max(max(lc, lu), max(ld, ll)), lr);\n"
+     "    float range = mx - mn;\n"
+     "    // Hochpass auf Luma (5-Tap-Laplace), danach auf den lokalen Kontrast\n"
+     "    // begrenzt: maximal 35 Prozent Ueberschwingen, also kein Halo-Kranz.\n"
+     "    float hp = lc - 0.25f * (lu + ld + ll + lr);\n"
+     "    float gate = smoothstep(0.0015f, 0.020f, range);\n"
+     "    float lim = 0.35f * range + 0.0008f;\n"
+     "    float delta = clamp(hp * (amount * gate), -lim, lim);\n"
+     "    // Schatten/Highlights eines PQ-Bildes nicht anfassen (Rauschen, Neon).\n"
+     "    float lg = smoothstep(0.06f, 0.20f, lc) * (1.0f - smoothstep(0.80f, 0.96f, lc));\n"
+     "    float3 outc = c + float3(delta * lg);\n"
+     "    dst.write(float4(clamp(outc, 0.0f, 1.0f), 1.0f), gid);\n"
+     "}\n"
+     "\n"
+"// 6290: kantenadaptives Sharpening. Flache Flaechen und Rauschen\n"
      "// bleiben unangetastet; nur echte Konturen werden nachgeschaerft.\n"
      "kernel void px_adaptive(texture2d<float, access::read> src [[texture(0)]],\n"
      "                        texture2d<float, access::write> dst [[texture(1)]],\n"
@@ -1251,6 +1288,9 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _dnPipe;
     id<MTLComputePipelineState> _cleanPipe;
     id<MTLComputePipelineState> _casPipe;
+    id<MTLComputePipelineState> _refinePipe;
+    id<MTLTexture> _texRefine;
+    int _refineW, _refineH;
     id<MTLComputePipelineState> _adaptPipe;
     id<MTLComputePipelineState> _deblockPipe;
     id<MTLComputePipelineState> _tdenPipe;
@@ -1363,6 +1403,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _dnPipe = [self pipeline:lib name:@"px_denoise"];
     _cleanPipe = [self pipeline:lib name:@"px_clean"];
     _casPipe = [self pipeline:lib name:@"px_cas"];
+    _refinePipe = [self pipeline:lib name:@"px_refine"];
     _adaptPipe = [self pipeline:lib name:@"px_adaptive"];
     _deblockPipe = [self pipeline:lib name:@"px_deblock"];
     _tdenPipe = [self pipeline:lib name:@"px_tdenoise"];
@@ -1435,6 +1476,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _texRcas = nil;
     _texFinal = nil;
     _texPqOut = nil;
+    _texRefine = nil;
     _texNisIn = nil;
     _texNisOut = nil;
     if (_nisHandle) { px_nis_destroy(_nisHandle); _nisHandle = NULL; }
@@ -2456,6 +2498,35 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 [self dispatch:enc pipe:_adaptPipe w:storeW h:storeH];
                 [enc endEncoding];
                 storeTex = _texAdapt;
+            }
+        }
+
+        // 6307: Luma-Refine auf Ausgabegroesse (hallo-begrenzt).
+        float rfAmt = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.refine"]
+                    ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.refine"] : 0.0f;
+        if (rfAmt < 0.0f) rfAmt = 0.0f;
+        if (rfAmt > 1.0f) rfAmt = 1.0f;
+        if (rfAmt > 0.005f && _refinePipe) {
+            if (!_texRefine || _refineW != storeW || _refineH != storeH) {
+                _texRefine = nil;
+                MTLTextureDescriptor *td = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:_intermediateFormat
+                                                 width:storeW height:storeH mipmapped:NO];
+                td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                td.storageMode = MTLStorageModePrivate;
+                _texRefine = [_device newTextureWithDescriptor:td];
+                _refineW = storeW; _refineH = storeH;
+            }
+            if (_texRefine) {
+                uint32_t rsz[2] = { (uint32_t)storeW, (uint32_t)storeH };
+                enc = [cb computeCommandEncoder];
+                [enc setTexture:storeTex atIndex:0];
+                [enc setTexture:_texRefine atIndex:1];
+                [enc setBytes:&rsz length:sizeof(rsz) atIndex:0];
+                [enc setBytes:&rfAmt length:sizeof(rfAmt) atIndex:1];
+                [self dispatch:enc pipe:_refinePipe w:storeW h:storeH];
+                [enc endEncoding];
+                storeTex = _texRefine;
             }
         }
 

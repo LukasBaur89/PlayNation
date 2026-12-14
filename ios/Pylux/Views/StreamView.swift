@@ -794,6 +794,7 @@ private struct ImagePanelView: View {
     @AppStorage("px.aiDetailStrength") private var aiDetailStrength = 0.5
     @AppStorage("px.nis") private var nis = false
     @AppStorage("px.nisSharp") private var nisSharp = 1.0
+    @AppStorage("px.refine") private var refine = 0.0
     @AppStorage("px.edgeAA") private var edgeAA = 1
     @AppStorage("px.aaStrength") private var aaStrength = 0.30
     @AppStorage("px.smaa") private var smaa = true
@@ -833,6 +834,7 @@ private struct ImagePanelView: View {
                 slider("CAS", $casStrength, 0...1, String(format: "%.2f", casStrength))
                 slider("AI-Detail", $aiDetailStrength, 0...1, String(format: "%.2f", aiDetailStrength))
                 slider("NIS", $nisSharp, 0...1, String(format: "%.2f", nisSharp))
+                slider("Refine", $refine, 0...1, String(format: "%.2f", refine))
                 slider("Deblock", $deblock, 0...1, String(format: "%.2f", deblock))
                 slider("Adaptiv", $adaptiveSharp, 0...1, String(format: "%.2f", adaptiveSharp))
                 slider("Text-AA", Binding(
