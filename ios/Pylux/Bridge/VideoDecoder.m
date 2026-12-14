@@ -121,6 +121,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:f forKey:@"px.casStrength"];
         } else if ([k isEqualToString:@"freeze"] || [k isEqualToString:@"px.freeze"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.freeze"];
+        } else if ([k isEqualToString:@"aiDetail1x"] || [k isEqualToString:@"px.aiDetail1x"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.aiDetail1x"];
         } else if ([k isEqualToString:@"smaaPre"] || [k isEqualToString:@"px.smaaPre"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.smaaPre"];
         } else if ([k isEqualToString:@"casLuma"] || [k isEqualToString:@"px.casLuma"]) {
@@ -648,7 +650,8 @@ static NSString *PXFSRShaderSource(void) {
      "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
      "    float2 uv = (float2(gid) + 0.5f) / float2(size);\n"
-     "    float2 pt = 1.0f / float2(size);\n"
+     "    // 6312: Hochpass mit der AI-Textur-Aufloesung (1x- und 2x-Modus).\n"
+     "    float2 pt = 1.0f / float2((float)ai.get_width(), (float)ai.get_height());\n"
      "    float3 h = hdr.sample(s, uv).rgb;\n"
      "    float3 w3 = float3(0.2126f, 0.7152f, 0.0722f);\n"
      "    float al = dot(ai.sample(s, uv).rgb, w3);\n"
@@ -2034,6 +2037,12 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         if (aiDetail) {
 #ifdef PX_HAVE_MAGICSR
             BOOL detailOk = (_tonemapPipe && _detailPipe && _aiQueue && !_aiFailed);
+            // 6312: 1x-Modus. MagicSR verbessert 1080p (1/4 Rechenzeit), MetalFX
+            // macht danach die 2x-Skalierung; das Detail kommt per Transfer.
+            BOOL ai1x = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiDetail1x"]
+                      ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.aiDetail1x"] : NO;
+            int aiOutW = ai1x ? sw : outW;
+            int aiOutH = ai1x ? sh : outH;
             if (detailOk && (!_texAiSdr || _aiSdrW != sw || _aiSdrH != sh)) {
                 _texAiSdr = nil;
                 MTLTextureDescriptor *td = [MTLTextureDescriptor
@@ -2044,17 +2053,17 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 _texAiSdr = [_device newTextureWithDescriptor:td];
                 _aiSdrW = sw; _aiSdrH = sh;
             }
-            if (detailOk && (!_texAiUpA || !_texAiUpB || _aiUpW != outW || _aiUpH != outH)) {
+            if (detailOk && (!_texAiUpA || !_texAiUpB || _aiUpW != aiOutW || _aiUpH != aiOutH)) {
                 _texAiUpA = nil;
                 _texAiUpB = nil;
                 MTLTextureDescriptor *td = [MTLTextureDescriptor
                     texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                 width:outW height:outH mipmapped:NO];
+                                                 width:aiOutW height:aiOutH mipmapped:NO];
                 td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
                 td.storageMode = MTLStorageModePrivate;
                 _texAiUpA = [_device newTextureWithDescriptor:td];
                 _texAiUpB = [_device newTextureWithDescriptor:td];
-                _aiUpW = outW; _aiUpH = outH;
+                _aiUpW = aiOutW; _aiUpH = aiOutH;
                 atomic_store(&_aiHave, 0);
             }
             // 6300: asynchrones AI-Detail. Der Hauptpfad wartet nie auf MagicSR.
@@ -2077,7 +2086,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 [cb waitUntilCompleted];
                 cb = [_queue commandBuffer];
 
-                if ([self ensureMagicSR:sw srcH:sh outW:outW outH:outH mode:superRes temporal:NO]) {
+                if ([self ensureMagicSR:sw srcH:sh outW:aiOutW outH:aiOutH mode:superRes temporal:NO]) {
                     int wi = atomic_load(&_aiWriteIdx);
                     id<MTLTexture> outTex = wi ? _texAiUpB : _texAiUpA;
                     id<MTLCommandBuffer> aiCb = [_aiQueue commandBuffer];
@@ -2092,8 +2101,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                     inFrame.command_buffer = (__bridge void *)aiCb;
                     outFrame.handle.pointer = (__bridge void *)outTex;
                     outFrame.format = (uint32_t)MTLPixelFormatRGBA8Unorm;
-                    outFrame.width = (unsigned)outW;
-                    outFrame.height = (unsigned)outH;
+                    outFrame.width = (unsigned)aiOutW;
+                    outFrame.height = (unsigned)aiOutH;
                     mc_nscaler_input_frame_t *in2[2] = { &inFrame, NULL };
                     int rc = mc_nscaler_enable(&_magicHandle, in2, &outFrame);
                     if (rc == 0) {
