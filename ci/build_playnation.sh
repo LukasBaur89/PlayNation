@@ -1,7 +1,15 @@
 ﻿#!/usr/bin/env bash
 # PlayNation - nativer HDR-Renderer + PXPlay-Qualitaets-Patches (97 Mbit, 10-bit PQ)
 set -euo pipefail
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode_26.3.app}"
+if [ -z "${DEVELOPER_DIR:-}" ]; then
+  if [ -d /Applications/Xcode_26.3.app ]; then
+    export DEVELOPER_DIR=/Applications/Xcode_26.3.app
+  else
+    XC_NEWEST="$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1 || true)"
+    if [ -n "$XC_NEWEST" ]; then export DEVELOPER_DIR="$XC_NEWEST"; fi
+  fi
+fi
+echo "DEVELOPER_DIR=${DEVELOPER_DIR:-system default} arch=$(uname -m)"
 export BUILD_NUM="${BUILD_NUM:-6000}"
 echo "=== PlayNation Build $BUILD_NUM ==="
 
@@ -214,8 +222,12 @@ step "Abhaengigkeiten"
 PROTOC_VER=29.6
 if ! command -v protoc >/dev/null 2>&1; then
   mkdir -p "$RUNNER_TEMP/protoc"
+  case "$(uname -m)" in
+    arm64) PROTOC_ARCH=aarch_64 ;;
+    *) PROTOC_ARCH=x86_64 ;;
+  esac
   curl -fsSL -o "$RUNNER_TEMP/protoc.zip" \
-    "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VER}/protoc-${PROTOC_VER}-osx-x86_64.zip"
+    "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VER}/protoc-${PROTOC_VER}-osx-${PROTOC_ARCH}.zip"
   unzip -q -o "$RUNNER_TEMP/protoc.zip" -d "$RUNNER_TEMP/protoc"
   chmod +x "$RUNNER_TEMP/protoc/bin/protoc"
   export PATH="$RUNNER_TEMP/protoc/bin:$PATH"
