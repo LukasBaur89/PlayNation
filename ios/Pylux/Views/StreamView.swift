@@ -39,7 +39,6 @@ struct StreamView: View {
     // 6147: the two picture switches that are worth changing while playing, so
     // they are reachable from the in-stream bar instead of leaving the game.
     @AppStorage("px.frameGeneration") private var frameGeneration = 0
-    @AppStorage("px.hdrLight") private var hdrLight = 1.0
     @State private var displayMode: DisplayMode = .fit
     @State private var onScreenControls: Bool
     @State private var touchpadOnly: Bool
@@ -408,14 +407,6 @@ struct StreamView: View {
                 // display light both take effect on the next frame.
                 remoteIcon(frameGeneration > 0 ? "bolt.fill" : "bolt.slash") {
                     frameGeneration = frameGeneration > 0 ? 0 : 1
-                    scheduleHideOverlay()
-                }
-                remoteIcon("sun.min.fill") {
-                    hdrLight = max(0.5, hdrLight - 0.1)
-                    scheduleHideOverlay()
-                }
-                remoteIcon("sun.max.fill") {
-                    hdrLight = min(1.6, hdrLight + 0.1)
                     scheduleHideOverlay()
                 }
                 remoteIcon("rectangle.compress.vertical") {
@@ -789,9 +780,6 @@ private struct ImagePanelView: View {
     @AppStorage("px.chromaBilateral") private var chroma = false
     @AppStorage("px.temporalDenoise") private var temporal = 0.0
     @AppStorage("px.easu") private var easu = false
-    @AppStorage("px.aiHdr") private var aiHdr = false
-    @AppStorage("px.aiDetail") private var aiDetail = false
-    @AppStorage("px.aiDetailStrength") private var aiDetailStrength = 0.5
     @AppStorage("px.nis") private var nis = false
     @AppStorage("px.nisSharp") private var nisSharp = 1.0
     @AppStorage("px.refine") private var refine = 0.0
@@ -832,7 +820,6 @@ private struct ImagePanelView: View {
                 slider("Denoise", $denoise, 0...1.5, String(format: "%.2f", denoise))
                 slider("Clean", $clean, 0...1, String(format: "%.2f", clean))
                 slider("CAS", $casStrength, 0...1, String(format: "%.2f", casStrength))
-                slider("AI-Detail", $aiDetailStrength, 0...1, String(format: "%.2f", aiDetailStrength))
                 slider("NIS", $nisSharp, 0...1, String(format: "%.2f", nisSharp))
                 slider("Refine", $refine, 0...1, String(format: "%.2f", refine))
                 slider("Deblock", $deblock, 0...1, String(format: "%.2f", deblock))
@@ -886,16 +873,8 @@ private struct ImagePanelView: View {
                 )).toggleStyle(.switch).font(.system(size: 12)).foregroundColor(.white)
                 Toggle("EASU", isOn: $easu)
                     .toggleStyle(.switch).font(.system(size: 12)).foregroundColor(.white)
-                Toggle("AI-HDR", isOn: $aiHdr)
+                Toggle("NIS", isOn: $nis)
                     .toggleStyle(.switch).font(.system(size: 12)).foregroundColor(.white)
-                Toggle("AI-Detail", isOn: Binding(
-                    get: { aiDetail },
-                    set: { aiDetail = $0; if $0 { aiHdr = false; nis = false } }
-                )).toggleStyle(.switch).font(.system(size: 12)).foregroundColor(.white)
-                Toggle("NIS", isOn: Binding(
-                    get: { nis },
-                    set: { nis = $0; if $0 { aiDetail = false; aiHdr = false } }
-                )).toggleStyle(.switch).font(.system(size: 12)).foregroundColor(.white)
                 Spacer()
             }
 

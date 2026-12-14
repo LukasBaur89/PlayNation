@@ -89,8 +89,6 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.cleanStrength"];
-        } else if ([k isEqualToString:@"aiHdr"] || [k isEqualToString:@"px.aiHdr"]) {
-            [ud2 setBool:([v intValue] != 0) forKey:@"px.aiHdr"];
         } else if ([k isEqualToString:@"nis"] || [k isEqualToString:@"px.nis"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.nis"];
         } else if ([k isEqualToString:@"nisSharp"] || [k isEqualToString:@"px.nisSharp"]) {
@@ -98,18 +96,6 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.nisSharp"];
-        } else if ([k isEqualToString:@"aiDetail"] || [k isEqualToString:@"px.aiDetail"]) {
-            [ud2 setBool:([v intValue] != 0) forKey:@"px.aiDetail"];
-        } else if ([k isEqualToString:@"aiDetailEvery"] || [k isEqualToString:@"px.aiDetailEvery"]) {
-            int n = [v intValue];
-            if (n < 1) n = 1;
-            if (n > 4) n = 4;
-            [ud2 setInteger:n forKey:@"px.aiDetailEvery"];
-        } else if ([k isEqualToString:@"aiDetailStrength"] || [k isEqualToString:@"px.aiDetailStrength"]) {
-            float f = [v floatValue];
-            if (f < 0.0f) f = 0.0f;
-            if (f > 1.0f) f = 1.0f;
-            [ud2 setFloat:f forKey:@"px.aiDetailStrength"];
         } else if ([k isEqualToString:@"easu"] || [k isEqualToString:@"px.easu"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.easu"];
         } else if ([k isEqualToString:@"smaa"] || [k isEqualToString:@"px.smaa"]) {
@@ -121,19 +107,12 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:f forKey:@"px.casStrength"];
         } else if ([k isEqualToString:@"freeze"] || [k isEqualToString:@"px.freeze"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.freeze"];
-        } else if ([k isEqualToString:@"aiDetail1x"] || [k isEqualToString:@"px.aiDetail1x"]) {
-            [ud2 setBool:([v intValue] != 0) forKey:@"px.aiDetail1x"];
         } else if ([k isEqualToString:@"smaaPost"] || [k isEqualToString:@"px.smaaPost"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.smaaPost"];
         } else if ([k isEqualToString:@"smaaPre"] || [k isEqualToString:@"px.smaaPre"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.smaaPre"];
         } else if ([k isEqualToString:@"casLuma"] || [k isEqualToString:@"px.casLuma"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.casLuma"];
-        } else if ([k isEqualToString:@"aiFloor"] || [k isEqualToString:@"px.aiFloor"]) {
-            float f = [v floatValue];
-            if (f < 0.0f) f = 0.0f;
-            if (f > 0.05f) f = 0.05f;
-            [ud2 setFloat:f forKey:@"px.aiFloor"];
         } else if ([k isEqualToString:@"clar"] || [k isEqualToString:@"px.clar"]) {
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
@@ -470,11 +449,6 @@ static CVPixelBufferRef PXCreateFilteredBuffer(CVPixelBufferRef src) {
         [unsharp setValue:image forKey:kCIInputImageKey];
         if (unsharp.outputImage) image = unsharp.outputImage;
 
-        CIFilter *colors = [CIFilter filterWithName:@"CIColorControls"];
-        [colors setValue:@(1.0 + texture * 0.08) forKey:@"inputContrast"];
-        [colors setValue:@(1.0 + texture * 0.04) forKey:@"inputSaturation"];
-        [colors setValue:image forKey:kCIInputImageKey];
-        if (colors.outputImage) image = colors.outputImage;
     }
 
     if (sharpness >= 0.01) {
@@ -567,7 +541,6 @@ static NSString *PXFSRShaderSource(void) {
      "                           constant int &tenBit [[buffer(1)]],\n"
      "                           constant int &use2020 [[buffer(2)]],\n"
      "                           constant int &chromaMode [[buffer(3)]],\n"
-     "                           constant int &tonemapAI [[buffer(4)]],\n"
      "                           uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -615,19 +588,7 @@ static NSString *PXFSRShaderSource(void) {
      "        rgb.g = yy - 0.1873 * cb - 0.4681 * cr;\n"
      "        rgb.b = yy + 1.8556 * cb;\n"
      "    }\n"
-     "    if (tonemapAI != 0) rgb = pow(saturate(rgb), 0.70f);\n"
      "    outTex.write(float4(saturate(rgb), 1.0), gid);\n"
-     "}\n"
-     "\n"
-     "kernel void px_pq_inverse(texture2d<float, access::sample> src [[texture(0)]],\n"
-     "                          texture2d<float, access::write> dst [[texture(1)]],\n"
-     "                          constant uint2 &size [[buffer(0)]],\n"
-     "                          uint2 gid [[thread_position_in_grid]]) {\n"
-     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
-     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
-     "    float2 uv = (float2(gid) + 0.5f) / float2(size);\n"
-     "    float3 c = pow(saturate(src.sample(s, uv).rgb), 1.4285714f);\n"
-     "    dst.write(float4(c, 1.0f), gid);\n"
      "}\n"
      "\n"
      "kernel void px_copy_hdr16(texture2d<float, access::sample> src [[texture(0)]],\n"
@@ -638,17 +599,6 @@ static NSString *PXFSRShaderSource(void) {
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
      "    float2 uv = (float2(gid) + 0.5f) / float2(size);\n"
      "    dst.write(float4(src.sample(s, uv).rgb, 1.0f), gid);\n"
-     "}\n"
-     "\n"
-     "kernel void px_tonemap_gamma(texture2d<float, access::sample> src [[texture(0)]],\n"
-     "                             texture2d<float, access::write> dst [[texture(1)]],\n"
-     "                             constant uint2 &size [[buffer(0)]],\n"
-     "                             uint2 gid [[thread_position_in_grid]]) {\n"
-     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
-     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
-     "    float2 uv = (float2(gid) + 0.5f) / float2(size);\n"
-     "    float3 c = pow(saturate(src.sample(s, uv).rgb), 0.70f);\n"
-     "    dst.write(float4(c, 1.0f), gid);\n"
      "}\n"
      "\n"
      "// 6297: Luma-Detail-Transfer. HDR bleibt HDR; nur die AI-Hochfrequenz\n"
@@ -1438,8 +1388,6 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _bgraPipe = [self pipeline:lib name:@"px_store_bgra"];
     _p010Pipe = [self pipeline:lib name:@"px_store_p010"];
     _rcasPipe = [self pipeline:lib name:@"px_rcas"];
-    _pqInvPipe = [self pipeline:lib name:@"px_pq_inverse"];
-    _tonemapPipe = [self pipeline:lib name:@"px_tonemap_gamma"];
     _copyHdrPipe = [self pipeline:lib name:@"px_copy_hdr16"];
     _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
     _easuPipe = [self pipeline:lib name:@"px_easu"];
@@ -1641,10 +1589,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     int superRes = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.superRes"];
     NSNumber *hdrAutoNum = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.hdrAuto"];
     BOOL hdrAuto = hdrAutoNum ? [hdrAutoNum boolValue] : YES;
-    BOOL aiHdr = tenBit && ([[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiHdr"]
-                 ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.aiHdr"] : NO);
-    BOOL magic = (superRes == 3 || superRes == 4) && (!tenBit || aiHdr);
-    if (magic && tenBit && hdrAuto && !aiHdr) magic = NO; // HDR: 10-Bit-MetalFX statt 8-Bit-MagicSR
+    // Tone-Mapping entfernt: MagicSR laeuft nur auf echten 8-Bit-SDR-Quellen.
+    BOOL magic = (superRes == 3 || superRes == 4) && !tenBit;
     if (magic) tenBit = NO; // MagicSR image path is RGBA8/LDR
     MTLPixelFormat want = magic ? MTLPixelFormatRGBA8Unorm
                                 : (tenBit ? MTLPixelFormatBGR10A2Unorm : MTLPixelFormatBGRA8Unorm);
@@ -1835,14 +1781,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         // Automatisch auf den 10-Bit-MetalFX-Pfad wechseln; abschaltbar.
         NSNumber *hdrAutoNum = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.hdrAuto"];
         BOOL hdrAuto = hdrAutoNum ? [hdrAutoNum boolValue] : YES;
-        // 6296: AI-HDR-Option. MagicSR bekommt ein wahrnehmungsnahes Bild
-        // (PQ-Gamma), danach wird zurueck nach PQ gerechnet.
-        BOOL aiHdr = tenBit && ([[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiHdr"]
-                     ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.aiHdr"] : NO);
-        BOOL aiDetail = tenBit && !aiHdr && ([[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiDetail"]
-                       ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.aiDetail"] : NO);
-        BOOL magic = (superRes == 3 || superRes == 4) && (!tenBit || aiHdr);
-        if (magic && tenBit && hdrAuto && !aiHdr) magic = NO;
+        BOOL magic = (superRes == 3 || superRes == 4) && !tenBit;
         static BOOL loggedSourceFormat = NO;
         if (!loggedSourceFormat) {
             loggedSourceFormat = YES;
@@ -1940,12 +1879,10 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         int use2020 = tenBit ? 1 : 0;
         int chromaMode = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.chromaBilateral"]
                        ? ([[NSUserDefaults standardUserDefaults] boolForKey:@"px.chromaBilateral"] ? 1 : 0) : 1;
-        int tonemapAI = aiHdr ? 1 : 0;
         [enc setBytes:&srcSize length:sizeof(srcSize) atIndex:0];
         [enc setBytes:&ten length:sizeof(ten) atIndex:1];
         [enc setBytes:&use2020 length:sizeof(use2020) atIndex:2];
         [enc setBytes:&chromaMode length:sizeof(chromaMode) atIndex:3];
-        [enc setBytes:&tonemapAI length:sizeof(tonemapAI) atIndex:4];
         [self dispatch:enc pipe:_yuvPipe w:sw h:sh];
 
         [enc endEncoding];
@@ -2111,130 +2048,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         BOOL smaaPreDone = smaaPreOn;
 
         id<MTLTexture> preSharpTex = _texRcas;
-        if (aiDetail) {
-#ifdef PX_HAVE_MAGICSR
-            BOOL detailOk = (_tonemapPipe && _detailPipe && _aiQueue && !_aiFailed);
-            // 6312: 1x-Modus. MagicSR verbessert 1080p (1/4 Rechenzeit), MetalFX
-            // macht danach die 2x-Skalierung; das Detail kommt per Transfer.
-            BOOL ai1x = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiDetail1x"]
-                      ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.aiDetail1x"] : NO;
-            int aiOutW = ai1x ? sw : outW;
-            int aiOutH = ai1x ? sh : outH;
-            if (detailOk && (!_texAiSdr || _aiSdrW != sw || _aiSdrH != sh)) {
-                _texAiSdr = nil;
-                MTLTextureDescriptor *td = [MTLTextureDescriptor
-                    texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                 width:sw height:sh mipmapped:NO];
-                td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-                td.storageMode = MTLStorageModePrivate;
-                _texAiSdr = [_device newTextureWithDescriptor:td];
-                _aiSdrW = sw; _aiSdrH = sh;
-            }
-            if (detailOk && (!_texAiUpA || !_texAiUpB || _aiUpW != aiOutW || _aiUpH != aiOutH)) {
-                _texAiUpA = nil;
-                _texAiUpB = nil;
-                MTLTextureDescriptor *td = [MTLTextureDescriptor
-                    texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
-                                                 width:aiOutW height:aiOutH mipmapped:NO];
-                td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-                td.storageMode = MTLStorageModePrivate;
-                _texAiUpA = [_device newTextureWithDescriptor:td];
-                _texAiUpB = [_device newTextureWithDescriptor:td];
-                _aiUpW = aiOutW; _aiUpH = aiOutH;
-                atomic_store(&_aiHave, 0);
-            }
-            // 6300: asynchrones AI-Detail. Der Hauptpfad wartet nie auf MagicSR.
-            // 6301: optional nur alle N Frames neu rechnen, Detail bleibt stehen.
-            int every = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiDetailEvery"]
-                      ? (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.aiDetailEvery"] : 2;
-            if (every < 1) every = 1;
-            if (every > 4) every = 4;
-            BOOL runAI = (atomic_load(&_aiHave) == 0) || ((_aiFrame % every) == 0);
-            _aiFrame++;
-            if (detailOk && _texAiSdr && _texAiUpA && _texAiUpB && atomic_load(&_aiBusy) == 0 && runAI) {
-                uint32_t asz[2] = { (uint32_t)sw, (uint32_t)sh };
-                enc = [cb computeCommandEncoder];
-                [enc setTexture:srcTex atIndex:0];
-                [enc setTexture:_texAiSdr atIndex:1];
-                [enc setBytes:&asz length:sizeof(asz) atIndex:0];
-                [self dispatch:enc pipe:_tonemapPipe w:sw h:sh];
-                [enc endEncoding];
-                [cb commit];
-                [cb waitUntilCompleted];
-                cb = [_queue commandBuffer];
-
-                if ([self ensureMagicSR:sw srcH:sh outW:aiOutW outH:aiOutH mode:superRes temporal:NO]) {
-                    int wi = atomic_load(&_aiWriteIdx);
-                    id<MTLTexture> outTex = wi ? _texAiUpB : _texAiUpA;
-                    id<MTLCommandBuffer> aiCb = [_aiQueue commandBuffer];
-                    mc_nscaler_input_frame_t inFrame;
-                    mc_nscaler_output_frame_t outFrame;
-                    memset(&inFrame, 0, sizeof(inFrame));
-                    memset(&outFrame, 0, sizeof(outFrame));
-                    inFrame.handle.pointer = (__bridge void *)_texAiSdr;
-                    inFrame.format = (uint32_t)MTLPixelFormatRGBA8Unorm;
-                    inFrame.width = (unsigned)sw;
-                    inFrame.height = (unsigned)sh;
-                    inFrame.command_buffer = (__bridge void *)aiCb;
-                    outFrame.handle.pointer = (__bridge void *)outTex;
-                    outFrame.format = (uint32_t)MTLPixelFormatRGBA8Unorm;
-                    outFrame.width = (unsigned)aiOutW;
-                    outFrame.height = (unsigned)aiOutH;
-                    mc_nscaler_input_frame_t *in2[2] = { &inFrame, NULL };
-                    int rc = mc_nscaler_enable(&_magicHandle, in2, &outFrame);
-                    if (rc == 0) {
-                        atomic_store(&_aiBusy, 1);
-                        atomic_store(&_aiWriteIdx, wi ? 0 : 1);
-                        [aiCb addCompletedHandler:^(id<MTLCommandBuffer> buf) {
-                            if (buf.error) { atomic_store(&_aiBusy, 0); return; }
-                            atomic_store(&_aiReadIdx, wi);
-                            atomic_store(&_aiHave, 1);
-                            atomic_store(&_aiBusy, 0);
-                        }];
-                        [aiCb commit];
-                    } else {
-                        _aiFailed = YES;
-                    }
-                } else {
-                    _aiFailed = YES;
-                }
-            }
-
-            if (atomic_load(&_aiHave) != 0) {
-                int ri = atomic_load(&_aiReadIdx);
-                id<MTLTexture> aiTex = ri ? _texAiUpB : _texAiUpA;
-                _scaler.colorTexture = srcTex;
-                _scaler.outputTexture = _texFinal;
-                [_scaler encodeToCommandBuffer:cb];
-                float dstr = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiDetailStrength"]
-                           ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.aiDetailStrength"] : 0.5f;
-                if (dstr < 0.0f) dstr = 0.0f;
-                if (dstr > 1.0f) dstr = 1.0f;
-                uint32_t dsz[2] = { (uint32_t)outW, (uint32_t)outH };
-                enc = [cb computeCommandEncoder];
-                [enc setTexture:_texFinal atIndex:0];
-                [enc setTexture:aiTex atIndex:1];
-                [enc setTexture:_texRcas atIndex:2];
-                [enc setBytes:&dsz length:sizeof(dsz) atIndex:0];
-                [enc setBytes:&dstr length:sizeof(dstr) atIndex:1];
-                float dfl = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiFloor"]
-                          ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.aiFloor"] : 0.004f;
-                if (dfl < 0.0f) dfl = 0.0f;
-                if (dfl > 0.05f) dfl = 0.05f;
-                [enc setBytes:&dfl length:sizeof(dfl) atIndex:2];
-                [self dispatch:enc pipe:_detailPipe w:outW h:outH];
-                [enc endEncoding];
-            } else {
-                _scaler.colorTexture = srcTex;
-                _scaler.outputTexture = _texRcas;
-                [_scaler encodeToCommandBuffer:cb];
-            }
-#else
-            _scaler.colorTexture = srcTex;
-            _scaler.outputTexture = _texRcas;
-            [_scaler encodeToCommandBuffer:cb];
-#endif
-        } else if (magic) {
+        if (magic) {
 #ifdef PX_HAVE_MAGICSR
             // 2a. MagicSR AI upscale. The YUV pass is committed first (the
             // same serial queue keeps ordering); the model then records into
@@ -2759,31 +2573,6 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             }
         }
 
-        // 6296: AI-HDR. MagicSR arbeitet auf dem gamma-angehobenen PQ-Bild;
-        // hier wird das Ergebnis wieder nach PQ codiert.
-        if (aiHdr && _pqInvPipe) {
-            if (!_texPqOut || _pqW != storeW || _pqH != storeH) {
-                _texPqOut = nil;
-                MTLTextureDescriptor *td = [MTLTextureDescriptor
-                    texture2DDescriptorWithPixelFormat:MTLPixelFormatBGR10A2Unorm
-                                                 width:storeW height:storeH mipmapped:NO];
-                td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-                td.storageMode = MTLStorageModePrivate;
-                _texPqOut = [_device newTextureWithDescriptor:td];
-                _pqW = storeW; _pqH = storeH;
-            }
-            if (_texPqOut) {
-                uint32_t psz[2] = { (uint32_t)storeW, (uint32_t)storeH };
-                enc = [cb computeCommandEncoder];
-                [enc setTexture:storeTex atIndex:0];
-                [enc setTexture:_texPqOut atIndex:1];
-                [enc setBytes:&psz length:sizeof(psz) atIndex:0];
-                [self dispatch:enc pipe:_pqInvPipe w:storeW h:storeH];
-                [enc endEncoding];
-                storeTex = _texPqOut;
-            }
-        }
-
         // 4. Store
         uint32_t storeSize[2] = { (uint32_t)storeW, (uint32_t)storeH };
         enc = [cb computeCommandEncoder];
@@ -3137,7 +2926,6 @@ static NSInteger g_pLastFsrMode = -1;
 // 6177: which EWA kernel is active (0 = lanczossharp, 1 = lanczos4sharpest).
 static NSInteger g_pLastEwaSharp = -1;
 static float g_pLastFsrSharp = -1.0f;
-static NSInteger g_pLastToneMode = -1;
 static NSInteger g_pLastPreset = -1;
 static BOOL g_pLastDeband = NO;
 static BOOL g_pLastAA = YES;
@@ -3219,32 +3007,7 @@ static const char *px_photoreal_shader =
     "//!DESC PlayNation Photoreal (CAS + grade + LUT + grain)\n"
     "#define PR_CAS 0.30\n"
     "#define PR_DETAIL 0.0\n"
-    "#define PR_SAT 1.04\n"
-    "#define PR_CON 1.06\n"
     "#define PR_GRAIN 0.015\n"
-    "#define PR_GAMMA 0.90\n"
-    "#define PR_TEMP 0.0\n"
-    "#define PR_LIFT 0.0\n"
-    "#define PR_TEAL 0.0\n"
-    "#define PR_LUT 0\n"
-    "#define PRLUT_N 2.0\n"
-    "#if PR_LUT\n"
-    "vec3 prLut(vec3 c) {\n"
-    "    float n = PRLUT_N;\n"
-    "    c = clamp(c, 0.0, 1.0);\n"
-    "    float z = c.b * (n - 1.0);\n"
-    "    float z0 = floor(z);\n"
-    "    float z1 = min(z0 + 1.0, n - 1.0);\n"
-    "    float tz = z - z0;\n"
-    "    float gy = c.g * (n - 1.0);\n"
-    "    float x = (c.r * (n - 1.0) + 0.5) / n;\n"
-    "    vec2 uv0 = vec2(x, (z0 * n + gy + 0.5) / (n * n));\n"
-    "    vec2 uv1 = vec2(x, (z1 * n + gy + 0.5) / (n * n));\n"
-    "    vec3 a = PRLUT_tex(uv0).rgb;\n"
-    "    vec3 b = PRLUT_tex(uv1).rgb;\n"
-    "    return mix(a, b, tz);\n"
-    "}\n"
-    "#endif\n"
     "vec4 hook() {\n"
     "    vec4 c = HOOKED_tex(HOOKED_pos);\n"
     "    vec4 n = HOOKED_texOff(vec2(0.0, -1.0));\n"
@@ -3259,36 +3022,15 @@ static const char *px_photoreal_shader =
     "    vec4 blur3 = (n3 + s3 + w3 + e3) * 0.25;\n"
     "    vec3 col = c.rgb + (c.rgb - blur.rgb) * PR_CAS\n"
     "             + (c.rgb - blur3.rgb) * PR_DETAIL * 0.5;\n"
-    "    col.r *= 1.0 + PR_TEMP * 0.12;\n"
-    "    col.b *= 1.0 - PR_TEMP * 0.12;\n"
-    "    float l = dot(col, vec3(0.2126, 0.7152, 0.0722));\n"
-    "    col = mix(vec3(l), col, PR_SAT);\n"
-    "    col = clamp((col - 0.5) * PR_CON + 0.5, 0.0, 1.0);\n"
-    "    col = pow(max(col, vec3(0.0)), vec3(PR_GAMMA));\n"
-    "#if PR_LUT\n"
-    "    col = prLut(col);\n"
-    "#endif\n"
-    "    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));\n"
-    "    col += (vec3(-0.020, 0.006, 0.030) * (1.0 - lum)\n"
-    "          + vec3( 0.030, 0.012, -0.020) * lum) * PR_TEAL;\n"
-    "    vec3 sh = 1.0 - col;\n"
-    "    col += PR_LIFT * sh * sh * sh * sh;\n"
     "    float g = fract(sin(dot(HOOKED_pos * 1000.0, vec2(12.9898, 78.233))) * 43758.5453);\n"
     "    col += (g - 0.5) * PR_GRAIN;\n"
     "    return vec4(clamp(col, 0.0, 1.0), c.a);\n"
     "}\n";
 static BOOL g_pLastPhotoreal = YES;
-static float g_pLastPrCAS = -1.0f, g_pLastPrGrain = -1.0f, g_pLastPrSat = -1.0f, g_pLastPrCon = -1.0f, g_pLastPrGamma = -1.0f;
-static float g_pLastPrTemp = -99.0f, g_pLastPrLift = -99.0f, g_pLastPrTeal = -99.0f;
+static float g_pLastPrCAS = -1.0f, g_pLastPrGrain = -1.0f;
 static float g_pLastPrDetail = -99.0f, g_pLastPrDeband = -99.0f;
 static struct pl_deband_params g_pDebandParams;
-static BOOL g_pLastLutOn = YES;
-static NSUInteger g_pLastLutHash = 0;
 static BOOL g_pLastMetalFX = NO;
-static NSString *g_pLutBlock;
-static NSUInteger g_pLutHash;
-static int g_pLutN;
-static BOOL g_pLutValid;
 static BOOL g_pWantShot = NO;
 static BOOL g_pLastShotReq = NO;
 
@@ -3316,9 +3058,6 @@ static int g_pParamTick;
 static const struct pl_hook *g_pHooks[4];
 static int g_pNumHooks;
 // 6142: HDR display-light gain hook (1.0 = off, no hook at all).
-static const struct pl_hook *g_pHdrLightHook;
-static float g_pLastHdrLight = -1.0f;
-static float g_pLastHdrGamePeak = -1.0f;
 // 6179: edge-cored fine sharpening for the EWA path (OUTPUT hook).
 static const struct pl_hook *g_pFineHook;
 
@@ -3334,7 +3073,6 @@ static float g_pLastFine = -1.0f;
 static float g_pLastCasSeen = -1.0f;
 // 6211: track the two opt-in stages so a toggle rebuilds the params once.
 static int g_pLastDebandStage = -1;
-static int g_pLastSigmoidStage = -1;
 static BOOL g_pFsrEnabled;
 static BOOL g_pHdr10Supported;
 // 6179: forward declaration - used by PXUpdateRenderParams before its definition.
@@ -3534,10 +3272,8 @@ static void PXPlaceboTeardown(void) {
     if (g_pVk && g_pVk->gpu) pl_gpu_finish(g_pVk->gpu);
     if (g_pFsrHook) { pl_mpv_user_shader_destroy(&g_pFsrHook); g_pFsrHook = NULL; }
     if (g_pCustomHook) { pl_mpv_user_shader_destroy(&g_pCustomHook); g_pCustomHook = NULL; }
-    if (g_pHdrLightHook) { pl_mpv_user_shader_destroy(&g_pHdrLightHook); g_pHdrLightHook = NULL; }
     if (g_pFineHook) { pl_mpv_user_shader_destroy(&g_pFineHook); g_pFineHook = NULL; }
     g_pLastFine = -1.0f;
-    g_pLastHdrLight = -1.0f;
     g_pNumHooks = 0;
     g_pFsrEnabled = NO;
     if (g_pTY && g_pVk && g_pVk->gpu) pl_tex_destroy(g_pVk->gpu, &g_pTY);
@@ -3555,7 +3291,6 @@ static void PXPlaceboTeardown(void) {
     g_pReady = NO;
     g_pHdr10Supported = NO;
     g_pLastFsrMode = -1;
-    g_pLastToneMode = -1;
     g_pLastPreset = -1;
     g_pLastHdrPeak = -1.0f;
     g_pLastCustomHash = 0;
@@ -3564,9 +3299,6 @@ static void PXPlaceboTeardown(void) {
     g_pLastPhotoreal = YES;
     g_pLastPrCAS = -1.0f;
     g_pLastPrGrain = -1.0f;
-    g_pLastPrSat = -1.0f;
-    g_pLastPrCon = -1.0f;
-    g_pLastPrGamma = -1.0f;
 #endif
 }
 
@@ -3813,58 +3545,12 @@ void PXPlaceboSaveShaderCache(void) {
 // filtered 3D texture via the `//!TEXTURE` directive. That means any public
 // film/colour LUT can be dropped in over Wi-Fi (pymobiledevice3 apps push)
 // and becomes part of the final SDR output, without rebuilding the app.
-static void PXLoadLut(void) {
-    NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
-    NSString *path = docs.length ? [docs stringByAppendingPathComponent:@"look.cube"] : nil;
-    NSDictionary *attrs = path ? [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil] : nil;
-    NSUInteger sig = attrs ? (NSUInteger)([[attrs objectForKey:NSFileSize] unsignedLongLongValue]
-                        ^ (NSUInteger)[[attrs objectForKey:NSFileModificationDate] timeIntervalSince1970]) : 0;
-    if (sig == g_pLutHash) return;
-    g_pLutHash = sig;
-    g_pLutBlock = nil;
-    g_pLutValid = NO;
-    if (!sig) return;
-    NSData *data = [NSData dataWithContentsOfFile:path];
-    if (!data.length) return;
-    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    if (!text.length) return;
-    int n = 0, got = 0;
-    NSMutableString *hex = [NSMutableString string];
-    for (NSString *raw in [text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
-        NSString *line = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
-        if (!line.length || [line hasPrefix:@"#"]) continue;
-        if ([line hasPrefix:@"LUT_3D_SIZE"]) {
-            n = [[line substringFromIndex:12] intValue];
-            continue;
-        }
-        if ([line hasPrefix:@"LUT_1D_SIZE"] || [line hasPrefix:@"DOMAIN_MIN"] ||
-            [line hasPrefix:@"DOMAIN_MAX"] || [line hasPrefix:@"TITLE"]) continue;
-        if (n < 1) continue;
-        float r = 0, g = 0, b = 0;
-        if (sscanf(line.UTF8String, "%f %f %f", &r, &g, &b) != 3) continue;
-        int ri = (int)lrintf(fminf(fmaxf(r, 0.0f), 1.0f) * 255.0f);
-        int gi = (int)lrintf(fminf(fmaxf(g, 0.0f), 1.0f) * 255.0f);
-        int bi = (int)lrintf(fminf(fmaxf(b, 0.0f), 1.0f) * 255.0f);
-        [hex appendFormat:@"%02x%02x%02xff", ri, gi, bi];
-        if (++got >= n * n * n) break;
-    }
-    if (n < 2 || n > 64 || got < n * n * n) return;
-    g_pLutN = n;
-    // 2D atlas: width n (red), height n*n (green row + blue slice), so the
-    // linear texel order matches the .cube order (red fastest, then green,
-    // then blue). prLut() samples it trilinearly with two fetches.
-    g_pLutBlock = [NSString stringWithFormat:
-        @"//!TEXTURE PRLUT\n//!SIZE %d %d\n//!FORMAT rgba8\n//!FILTER LINEAR\n//!BORDER CLAMP\n%@\n//!BIND PRLUT\n",
-        n, n * n, hex];
-    g_pLutValid = YES;
-}
 
 
 // 6211: two independent, opt-in image stages. Each has its own function, its
 // own toggle and its own parameters, so one can be enabled without touching the
 // other. Both default to OFF, which keeps the accepted 6209 picture identical.
 static struct pl_deband_params g_pDebandStage;
-static struct pl_sigmoid_params g_pSigmoidStage;
 
 static void PXConfigureDebandStage(void) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
@@ -3884,20 +3570,6 @@ static void PXConfigureDebandStage(void) {
     g_pRenderParams.deband_params = &g_pDebandStage;
 }
 
-static void PXConfigureSigmoidStage(void) {
-    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    if ([ud integerForKey:@"px.sigmoidStage"] == 0) {
-        g_pRenderParams.sigmoid_params = NULL;
-        return;
-    }
-    float slope = [ud objectForKey:@"px.sigmoidSlope"] ? [ud floatForKey:@"px.sigmoidSlope"] : 6.5f;
-    if (slope < 1.0f) slope = 1.0f;
-    if (slope > 20.0f) slope = 20.0f;
-    g_pSigmoidStage = pl_sigmoid_default_params;
-    g_pSigmoidStage.slope = slope;
-    g_pRenderParams.sigmoid_params = &g_pSigmoidStage;
-}
-
 static void PXUpdateRenderParams(void) {
     if (!g_pVk || !g_pVk->gpu) return;
     if (g_pLastFsrMode >= 0 && (g_pParamTick++ % 15) != 0) return;
@@ -3911,7 +3583,6 @@ static void PXUpdateRenderParams(void) {
     BOOL customOn = [ud objectForKey:@"px.customShader"] ? [ud boolForKey:@"px.customShader"] : NO;
     NSString *customText = [ud stringForKey:@"px.customShaderText"];
     NSUInteger customHash = (customOn && customText.length > 0) ? customText.hash : 0;
-    NSInteger toneMode = [ud objectForKey:@"px.toneMode"] ? [ud integerForKey:@"px.toneMode"] : 1;
     BOOL debandOn = [ud objectForKey:@"px.deband"] ? [ud boolForKey:@"px.deband"] : YES;
     float debandStrength = [ud objectForKey:@"px.debandStrength"] ? [ud floatForKey:@"px.debandStrength"] : 3.0f;
     if (debandStrength < 0.5f) debandStrength = 0.5f;
@@ -3920,22 +3591,14 @@ static void PXUpdateRenderParams(void) {
     BOOL photorealOn = [ud objectForKey:@"px.photoreal"] ? [ud boolForKey:@"px.photoreal"] : YES;
     float prCAS = [ud objectForKey:@"px.prCAS"] ? [ud floatForKey:@"px.prCAS"] : 0.30f;
     float prGrain = [ud objectForKey:@"px.prGrain"] ? [ud floatForKey:@"px.prGrain"] : 0.015f;
-    float prSat = [ud objectForKey:@"px.prSat"] ? [ud floatForKey:@"px.prSat"] : 1.06f;
-    float prCon = [ud objectForKey:@"px.prContrast"] ? [ud floatForKey:@"px.prContrast"] : 1.06f;
-    float prGamma = [ud objectForKey:@"px.prGamma"] ? [ud floatForKey:@"px.prGamma"] : 0.90f;
-    float prTemp = [ud objectForKey:@"px.prTemp"] ? [ud floatForKey:@"px.prTemp"] : 0.0f;
-    float prLift = [ud objectForKey:@"px.prLift"] ? [ud floatForKey:@"px.prLift"] : 0.0f;
-    float prTeal = [ud objectForKey:@"px.prTeal"] ? [ud floatForKey:@"px.prTeal"] : 0.0f;
     float prDetail = [ud objectForKey:@"px.prDetail"] ? [ud floatForKey:@"px.prDetail"] : 0.25f;
     float prDeband = [ud objectForKey:@"px.prDeband"] ? [ud floatForKey:@"px.prDeband"] : 1.0f;
-    BOOL lutOn = [ud objectForKey:@"px.prLUT"] ? [ud boolForKey:@"px.prLUT"] : YES;
     // 6133: when px.metalFX was never written, keep the last applied state.
     // Before this, any remote.json without a "metalFX" key reset it to NO and
     // the stream silently fell back to the EWA upscaler.
     BOOL metalFX = [ud objectForKey:@"px.metalFX"] ? [ud boolForKey:@"px.metalFX"] : [ud boolForKey:@"px.metalFXWanted"];
     // 6131: LUT loading disabled - the LUT only fed the graded shader, which
     // is commented out below. Delete this comment marker to restore.
-    PXLoadLut();
     // 6097: live remote control. Documents/remote.json can be pushed over Wi-Fi
     // (pymobiledevice3 apps push) and overrides the sliders without touching
     // the iPad. Missing keys keep the on-device values.
@@ -3949,15 +3612,8 @@ static void PXUpdateRenderParams(void) {
                 if (rj[@"photoreal"] != nil) photorealOn = [rj[@"photoreal"] boolValue];
                 if (rj[@"prCAS"] != nil) prCAS = [rj[@"prCAS"] floatValue];
                 if (rj[@"prGrain"] != nil) prGrain = [rj[@"prGrain"] floatValue];
-                if (rj[@"prSat"] != nil) prSat = [rj[@"prSat"] floatValue];
-                if (rj[@"prContrast"] != nil) prCon = [rj[@"prContrast"] floatValue];
-                if (rj[@"prGamma"] != nil) prGamma = [rj[@"prGamma"] floatValue];
-                if (rj[@"prTemp"] != nil) prTemp = [rj[@"prTemp"] floatValue];
-                if (rj[@"prLift"] != nil) prLift = [rj[@"prLift"] floatValue];
-                if (rj[@"prTeal"] != nil) prTeal = [rj[@"prTeal"] floatValue];
                 if (rj[@"prDetail"] != nil) prDetail = [rj[@"prDetail"] floatValue];
                 if (rj[@"prDeband"] != nil) prDeband = [rj[@"prDeband"] floatValue];
-                if (rj[@"prLUT"] != nil) lutOn = [rj[@"prLUT"] boolValue];
                 if (rj[@"metalFX"] != nil) metalFX = [rj[@"metalFX"] boolValue];
     // 6151: HDR peak targets live, so the display mapping can be tuned without
     // leaving the game (px.hdrPeak = target, px.hdrGamePeak = source).
@@ -4102,10 +3758,6 @@ static void PXUpdateRenderParams(void) {
         [ud setInteger:v forKey:@"px.inputHz"];
     }
     // 6211: the two opt-in image stages, independent of each other.
-    if (rj[@"sigmoid"] != nil) [ud setInteger:[rj[@"sigmoid"] integerValue]
-                                       forKey:@"px.sigmoidStage"];
-    if (rj[@"sigmoidSlope"] != nil) [ud setFloat:[rj[@"sigmoidSlope"] floatValue]
-                                          forKey:@"px.sigmoidSlope"];
     if (rj[@"deband"] != nil) [ud setInteger:[rj[@"deband"] integerValue]
                                       forKey:@"px.debandStage"];
     if (rj[@"debandStrength"] != nil) [ud setFloat:[rj[@"debandStrength"] floatValue]
@@ -4170,11 +3822,6 @@ static void PXUpdateRenderParams(void) {
     PXFG_SetSnapFallback([ud objectForKey:@"px.fgFallback"]
                          ? (int)[ud integerForKey:@"px.fgFallback"] : 1);
     NSInteger preset = [ud objectForKey:@"px.renderingPreset"] ? [ud integerForKey:@"px.renderingPreset"] : 1;
-    // 6142: HDR display-light gain (1.0 = off). Read before the change check so
-    // a live change rebuilds the hook.
-    float hdrLight = [ud floatForKey:@"px.hdrLight"];
-    if (hdrLight < 0.25f) hdrLight = 1.0f;
-    if (hdrLight > 4.0f) hdrLight = 4.0f;
 
     BOOL changed = (mode != g_pLastFsrMode) ||
                    (ewaSharp != g_pLastEwaSharp) ||
@@ -4187,33 +3834,22 @@ static void PXUpdateRenderParams(void) {
                    (fabsf(([ud objectForKey:@"px.filterAntiring"] ? [ud floatForKey:@"px.filterAntiring"] : 0.0f) - g_pLastFilterAntiring) > 0.005f) ||
                    (fabsf(g_pCasAmount - g_pLastCasSeen) > 0.01f) ||
                    ((int)[ud integerForKey:@"px.debandStage"] != g_pLastDebandStage) ||
-                   ((int)[ud integerForKey:@"px.sigmoidStage"] != g_pLastSigmoidStage) ||
                    // 6214: Klarheits-Stufe muss das Parameter-Update ausloesen
                    (fabsf(([ud objectForKey:@"px.clarity"] ? [ud floatForKey:@"px.clarity"] : 0.0f) - g_pLastClarity) > 0.005f) ||
                    (fabsf(([ud objectForKey:@"px.clarityT"] ? [ud floatForKey:@"px.clarityT"] : 0.010f) - g_pLastClarityT) > 0.0005f) ||
                    (fabsf(([ud objectForKey:@"px.clarityE"] ? [ud floatForKey:@"px.clarityE"] : 0.18f) - g_pLastClarityE) > 0.005f) ||
                    (([ud objectForKey:@"px.clarityR"] ? (int)[ud integerForKey:@"px.clarityR"] : 9) != g_pLastClarityR) ||
                    (([ud objectForKey:@"px.clarityGrid"] ? (int)[ud integerForKey:@"px.clarityGrid"] : 3) != g_pLastClarityGrid) ||
-                   (fabsf(hdrLight - g_pLastHdrLight) > 0.005f) ||
                    (sharp > g_pLastFsrSharp + 0.0001f) ||
                    (sharp < g_pLastFsrSharp - 0.0001f) ||
-                   (toneMode != g_pLastToneMode) ||
                    (debandOn != g_pLastDeband) ||
                    (aaOn != g_pLastAA) ||
                    (photorealOn != g_pLastPhotoreal) ||
                    (prCAS != g_pLastPrCAS) ||
                    (prGrain != g_pLastPrGrain) ||
-                   (prSat != g_pLastPrSat) ||
-                   (prCon != g_pLastPrCon) ||
-                   (prGamma != g_pLastPrGamma) ||
-                   (prTemp != g_pLastPrTemp) ||
-                   (prLift != g_pLastPrLift) ||
-                   (prTeal != g_pLastPrTeal) ||
                    (prDetail != g_pLastPrDetail) ||
                    (prDeband != g_pLastPrDeband) ||
-                   (lutOn != g_pLastLutOn) ||
                    (metalFX != g_pLastMetalFX) ||
-                   (g_pLutHash != g_pLastLutHash) ||
                    (preset != g_pLastPreset) ||
                    (fabsf(hdrPeak - g_pLastHdrPeak) > 0.5f) ||
                    (customHash != g_pLastCustomHash);
@@ -4299,33 +3935,6 @@ static void PXUpdateRenderParams(void) {
                      withString:[NSString stringWithFormat:@"#define PR_DETAIL %g", prDetail]];
         prShader = [prShader stringByReplacingOccurrencesOfString:@"#define PR_GRAIN 0.015"
                      withString:[NSString stringWithFormat:@"#define PR_GRAIN %g", prGrain]];
-        prShader = [prShader stringByReplacingOccurrencesOfString:@"#define PR_SAT 1.04"
-                     withString:[NSString stringWithFormat:@"#define PR_SAT %g", prSat]];
-        prShader = [prShader stringByReplacingOccurrencesOfString:@"#define PR_CON 1.06"
-                     withString:[NSString stringWithFormat:@"#define PR_CON %g", prCon]];
-        prShader = [prShader stringByReplacingOccurrencesOfString:@"#define PR_GAMMA 0.90"
-                     withString:[NSString stringWithFormat:@"#define PR_GAMMA %g", prGamma]];
-        prShader = [prShader stringByReplacingOccurrencesOfString:@"#define PR_TEMP 0.0"
-                     withString:[NSString stringWithFormat:@"#define PR_TEMP %g", prTemp]];
-        prShader = [prShader stringByReplacingOccurrencesOfString:@"#define PR_LIFT 0.0"
-                     withString:[NSString stringWithFormat:@"#define PR_LIFT %g", prLift]];
-        prShader = [prShader stringByReplacingOccurrencesOfString:@"#define PR_TEAL 0.0"
-                     withString:[NSString stringWithFormat:@"#define PR_TEAL %g", prTeal]];
-        prShader = [prShader stringByReplacingOccurrencesOfString:@"#define PRLUT_N 2.0"
-                     withString:[NSString stringWithFormat:@"#define PRLUT_N %d.0", g_pLutN > 1 ? g_pLutN : 2]];
-        if (lutOn && g_pLutValid && g_pLutBlock) {
-            // The mpv parser only dispatches `//!TEXTURE` at the very start of
-            // a section, so the texture block must precede the first //!HOOK.
-            NSString *withLut = [g_pLutBlock stringByAppendingString:prShader];
-            withLut = [withLut stringByReplacingOccurrencesOfString:@"#define PR_LUT 0"
-                                                       withString:@"#define PR_LUT 1"];
-            g_pFsrHook = pl_mpv_user_shader_parse(g_pVk->gpu, withLut.UTF8String,
-                                                  strlen(withLut.UTF8String));
-            if (!g_pFsrHook) {
-                os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR,
-                                 "[Placebo] LUT shader parse failed, retrying without LUT");
-            }
-        }
         if (!g_pFsrHook) {
             g_pFsrHook = pl_mpv_user_shader_parse(g_pVk->gpu, prShader.UTF8String,
                                                   strlen(prShader.UTF8String));
@@ -4363,80 +3972,6 @@ static void PXUpdateRenderParams(void) {
                                  "[Placebo] PXPlay custom shader parse failed");
             }
         }
-    }
-
-    // 6153: real HDR roll-off in the hook. pl_color_map_params is only applied
-    // for HDR->SDR / wide->standard gamut (renderer.h), so PQ->PQ skipped it and
-    // px.hdrPeak did nothing (measured twice: 700 vs 450 identical). This hook
-    // does the mapping itself: PQ -> linear light -> compress above a knee set
-    // at the display peak -> PQ. Everything below the knee keeps its absolute
-    // nits, only the highlights roll off instead of clipping to white.
-    float hdrGamePeakV = PXHdrGamePeak();
-    // 6203: the custom PQ roll-off hook costs 14-18 ms because it runs a pow()
-    // based EOTF/OETF per pixel at panel resolution. libplacebo's own colour map
-    // does the same job in its own shader, far cheaper - so the hook is opt-in
-    // only (px.hdrRollHook = 1) and the renderer handles the mapping by default.
-    BOOL wantRoll = ([[NSUserDefaults standardUserDefaults] integerForKey:@"px.hdrRollHook"] == 1 &&
-                     [[NSUserDefaults standardUserDefaults] boolForKey:@"px.hdr10"] &&
-                     (fabsf(hdrLight - 1.0f) > 0.005f ||
-                      fabsf(hdrGamePeakV - hdrPeak) > 0.5f));
-    if (wantRoll && g_pVk) {
-        if (!g_pHdrLightHook ||
-            fabsf(hdrLight - g_pLastHdrLight) > 0.005f ||
-            fabsf(hdrGamePeakV - g_pLastHdrGamePeak) > 0.5f ||
-            fabsf(hdrPeak - g_pLastHdrPeak) > 0.5f) {
-            if (g_pHdrLightHook) {
-                pl_gpu_finish(g_pVk->gpu);
-                pl_mpv_user_shader_destroy(&g_pHdrLightHook);
-                g_pHdrLightHook = NULL;
-            }
-            float srcN = hdrGamePeakV / 10000.0f;
-            float dstN = hdrPeak / 10000.0f;
-            float knee = dstN / (srcN > 1e-6f ? srcN : 1e-6f);
-            if (knee < 0.20f) knee = 0.20f;
-            if (knee > 0.95f) knee = 0.95f;
-            NSString *src = [NSString stringWithFormat:
-                @"//!HOOK MAIN\n//!BIND HOOKED\n//!DESC PlayNation HDR roll-off\n"
-                 "float pxEotf(float v) {\n"
-                 "    float p = pow(max(v, 0.0), 1.0/78.84375);\n"
-                 "    float num = max(p - 0.8359375, 0.0);\n"
-                 "    float den = max(18.8515625 - 18.6875 * p, 1e-6);\n"
-                 "    return pow(num / den, 1.0/0.1593017578125);\n"
-                 "}\n"
-                 "float pxInv(float y) {\n"
-                 "    float L = pow(clamp(y, 0.0, 1.0), 0.1593017578125);\n"
-                 "    return pow((0.8359375 + 18.8515625*L) / (1.0 + 18.6875*L), 78.84375);\n"
-                 "}\n"
-                 "float pxTanh(float v) {\n"
-                 "    float e = exp(clamp(2.0*v, -20.0, 20.0));\n"
-                 "    return (e - 1.0) / (e + 1.0);\n"
-                 "}\n"
-                 "vec4 hook() {\n"
-                 "    vec4 c = HOOKED_texOff(vec2(0.0));\n"
-                 "    vec3 lin = vec3(pxEotf(c.r), pxEotf(c.g), pxEotf(c.b));\n"
-                 "    float sN = %.8f, dN = %.8f, K = %.6f, gain = %.6f;\n"
-                 // 6154: the roll-off must act on luminance, not on R/G/B
-                 // separately. Per-channel compression squeezes blue (the
-                 // highest channel in a bright sky) harder than red/green, which
-                 // drops the ratio and turns the sky grey. Scaling all three by
-                 // the same factor keeps hue and saturation.
-                 "    float Y = dot(lin, vec3(0.2627, 0.6780, 0.0593));\n"
-                 "    float x = Y / max(sN, 1e-6);\n"
-                 "    float y = x;\n"
-                 "    if (x > K) y = K + (1.0-K)*pxTanh((x-K)/(1.0-K));\n"
-                 "    lin *= (y * dN * gain) / max(Y, 1e-9);\n"
-                 "    c.rgb = vec3(pxInv(lin.r), pxInv(lin.g), pxInv(lin.b));\n"
-                 "    return c;\n"
-                 "}\n", srcN, dstN, knee, hdrLight];
-            g_pHdrLightHook = pl_mpv_user_shader_parse(g_pVk->gpu, src.UTF8String,
-                                                       strlen(src.UTF8String));
-            g_pLastHdrLight = hdrLight;
-            g_pLastHdrGamePeak = hdrGamePeakV;
-            os_log(g_vdec_log, "[Placebo] HDR roll-off %.0f->%.0f nit knee %.2f gain %.2f -> %{public}s",
-                   hdrGamePeakV, hdrPeak, knee, hdrLight,
-                   g_pHdrLightHook ? "ok" : "parse failed");
-        }
-        if (g_pHdrLightHook && g_pNumHooks < 3) g_pHooks[g_pNumHooks++] = g_pHdrLightHook;
     }
 
     // 6179: fine sharpening on the OUTPUT (after scaling, in display space) for
@@ -4545,13 +4080,14 @@ static void PXUpdateRenderParams(void) {
     // which is also the default here, but the Display-Peak stepper can now
     // lower/raise it without restarting the stream.
     g_pRenderParams = pl_render_high_quality_params;
-    // 6152: force an explicit tone mapper. Measured with 6151: changing
-    // px.hdrPeak 700 -> 450 produced a byte-identical frame (max 1299 nit in
-    // both), i.e. libplacebo did no tone mapping at PQ->PQ even though the
-    // target peak differed. With the mapper set explicitly the target peak is
-    // honoured instead of only being metadata.
+    // Kein Tone-Mapping, kein Gamut-Mapping: out-of-range wird nur geklippt.
+    // pl_tone_map_clip ist laut libplacebo "performs no tone-mapping".
     g_pHdrMapParams = pl_color_map_default_params;
-    g_pHdrMapParams.tone_mapping_function = &pl_tone_map_spline;
+    g_pHdrMapParams.tone_mapping_function = &pl_tone_map_clip;
+    g_pHdrMapParams.gamut_mapping = &pl_gamut_map_clip;
+    g_pHdrMapParams.contrast_recovery = 0.0f;
+    g_pHdrMapParams.mastering_clip = 0.0f;
+    g_pHdrMapParams.film_strength = 0.0f;
     g_pRenderParams.color_map_params = &g_pHdrMapParams;
     // 6177/6191: EWA filter, live. Measured on the device: ewa_lanczossharp
     // costs ~16 ms at 2732x1536, which rules out 120 Hz. The cheaper kernels
@@ -4632,13 +4168,8 @@ static void PXUpdateRenderParams(void) {
     //    PQ-Bild unverändert als sRGB zu zeigen (das war milchig/ausgewaschen).
     // Dither bleibt fuer 8-bit SDR an (gegen Banding), fuer 10-bit HDR aus.
     BOOL hdrOut = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.hdr10"];
-    // 6203: when the game's peak is above the display target, let libplacebo do
-    // the roll-off (spline tone map). Identical peaks = identity = raw PQ, no
-    // mapping, no cost. SDR always maps.
-    float peakNow = [ud floatForKey:@"px.hdrPeak"];
-    float gamePeakNow = [ud floatForKey:@"px.hdrGamePeak"];
-    BOOL hdrRoll = hdrOut && fabsf(gamePeakNow - peakNow) > 0.5f;
-    g_pRenderParams.color_map_params = (hdrOut && !hdrRoll) ? NULL : &g_pHdrMapParams;
+    // Kein Tone-Mapping in irgendeinem Fall: Clip-Parameter gelten immer.
+    g_pRenderParams.color_map_params = &g_pHdrMapParams;
     g_pRenderParams.peak_detect_params = NULL;
     // SDR behaelt das Dither aus pl_render_high_quality_params (8-bit-Ausgabe);
     // fuer 10-bit HDR ist es aus.
@@ -4648,8 +4179,6 @@ static void PXUpdateRenderParams(void) {
     // 6211: the two opt-in stages. Separate calls, separate prefs - if either is
     // off (default) the pointer stays NULL exactly as before.
     PXConfigureDebandStage();
-    PXConfigureSigmoidStage();
-    g_pRenderParams.color_adjustment = &pl_color_adjustment_neutral;
     if (g_pNumHooks) {
         g_pRenderParams.hooks = g_pHooks;
         g_pRenderParams.num_hooks = g_pNumHooks;
@@ -4662,27 +4191,17 @@ static void PXUpdateRenderParams(void) {
     g_pLastClampMode = [ud objectForKey:@"px.clampMode"] ? (int)[ud boolForKey:@"px.clampMode"] : 0;
     g_pLastClampAmt = [ud objectForKey:@"px.clampAmount"] ? [ud floatForKey:@"px.clampAmount"] : 0.6f;
     g_pLastDebandStage = (int)[ud integerForKey:@"px.debandStage"];
-    g_pLastSigmoidStage = (int)[ud integerForKey:@"px.sigmoidStage"];
     g_pLastCasSeen = g_pCasAmount;
     g_pLastFsrSharp = sharp;
-    g_pLastToneMode = toneMode;
     g_pLastPreset = preset;
     g_pLastDeband = debandOn;
     g_pLastAA = aaOn;
     g_pLastPhotoreal = photorealOn;
     g_pLastPrCAS = prCAS;
     g_pLastPrGrain = prGrain;
-    g_pLastPrSat = prSat;
-    g_pLastPrCon = prCon;
-    g_pLastPrGamma = prGamma;
-    g_pLastPrTemp = prTemp;
-    g_pLastPrLift = prLift;
-    g_pLastPrTeal = prTeal;
     g_pLastPrDetail = prDetail;
     g_pLastPrDeband = prDeband;
-    g_pLastLutOn = lutOn;
     g_pLastMetalFX = metalFX;
-    g_pLastLutHash = g_pLutHash;
     g_pLastHdrPeak = hdrPeak;
     g_pLastCustomHash = customHash;
     [ud setInteger:(g_pFsrHook ? 1 : 0) forKey:@"px.fsrHook"];
@@ -6158,13 +5677,6 @@ void PXPlaceboPresentFrame(CVPixelBufferRef src) {
     // 6141: same ceiling as the MetalFX path - a game calibrated above 1000
     // nits must not be clipped by our declaration.
     sf.color.hdr.max_luma = PXHdrGamePeak();   // 6150: the game's own peak (px.hdrGamePeak) so libplacebo rolls highlights off instead of clipping at a hardcoded value
-    // 6145: the container says BT.2020, but the picture is a game render and
-    // reads pale that way. px.srcPrim 1 declares BT.709 primaries so libplacebo
-    // expands them into the BT.2020 layer instead of showing the 709 codes as
-    // if they were wide-gamut. Live, no reconnect: it is per-frame state.
-    if ([[NSUserDefaults standardUserDefaults] integerForKey:@"px.srcPrim"] == 1) {
-        sf.color.primaries = PL_COLOR_PRIM_BT_709;
-    }
     } else {
         sf.repr.sys = PL_COLOR_SYSTEM_BT_709;
         sf.repr.levels = PL_COLOR_LEVELS_LIMITED;

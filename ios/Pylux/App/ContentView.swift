@@ -712,18 +712,11 @@ struct PXVideoSettingsView: View {
     // 6143: absolute HDR brightness. PQ is absolute luminance and this stream
     // sits ~2x below the BT.2408 reference, so 1.0 is unchanged and 2.0 puts
     // sky/sun at panel level. Applied live by the renderer.
-    @AppStorage("px.hdrLight") private var hdrLight = 1.0
     // 6144: the two knobs that decide the picture beyond HDR brightness:
     // which upscaler runs, and an on-screen A/B of it. px.metalFX is the
     // source of truth the renderer reads, so a UI change is not overwritten.
     @AppStorage("px.metalFX") private var metalFX = true
     @AppStorage("px.mfxSplit") private var mfxSplit = 0
-    @AppStorage("px.srcPrim") private var srcPrim = 0
-    @AppStorage("px.toneMode") private var toneMode = 1
-    @AppStorage("px.hdrPeak") private var hdrPeak = 1000.0
-    @AppStorage("px.hdrGamePeak") private var hdrGamePeak = 2000.0
-    @AppStorage("px.hdrPaperWhite") private var hdrPaperWhite = 200.0
-    @AppStorage("px.hdrBlack") private var hdrBlack = 0.0
     @AppStorage("px.deband") private var deband = true
     @AppStorage("px.debandStrength") private var debandStrength = 3.0
     @AppStorage("px.displayHz") private var displayHz = 60
@@ -884,9 +877,6 @@ vec4 hook() {
     @AppStorage("px.photoreal") private var photoreal = true
     @AppStorage("px.prCAS") private var prCAS = 0.30
     @AppStorage("px.prGrain") private var prGrain = 0.015
-    @AppStorage("px.prSat") private var prSat = 1.06
-    @AppStorage("px.prContrast") private var prContrast = 1.06
-    @AppStorage("px.prGamma") private var prGamma = 0.90
     @AppStorage("px.cas") private var casSharp = 0.25
     @AppStorage("px.fgFallback") private var fgFallback = 1
     @AppStorage("px.upscaler") private var upscalerMode = 1
@@ -909,32 +899,6 @@ vec4 hook() {
 
     private func applyShader(_ text: String) {
         UserDefaults.standard.set(text, forKey: "px.customShaderText")
-    }
-
-    private func applyGTAPreset() {
-        // GTA 6 HDR calculator logic: Max Brightness ~= 2x display peak,
-        // Paper White ~= 200 nits (slider ~35), Black ~= 20 (Mini-LED/OLED).
-        // iPad Pro M1 (iPad13,8) is Mini-LED with ~1600 nits peak.
-        hdrPeak = 1600
-        hdrGamePeak = 3200
-        hdrPaperWhite = 200
-        hdrBlack = 20
-        toneMode = 0 // HGIG: static, game-calibrated
-        hdrOutput = true
-    }
-
-    /// 6084: one-tap reference presets. PXPlay only has the libplacebo HQ preset
-    /// plus FSR, no color/tone sliders; the stream's HDR peak is ~1000 nits.
-    /// Source == target avoids a second tone-mapping stage and reproduces the
-    /// photoreal 6054 look. "Dunkler" = same without highlight headroom.
-    private func applyHdrReference(source: Double, target: Double) {
-        hdrPeak = target
-        hdrGamePeak = source
-        hdrPaperWhite = 0
-        hdrBlack = 20
-        fsrSharpness = 0.15
-        toneMode = 0
-        hdrOutput = true
     }
 
     var body: some View {
@@ -1002,40 +966,6 @@ vec4 hook() {
                     }
                     .pickerStyle(.segmented)
                 }
-                // 6149: the HDR stream declares a BT.2020 container, but a game
-                // render usually carries Rec.709 colour. Uncorrected that shows
-                // as a grey, desaturated sky. Live switch, no reconnect.
-                PXOption(title: "HDR-Farbraum der Quelle", summary: "BT.2020 = wie die PS5 den Container meldet. BT.709 = Farben werden in den BT.2020-Layer hochgerechnet (kräftigerer Himmel). Wirkt sofort.") {
-                    Picker("HDR-Quellfarbraum", selection: $srcPrim) {
-                        Text("BT.2020 (Container)").tag(0)
-                        Text("BT.709 (Spiel-Render)").tag(1)
-                    }
-                    .pickerStyle(.segmented)
-                }
-                if hdrOutput {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("HDR-Licht")
-                            Slider(value: $hdrLight, in: 0.5...1.6, step: 0.1)
-                            Text(String(format: "%.1f×", hdrLight))
-                                .monospacedDigit()
-                                .frame(width: 46, alignment: .trailing)
-                        }
-                        Text("1,0× = unverändert. Die PS5 liefert ca. 2× unter der HDR-Referenz; 2,0× bringt Himmel und Sonne auf das Niveau des Panels. Wirkt sofort, ohne Reconnect.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                // Alles live als Schalter (keine Dropdowns).
-                Toggle("HGIG (statisch)", isOn: Binding(
-                    get: { toneMode == 0 },
-                    set: { toneMode = $0 ? 0 : 1 }))
-                Toggle("PXPlay-Tonemapping", isOn: Binding(
-                    get: { toneMode == 2 },
-                    set: { toneMode = $0 ? 2 : 1 }))
-                // Beide aus = DTM (dynamisch pro Szene).
-
                 // 6182: this switch did nothing (read, but no AA stage exists in
                 // the MetalFX or the EWA path). Hidden instead of pretending.
                 // Toggle("Anti-Aliasing (weiches Upscaling)", isOn: $antiAliasing)
@@ -1075,33 +1005,6 @@ vec4 hook() {
                             Slider(value: $prGrain, in: 0...0.05)
                             Text(String(format: "%.3f", prGrain))
                         }
-                        HStack {
-                            Text("Sättigung")
-                            Slider(value: $prSat, in: 0.8...1.3)
-                            Text(String(format: "%.2f", prSat))
-                        }
-                        HStack {
-                            Text("Kontrast")
-                            Slider(value: $prContrast, in: 0.8...1.3)
-                            Text(String(format: "%.2f", prContrast))
-                        }
-                        HStack {
-                            Text("Schatten/Helligkeit")
-                            Slider(value: $prGamma, in: 0.7...1.3)
-                            Text(String(format: "%.2f", prGamma))
-                        }
-                    }
-                }
-
-                PXOption(title: "HDR-Kalibrierung (live)") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Stepper("Display-Peak: \(Int(hdrPeak)) nits", value: $hdrPeak, in: 500...3000, step: 50)
-                        Stepper("Game-Peak: \(Int(hdrGamePeak)) nits", value: $hdrGamePeak, in: 500...4000, step: 50)
-                        Stepper("Paper White: \(Int(hdrPaperWhite)) nits", value: $hdrPaperWhite, in: 0...400, step: 5)
-                        Stepper("Black (GTA): \(Int(hdrBlack))", value: $hdrBlack, in: 0...100, step: 1)
-                        Button("GTA-6-Preset (Calculator)") { applyGTAPreset() }
-                        Button("PXPlay-Referenz (1000/1000)") { applyHdrReference(source: 1000, target: 1000) }
-                        Button("Dunkler (800/800)") { applyHdrReference(source: 800, target: 800) }
                     }
                 }
 
