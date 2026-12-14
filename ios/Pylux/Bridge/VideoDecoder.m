@@ -1243,6 +1243,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     void *_nisHandle;
     int _nisCfgInW, _nisCfgInH, _nisCfgOutW, _nisCfgOutH;
     float _nisCfgSharp;
+    int _nisCfgHdr;
     id<MTLTexture> _texNisIn;
     id<MTLTexture> _texNisOut;
     int _nisInW, _nisInH, _nisOutW, _nisOutH;
@@ -2211,19 +2212,22 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                         _nisOutW = outW; _nisOutH = outH;
                     }
                     float nsharp = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.nisSharp"]
-                                 ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.nisSharp"] : 0.5f;
+                                 ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.nisSharp"] : 1.0f;
+                    // 6306: NIS-HDR-Modus folgt der Quelle (PQ nur bei 10-Bit-HDR).
+                    int nishdr = tenBit ? 2 : 0;
                     if (_nisHandle && (_nisCfgInW != sw || _nisCfgInH != sh ||
                                        _nisCfgOutW != outW || _nisCfgOutH != outH ||
-                                       _nisCfgSharp != nsharp)) {
+                                       _nisCfgSharp != nsharp || _nisCfgHdr != nishdr)) {
                         px_nis_destroy(_nisHandle);
                         _nisHandle = NULL;
                     }
                     if (!_nisHandle) {
-                        _nisHandle = px_nis_create((__bridge void *)_device, sw, sh, outW, outH, nsharp, 2);
+                        _nisHandle = px_nis_create((__bridge void *)_device, sw, sh, outW, outH, nsharp, nishdr);
                         if (_nisHandle) {
                             _nisCfgInW = sw; _nisCfgInH = sh;
                             _nisCfgOutW = outW; _nisCfgOutH = outH;
                             _nisCfgSharp = nsharp;
+                            _nisCfgHdr = nishdr;
                         }
                     }
                     if (_nisHandle && _texNisIn && _texNisOut) {

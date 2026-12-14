@@ -793,7 +793,7 @@ private struct ImagePanelView: View {
     @AppStorage("px.aiDetail") private var aiDetail = false
     @AppStorage("px.aiDetailStrength") private var aiDetailStrength = 0.5
     @AppStorage("px.nis") private var nis = false
-    @AppStorage("px.nisSharp") private var nisSharp = 0.5
+    @AppStorage("px.nisSharp") private var nisSharp = 1.0
     @AppStorage("px.edgeAA") private var edgeAA = 1
     @AppStorage("px.aaStrength") private var aaStrength = 0.30
     @AppStorage("px.smaa") private var smaa = true
