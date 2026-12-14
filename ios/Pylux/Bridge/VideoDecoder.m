@@ -121,6 +121,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:f forKey:@"px.casStrength"];
         } else if ([k isEqualToString:@"freeze"] || [k isEqualToString:@"px.freeze"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.freeze"];
+        } else if ([k isEqualToString:@"smaaPre"] || [k isEqualToString:@"px.smaaPre"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.smaaPre"];
         } else if ([k isEqualToString:@"casLuma"] || [k isEqualToString:@"px.casLuma"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.casLuma"];
         } else if ([k isEqualToString:@"refine"] || [k isEqualToString:@"px.refine"]) {
@@ -1341,6 +1343,10 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLTexture> _texSmaaArea;
     id<MTLTexture> _texSmaaSearch;
     int _smaaW, _smaaH;
+    id<MTLTexture> _texSmaaPreEdges;
+    id<MTLTexture> _texSmaaPreWeights;
+    id<MTLTexture> _texSmaaPreOut;
+    int _smaaPreW, _smaaPreH;
 #ifdef PX_HAVE_MAGICSR
     void *_magicHandle;
     int _magicSrcW, _magicSrcH, _magicOutW, _magicOutH;
@@ -1465,6 +1471,9 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _texFinal = nil;
     _texPqOut = nil;
     if (_frozen) { CVPixelBufferRelease(_frozen); _frozen = NULL; }
+    _texSmaaPreEdges = nil;
+    _texSmaaPreWeights = nil;
+    _texSmaaPreOut = nil;
     _texRefine = nil;
     _texNisIn = nil;
     _texNisOut = nil;
@@ -1680,6 +1689,66 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     CVPixelBufferRef pb = NULL;
     if (CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, _pool, &pb) != kCVReturnSuccess) return NULL;
     return pb;
+}
+
+// 6311: SMAA vor der Skalierung. Die 1080p-Kanten werden geglaettet, bevor
+// MetalFX sie 2x vergroessert - danach gibt es keine 2-px-Treppen mehr.
+- (id<MTLTexture>)smaaPrePass:(id<MTLTexture>)src cb:(id<MTLCommandBuffer>)cb w:(int)w h:(int)h {
+    if (!_texSmaaPreEdges || _smaaPreW != w || _smaaPreH != h) {
+        _texSmaaPreEdges = nil; _texSmaaPreWeights = nil; _texSmaaPreOut = nil;
+        MTLTextureDescriptor *ed = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:MTLPixelFormatRG8Unorm width:w height:h mipmapped:NO];
+        ed.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        ed.storageMode = MTLStorageModePrivate;
+        _texSmaaPreEdges = [_device newTextureWithDescriptor:ed];
+        MTLTextureDescriptor *wd = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];
+        wd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        wd.storageMode = MTLStorageModePrivate;
+        _texSmaaPreWeights = [_device newTextureWithDescriptor:wd];
+        MTLTextureDescriptor *od = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:_intermediateFormat width:w height:h mipmapped:NO];
+        od.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        od.storageMode = MTLStorageModePrivate;
+        _texSmaaPreOut = [_device newTextureWithDescriptor:od];
+        _smaaPreW = w; _smaaPreH = h;
+    }
+    if (!_texSmaaPreEdges || !_texSmaaPreWeights || !_texSmaaPreOut) return src;
+
+    uint32_t sz[2] = { (uint32_t)w, (uint32_t)h };
+    int q = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.smaaQuality"];
+    if (q < 0) q = 0;
+    if (q > 3) q = 3;
+    float threshold = (q == 0) ? 0.10f : ((q == 1) ? 0.075f : 0.05f);
+    int maxSteps = (q == 0) ? 4 : ((q == 1) ? 8 : ((q == 2) ? 16 : 32));
+    id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+    [enc setTexture:src atIndex:0];
+    [enc setTexture:_texSmaaPreEdges atIndex:1];
+    [enc setBytes:&sz length:sizeof(sz) atIndex:0];
+    [enc setBytes:&threshold length:sizeof(threshold) atIndex:1];
+    [self dispatch:enc pipe:_smaaEdgePipe w:w h:h];
+    [enc endEncoding];
+
+    float m[4] __attribute__((aligned(16))) = { 1.0f / (float)w, 1.0f / (float)h,
+                   (float)w, (float)h };
+    enc = [cb computeCommandEncoder];
+    [enc setTexture:_texSmaaPreEdges atIndex:0];
+    [enc setTexture:_texSmaaArea atIndex:1];
+    [enc setTexture:_texSmaaSearch atIndex:2];
+    [enc setTexture:_texSmaaPreWeights atIndex:3];
+    [enc setBytes:&m length:sizeof(m) atIndex:0];
+    [enc setBytes:&maxSteps length:sizeof(maxSteps) atIndex:1];
+    [self dispatch:enc pipe:_smaaWeightPipe w:w h:h];
+    [enc endEncoding];
+
+    enc = [cb computeCommandEncoder];
+    [enc setTexture:src atIndex:0];
+    [enc setTexture:_texSmaaPreWeights atIndex:1];
+    [enc setTexture:_texSmaaPreOut atIndex:2];
+    [enc setBytes:&m length:sizeof(m) atIndex:0];
+    [self dispatch:enc pipe:_smaaFinalPipe w:w h:h];
+    [enc endEncoding];
+    return _texSmaaPreOut;
 }
 
 - (void)dispatch:(id<MTLComputeCommandEncoder>)enc pipe:(id<MTLComputePipelineState>)pipe w:(int)w h:(int)h {
@@ -1950,6 +2019,16 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             _texHistB = tmp;
             _histValid = YES;
         }
+
+        // 6311: SMAA auf Quellaufloesung, vor MetalFX.
+        BOOL smaaCfg = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.smaa"]
+                     ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.smaa"] : NO;
+        BOOL smaaPreOn = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.smaaPre"]
+                       ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.smaaPre"] : YES;
+        if (smaaPreOn && smaaCfg && _smaaReady) {
+            srcTex = [self smaaPrePass:srcTex cb:cb w:sw h:sh];
+        }
+        BOOL smaaPreDone = smaaPreOn;
 
         id<MTLTexture> preSharpTex = _texRcas;
         if (aiDetail) {
@@ -2410,7 +2489,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         }
 
         // 6283: SMAA 1x (Edges -> Weights -> Neighborhood Blend).
-        if (smaaOn) {
+        // 6311: entfaellt, wenn bereits auf Quellaufloesung geglaettet wurde.
+        if (smaaOn && !smaaPreDone) {
             if (!_texSmaaEdges || _smaaW != storeW || _smaaH != storeH) {
                 _texSmaaEdges = nil;
                 _texSmaaWeights = nil;
