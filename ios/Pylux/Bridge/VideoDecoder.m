@@ -5880,6 +5880,22 @@ static CVPixelBufferRef PXCreateFSRBuffer(CVPixelBufferRef src) {
     if (sw <= 0 || sh <= 0) return NULL;
     int ow = (int)lround((double)sw * mult);
     int oh = (int)lround((double)sh * mult);
+    // 6320: MetalFX direkt auf die Panelgroesse (2732x1537) statt 2x + Display-Downscale.
+    // Standard an fuer superRes >= 3; px.mfxPanel=0 stellt das alte 2x-Verhalten wieder her.
+    BOOL panelNative = (superRes >= 3) &&
+        ([defaults objectForKey:@"px.mfxPanel"] == nil ? YES : [defaults boolForKey:@"px.mfxPanel"]);
+    if (panelNative) {
+        CGSize bs = UIScreen.mainScreen.bounds.size;
+        CGFloat sc = UIScreen.mainScreen.scale;
+        int scrW = (int)lround(bs.width * sc);
+        int scrH = (int)lround(bs.height * sc);
+        if (scrW >= 320 && scrH >= 180) {
+            int vw = scrW;
+            int vh = (int)lround((double)scrW * (double)sh / (double)sw);
+            if (vh > scrH) { vh = scrH; vw = (int)lround((double)vh * (double)sw / (double)sh); }
+            if (vw > sw && vh > sh) { ow = vw; oh = vh; }
+        }
+    }
     if (ow > 4096) { ow = 4096; }
     if (oh > 2304) { oh = 2304; }
     if (ow <= sw || oh <= sh) { ow = sw; oh = sh; }

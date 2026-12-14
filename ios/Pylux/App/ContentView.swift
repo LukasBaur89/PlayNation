@@ -934,6 +934,7 @@ vec4 hook() {
         d.set(0, forKey: "px.upscaler")
         d.set(true, forKey: "px.metalFX")
         d.set(true, forKey: "px.metalFXWanted")
+        d.set(true, forKey: "px.mfxPanel")
     }
 
     private func resetAllVideoDefaults() {
@@ -945,7 +946,7 @@ vec4 hook() {
                     "px.fgFallback", "px.framePresentation", "px.hdrAuto", "px.hdrPeak", "px.hdrGamePeak",
                     "px.hdrLight", "px.srcPrim", "px.superRes", "px.placebo", "px.upscaler", "px.metalFX",
                     "px.metalFXWanted",
-                    "px.easu", "px.nis", "px.nisSharp", "px.ewaSharp", "px.mfxSplit", "px.mfx16",
+                    "px.easu", "px.nis", "px.nisSharp", "px.ewaSharp", "px.mfxSplit", "px.mfx16", "px.mfxPanel",
                     "px.renderingPreset", "px.fsr1", "px.fsr1Sharpness", "px.magicSharpenLevel", "px.magicMSAA",
                     "px.magicPostSharp", "px.magicLanczos", "px.magicTemporal", "px.casStrength", "px.casLuma",
                     "px.clar", "px.adaptiveSharp", "px.refine", "px.sharpness", "px.texture", "px.denoise",
@@ -1070,6 +1071,7 @@ vec4 hook() {
                     PXLiveOption(0, "Aus"),
                     PXLiveOption(1, "Upscaler A/B (links EWA · rechts MetalFX)"),
                     PXLiveOption(2, "Look A/B (roh · gefiltert)")], fallback: 0)
+                PXLiveToggle("MetalFX direkt auf Panelgröße (2732×1537 statt 2× + Downscale)", key: "px.mfxPanel", fallback: true)
                 PXLiveToggle("16-Bit-Zwischenpuffer (mfx16; SDR im Code derzeit aus, HDR immer an)", key: "px.mfx16", fallback: false)
                 PXLivePicker("Qualitätspreset (renderingPreset)", key: "px.renderingPreset", options: [
                     PXLiveOption(0, "Standard"), PXLiveOption(1, "Hohe Qualität (HQ)"),
