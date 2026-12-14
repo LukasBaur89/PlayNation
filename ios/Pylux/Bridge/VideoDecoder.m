@@ -129,6 +129,11 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.smaaPre"];
         } else if ([k isEqualToString:@"casLuma"] || [k isEqualToString:@"px.casLuma"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.casLuma"];
+        } else if ([k isEqualToString:@"aiFloor"] || [k isEqualToString:@"px.aiFloor"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 0.05f) f = 0.05f;
+            [ud2 setFloat:f forKey:@"px.aiFloor"];
         } else if ([k isEqualToString:@"clar"] || [k isEqualToString:@"px.clar"]) {
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
@@ -653,6 +658,7 @@ static NSString *PXFSRShaderSource(void) {
      "                               texture2d<float, access::write> dst [[texture(2)]],\n"
      "                               constant uint2 &size [[buffer(0)]],\n"
      "                               constant float &strength [[buffer(1)]],\n"
+     "                               constant float &floorAmt [[buffer(2)]],\n"
      "                               uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -669,7 +675,11 @@ static NSString *PXFSRShaderSource(void) {
      "    blur += dot(ai.sample(s, uv + float2(0.0f,  pt.y)).rgb, w3);\n"
      "    blur *= 0.25f;\n"
      "    float detail = (al - blur) * strength;\n"
-     "    dst.write(float4(clamp(h + detail, 0.0f, 1.0f), 1.0f), gid);\n"
+     "    // 6315: Rauschschwelle. Detail unterhalb der Schwelle ist Modell-\n"
+     "    // Rauschen (8-Bit); echtes Struktur-Detail bleibt erhalten.\n"
+     "    float mag = fabs(detail);\n"
+     "    float kept = sign(detail) * fmax(mag - floorAmt, 0.0f);\n"
+     "    dst.write(float4(clamp(h + kept, 0.0f, 1.0f), 1.0f), gid);\n"
      "}\n"
      "\n"
      "inline void px_easu_set(thread float2 &dir, thread float &len, float2 pp,\n"
@@ -2207,6 +2217,11 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 [enc setTexture:_texRcas atIndex:2];
                 [enc setBytes:&dsz length:sizeof(dsz) atIndex:0];
                 [enc setBytes:&dstr length:sizeof(dstr) atIndex:1];
+                float dfl = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.aiFloor"]
+                          ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.aiFloor"] : 0.004f;
+                if (dfl < 0.0f) dfl = 0.0f;
+                if (dfl > 0.05f) dfl = 0.05f;
+                [enc setBytes:&dfl length:sizeof(dfl) atIndex:2];
                 [self dispatch:enc pipe:_detailPipe w:outW h:outH];
                 [enc endEncoding];
             } else {
