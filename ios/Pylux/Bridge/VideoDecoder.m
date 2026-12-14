@@ -1242,6 +1242,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _detailPipe;
     void *_nisHandle;
     int _nisCfgInW, _nisCfgInH, _nisCfgOutW, _nisCfgOutH;
+    float _nisCfgSharp;
     id<MTLTexture> _texNisIn;
     id<MTLTexture> _texNisOut;
     int _nisInW, _nisInH, _nisOutW, _nisOutH;
@@ -2212,7 +2213,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                     float nsharp = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.nisSharp"]
                                  ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.nisSharp"] : 0.5f;
                     if (_nisHandle && (_nisCfgInW != sw || _nisCfgInH != sh ||
-                                       _nisCfgOutW != outW || _nisCfgOutH != outH)) {
+                                       _nisCfgOutW != outW || _nisCfgOutH != outH ||
+                                       _nisCfgSharp != nsharp)) {
                         px_nis_destroy(_nisHandle);
                         _nisHandle = NULL;
                     }
@@ -2221,6 +2223,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                         if (_nisHandle) {
                             _nisCfgInW = sw; _nisCfgInH = sh;
                             _nisCfgOutW = outW; _nisCfgOutH = outH;
+                            _nisCfgSharp = nsharp;
                         }
                     }
                     if (_nisHandle && _texNisIn && _texNisOut) {
