@@ -4285,15 +4285,16 @@ static BOOL PXEwaPresentInterp(void);
 static BOOL PXEwaPresentTexture(pl_tex tex, int w, int h);
 
 void PXPlaceboTick(void) {
+    // 6317: Live-Kanal zuerst, damit er in JEDEM Modus greift - auch ohne
+    // libplacebo-Kontext (z. B. keine Skalierung) und ohne FSR-Durchlauf.
+    PXApplyLiveParams();
+    PXPerfTickSample();
     if (!g_pReady) return;
     // 6079 diagnostics: a tick >1.5 frame intervals after the previous one
     // means the display link itself was late (main-thread/system stall), not
     // that a decoded frame was missing.
     CFAbsoluteTime tickNow = CFAbsoluteTimeGetCurrent();
     g_pPerfTicks++;
-    // 6244: Live-Kanal (params.txt) in jedem Modus, nicht nur im FSR-Pfad.
-    PXApplyLiveParams();
-    PXPerfTickSample();
     if (g_pPerfLastTickTime > 0.0) {
         NSInteger hz = [[NSUserDefaults standardUserDefaults] integerForKey:@"px.displayHz"];
         double budget = 1.0 / (double)(hz == 120 ? 120 : 60);

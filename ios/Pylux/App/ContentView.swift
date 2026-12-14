@@ -1114,6 +1114,84 @@ vec4 hook() {
                 Toggle("Software-Decoder-Fallback", isOn: $softwareFallback)
             }
 
+            // 6317: ALLE Bild-Regler aus dem Decoder, direkt an die Einstellungen
+            // gebunden. Was hier bewegt wird, gilt im naechsten Frame.
+            Section("Bild – Ausgabe & Skalierung (sofort)") {
+                PXLivePicker("Skalierung (superRes)", key: "px.superRes", options: [
+                    (0, "Aus (1080p)"), (1, "1,5×"), (2, "2× (2160p)"), (3, "2× MetalFX"), (4, "2× AI (MagicSR)")])
+                PXLivePicker("Upscaler (libplacebo)", key: "px.upscaler", options: [(0, "MetalFX"), (1, "EWA Lanczos")])
+                PXLivePicker("EWA-Kernel", key: "px.ewaSharp", options: [
+                    (0, "lanczossharp"), (1, "lanczos4sharpest"), (2, "robidouxsharp"), (3, "robidoux"), (4, "bilinear")])
+                PXLiveToggle("libplacebo-Zweig (placebo)", key: "px.placebo")
+                PXLiveToggle("HDR-Auto (MagicSR nur SDR)", key: "px.hdrAuto")
+                PXLiveToggle("NIS-Upscaler (HDR)", key: "px.nis")
+                PXLiveSlider("NIS-Schärfe", key: "px.nisSharp", range: 0...1, step: 0.05)
+                PXLiveToggle("EASU (FSR1, 10 Bit)", key: "px.easu")
+            }
+            Section("Schärfe (sofort)") {
+                PXLiveSlider("RCAS (kleiner = schärfer)", key: "px.fsr1Sharpness", range: -0.6...1, step: 0.05)
+                PXLiveSlider("CAS (1080p)", key: "px.casStrength", range: 0...1, step: 0.05)
+                PXLiveToggle("CAS nur Luma", key: "px.casLuma")
+                PXLiveSlider("Klarheit (clar)", key: "px.clar", range: 0...1.5, step: 0.05)
+                PXLiveSlider("Adaptiv schärfen", key: "px.adaptiveSharp", range: 0...1, step: 0.05)
+                PXLiveSlider("Luma-Refine", key: "px.refine", range: 0...1, step: 0.05)
+                PXLiveSlider("Vendor-Schärfe (MagicSR)", key: "px.magicSharpenLevel", range: 0...5, step: 1, format: "%.0f")
+                PXLiveToggle("MagicSR MSAA", key: "px.magicMSAA")
+                PXLiveSlider("Post-Schärfe", key: "px.magicPostSharp", range: -0.6...1, step: 0.05)
+                PXLiveToggle("MagicSR Lanczos", key: "px.magicLanczos")
+                PXLiveToggle("MagicSR temporal", key: "px.magicTemporal")
+            }
+            Section("Glättung / Rauschen (sofort)") {
+                PXLiveSlider("Clean (bilateral)", key: "px.cleanStrength", range: 0...1, step: 0.05)
+                PXLiveSlider("Denoise Ausgabe (dnOut)", key: "px.magicDenoiseOut", range: 0...2, step: 0.05)
+                PXLiveSlider("Denoise vor Skalierung", key: "px.magicDenoise", range: 0...2, step: 0.05)
+                PXLiveSlider("dnLo", key: "px.magicDnLo", range: 0...0.2, step: 0.002, format: "%.3f")
+                PXLiveSlider("dnHi", key: "px.magicDnHi", range: 0...0.3, step: 0.002, format: "%.3f")
+                PXLiveSlider("Temporal Denoise", key: "px.temporalDenoise", range: 0...0.8, step: 0.02)
+                PXLiveSlider("Deblock", key: "px.deblock", range: 0...1, step: 0.05)
+                PXLiveToggle("Chroma bilateral", key: "px.chromaBilateral")
+            }
+            Section("Kanten / Anti-Aliasing (sofort)") {
+                PXLiveToggle("SMAA", key: "px.smaa")
+                PXLiveToggle("SMAA vor Skalierung", key: "px.smaaPre")
+                PXLiveToggle("SMAA nach Skalierung", key: "px.smaaPost")
+                PXLivePicker("SMAA-Qualität", key: "px.smaaQuality", options: [
+                    (0, "Niedrig"), (1, "Mittel"), (2, "Hoch"), (3, "Ultra")])
+                PXLiveToggle("Edge-AA", key: "px.edgeAA")
+                PXLiveSlider("Edge-AA Stärke", key: "px.aaStrength", range: 0...1, step: 0.05)
+                PXLiveToggle("Mess-Freeze (px.freeze)", key: "px.freeze")
+            }
+            Section("libplacebo-Zweig (placebo = an, sofort)") {
+                PXLiveToggle("Photoreal-Hook (CAS/Detail/Korn)", key: "px.photoreal")
+                PXLiveSlider("prCAS", key: "px.prCAS", range: 0...1, step: 0.05)
+                PXLiveSlider("prDetail", key: "px.prDetail", range: 0...1, step: 0.05)
+                PXLiveSlider("prGrain", key: "px.prGrain", range: 0...0.05, step: 0.005, format: "%.3f")
+                PXLiveSlider("Feinschärfe (cas)", key: "px.cas", range: 0...1, step: 0.05)
+                PXLiveToggle("Clamp-Schärfung", key: "px.clampMode")
+                PXLiveSlider("Clamp-Stärke", key: "px.clampAmount", range: 0...2, step: 0.05)
+                PXLiveSlider("Flächen-Denoise", key: "px.denoiseFlat", range: 0...1, step: 0.05)
+                PXLiveSlider("Denoise lo", key: "px.denoiseLo", range: 0...0.1, step: 0.002, format: "%.3f")
+                PXLiveSlider("Denoise hi", key: "px.denoiseHi", range: 0...0.2, step: 0.002, format: "%.3f")
+                PXLiveToggle("Deband-Stufe", key: "px.debandStage")
+                PXLiveSlider("Deband-Stärke", key: "px.debandStrength", range: 0.5...12, step: 0.5, format: "%.1f")
+                PXLiveSlider("Klarheit (libplacebo)", key: "px.clarity", range: 0...1.5, step: 0.05)
+                PXLiveSlider("Klarheit Schwelle", key: "px.clarityT", range: 0.0005...0.05, step: 0.0005, format: "%.4f")
+                PXLiveSlider("Klarheit Kanten", key: "px.clarityE", range: 0.02...1, step: 0.02)
+                PXLiveSlider("Klarheit Radius", key: "px.clarityR", range: 3...31, step: 1, format: "%.0f")
+                PXLiveSlider("Klarheit Raster", key: "px.clarityGrid", range: 3...5, step: 2, format: "%.0f")
+                PXLiveToggle("Eigener Filter", key: "px.filterCustom")
+                PXLiveSlider("Filter-Blur", key: "px.filterBlur", range: 0.5...1.5, step: 0.01)
+                PXLiveSlider("Filter-Radius", key: "px.filterRadius", range: 2...4, step: 0.1, format: "%.1f")
+                PXLiveSlider("Filter-Antiring", key: "px.filterAntiring", range: 0...1, step: 0.05)
+                PXLiveSlider("Filter-Clamp", key: "px.filterClamp", range: 0...1, step: 0.05)
+            }
+            Section("Stream / Ausgabe (greift beim nächsten Verbinden)") {
+                Toggle("HDR10-Ausgabe (PQ/EDR)", isOn: $hdrOutput)
+                PXLiveSlider("Bitrate (kbit/s)", key: "px.bitrateValue", range: 2000...200000, step: 1000, format: "%.0f")
+                PXLivePicker("Bitrate-Modus", key: "px.bitrateMode", options: [(0, "Auto"), (1, "Startwert"), (2, "Manuell")])
+                PXLivePicker("Swapchain-Tiefe", key: "px.swapDepth", options: [(2, "2"), (3, "3"), (4, "4")])
+                PXLivePicker("Gepufferte Frames", key: "px.bufferedFrames", options: [(0, "Aus"), (1, "1"), (2, "2")])
+            }
             Section {
                 Button("Einstellungen zurücksetzen", role: .destructive) {
                     prefs = StreamPreferences()
@@ -1340,5 +1418,70 @@ struct PXLoggingSettingsView: View {
         .scrollContentBackground(.hidden)
         .background(PXBackground().ignoresSafeArea())
         .preferredColorScheme(.dark)
+    }
+}
+
+
+// MARK: - Live-Bildregler (6317)
+// Direkt an UserDefaults gebunden: der Decoder liest diese Schluessel in jedem
+// Frame bzw. in seinem Live-Takt. Kein Neustart, kein Reconnect.
+
+private struct PXLiveSlider: View {
+    let label: String
+    let key: String
+    let range: ClosedRange<Double>
+    var step: Double = 0.05
+    var format: String = "%.2f"
+    @State private var value: Double = 0
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(label).font(.system(size: 12)).frame(width: 168, alignment: .leading)
+            Slider(value: Binding(get: { value }, set: { v in
+                value = v
+                UserDefaults.standard.set(v, forKey: key)
+            }), in: range, step: step)
+            Text(String(format: format, value))
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 46, alignment: .trailing)
+        }
+        .onAppear {
+            let d = UserDefaults.standard
+            value = d.object(forKey: key) == nil ? range.lowerBound : d.double(forKey: key)
+        }
+    }
+}
+
+private struct PXLiveToggle: View {
+    let label: String
+    let key: String
+    @State private var on: Bool = false
+
+    var body: some View {
+        Toggle(label, isOn: Binding(get: { on }, set: { v in
+            on = v
+            UserDefaults.standard.set(v, forKey: key)
+        }))
+        .font(.system(size: 12))
+        .onAppear { on = UserDefaults.standard.bool(forKey: key) }
+    }
+}
+
+private struct PXLivePicker: View {
+    let label: String
+    let key: String
+    let options: [(Int, String)]
+    @State private var sel: Int = 0
+
+    var body: some View {
+        Picker(label, selection: Binding(get: { sel }, set: { v in
+            sel = v
+            UserDefaults.standard.set(v, forKey: key)
+        })) {
+            ForEach(options, id: \.0) { o in Text(o.1).tag(o.0) }
+        }
+        .pickerStyle(.menu)
+        .onAppear { sel = UserDefaults.standard.integer(forKey: key) }
     }
 }

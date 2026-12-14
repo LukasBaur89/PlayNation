@@ -157,21 +157,22 @@ final class StreamVideoUIView: UIView {
         let ready = PXPlaceboProbeLayer(Unmanaged.passUnretained(metalLayer).toOpaque())
         UserDefaults.standard.set(Int(metalLayer.pixelFormat.rawValue), forKey: "px.plLayerFmt")
         UserDefaults.standard.set(metalLayer.colorspace?.name as String? ?? "-", forKey: "px.plLayerCS")
-        let magicSR = UserDefaults.standard.integer(forKey: "px.superRes") >= 3
-        if UserDefaults.standard.integer(forKey: "px.placebo") > 0 && ready && !magicSR {
-            metalLayer.isHidden = false
-            startPlaceboDisplayLinkIfNeeded()
-        }
+        // 6317: Link immer starten - er taktet den Live-Kanal in jedem Modus.
+        _ = ready
+        startPlaceboDisplayLinkIfNeeded()
     }
 
     /// Starts/restarts the FramePacing CADisplayLink. Must also run when the
     /// view returns to a window after a stream reconnect, otherwise decoded
     /// frames are never presented (black screen on every reconnect).
+    ///
+    /// 6317: der Link laeuft jetzt IMMER. Er ist der Takt fuer den Live-Kanal
+    /// (params.txt/remote.json) und fuer das Umschalten des Ausgabepfads; ob
+    /// wirklich etwas praesentiert wird, entscheidet PXPlaceboTick anhand der
+    /// Einstellungen. Vorher war "keine Skalierung" eine Sackgasse: ohne Link
+    /// wurde keine Einstellung mehr gelesen.
     private func startPlaceboDisplayLinkIfNeeded() {
         guard displayLink == nil, placeboProbed, let metalLayer = placeboLayer else { return }
-        let placeboOn = UserDefaults.standard.integer(forKey: "px.placebo") > 0
-        let magicSR = UserDefaults.standard.integer(forKey: "px.superRes") >= 3
-        guard placeboOn && !magicSR else { return }
         metalLayer.isHidden = false
         let link = CADisplayLink(target: self, selector: #selector(displayTick))
         Self.applyPacingRate(to: link)
