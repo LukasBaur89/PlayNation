@@ -697,32 +697,12 @@ struct PXStreamingSettingsView: View {
 
 struct PXVideoSettingsView: View {
     @State private var prefs = StreamPreferences.load()
-    @AppStorage("px.renderer") private var renderer = 1
-    @AppStorage("px.decoder") private var decoder = 0
-    @AppStorage("px.superRes") private var superRes = 0
-    @AppStorage("px.forceHdr") private var forceHdr = false
-    @AppStorage("px.renderingPreset") private var renderingPreset = 1
-    @AppStorage("px.customShader") private var customShader = 0
+    @AppStorage("px.hdr10") private var hdrOutput = false
     @AppStorage("px.customShaderName") private var customShaderName = ""
     @AppStorage("px.customShaderImportedText") private var importedShaderText = ""
+    @AppStorage("px.customShaderText") private var customShaderText = ""
     @State private var showShaderImporter = false
-    @AppStorage("px.fsr1") private var fsr = 0
-    @AppStorage("px.fsr1Sharpness") private var fsrSharpness = 0.2
-    @AppStorage("px.hdr10") private var hdrOutput = false
-    // 6143: absolute HDR brightness. PQ is absolute luminance and this stream
-    // sits ~2x below the BT.2408 reference, so 1.0 is unchanged and 2.0 puts
-    // sky/sun at panel level. Applied live by the renderer.
-    // 6144: the two knobs that decide the picture beyond HDR brightness:
-    // which upscaler runs, and an on-screen A/B of it. px.metalFX is the
-    // source of truth the renderer reads, so a UI change is not overwritten.
-    @AppStorage("px.metalFX") private var metalFX = true
-    @AppStorage("px.mfxSplit") private var mfxSplit = 0
-    @AppStorage("px.deband") private var deband = true
-    @AppStorage("px.debandStrength") private var debandStrength = 3.0
-    @AppStorage("px.displayHz") private var displayHz = 60
 
-    // Optional image-quality shaders (PXPlay custom-shader mechanism). All are
-    // OFF by default; if one fails to parse the renderer falls back unchanged.
     private let pxCASShader = """
 //!HOOK MAIN
 //!BIND HOOKED
@@ -866,20 +846,7 @@ vec4 hook() {
     return vec4(sharpdiff_lim + c[0], HOOKED_texOff(0).a);
 }
 """
-    @AppStorage("px.vsync") private var vsync = true
-    @AppStorage("px.framePacing") private var framePacing = 1
-    @AppStorage("px.frameGeneration") private var frameGeneration = 0
-    @AppStorage("px.framePresentation") private var framePresentation = 0
-    @AppStorage("px.errorConcealment") private var errorConcealment = true
-    @AppStorage("px.bitstreamParsing") private var bitstreamParsing = true
-    @AppStorage("px.softwareFallback") private var softwareFallback = false
-    @AppStorage("px.antiAliasing") private var antiAliasing = true
-    @AppStorage("px.photoreal") private var photoreal = true
-    @AppStorage("px.prCAS") private var prCAS = 0.30
-    @AppStorage("px.prGrain") private var prGrain = 0.015
-    @AppStorage("px.cas") private var casSharp = 0.25
-    @AppStorage("px.fgFallback") private var fgFallback = 1
-    @AppStorage("px.upscaler") private var upscalerMode = 1
+
 
     private var hevc: Bool {
         get { prefs.codec == 1 || prefs.codec == 2 }
@@ -901,316 +868,303 @@ vec4 hook() {
         UserDefaults.standard.set(text, forKey: "px.customShaderText")
     }
 
+    private func applyShaderChoice(_ value: Int) {
+        switch value {
+        case 1: applyShader(pxCASShader)
+        case 2: applyShader(pxAdaptiveSharpen)
+        case 3: applyShader(pxFilmGrain)
+        case 4:
+            if !importedShaderText.isEmpty {
+                UserDefaults.standard.set(importedShaderText, forKey: "px.customShaderText")
+            }
+        default: break
+        }
+    }
+
+    private func syncBitratePref() {
+        let d = UserDefaults.standard
+        let mode = d.integer(forKey: "px.bitrateMode")
+        let value = d.integer(forKey: "px.bitrateValue")
+        prefs.bitrate = mode == 0 ? 0 : min(200000, max(2000, value))
+        prefs.save()
+    }
+
+    /// Alle Bildfilter aus: Durchreich-Basis (superRes 3 = MetalFX, sonst nichts).
+    private func resetImageFilters() {
+        let d = UserDefaults.standard
+        let zeros: [String] = [
+            "px.casStrength", "px.clar", "px.adaptiveSharp", "px.refine", "px.fsr1Sharpness",
+            "px.magicSharpenLevel", "px.magicMSAA", "px.magicPostSharp", "px.cleanStrength",
+            "px.magicDenoise", "px.magicDenoiseOut", "px.temporalDenoise", "px.deblock",
+            "px.sharpness", "px.texture", "px.denoise", "px.cas", "px.clarity", "px.prCAS",
+            "px.prDetail", "px.prGrain", "px.prDeband", "px.denoiseFlat", "px.clampAmount",
+            "px.filterAntiring", "px.filterClamp", "px.aaStrength", "px.nisSharp"
+        ]
+        for k in zeros { d.set(0.0, forKey: k) }
+        let offs: [String] = [
+            "px.casLuma", "px.magicLanczos", "px.magicTemporal", "px.chromaBilateral",
+            "px.smaa", "px.smaaPre", "px.edgeAA", "px.freeze", "px.nis", "px.easu",
+            "px.frameGeneration", "px.fsr1", "px.customShader", "px.photoreal", "px.deband",
+            "px.debandStage", "px.filterCustom", "px.clampMode", "px.placebo", "px.mfxSplit",
+            "px.mfx16"
+        ]
+        for k in offs { d.set(false, forKey: k) }
+        d.set(0, forKey: "px.magicSharpenLevel")
+        d.set(0.002, forKey: "px.magicDnLo")
+        d.set(0.010, forKey: "px.magicDnHi")
+        d.set(0.002, forKey: "px.denoiseLo")
+        d.set(0.010, forKey: "px.denoiseHi")
+        d.set(true, forKey: "px.smaaPost")
+        d.set(3, forKey: "px.superRes")
+        d.set(0, forKey: "px.upscaler")
+        d.set(true, forKey: "px.metalFX")
+        d.set(true, forKey: "px.metalFXWanted")
+        d.set(true, forKey: "px.hdrAuto")
+        d.set(0, forKey: "px.magicPostSharp")
+    }
+
+    private func resetAllVideoDefaults() {
+        let d = UserDefaults.standard
+        let keys = ["px.renderer", "px.decoder", "px.forceHdr", "px.bitrateMode", "px.bitrateValue",
+                    "px.alwaysRequestKeyFrame", "px.swapDepth", "px.bufferedFrames", "px.videoFormat",
+                    "px.errorConcealment", "px.softwareFallback", "px.compatMode", "px.bitstreamParsing",
+                    "px.displayHz", "px.inputHz", "px.vsync", "px.framePacing", "px.frameGeneration",
+                    "px.fgFallback", "px.framePresentation", "px.hdrAuto", "px.hdrPeak", "px.hdrGamePeak",
+                    "px.hdrLight", "px.srcPrim", "px.superRes", "px.placebo", "px.upscaler", "px.metalFX",
+                    "px.metalFXWanted",
+                    "px.easu", "px.nis", "px.nisSharp", "px.ewaSharp", "px.mfxSplit", "px.mfx16",
+                    "px.renderingPreset", "px.fsr1", "px.fsr1Sharpness", "px.magicSharpenLevel", "px.magicMSAA",
+                    "px.magicPostSharp", "px.magicLanczos", "px.magicTemporal", "px.casStrength", "px.casLuma",
+                    "px.clar", "px.adaptiveSharp", "px.refine", "px.sharpness", "px.texture", "px.denoise",
+                    "px.cleanStrength", "px.magicDenoise", "px.magicDenoiseOut", "px.magicDnLo", "px.magicDnHi",
+                    "px.temporalDenoise", "px.deblock", "px.chromaBilateral", "px.smaa", "px.smaaPre", "px.smaaPost",
+                    "px.smaaQuality", "px.edgeAA", "px.aaStrength", "px.antiAliasing", "px.freeze", "px.photoreal",
+                    "px.prCAS", "px.prDetail", "px.prGrain", "px.prDeband", "px.cas", "px.clampMode", "px.clampAmount",
+                    "px.denoiseFlat", "px.denoiseLo", "px.denoiseHi", "px.deband", "px.debandStage", "px.debandStrength",
+                    "px.clarity", "px.clarityT", "px.clarityE", "px.clarityR", "px.clarityGrid", "px.filterCustom",
+                    "px.filterBlur", "px.filterRadius", "px.filterAntiring", "px.filterClamp", "px.customShader",
+                    "px.customShaderText", "px.customShaderName", "px.customShaderImportedText"]
+        for k in keys { d.removeObject(forKey: k) }
+        customShaderText = ""
+        importedShaderText = ""
+        customShaderName = ""
+        prefs = StreamPreferences()
+        prefs.save()
+        hdrOutput = false
+    }
+
     var body: some View {
         Form {
-            Section("Video") {
-                PXOption(title: "Video Rendering-Engine", summary: "Auf iOS ist Metal die native Rendering-Engine.") {
-                    Picker("Video Rendering-Engine", selection: $renderer) {
-                        Text("Auto").tag(0)
-                        Text("Metal").tag(1)
-                        Text("OpenGL").tag(2)
+            // MARK: Decoder & Stream
+            Section("Decoder & Stream (greift beim Verbinden)") {
+                PXOption(title: "Auflösung", summary: "Höhere Auflösung erfordert eine stabile und schnelle Verbindung.") {
+                    Picker("Auflösung", selection: $prefs.resolutionIndex) {
+                        Text("Beste (1080p)").tag(3)
+                        Text("Hoch (720p)").tag(2)
+                        Text("Standard (540p)").tag(1)
+                        Text("Niedrig (360p)").tag(0)
                     }
                     .labelsHidden()
+                    .onChange(of: prefs.resolutionIndex) { _ in prefs.save() }
                 }
-
-                PXOption(title: "Video-Decoder", summary: "Auto Hardware wählt den besten verfügbaren Decoder.") {
-                    Picker("Video-Decoder", selection: $decoder) {
-                        Text("Auto Hardware").tag(0)
-                        Text("Software").tag(1)
+                PXOption(title: "Bildwiederholrate Stream") {
+                    Picker("FPS", selection: $prefs.fps) {
+                        Text("60 FPS").tag(60)
+                        Text("30 FPS").tag(30)
                     }
                     .labelsHidden()
+                    .onChange(of: prefs.fps) { _ in prefs.save() }
                 }
-
-                PXOption(title: "Upscaling (Super Resolution)", summary: "MagicSR ist experimentell (Metal, 2x, ohne PXPlay-Libplacebo-Farbpipeline). Default: Keine Skalierung.") {
-                    Picker("Upscaling", selection: $superRes) {
-                        Text("Keine Skalierung").tag(0)
-                        Text("1440p (2K)").tag(1)
-                        Text("2160p (4K)").tag(2)
-                        Text("MagicSR Speed (2x, experimentell)").tag(3)
-                        Text("MagicSR Balanced (2x, experimentell)").tag(4)
-                    }
-                    .labelsHidden()
-                }
-
-                Toggle("HEVC Video Decoder", isOn: Binding(get: { hevc }, set: { hevc = $0 }))
-                // 6174: ein HDR-Schalter statt zwei. Vorher gab es "HDR" (Codec)
-                // und "HDR10-Ausgabe (Renderer)" getrennt; damit konnte der
-                // Stream HDR sein, waehrend die Ausgabe SDR war (oder umgekehrt)
-                // und das Bild wurde mit der falschen Kurve angezeigt. Jetzt
-                // setzen beide Seiten denselben Zustand: Codec 2/HDR10 + PQ-Layer
-                // an, oder Codec 1 + 8-bit-SDR + sRGB-Layer.
+                Toggle("HEVC Video Decoder (H.265)", isOn: Binding(get: { hevc }, set: { hevc = $0 }))
                 Toggle("HDR (PS5)", isOn: Binding(
                     get: { hdrOutput },
                     set: { on in
                         hdrOutput = on
                         hdr = on
                     }))
-                Toggle("HDR erzwingen", isOn: $forceHdr)
-                PXOption(title: "Upscaler", summary: "MetalFX (Metal) ist der schärfere und schnellere Skalierer: 1920×1080 → 2732×1536, gemessen +107 % Detail gegenüber EWA bei gleicher Geometrie. Aus = libplacebo EWA.") {
-                    Toggle("MetalFX verwenden", isOn: $metalFX)
-                }
-                // 6176: quality mode. MetalFX Spatial has no temporal part and
-                // sharpens inside the scaler, which makes an 8-10 Mbit stream
-                // sparkle; EWA Lanczos resamples cleanly at output resolution.
-                PXOption(title: "Qualität oder 120 Hz", summary: "EWA = beste Bildqualität (echtes Lanczos, kein Schärfen im Skalierer, 60 Hz). MetalFX = flüssiger mit 120 Hz-Zwischenbildern, aber körniger auf Gras und Blättern. Wirkt sofort.") {
-                    Picker("Upscaler-Modus", selection: $upscalerMode) {
-                        Text("EWA (Qualität)").tag(1)
-                        Text("MetalFX (120 Hz)").tag(0)
-                    }
-                    .pickerStyle(.segmented)
-                }
-                if metalFX {
-                    Picker("Upscaler-Vergleich", selection: $mfxSplit) {
-                        Text("Aus").tag(0)
-                        Text("Links EWA · rechts MetalFX").tag(1)
-                    }
-                    .pickerStyle(.segmented)
-                }
-                // 6182: this switch did nothing (read, but no AA stage exists in
-                // the MetalFX or the EWA path). Hidden instead of pretending.
-                // Toggle("Anti-Aliasing (weiches Upscaling)", isOn: $antiAliasing)
+                PXLiveToggle("HDR erzwingen", key: "px.forceHdr", fallback: false)
+                PXLivePicker("Video-Decoder", key: "px.decoder", options: [
+                    PXLiveOption(0, "Auto (Hardware)"), PXLiveOption(1, "Software")], fallback: 0)
+                PXLivePicker("Video-Rendering-Engine", key: "px.renderer", options: [
+                    PXLiveOption(0, "Auto"), PXLiveOption(1, "Metal"), PXLiveOption(2, "OpenGL")], fallback: 1)
+                PXLivePicker("Bitrate-Modus", key: "px.bitrateMode", options: [
+                    PXLiveOption(0, "Auto"), PXLiveOption(1, "Bitrate-Startwert"), PXLiveOption(2, "Manuell (fest)")],
+                    fallback: 0, onChange: { _ in syncBitratePref() })
+                PXLiveIntField("Bitrate", key: "px.bitrateValue", range: 2000...200000, fallback: 100000,
+                               suffix: "kbit/s", onChange: { _ in syncBitratePref() })
+                PXLiveToggle("Immer Keyframe anfordern", key: "px.alwaysRequestKeyFrame", fallback: false)
+                PXLivePicker("Swapchain-Tiefe (Present)", key: "px.swapDepth", options: [
+                    PXLiveOption(2, "2 – minimal"), PXLiveOption(3, "3"), PXLiveOption(4, "4 – tief")], fallback: 2)
+                PXLivePicker("Gepufferte Videobilder", key: "px.bufferedFrames", options: [
+                    PXLiveOption(0, "Wenige (3)"), PXLiveOption(1, "Mittel (4)"), PXLiveOption(2, "Viele (6)")], fallback: 0)
+                PXLivePicker("Videostream-Format", key: "px.videoFormat", options: [
+                    PXLiveOption(0, "An Bildschirm anpassen"), PXLiveOption(1, "Vergrößert"), PXLiveOption(2, "Gestreckt")], fallback: 0)
+                PXLiveToggle("Fehlerverdeckung", key: "px.errorConcealment", fallback: true)
+                PXLiveToggle("Software-Decoder-Fallback", key: "px.softwareFallback", fallback: false)
+                PXLiveToggle("Bitstream-Parsing (Alt, wird nicht ausgewertet)", key: "px.bitstreamParsing", fallback: true)
+                PXLiveToggle("Stream-Kompatibilitätsmodus", key: "px.compatMode", fallback: false)
+            }
 
-                // 6175: sharpening on the upscaled image (the stream itself is
-                // never sharpened harder now) and the frame-gen fallback.
-                // 6179: label above the slider - in an HStack the two labels
-                // squeezed the slider down to a few pixels, so it could not be
-                // dragged at all.
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text("Schärfe nach Upscaling")
-                        Spacer()
-                        Text("\(Int(casSharp * 100)) %")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(value: $casSharp, in: 0...1)
-                    Text("0 % = weich, 25 % = Standard, über 50 % beginnt es zu kanten. Wirkt in beiden Upscalern sofort.")
+            // MARK: Takt
+            Section("Bildtakt / Frame-Pacing (sofort)") {
+                PXLivePicker("Display-Wiederholrate", key: "px.displayHz", options: [
+                    PXLiveOption(60, "60 Hz"), PXLiveOption(120, "120 Hz (ProMotion)")], fallback: 60)
+                PXLiveIntField("Controller-Abtastrate", key: "px.inputHz", range: 60...240, fallback: 120, suffix: "Hz")
+                PXLiveToggle("VSync", key: "px.vsync", fallback: true)
+                PXLivePicker("Frame Pacing", key: "px.framePacing", options: [
+                    PXLiveOption(0, "Aus"), PXLiveOption(1, "Minimale Latenz"), PXLiveOption(2, "Ausgeglichen")], fallback: 1)
+                PXLiveToggle("Frame Generation (Zwischenbilder)", key: "px.frameGeneration", fallback: false)
+                PXLivePicker("Frame-Generation-Fallback", key: "px.fgFallback", options: [
+                    PXLiveOption(0, "Aus"), PXLiveOption(1, "An (ohne Doppelbilder)")], fallback: 1)
+                PXLivePicker("Frame-Präsentation", key: "px.framePresentation", options: [
+                    PXLiveOption(0, "VSync"), PXLiveOption(1, "Sofort")], fallback: 0)
+            }
+
+            // MARK: HDR
+            Section("HDR & Farbe (sofort)") {
+                PXLiveToggle("HDR-Auto (MagicSR nur SDR, sonst MetalFX)", key: "px.hdrAuto", fallback: true)
+                PXLiveIntField("HDR Display-Peak", key: "px.hdrPeak", range: 100...4000, fallback: 1000, suffix: "nits")
+                PXLiveIntField("HDR Quell-/Spiel-Peak", key: "px.hdrGamePeak", range: 100...10000, fallback: 1000, suffix: "nits")
+                PXLiveSlider("HDR-Lichtverstärkung", key: "px.hdrLight", range: 0.5...2.0, step: 0.05, fallback: 1.0)
+                PXLivePicker("Quell-Primaries (HDR)", key: "px.srcPrim", options: [
+                    PXLiveOption(0, "BT.2020 (Container)"), PXLiveOption(1, "BT.709")], fallback: 0)
+            }
+
+            // MARK: Skalierung
+            Section("Skalierung / Upscaling-Technik (sofort)") {
+                PXLivePicker("Skalierung (superRes)", key: "px.superRes", options: [
+                    PXLiveOption(0, "Aus – 1080p direkt anzeigen"),
+                    PXLiveOption(1, "1,5× (1440p, MetalFX)"),
+                    PXLiveOption(2, "2× (2160p, MetalFX)"),
+                    PXLiveOption(3, "2× MagicSR Speed (KI-Modell)"),
+                    PXLiveOption(4, "2× MagicSR Balanced (KI-Modell)")
+                ], fallback: 0)
+                PXLiveToggle("libplacebo-Zweig (placebo)", key: "px.placebo", fallback: false)
+                PXLivePicker("Upscaler-Technik", key: "px.upscaler", options: [
+                    PXLiveOption(0, "MetalFX Spatial + Frame Generation"),
+                    PXLiveOption(1, "libplacebo EWA Lanczos")], fallback: 0)
+                PXLiveToggle("MetalFX verwenden", key: "px.metalFX", fallback: false, onChange: { v in
+                    UserDefaults.standard.set(v, forKey: "px.metalFXWanted")
+                })
+                PXLiveToggle("EASU (FSR1, 10-Bit-HDR)", key: "px.easu", fallback: true)
+                PXLiveToggle("NIS-Upscaler (HDR)", key: "px.nis", fallback: false)
+                PXLiveSlider("NIS-Schärfe", key: "px.nisSharp", range: 0...1, step: 0.05, fallback: 1.0)
+                PXLivePicker("EWA-Kernel", key: "px.ewaSharp", options: [
+                    PXLiveOption(0, "lanczossharp"), PXLiveOption(1, "lanczos4sharpest"),
+                    PXLiveOption(2, "robidouxsharp"), PXLiveOption(3, "robidoux"),
+                    PXLiveOption(4, "bilinear")], fallback: 0)
+                PXLivePicker("MetalFX Split-Vergleich", key: "px.mfxSplit", options: [
+                    PXLiveOption(0, "Aus"),
+                    PXLiveOption(1, "Upscaler A/B (links EWA · rechts MetalFX)"),
+                    PXLiveOption(2, "Look A/B (roh · gefiltert)")], fallback: 0)
+                PXLiveToggle("16-Bit-Zwischenpuffer (mfx16; SDR im Code derzeit aus, HDR immer an)", key: "px.mfx16", fallback: false)
+                PXLivePicker("Qualitätspreset (renderingPreset)", key: "px.renderingPreset", options: [
+                    PXLiveOption(0, "Standard"), PXLiveOption(1, "Hohe Qualität (HQ)"),
+                    PXLiveOption(2, "Performance"), PXLiveOption(3, "Sehr hohe Qualität")], fallback: 1)
+            }
+
+            // MARK: Schaerfe
+            Section("Schärfe (sofort)") {
+                PXLivePicker("Vendor-Schärfe MagicSR (0–5)", key: "px.magicSharpenLevel", options: [
+                    PXLiveOption(0, "0 – aus"), PXLiveOption(1, "1"), PXLiveOption(2, "2"),
+                    PXLiveOption(3, "3"), PXLiveOption(4, "4"), PXLiveOption(5, "5 – max")], fallback: 0)
+                PXLiveToggle("MagicSR MSAA (EASU2x + Lanczos3HV davor)", key: "px.magicMSAA", fallback: false)
+                PXLiveToggle("MagicSR Lanczos (auf Displaygröße verkleinern)", key: "px.magicLanczos", fallback: true)
+                PXLiveToggle("MagicSR temporal", key: "px.magicTemporal", fallback: false)
+                PXLiveSlider("RCAS (kleiner = schärfer)", key: "px.fsr1Sharpness", range: -0.6...1, step: 0.05, fallback: 0.2)
+                PXLiveSlider("Post-Schärfe (nach Downscale)", key: "px.magicPostSharp", range: -0.6...1, step: 0.05, fallback: 0)
+                PXLiveSlider("CAS (1080p, kantenadaptiv)", key: "px.casStrength", range: 0...1, step: 0.05, fallback: 0)
+                PXLiveToggle("CAS nur Luma", key: "px.casLuma", fallback: false)
+                PXLiveSlider("Klarheit (clar, GPU 5×5)", key: "px.clar", range: 0...1, step: 0.05, fallback: 0)
+                PXLiveSlider("Adaptiv schärfen", key: "px.adaptiveSharp", range: 0...1, step: 0.05, fallback: 0)
+                PXLiveSlider("Luma-Refine", key: "px.refine", range: 0...1, step: 0.05, fallback: 0)
+                PXLiveSlider("CoreImage Sharpness (nur superRes = 0)", key: "px.sharpness", range: 0...1, step: 0.05, fallback: 0)
+            }
+
+            // MARK: Glaettung
+            Section("Rauschen / Glättung (sofort)") {
+                PXLiveSlider("Clean (bilateral, vor Upscaler)", key: "px.cleanStrength", range: 0...1, step: 0.05, fallback: 0)
+                PXLiveSlider("Denoise vor Skalierung (MagicSR)", key: "px.magicDenoise", range: 0...2, step: 0.05, fallback: 1.0)
+                PXLiveSlider("Denoise Ausgabe (dnOut)", key: "px.magicDenoiseOut", range: 0...2, step: 0.05, fallback: 0)
+                PXLiveSlider("Denoise-Schwelle lo (MagicSR)", key: "px.magicDnLo", range: 0...0.2, step: 0.002, format: "%.3f", fallback: 0.002)
+                PXLiveSlider("Denoise-Schwelle hi (MagicSR)", key: "px.magicDnHi", range: 0...0.3, step: 0.002, format: "%.3f", fallback: 0.010)
+                PXLiveSlider("Temporal Denoise", key: "px.temporalDenoise", range: 0...0.8, step: 0.02, fallback: 0)
+                PXLiveSlider("Deblock (Codec-Blockkanten)", key: "px.deblock", range: 0...1, step: 0.05, fallback: 0)
+                PXLiveToggle("Chroma bilateral", key: "px.chromaBilateral", fallback: true)
+                PXLiveSlider("CoreImage Texture (Unsharp, nur superRes = 0)", key: "px.texture", range: 0...1, step: 0.05, fallback: 0)
+                PXLiveSlider("CoreImage Denoise (nur superRes = 0)", key: "px.denoise", range: 0...1, step: 0.05, fallback: 0)
+            }
+
+            // MARK: Kanten
+            Section("Kanten / Anti-Aliasing (sofort)") {
+                PXLiveToggle("SMAA 1x", key: "px.smaa", fallback: false)
+                PXLiveToggle("SMAA vor Skalierung", key: "px.smaaPre", fallback: true)
+                PXLiveToggle("SMAA nach Skalierung", key: "px.smaaPost", fallback: true)
+                PXLivePicker("SMAA-Qualität", key: "px.smaaQuality", options: [
+                    PXLiveOption(0, "Niedrig (4 Schritte)"), PXLiveOption(1, "Mittel (8)"),
+                    PXLiveOption(2, "Hoch (16)"), PXLiveOption(3, "Ultra (32)")], fallback: 0)
+                PXLiveToggle("Edge-AA (kantenbasiert)", key: "px.edgeAA", fallback: false)
+                PXLiveSlider("Edge-AA Stärke", key: "px.aaStrength", range: 0...1, step: 0.05, fallback: 0.55)
+                PXLiveToggle("Anti-Aliasing (Altpfad, im GPU-Pfad ohne Stufe)", key: "px.antiAliasing", fallback: true)
+                PXLiveToggle("Mess-Freeze (hält den Quellframe)", key: "px.freeze", fallback: false)
+            }
+
+            // MARK: libplacebo
+            Section("libplacebo / Photoreal / Schärfung (nur placebo = an)") {
+                PXLiveToggle("Photoreal-Hook (CAS/Detail/Korn)", key: "px.photoreal", fallback: true)
+                PXLiveSlider("prCAS", key: "px.prCAS", range: 0...1, step: 0.05, fallback: 0.30)
+                PXLiveSlider("prDetail", key: "px.prDetail", range: 0...1, step: 0.05, fallback: 0.25)
+                PXLiveSlider("prGrain (Korn)", key: "px.prGrain", range: 0...0.05, step: 0.005, format: "%.3f", fallback: 0.015)
+                PXLiveSlider("prDeband (Stärke)", key: "px.prDeband", range: 0...1, step: 0.05, fallback: 1.0)
+                PXLiveSlider("Feinschärfe nach Upscaling (cas)", key: "px.cas", range: 0...1, step: 0.05, fallback: 0.25)
+                PXLiveToggle("Clamp-Schärfung", key: "px.clampMode", fallback: false)
+                PXLiveSlider("Clamp-Stärke", key: "px.clampAmount", range: 0...2, step: 0.05, fallback: 0.6)
+                PXLiveSlider("Flächen-Denoise", key: "px.denoiseFlat", range: 0...1, step: 0.05, fallback: 0)
+                PXLiveSlider("Flächen-Denoise lo", key: "px.denoiseLo", range: 0...0.1, step: 0.002, format: "%.3f", fallback: 0.002)
+                PXLiveSlider("Flächen-Denoise hi", key: "px.denoiseHi", range: 0...0.2, step: 0.002, format: "%.3f", fallback: 0.010)
+                PXLiveToggle("Deband (libplacebo-Standard)", key: "px.deband", fallback: true)
+                PXLiveToggle("Deband-Stufe (eigene Stufe, 6211)", key: "px.debandStage", fallback: false)
+                PXLiveSlider("Deband-Stärke", key: "px.debandStrength", range: 0.5...12, step: 0.5, format: "%.1f", fallback: 3.0)
+                PXLiveSlider("Klarheit (libplacebo)", key: "px.clarity", range: 0...1.5, step: 0.05, fallback: 0)
+                PXLiveSlider("Klarheit Schwelle", key: "px.clarityT", range: 0.0005...0.05, step: 0.0005, format: "%.4f", fallback: 0.010)
+                PXLiveSlider("Klarheit Kanten", key: "px.clarityE", range: 0.02...1, step: 0.02, fallback: 0.18)
+                PXLiveIntField("Klarheit Radius (Quellpixel)", key: "px.clarityR", range: 3...31, fallback: 9)
+                PXLivePicker("Klarheit Raster", key: "px.clarityGrid", options: [
+                    PXLiveOption(3, "3×3"), PXLiveOption(5, "5×5")], fallback: 3)
+                PXLiveToggle("Eigener EWA-Filter", key: "px.filterCustom", fallback: false)
+                PXLiveSlider("Filter-Blur", key: "px.filterBlur", range: 0.5...1.5, step: 0.01, fallback: 0.88)
+                PXLiveSlider("Filter-Radius", key: "px.filterRadius", range: 2...4, step: 0.1, format: "%.1f", fallback: 3.2)
+                PXLiveSlider("Filter-Antiring", key: "px.filterAntiring", range: 0...1, step: 0.05, fallback: 0)
+                PXLiveSlider("Filter-Clamp", key: "px.filterClamp", range: 0...1, step: 0.05, fallback: 0)
+            }
+
+            // MARK: Eigener Shader
+            Section("Eigener Shader (libplacebo)") {
+                PXLivePicker("Bildqualität-Shader", key: "px.customShader", options: [
+                    PXLiveOption(0, "Kein Shader"),
+                    PXLiveOption(1, "CAS (mild)"),
+                    PXLiveOption(2, "Adaptive Sharpen"),
+                    PXLiveOption(3, "Filmkorn (dezent)"),
+                    PXLiveOption(4, "Importierter Shader")], fallback: 0,
+                    onChange: { v in applyShaderChoice(v) })
+                if !customShaderName.isEmpty {
+                    Text("Datei: \(customShaderName)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                Toggle("Frame Generation ohne Doppelbilder", isOn: Binding(
-                    get: { fgFallback != 0 },
-                    set: { fgFallback = $0 ? 1 : 0 }))
-
-                Toggle("Photoreal-Shader", isOn: $photoreal)
-                if photoreal {
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("CAS-Detail")
-                            Slider(value: $prCAS, in: 0...1)
-                            Text("\(Int(prCAS * 100))%")
-                        }
-                        HStack {
-                            Text("Filmkorn")
-                            Slider(value: $prGrain, in: 0...0.05)
-                            Text(String(format: "%.3f", prGrain))
-                        }
-                    }
-                }
-
-                Toggle("Deband (PXPlay)", isOn: $deband)
-                if deband {
-                    Stepper("Deband-Stärke: \(String(format: "%.1f", debandStrength))",
-                            value: $debandStrength, in: 0.5...8, step: 0.5)
-                }
-
-                Toggle("120 Hz (ProMotion)", isOn: Binding(
-                    get: { displayHz == 120 },
-                    set: { displayHz = $0 ? 120 : 60 }))
-
-                // 6182: FSR1 lives in the renderer's "no photoreal" branch, so
-                // with the Photoreal shader on it is ignored completely. Only
-                // offer it when it can actually run.
-                if !photoreal {
-                    Toggle("FSR1 (EASU+RCAS)", isOn: Binding(
-                        get: { fsr != 0 },
-                        set: { fsr = $0 ? 1 : 0 }))
-
-                    if fsr != 0 {
-                        PXOption(title: "FSR Schärfe", summary: "PXPlay-Standard: 20 %.") {
-                            HStack {
-                                Slider(value: $fsrSharpness, in: 0...1)
-                                Text("\(Int(fsrSharpness * 100))%")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundColor(PXTheme.secondaryText)
-                                    .frame(width: 42, alignment: .trailing)
-                            }
-                        }
-                    }
-                }
-
-                PXOption(title: "Videoqualität (live)") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Toggle("Hohe Qualität (HQ)", isOn: Binding(
-                            get: { renderingPreset == 1 || renderingPreset == 3 },
-                            set: { renderingPreset = $0 ? 1 : 0 }))
-                        Toggle("Sehr hohe Qualität", isOn: Binding(
-                            get: { renderingPreset == 3 },
-                            set: { renderingPreset = $0 ? 3 : 1 }))
-                        Toggle("Performance", isOn: Binding(
-                            get: { renderingPreset == 2 },
-                            set: { renderingPreset = $0 ? 2 : 1 }))
-                    }
-                }
-
-                PXOption(title: "Bildqualität-Shader", summary: "Optionaler Shader nach FSR (PXPlay-Custom-Shader). Default aus; bei Fehler bleibt das Bild unverändert.") {
-                    Picker("Bildqualität-Shader", selection: $customShader) {
-                        Text("Kein Shader").tag(0)
-                        Text("CAS (mild)").tag(1)
-                        Text("Adaptive Sharpen").tag(2)
-                        Text("Filmkorn (dezent)").tag(3)
-                        if !customShaderName.isEmpty {
-                            Text(customShaderName).tag(4)
-                        }
-                    }
-                    .labelsHidden()
-                    .onChange(of: customShader) { value in
-                        switch value {
-                        case 1: applyShader(pxCASShader)
-                        case 2: applyShader(pxAdaptiveSharpen)
-                        case 3: applyShader(pxFilmGrain)
-                        case 4:
-                            if !importedShaderText.isEmpty {
-                                UserDefaults.standard.set(importedShaderText, forKey: "px.customShaderText")
-                            }
-                        default: break
-                        }
-                    }
-                }
-
-                Button("Shader importieren (.hook)") { showShaderImporter = true }
-
-                Toggle("Vsync", isOn: $vsync)
-
-                PXOption(title: "Frame Pacing") {
-                    Picker("Frame Pacing", selection: $framePacing) {
-                        Text("Aus").tag(0)
-                        Text("Minimale Latenz").tag(1)
-                        Text("Ausgeglichen").tag(2)
-                    }
-                    .labelsHidden()
-                }
-
-                PXOption(title: "Frame Generation") {
-                    Picker("Frame Generation", selection: $frameGeneration) {
-                        Text("Aus").tag(0)
-                        Text("Aktiviert").tag(1)
-                    }
-                    .labelsHidden()
-                }
-
-                PXOption(title: "Frame-Präsentation") {
-                    Picker("Frame-Präsentation", selection: $framePresentation) {
-                        Text("VSync").tag(0)
-                        Text("Sofort").tag(1)
-                    }
-                    .labelsHidden()
-                }
-
-                Toggle("Fehlerverdeckung", isOn: $errorConcealment)
-                // 6182: Bitstream-Parsing was never read by the decoder - it did
-                // nothing at all. Hidden instead of pretending.
-                // Toggle("Bitstream-Parsing", isOn: $bitstreamParsing)
-                Toggle("Software-Decoder-Fallback", isOn: $softwareFallback)
+                Button("Shader importieren (.hook / Textdatei)") { showShaderImporter = true }
+                TextEditor(text: $customShaderText)
+                    .font(.system(size: 10, design: .monospaced))
+                    .frame(minHeight: 120)
             }
 
-            // 6317: ALLE Bild-Regler aus dem Decoder, direkt an die Einstellungen
-            // gebunden. Was hier bewegt wird, gilt im naechsten Frame.
-            Section("Bild – Ausgabe & Skalierung (sofort)") {
-                PXLivePicker("Skalierung (superRes)", key: "px.superRes", options: [
-                    (0, "Aus (1080p)"), (1, "1,5×"), (2, "2× (2160p)"), (3, "2× MetalFX"), (4, "2× AI (MagicSR)")])
-                PXLivePicker("Upscaler (libplacebo)", key: "px.upscaler", options: [(0, "MetalFX"), (1, "EWA Lanczos")])
-                PXLivePicker("EWA-Kernel", key: "px.ewaSharp", options: [
-                    (0, "lanczossharp"), (1, "lanczos4sharpest"), (2, "robidouxsharp"), (3, "robidoux"), (4, "bilinear")])
-                PXLiveToggle("libplacebo-Zweig (placebo)", key: "px.placebo")
-                PXLiveToggle("HDR-Auto (MagicSR nur SDR)", key: "px.hdrAuto")
-                PXLiveToggle("NIS-Upscaler (HDR)", key: "px.nis")
-                PXLiveSlider("NIS-Schärfe", key: "px.nisSharp", range: 0...1, step: 0.05)
-                PXLiveToggle("EASU (FSR1, 10 Bit)", key: "px.easu")
-            }
-            Section("Schärfe (sofort)") {
-                PXLiveSlider("RCAS (kleiner = schärfer)", key: "px.fsr1Sharpness", range: -0.6...1, step: 0.05)
-                PXLiveSlider("CAS (1080p)", key: "px.casStrength", range: 0...1, step: 0.05)
-                PXLiveToggle("CAS nur Luma", key: "px.casLuma")
-                PXLiveSlider("Klarheit (clar)", key: "px.clar", range: 0...1.5, step: 0.05)
-                PXLiveSlider("Adaptiv schärfen", key: "px.adaptiveSharp", range: 0...1, step: 0.05)
-                PXLiveSlider("Luma-Refine", key: "px.refine", range: 0...1, step: 0.05)
-                PXLiveSlider("Vendor-Schärfe (MagicSR)", key: "px.magicSharpenLevel", range: 0...5, step: 1, format: "%.0f")
-                PXLiveToggle("MagicSR MSAA", key: "px.magicMSAA")
-                PXLiveSlider("Post-Schärfe", key: "px.magicPostSharp", range: -0.6...1, step: 0.05)
-                PXLiveToggle("MagicSR Lanczos", key: "px.magicLanczos")
-                PXLiveToggle("MagicSR temporal", key: "px.magicTemporal")
-            }
-            Section("Glättung / Rauschen (sofort)") {
-                PXLiveSlider("Clean (bilateral)", key: "px.cleanStrength", range: 0...1, step: 0.05)
-                PXLiveSlider("Denoise Ausgabe (dnOut)", key: "px.magicDenoiseOut", range: 0...2, step: 0.05)
-                PXLiveSlider("Denoise vor Skalierung", key: "px.magicDenoise", range: 0...2, step: 0.05)
-                PXLiveSlider("dnLo", key: "px.magicDnLo", range: 0...0.2, step: 0.002, format: "%.3f")
-                PXLiveSlider("dnHi", key: "px.magicDnHi", range: 0...0.3, step: 0.002, format: "%.3f")
-                PXLiveSlider("Temporal Denoise", key: "px.temporalDenoise", range: 0...0.8, step: 0.02)
-                PXLiveSlider("Deblock", key: "px.deblock", range: 0...1, step: 0.05)
-                PXLiveToggle("Chroma bilateral", key: "px.chromaBilateral")
-            }
-            Section("Kanten / Anti-Aliasing (sofort)") {
-                PXLiveToggle("SMAA", key: "px.smaa")
-                PXLiveToggle("SMAA vor Skalierung", key: "px.smaaPre")
-                PXLiveToggle("SMAA nach Skalierung", key: "px.smaaPost")
-                PXLivePicker("SMAA-Qualität", key: "px.smaaQuality", options: [
-                    (0, "Niedrig"), (1, "Mittel"), (2, "Hoch"), (3, "Ultra")])
-                PXLiveToggle("Edge-AA", key: "px.edgeAA")
-                PXLiveSlider("Edge-AA Stärke", key: "px.aaStrength", range: 0...1, step: 0.05)
-                PXLiveToggle("Mess-Freeze (px.freeze)", key: "px.freeze")
-            }
-            Section("libplacebo-Zweig (placebo = an, sofort)") {
-                PXLiveToggle("Photoreal-Hook (CAS/Detail/Korn)", key: "px.photoreal")
-                PXLiveSlider("prCAS", key: "px.prCAS", range: 0...1, step: 0.05)
-                PXLiveSlider("prDetail", key: "px.prDetail", range: 0...1, step: 0.05)
-                PXLiveSlider("prGrain", key: "px.prGrain", range: 0...0.05, step: 0.005, format: "%.3f")
-                PXLiveSlider("Feinschärfe (cas)", key: "px.cas", range: 0...1, step: 0.05)
-                PXLiveToggle("Clamp-Schärfung", key: "px.clampMode")
-                PXLiveSlider("Clamp-Stärke", key: "px.clampAmount", range: 0...2, step: 0.05)
-                PXLiveSlider("Flächen-Denoise", key: "px.denoiseFlat", range: 0...1, step: 0.05)
-                PXLiveSlider("Denoise lo", key: "px.denoiseLo", range: 0...0.1, step: 0.002, format: "%.3f")
-                PXLiveSlider("Denoise hi", key: "px.denoiseHi", range: 0...0.2, step: 0.002, format: "%.3f")
-                PXLiveToggle("Deband-Stufe", key: "px.debandStage")
-                PXLiveSlider("Deband-Stärke", key: "px.debandStrength", range: 0.5...12, step: 0.5, format: "%.1f")
-                PXLiveSlider("Klarheit (libplacebo)", key: "px.clarity", range: 0...1.5, step: 0.05)
-                PXLiveSlider("Klarheit Schwelle", key: "px.clarityT", range: 0.0005...0.05, step: 0.0005, format: "%.4f")
-                PXLiveSlider("Klarheit Kanten", key: "px.clarityE", range: 0.02...1, step: 0.02)
-                PXLiveSlider("Klarheit Radius", key: "px.clarityR", range: 3...31, step: 1, format: "%.0f")
-                PXLiveSlider("Klarheit Raster", key: "px.clarityGrid", range: 3...5, step: 2, format: "%.0f")
-                PXLiveToggle("Eigener Filter", key: "px.filterCustom")
-                PXLiveSlider("Filter-Blur", key: "px.filterBlur", range: 0.5...1.5, step: 0.01)
-                PXLiveSlider("Filter-Radius", key: "px.filterRadius", range: 2...4, step: 0.1, format: "%.1f")
-                PXLiveSlider("Filter-Antiring", key: "px.filterAntiring", range: 0...1, step: 0.05)
-                PXLiveSlider("Filter-Clamp", key: "px.filterClamp", range: 0...1, step: 0.05)
-            }
-            Section("Stream / Ausgabe (greift beim nächsten Verbinden)") {
-                Toggle("HDR10-Ausgabe (PQ/EDR)", isOn: $hdrOutput)
-                PXLiveSlider("Bitrate (kbit/s)", key: "px.bitrateValue", range: 2000...200000, step: 1000, format: "%.0f")
-                PXLivePicker("Bitrate-Modus", key: "px.bitrateMode", options: [(0, "Auto"), (1, "Startwert"), (2, "Manuell")])
-                PXLivePicker("Swapchain-Tiefe", key: "px.swapDepth", options: [(2, "2"), (3, "3"), (4, "4")])
-                PXLivePicker("Gepufferte Frames", key: "px.bufferedFrames", options: [(0, "Aus"), (1, "1"), (2, "2")])
-            }
+            // MARK: Reset
             Section {
+                Button("Alle Bildfilter aus (Durchreich-Basis: superRes 3, sonst nichts)") {
+                    resetImageFilters()
+                }
                 Button("Einstellungen zurücksetzen", role: .destructive) {
-                    prefs = StreamPreferences()
-                    prefs.save()
-                    renderer = 0
-                    decoder = 0
-                    superRes = 0
-                    forceHdr = false
-                    renderingPreset = 0
-                    customShader = 0
-                    fsr = 0
-                    fsrSharpness = 0.2
-                    vsync = true
-                    framePacing = 1
-                    frameGeneration = 0
-                    framePresentation = 0
-                    errorConcealment = true
-                    bitstreamParsing = true
-                    softwareFallback = false
+                    resetAllVideoDefaults()
                 }
             }
         }
@@ -1224,7 +1178,8 @@ vec4 hook() {
                     importedShaderText = text
                     UserDefaults.standard.set(text, forKey: "px.customShaderText")
                     customShaderName = url.lastPathComponent
-                    customShader = 4
+                    UserDefaults.standard.set(4, forKey: "px.customShader")
+                    applyShader(text)
                 }
             }
         }
@@ -1422,9 +1377,23 @@ struct PXLoggingSettingsView: View {
 }
 
 
-// MARK: - Live-Bildregler (6317)
+// MARK: - Live-Bildregler (6318)
 // Direkt an UserDefaults gebunden: der Decoder liest diese Schluessel in jedem
 // Frame bzw. in seinem Live-Takt. Kein Neustart, kein Reconnect.
+
+private struct PXLiveOption: Identifiable {
+    let id: Int
+    let title: String
+    init(_ id: Int, _ title: String) {
+        self.id = id
+        self.title = title
+    }
+}
+
+private func pxStoredDouble(_ key: String, _ fallback: Double) -> Double {
+    let d = UserDefaults.standard
+    return d.object(forKey: key) == nil ? fallback : d.double(forKey: key)
+}
 
 private struct PXLiveSlider: View {
     let label: String
@@ -1432,56 +1401,172 @@ private struct PXLiveSlider: View {
     let range: ClosedRange<Double>
     var step: Double = 0.05
     var format: String = "%.2f"
+    var fallback: Double = 0
+    var onChange: ((Double) -> Void)? = nil
     @State private var value: Double = 0
+
+    init(_ label: String, key: String, range: ClosedRange<Double>, step: Double = 0.05,
+         format: String = "%.2f", fallback: Double = 0, onChange: ((Double) -> Void)? = nil) {
+        self.label = label
+        self.key = key
+        self.range = range
+        self.step = step
+        self.format = format
+        self.fallback = fallback
+        self.onChange = onChange
+    }
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(label).font(.system(size: 12)).frame(width: 168, alignment: .leading)
+            Text(label).font(.system(size: 12)).frame(width: 176, alignment: .leading)
             Slider(value: Binding(get: { value }, set: { v in
                 value = v
                 UserDefaults.standard.set(v, forKey: key)
+                onChange?(v)
             }), in: range, step: step)
             Text(String(format: format, value))
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(.secondary)
-                .frame(width: 46, alignment: .trailing)
+                .frame(width: 52, alignment: .trailing)
         }
-        .onAppear {
-            let d = UserDefaults.standard
-            value = d.object(forKey: key) == nil ? range.lowerBound : d.double(forKey: key)
-        }
+        .onAppear { reload() }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in reload() }
+    }
+
+    private func reload() {
+        let v = pxStoredDouble(key, fallback)
+        value = min(max(v, range.lowerBound), range.upperBound)
     }
 }
 
 private struct PXLiveToggle: View {
     let label: String
     let key: String
+    var fallback: Bool = false
+    var onChange: ((Bool) -> Void)? = nil
     @State private var on: Bool = false
+
+    init(_ label: String, key: String, fallback: Bool = false, onChange: ((Bool) -> Void)? = nil) {
+        self.label = label
+        self.key = key
+        self.fallback = fallback
+        self.onChange = onChange
+    }
 
     var body: some View {
         Toggle(label, isOn: Binding(get: { on }, set: { v in
             on = v
             UserDefaults.standard.set(v, forKey: key)
+            onChange?(v)
         }))
         .font(.system(size: 12))
-        .onAppear { on = UserDefaults.standard.bool(forKey: key) }
+        .onAppear { reload() }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in reload() }
+    }
+
+    private func reload() {
+        let d = UserDefaults.standard
+        on = d.object(forKey: key) == nil ? fallback : d.bool(forKey: key)
     }
 }
 
 private struct PXLivePicker: View {
     let label: String
     let key: String
-    let options: [(Int, String)]
+    let options: [PXLiveOption]
+    var fallback: Int = 0
+    var onChange: ((Int) -> Void)? = nil
     @State private var sel: Int = 0
+
+    init(_ label: String, key: String, options: [PXLiveOption], fallback: Int = 0,
+         onChange: ((Int) -> Void)? = nil) {
+        self.label = label
+        self.key = key
+        self.options = options
+        self.fallback = fallback
+        self.onChange = onChange
+    }
 
     var body: some View {
         Picker(label, selection: Binding(get: { sel }, set: { v in
             sel = v
             UserDefaults.standard.set(v, forKey: key)
+            onChange?(v)
         })) {
-            ForEach(options, id: \.0) { o in Text(o.1).tag(o.0) }
+            ForEach(options) { o in
+                Text(o.title).tag(o.id)
+            }
         }
         .pickerStyle(.menu)
-        .onAppear { sel = UserDefaults.standard.integer(forKey: key) }
+        .font(.system(size: 12))
+        .onAppear { reload() }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in reload() }
+    }
+
+    private func reload() {
+        let d = UserDefaults.standard
+        var v = d.object(forKey: key) == nil ? fallback : d.integer(forKey: key)
+        if !options.contains(where: { $0.id == v }) { v = fallback }
+        sel = v
+    }
+}
+
+private struct PXLiveIntField: View {
+    let label: String
+    let key: String
+    let range: ClosedRange<Int>
+    var fallback: Int = 0
+    var suffix: String = ""
+    var onChange: ((Int) -> Void)? = nil
+    @State private var text: String = ""
+
+    init(_ label: String, key: String, range: ClosedRange<Int>, fallback: Int = 0,
+         suffix: String = "", onChange: ((Int) -> Void)? = nil) {
+        self.label = label
+        self.key = key
+        self.range = range
+        self.fallback = fallback
+        self.suffix = suffix
+        self.onChange = onChange
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(label).font(.system(size: 12)).frame(width: 176, alignment: .leading)
+            TextField("", text: $text)
+                .keyboardType(.numberPad)
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12).monospacedDigit())
+                .multilineTextAlignment(.trailing)
+                .onChange(of: text) { _ in commit() }
+                .onSubmit { normalize() }
+            if !suffix.isEmpty {
+                Text(suffix).font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }
+        .onAppear { reload() }
+        .onDisappear { normalize() }
+    }
+
+    private func reload() {
+        let d = UserDefaults.standard
+        let v = d.object(forKey: key) == nil ? fallback : d.integer(forKey: key)
+        text = String(v)
+    }
+
+    private func commit() {
+        guard let n = Int(text) else { return }
+        let c = min(max(n, range.lowerBound), range.upperBound)
+        UserDefaults.standard.set(c, forKey: key)
+        onChange?(c)
+    }
+
+    private func normalize() {
+        let d = UserDefaults.standard
+        let n = Int(text) ?? (d.object(forKey: key) == nil ? fallback : d.integer(forKey: key))
+        let c = min(max(n, range.lowerBound), range.upperBound)
+        UserDefaults.standard.set(c, forKey: key)
+        onChange?(c)
+        text = String(c)
     }
 }
