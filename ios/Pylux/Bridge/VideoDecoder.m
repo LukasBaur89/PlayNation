@@ -280,7 +280,7 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"shadowLift"] || [k isEqualToString:@"px.shadowLift"]) { // 6331
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
-            if (f > 0.15f) f = 0.15f;
+            if (f > 0.10f) f = 0.10f; // 6332: PQ-Domaene, max 0.10
             [ud2 setFloat:f forKey:@"px.shadowLift"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
             [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
@@ -729,9 +729,9 @@ static NSString *PXFSRShaderSource(void) {
      "                          uint2 ip [[thread_position_in_grid]]) {\n"
      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
      "    float3 rgb = src.read(ip).rgb;\n"
-     "    float lum0 = dot(rgb, float3(0.2627, 0.6780, 0.0593));\n"
-     "    rgb += float3(shadowLift * (1.0 - smoothstep(0.0, 0.20, lum0))); // 6331: nur Tiefen\n"
      "    rgb = float3(px_pq_oetf(rgb.r), px_pq_oetf(rgb.g), px_pq_oetf(rgb.b)); // 6326: linear -> PQ\n"
+     "    float lum0 = dot(rgb, float3(0.2627, 0.6780, 0.0593)); // 6332: Lift in PQ-Domaene\n"
+     "    rgb += float3(shadowLift * (1.0 - smoothstep(0.0, 0.30, lum0))); // 6332: nur Tiefen\n"
      "    float y = 0.2627 * rgb.r + 0.6780 * rgb.g + 0.0593 * rgb.b;\n"
      // 6319: kein Dither-Rauschen mehr im 10-Bit-Store.
      "    float y10 = clamp(64.0 + 876.0 * y, 64.0, 940.0);\n"
@@ -744,9 +744,9 @@ static NSString *PXFSRShaderSource(void) {
      "        float3 d = src.read(uint2(clamp(p + int2(0, 1), int2(0), mx))).rgb;\n"
      "        float3 e = src.read(uint2(clamp(p + int2(1, 1), int2(0), mx))).rgb;\n"
      "        float3 avg = (a + c + d + e) * 0.25;\n"
-     "        float lumA = dot(avg, float3(0.2627, 0.6780, 0.0593));\n"
-     "        avg += float3(shadowLift * (1.0 - smoothstep(0.0, 0.20, lumA))); // 6331\n"
      "    avg = float3(px_pq_oetf(avg.r), px_pq_oetf(avg.g), px_pq_oetf(avg.b)); // 6326\n"
+     "        float lumA = dot(avg, float3(0.2627, 0.6780, 0.0593)); // 6332\n"
+     "        avg += float3(shadowLift * (1.0 - smoothstep(0.0, 0.30, lumA))); // 6332\n"
      "        float yy = 0.2627 * avg.r + 0.6780 * avg.g + 0.0593 * avg.b;\n"
      "        float cb = (avg.b - yy) / 1.8814;\n"
      "        float cr = (avg.r - yy) / 1.4746;\n"
