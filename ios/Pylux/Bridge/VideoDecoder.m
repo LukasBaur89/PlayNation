@@ -591,6 +591,23 @@ static NSString *PXFSRShaderSource(void) {
      "    outTex.write(float4(rgb, 1.0), gid); // 6321: kein vorzeitiges Clamp; Unorm-Texturen klemmen beim Schreiben selbst\n"
      "}\n"
      "\n"
+     "// 6324: Temporal Anti-Shimmer (Opt-in, px.temporalAA). Bewegungsadaptiver\n"
+     "// History-Blend: statische Pixel akkumulieren, bewegte nehmen 1:1 das Aktuelle.\n"
+     "kernel void px_temporal_accum(texture2d<float, access::sample> cur [[texture(0)]],\n"
+     "                              texture2d<float, access::sample> hist [[texture(1)]],\n"
+     "                              texture2d<float, access::write> dst [[texture(2)]],\n"
+     "                              constant float &strength [[buffer(0)]],\n"
+     "                              constant uint2 &size [[buffer(1)]],\n"
+     "                              uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    float4 c = cur.read(gid);\n"
+     "    float4 h = hist.read(gid);\n"
+     "    float diff = max(max(abs(c.r - h.r), abs(c.g - h.g)), abs(c.b - h.b));\n"
+     "    float rej = clamp(diff * 6.0, 0.0, 1.0);\n"
+     "    float alpha = mix(1.0 - 0.65 * strength, 1.0, rej);\n"
+     "    dst.write(mix(h, c, alpha), gid);\n"
+     "}\n"
+     "\n"
      "kernel void px_copy_hdr16(texture2d<float, access::sample> src [[texture(0)]],\n"
      "                          texture2d<float, access::write> dst [[texture(1)]],\n"
      "                          constant uint2 &size [[buffer(0)]],\n"
@@ -1306,6 +1323,12 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLTexture> _texHistB;
     int _histW, _histH;
     BOOL _histValid;
+    // 6324: Temporal Anti-Shimmer (Opt-in) - History-Pingpong auf store-Groesse
+    id<MTLTexture> _texTmpHist[2];
+    int _tmpHistW, _tmpHistH, _tmpHistIdx;
+    MTLPixelFormat _tmpHistFmt;
+    BOOL _tmpReady;
+    id<MTLComputePipelineState> _tmpPipe;
     // 6241: Entkoernung auf der fertigen Zielgroesse (nach der Skalierung)
     id<MTLTexture> _texDnOut;
     id<MTLTexture> _texDnOut2;
@@ -1389,6 +1412,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _p010Pipe = [self pipeline:lib name:@"px_store_p010"];
     _rcasPipe = [self pipeline:lib name:@"px_rcas"];
     _copyHdrPipe = [self pipeline:lib name:@"px_copy_hdr16"];
+    _tmpPipe = [self pipeline:lib name:@"px_temporal_accum"]; // 6324 (nur mit px.temporalAA genutzt)
     _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
     _easuPipe = [self pipeline:lib name:@"px_easu"];
     _dnPipe = [self pipeline:lib name:@"px_denoise"];
@@ -1465,6 +1489,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _texHistA = nil;
     _texHistB = nil;
     _histValid = NO;
+    _texTmpHist[0] = nil; _texTmpHist[1] = nil; _tmpHistW = 0; _tmpHistH = 0; _tmpHistIdx = 0; _tmpReady = NO; // 6324
     _texRcas = nil;
     _texFinal = nil;
     _texPqOut = nil;
@@ -2327,6 +2352,49 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             [self dispatch:enc pipe:_rcasPipe w:outW h:outH];
             [enc endEncoding];
             storeTex = _texFinal;
+        }
+
+        // 6324: Temporal Anti-Shimmer (Opt-in, Standard aus). Bewegungsadaptiver
+        // History-Blend auf dem Skalierungs-Ergebnis: statische/ruhige Pixel
+        // akkumulieren die Vorgeschichte (Krabbeln/Rauschen leiser), bewegte Pixel
+        // (grosse Differenz zur History) nehmen das aktuelle Bild 1:1. Kein MV noetig;
+        // Szenenschnitte fallen durch die Differenz-Ablehnung automatisch auf alpha=1.
+        {
+            NSUserDefaults *udT = [NSUserDefaults standardUserDefaults];
+            BOOL tmpOn = [udT objectForKey:@"px.temporalAA"] ? [udT boolForKey:@"px.temporalAA"] : NO;
+            if (tmpOn && _tmpPipe && storeTex) {
+                float tmpStr = [udT objectForKey:@"px.temporalAAStrength"] ? [udT floatForKey:@"px.temporalAAStrength"] : 0.5f;
+                if (tmpStr < 0.0f) tmpStr = 0.0f;
+                if (tmpStr > 1.0f) tmpStr = 1.0f;
+                int tw = (int)storeTex.width, th = (int)storeTex.height;
+                MTLPixelFormat tfmt = storeTex.pixelFormat;
+                if (!_texTmpHist[0] || _tmpHistW != tw || _tmpHistH != th || _tmpHistFmt != tfmt) {
+                    _texTmpHist[0] = nil; _texTmpHist[1] = nil;
+                    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:tfmt width:tw height:th mipmapped:NO];
+                    td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                    td.storageMode = MTLStorageModePrivate;
+                    _texTmpHist[0] = [_device newTextureWithDescriptor:td];
+                    _texTmpHist[1] = [_device newTextureWithDescriptor:td];
+                    _tmpHistW = tw; _tmpHistH = th; _tmpHistFmt = tfmt; _tmpHistIdx = 0; _tmpReady = NO;
+                }
+                if (_texTmpHist[0] && _texTmpHist[1] && tmpStr > 0.001f) {
+                    id<MTLTexture> histPrev = _texTmpHist[_tmpHistIdx];
+                    id<MTLTexture> histCur = _texTmpHist[_tmpHistIdx ^ 1];
+                    uint32_t tsz[2] = { (uint32_t)tw, (uint32_t)th };
+                    float effStr = _tmpReady ? tmpStr : 0.0f;
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:storeTex atIndex:0];
+                    [enc setTexture:histPrev atIndex:1];
+                    [enc setTexture:histCur atIndex:2];
+                    [enc setBytes:&effStr length:sizeof(effStr) atIndex:0];
+                    [enc setBytes:&tsz length:sizeof(tsz) atIndex:1];
+                    [self dispatch:enc pipe:_tmpPipe w:tw h:th];
+                    [enc endEncoding];
+                    _tmpHistIdx ^= 1;
+                    _tmpReady = YES;
+                    storeTex = histCur;
+                }
+            }
         }
 
         // 6230: wenn die Zielgroesse kleiner ist, selbst mit Lanczos verkleinern
@@ -4518,6 +4586,7 @@ static void PXPerfTickSample(void) {
         @"declBw":    @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.statDeclBw"]),
         @"fecPct":    @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.statFecPct"]),
         @"adaptResize": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveResize"] == nil || [[NSUserDefaults standardUserDefaults] boolForKey:@"px.adaptiveResize"]),
+        @"tmpAA": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.temporalAA"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.temporalAAStrength"] : 0.0), // 6324
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
         @"brMode":   @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateMode"]),
         // 6213: effektive Present-Tiefe, damit die Latenz-Aenderung messbar ist

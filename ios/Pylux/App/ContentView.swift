@@ -1074,6 +1074,8 @@ vec4 hook() {
                 PXLiveToggle("MetalFX direkt auf Panelgröße (2732×1537 statt 2× + Downscale)", key: "px.mfxPanel", fallback: true)
                 PXLiveToggle("Float-Zwischenformat RGBA16F (experimentell, Standard aus)", key: "px.floatMid", fallback: false)
                 PXLiveToggle("Konsole: Adaptive-Resize-Modus (an = wie bisher; wirkt ab nächstem Verbinden)", key: "px.adaptiveResize", fallback: true)
+                PXLiveToggle("Temporal Anti-Shimmer (experimentell, Standard aus)", key: "px.temporalAA", fallback: false)
+                PXLiveSlider("Temporal Anti-Shimmer Stärke", key: "px.temporalAAStrength", range: 0...1, step: 0.05, fallback: 0.5)
                 PXLiveToggle("16-Bit-Zwischenpuffer (mfx16; SDR im Code derzeit aus, HDR immer an)", key: "px.mfx16", fallback: false)
                 PXLivePicker("Qualitätspreset (renderingPreset)", key: "px.renderingPreset", options: [
                     PXLiveOption(0, "Standard"), PXLiveOption(1, "Hohe Qualität (HQ)"),
