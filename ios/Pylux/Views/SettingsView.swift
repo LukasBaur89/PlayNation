@@ -36,6 +36,7 @@ let kResolutions: [StreamResolution] = [
     StreamResolution(width: 960, height: 540),
     StreamResolution(width: 1280, height: 720),
     StreamResolution(width: 1920, height: 1080),
+    StreamResolution(width: 3840, height: 2160), // 6328: 4K-Aushandlung testen (AvCap-Deckel?)
 ]
 
 /// Cloud Library (PSCloud) resolution options (matches Android: 720p-4K)
