@@ -734,6 +734,24 @@ static NSString *PXFSRShaderSource(void) {
      "        dstC.write(float4(c10b / 1023.0, c10r / 1023.0, 0.0, 1.0), uint2(ip.x / 2u, ip.y / 2u));\n"
      "    }\n"
      "}\n"
+     "// 6329: Global-Motion-warpte History-Akkumulation (Opt-in px.flowAA).\n"
+     "kernel void px_temporal_accum_gm(texture2d<float, access::sample> cur [[texture(0)]],\n"
+     "                                   texture2d<float, access::sample> hist [[texture(1)]],\n"
+     "                                   texture2d<float, access::write> dst [[texture(2)]],\n"
+     "                                   constant float &strength [[buffer(0)]],\n"
+     "                                   constant uint2 &size [[buffer(1)]],\n"
+     "                                   constant int2 &shift [[buffer(2)]],\n"
+     "                                   uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    float4 c = cur.read(gid);\n"
+     "    int2 hp = clamp(int2(gid) - shift, int2(0), int2(int(size.x) - 1, int(size.y) - 1));\n"
+     "    float4 h = hist.read((uint2)hp);\n"
+     "    float diff = max(max(abs(c.r - h.r), abs(c.g - h.g)), abs(c.b - h.b));\n"
+     "    float rej = clamp(diff * 6.0, 0.0, 1.0);\n"
+     "    float alpha = mix(1.0 - 0.65 * strength, 1.0, rej);\n"
+     "    dst.write(mix(h, c, alpha), gid);\n"
+     "}\n"
+     "\n"
      "kernel void px_copy_hdr16(texture2d<float, access::sample> src [[texture(0)]],\n"
      "                          texture2d<float, access::write> dst [[texture(1)]],\n"
      "                          constant uint2 &size [[buffer(0)]],\n"
@@ -1455,7 +1473,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     MTLPixelFormat _tmpHistFmt;
     BOOL _tmpReady;
     id<MTLComputePipelineState> _tmpPipe;
-    id<MTLComputePipelineState> _flowPipe; // 6328
+    id<MTLComputePipelineState> _flowPipe; // 6328 (ungenutzt, Vision verworfen)
+    id<MTLComputePipelineState> _gmPipe; // 6329
     CVPixelBufferRef _prevSrcPB; // 6328: Vorframe fuer Vision-Flow
     CVMetalTextureCacheRef _flowTexCache; // 6328
     CIContext *_flowCtx; // 6328: Skalierung der Flow-Eingaben
@@ -1549,6 +1568,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _copyHdrPipe = [self pipeline:lib name:@"px_copy_hdr16"];
     _tmpPipe = [self pipeline:lib name:@"px_temporal_accum"]; // 6324 (nur mit px.temporalAA genutzt)
     _flowPipe = [self pipeline:lib name:@"px_temporal_accum_flow"]; // 6328
+    _gmPipe = [self pipeline:lib name:@"px_temporal_accum_gm"]; // 6329
     _yuvLinPipe = [self pipeline:lib name:@"px_yuv_to_rgba_lin"]; // 6326
     _p010LinPipe = [self pipeline:lib name:@"px_store_p010_lin"]; // 6326
     _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
@@ -2514,15 +2534,17 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             storeTex = _texFinal;
         }
 
-        // 6328: Vision-Optical-Flow (Opt-in px.flowAA) zwischen Vor- und aktuellem
-        // Quellframe. Skala px.flowScale (Default 0.5) — die Bilddaten bleiben voll
-        // aufgeloest, nur die Bewegungskarte ist grober. Fallback: 6324-Blend.
-        id<MTLTexture> flowTex = nil;
-        uint32_t flowW = 0, flowH = 0;
+        // 6329: Global-Motion-Schätzung (Opt-in px.flowAA, ersetzt den Vision-Flow aus
+        // 6328 - dessen Initialisierer im SDK nicht verfuegbar sind). Blocksuche auf
+        // skalierten BGRA-Puffern (Skala px.flowScale, Default 0.5): Vorlage aus der
+        // Bildmitte des Vorframes wird im aktuellen Frame gesucht (grob->fein).
+        // Ergebnis = globaler Shift in Ausgabepixeln fuer den Warp-Kernel.
+        BOOL gmOk = NO;
+        int gmShiftX = 0, gmShiftY = 0;
         {
             NSUserDefaults *udF2 = [NSUserDefaults standardUserDefaults];
             BOOL flowOnPre = [udF2 objectForKey:@"px.flowAA"] ? [udF2 boolForKey:@"px.flowAA"] : NO;
-            if (flowOnPre && _flowPipe && _prevSrcPB && src) {
+            if (flowOnPre && _gmPipe && _prevSrcPB && src) {
                 float fscale = [udF2 objectForKey:@"px.flowScale"] ? [udF2 floatForKey:@"px.flowScale"] : 0.5f;
                 if (fscale < 0.1f) fscale = 0.1f;
                 if (fscale > 1.0f) fscale = 1.0f;
@@ -2530,11 +2552,10 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 CIImage *ciA = [CIImage imageWithCVPixelBuffer:_prevSrcPB];
                 CIImage *ciB = [CIImage imageWithCVPixelBuffer:src];
                 CVPixelBufferRef pbA = NULL, pbB = NULL;
-                double fmsRet = -1; // 6328
                 if (ciA && ciB) {
                     int fw2 = (int)lround(CVPixelBufferGetWidth(src) * fscale);
                     int fh2 = (int)lround(CVPixelBufferGetHeight(src) * fscale);
-                    if (fw2 >= 16 && fh2 >= 16) {
+                    if (fw2 >= 64 && fh2 >= 48) {
                         if (!_flowCtx) _flowCtx = [CIContext contextWithMTLDevice:_device options:nil];
                         CGAffineTransform tr = CGAffineTransformMakeScale(fscale, fscale);
                         CIImage *sA = [ciA imageByApplyingTransform:tr];
@@ -2543,30 +2564,53 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                             CVPixelBufferCreate(kCFAllocatorDefault, fw2, fh2, kCVPixelFormatType_32BGRA, NULL, &pbB) == kCVReturnSuccess) {
                             [_flowCtx render:sA toCVPixelBuffer:pbA];
                             [_flowCtx render:sB toCVPixelBuffer:pbB];
-                        }
-                    }
-                    void *outFlow = NULL;
-                    fmsRet = (pbA && pbB) ? px_vision_flow((__bridge const void *)pbA, (__bridge const void *)pbB, &outFlow) : -1; // 6328
-                    if (outFlow) {
-                        CVPixelBufferRef fpb = (__bridge CVPixelBufferRef)outFlow; // +1 (passRetained)
-                            if (!_flowTexCache) CVMetalTextureCacheCreate(kCFAllocatorDefault, NULL, _device, NULL, &_flowTexCache);
-                            if (_flowTexCache) {
-                                CVMetalTextureRef ftex = NULL;
-                                CVReturn cvr = CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _flowTexCache, fpb, NULL, MTLPixelFormatRG16Float, CVPixelBufferGetWidth(fpb), CVPixelBufferGetHeight(fpb), 0, &ftex);
-                                if (cvr == kCVReturnSuccess && ftex) {
-                                    if (_flowTexHold) CFRelease(_flowTexHold);
-                                    _flowTexHold = ftex; // Besitz uebernommen, Freigabe naechster Frame
-                                    flowTex = CVMetalTextureGetTexture(ftex);
-                                    flowW = (uint32_t)CVPixelBufferGetWidth(fpb);
-                                    flowH = (uint32_t)CVPixelBufferGetHeight(fpb);
+                            CVPixelBufferLockBaseAddress(pbA, kCVPixelBufferLock_ReadOnly);
+                            CVPixelBufferLockBaseAddress(pbB, kCVPixelBufferLock_ReadOnly);
+                            const uint8_t *pa = (const uint8_t *)CVPixelBufferGetBaseAddress(pbA);
+                            const uint8_t *pb = (const uint8_t *)CVPixelBufferGetBaseAddress(pbB);
+                            size_t stA = CVPixelBufferGetBytesPerRow(pbA), stB = CVPixelBufferGetBytesPerRow(pbB);
+                            int tw = fw2 / 2 < 240 ? fw2 / 2 : 240;
+                            int th = fh2 / 2 < 135 ? fh2 / 2 : 135;
+                            int tx0 = (fw2 - tw) / 2, ty0 = (fh2 - th) / 2;
+                            int bestDx = 0, bestDy = 0; long bestErr = ((long)1 << 60);
+                            for (int pass = 0; pass < 2; pass++) {
+                                int range = pass == 0 ? 32 : 3;
+                                int step = pass == 0 ? 4 : 1;
+                                int cdx = bestDx, cdy = bestDy;
+                                for (int dy = -range; dy <= range; dy += step) {
+                                    for (int dx = -range; dx <= range; dx += step) {
+                                        int cx = cdx + dx, cy = cdy + dy;
+                                        if (tx0 + cx < 0 || ty0 + cy < 0 || tx0 + cx + tw > fw2 || ty0 + cy + th > fh2) continue;
+                                        long err = 0;
+                                        for (int y = 0; y < th; y += 3) {
+                                            const uint8_t *ra = pa + (size_t)(ty0 + y) * stA + (size_t)tx0 * 4;
+                                            const uint8_t *rb = pb + (size_t)(ty0 + cy + y) * stB + (size_t)(tx0 + cx) * 4;
+                                            for (int x = 0; x < tw; x += 3) {
+                                                int la = (ra[x * 4 + 2] * 77 + ra[x * 4 + 1] * 150 + ra[x * 4] * 29) >> 8;
+                                                int lb = (rb[x * 4 + 2] * 77 + rb[x * 4 + 1] * 150 + rb[x * 4] * 29) >> 8;
+                                                err += llabs((long)la - (long)lb);
+                                                if (err >= bestErr) break;
+                                            }
+                                            if (err >= bestErr) break;
+                                        }
+                                        if (err < bestErr) { bestErr = err; bestDx = cx; bestDy = cy; }
+                                    }
                                 }
                             }
-                            CFRelease(fpb); // 6328: +1 aus Swift-Bridge ausgleichen
+                            CVPixelBufferUnlockBaseAddress(pbA, kCVPixelBufferLock_ReadOnly);
+                            CVPixelBufferUnlockBaseAddress(pbB, kCVPixelBufferLock_ReadOnly);
+                            long nsamp = (long)((tw + 2) / 3) * ((th + 2) / 3);
+                            if (nsamp > 0 && bestErr / nsamp < 24) {
+                                gmOk = YES;
+                                gmShiftX = (int)lround(bestDx * (CVPixelBufferGetWidth(src) / (float)fw2));
+                                gmShiftY = (int)lround(bestDy * (CVPixelBufferGetHeight(src) / (float)fh2));
+                            }
                         }
+                    }
                 }
                 if (pbA) CFRelease(pbA);
                 if (pbB) CFRelease(pbB);
-                double fms = (fmsRet >= 0.0) ? fmsRet : 0.0; // 6328: Zeit aus Swift-Bridge
+                double fms = (CFAbsoluteTimeGetCurrent() - ft0) * 1000.0;
                 _flowMsEma = _flowMsEma * 0.9 + fms * 0.1;
                 [udF2 setDouble:_flowMsEma forKey:@"px.flowMsAvg"];
             }
@@ -2579,7 +2623,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         // Szenenschnitte fallen durch die Differenz-Ablehnung automatisch auf alpha=1.
         {
             NSUserDefaults *udT = [NSUserDefaults standardUserDefaults];
-            BOOL tmpOn = (flowTex != nil) || ([udT objectForKey:@"px.temporalAA"] ? [udT boolForKey:@"px.temporalAA"] : NO); // 6328
+            BOOL tmpOn = gmOk || ([udT objectForKey:@"px.temporalAA"] ? [udT boolForKey:@"px.temporalAA"] : NO); // 6329
             if (tmpOn && (_tmpPipe || _flowPipe) && storeTex) {
                 float tmpStr = [udT objectForKey:@"px.temporalAAStrength"] ? [udT floatForKey:@"px.temporalAAStrength"] : 0.5f;
                 if (tmpStr < 0.0f) tmpStr = 0.0f;
@@ -2603,14 +2647,13 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:storeTex atIndex:0];
                     [enc setTexture:histPrev atIndex:1];
-                    if (flowTex && _flowPipe) { // 6328: reprojizierte History
-                        uint32_t fsz[2] = { flowW, flowH };
-                        [enc setTexture:flowTex atIndex:2];
-                        [enc setTexture:histCur atIndex:3];
+                    if (gmOk && _gmPipe) { // 6329: Global-Motion-warpte History
+                        int32_t gsh[2] = { gmShiftX, gmShiftY };
+                        [enc setTexture:histCur atIndex:2];
                         [enc setBytes:&effStr length:sizeof(effStr) atIndex:0];
                         [enc setBytes:&tsz length:sizeof(tsz) atIndex:1];
-                        [enc setBytes:&fsz length:sizeof(fsz) atIndex:2];
-                        [self dispatch:enc pipe:_flowPipe w:tw h:th];
+                        [enc setBytes:&gsh length:sizeof(gsh) atIndex:2];
+                        [self dispatch:enc pipe:_gmPipe w:tw h:th];
                     } else {
                         [enc setTexture:histCur atIndex:2];
                         [enc setBytes:&effStr length:sizeof(effStr) atIndex:0];

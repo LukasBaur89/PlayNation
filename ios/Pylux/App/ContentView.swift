@@ -1076,8 +1076,8 @@ vec4 hook() {
                 PXLiveToggle("Konsole: Adaptive-Resize-Modus (an = wie bisher; wirkt ab nächstem Verbinden)", key: "px.adaptiveResize", fallback: true)
                 PXLiveToggle("Temporal Anti-Shimmer (experimentell, Standard aus)", key: "px.temporalAA", fallback: false)
                 PXLiveSlider("Temporal Anti-Shimmer Stärke", key: "px.temporalAAStrength", range: 0...1, step: 0.05, fallback: 0.5)
-                PXLiveToggle("Flow-Temporal AA (experimentell, Standard aus)", key: "px.flowAA", fallback: false) // 6328
-                PXLiveSlider("Flow-Auflösung (Skala)", key: "px.flowScale", range: 0.25...1.0, step: 0.25, format: "%.2f", fallback: 0.5) // 6328
+                PXLiveToggle("Global-Motion Temporal AA (experimentell, Standard aus)", key: "px.flowAA", fallback: false) // 6329
+                PXLiveSlider("Motion-Skala (Schätzung)", key: "px.flowScale", range: 0.25...1.0, step: 0.25, format: "%.2f", fallback: 0.5) // 6329
                 PXLiveToggle("HDR-Linear-Pfad (experimentell, Standard aus)", key: "px.hdrLinear", fallback: false) // 6326
                 PXLiveSlider("HDR-Linear Gain (experimentell)", key: "px.hdrLinGain", range: 0.02...1.0, step: 0.01, fallback: 0.25) // 6327
                 PXLiveToggle("16-Bit-Zwischenpuffer (mfx16; SDR im Code derzeit aus, HDR immer an)", key: "px.mfx16", fallback: false)
