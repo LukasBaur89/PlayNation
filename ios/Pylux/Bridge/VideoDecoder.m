@@ -1478,6 +1478,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     CVMetalTextureCacheRef _flowTexCache; // 6328
     CIContext *_flowCtx; // 6328: Skalierung der Flow-Eingaben
     CVMetalTextureRef _flowTexHold; // 6328: haelt Flow-Textur bis zum naechsten Frame
+    CVPixelBufferRef _flowPbA, _flowPbB; // 6330: gepoolte Skalierungs-Puffer
+    int _flowPbW, _flowPbH; // 6330
     double _flowMsEma; // 6328
     id<MTLComputePipelineState> _yuvLinPipe; // 6326
     id<MTLComputePipelineState> _p010LinPipe; // 6326
@@ -1648,6 +1650,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _histValid = NO;
     _texTmpHist[0] = nil; _texTmpHist[1] = nil; _tmpHistW = 0; _tmpHistH = 0; _tmpHistIdx = 0; _tmpReady = NO; // 6324
     if (_prevSrcPB) { CFRelease(_prevSrcPB); _prevSrcPB = NULL; } if (_flowTexCache) { CFRelease(_flowTexCache); _flowTexCache = NULL; } if (_flowTexHold) { CFRelease(_flowTexHold); _flowTexHold = NULL; } // 6328
+    if (_flowPbA) { CFRelease(_flowPbA); _flowPbA = NULL; } if (_flowPbB) { CFRelease(_flowPbB); _flowPbB = NULL; } _flowPbW = 0; _flowPbH = 0; // 6330
     _useLinYuv = NO; // 6326
     _texRcas = nil;
     _texFinal = nil;
@@ -2544,7 +2547,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             NSUserDefaults *udF2 = [NSUserDefaults standardUserDefaults];
             BOOL flowOnPre = [udF2 objectForKey:@"px.flowAA"] ? [udF2 boolForKey:@"px.flowAA"] : NO;
             if (flowOnPre && _gmPipe && _prevSrcPB && src) {
-                float fscale = [udF2 objectForKey:@"px.flowScale"] ? [udF2 floatForKey:@"px.flowScale"] : 0.5f;
+                float fscale = [udF2 objectForKey:@"px.flowScale"] ? [udF2 floatForKey:@"px.flowScale"] : 0.35f; // 6330
                 if (fscale < 0.1f) fscale = 0.1f;
                 if (fscale > 1.0f) fscale = 1.0f;
                 CFAbsoluteTime ft0 = CFAbsoluteTimeGetCurrent();
@@ -2559,8 +2562,19 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                         CGAffineTransform tr = CGAffineTransformMakeScale(fscale, fscale);
                         CIImage *sA = [ciA imageByApplyingTransform:tr];
                         CIImage *sB = [ciB imageByApplyingTransform:tr];
-                        if (CVPixelBufferCreate(kCFAllocatorDefault, fw2, fh2, kCVPixelFormatType_32BGRA, NULL, &pbA) == kCVReturnSuccess &&
-                            CVPixelBufferCreate(kCFAllocatorDefault, fw2, fh2, kCVPixelFormatType_32BGRA, NULL, &pbB) == kCVReturnSuccess) {
+                        if (!_flowPbA || _flowPbW != fw2 || _flowPbH != fh2) { // 6330: Pool statt Create pro Frame
+                            if (_flowPbA) { CFRelease(_flowPbA); _flowPbA = NULL; }
+                            if (_flowPbB) { CFRelease(_flowPbB); _flowPbB = NULL; }
+                            if (CVPixelBufferCreate(kCFAllocatorDefault, fw2, fh2, kCVPixelFormatType_32BGRA, NULL, &_flowPbA) == kCVReturnSuccess &&
+                                CVPixelBufferCreate(kCFAllocatorDefault, fw2, fh2, kCVPixelFormatType_32BGRA, NULL, &_flowPbB) == kCVReturnSuccess) {
+                                _flowPbW = fw2; _flowPbH = fh2;
+                            } else {
+                                if (_flowPbA) { CFRelease(_flowPbA); _flowPbA = NULL; }
+                                if (_flowPbB) { CFRelease(_flowPbB); _flowPbB = NULL; }
+                            }
+                        }
+                        pbA = _flowPbA; pbB = _flowPbB;
+                        if (pbA && pbB) {
                             [_flowCtx render:sA toCVPixelBuffer:pbA];
                             [_flowCtx render:sB toCVPixelBuffer:pbB];
                             CVPixelBufferLockBaseAddress(pbA, kCVPixelBufferLock_ReadOnly);
@@ -2573,7 +2587,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                             int tx0 = (fw2 - tw) / 2, ty0 = (fh2 - th) / 2;
                             int bestDx = 0, bestDy = 0; long bestErr = ((long)1 << 60);
                             for (int pass = 0; pass < 2; pass++) {
-                                int range = pass == 0 ? 32 : 3;
+                                int range = pass == 0 ? 24 : 3; // 6330
                                 int step = pass == 0 ? 4 : 1;
                                 int cdx = bestDx, cdy = bestDy;
                                 for (int dy = -range; dy <= range; dy += step) {
@@ -2581,10 +2595,10 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                                         int cx = cdx + dx, cy = cdy + dy;
                                         if (tx0 + cx < 0 || ty0 + cy < 0 || tx0 + cx + tw > fw2 || ty0 + cy + th > fh2) continue;
                                         long err = 0;
-                                        for (int y = 0; y < th; y += 3) {
+                                        for (int y = 0; y < th; y += 4) { // 6330
                                             const uint8_t *ra = pa + (size_t)(ty0 + y) * stA + (size_t)tx0 * 4;
                                             const uint8_t *rb = pb + (size_t)(ty0 + cy + y) * stB + (size_t)(tx0 + cx) * 4;
-                                            for (int x = 0; x < tw; x += 3) {
+                                            for (int x = 0; x < tw; x += 4) { // 6330
                                                 int la = (ra[x * 4 + 2] * 77 + ra[x * 4 + 1] * 150 + ra[x * 4] * 29) >> 8;
                                                 int lb = (rb[x * 4 + 2] * 77 + rb[x * 4 + 1] * 150 + rb[x * 4] * 29) >> 8;
                                                 err += llabs((long)la - (long)lb);
@@ -2598,7 +2612,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                             }
                             CVPixelBufferUnlockBaseAddress(pbA, kCVPixelBufferLock_ReadOnly);
                             CVPixelBufferUnlockBaseAddress(pbB, kCVPixelBufferLock_ReadOnly);
-                            long nsamp = (long)((tw + 2) / 3) * ((th + 2) / 3);
+                            long nsamp = (long)((tw + 3) / 4) * ((th + 3) / 4); // 6330
                             if (nsamp > 0 && bestErr / nsamp < 24) {
                                 gmOk = YES;
                                 gmShiftX = (int)lround(bestDx * (CVPixelBufferGetWidth(src) / (float)fw2));
@@ -2607,8 +2621,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                         }
                     }
                 }
-                if (pbA) CFRelease(pbA);
-                if (pbB) CFRelease(pbB);
+                // 6330: Pool-Puffer bleiben erhalten (kein Release pro Frame)
                 double fms = (CFAbsoluteTimeGetCurrent() - ft0) * 1000.0;
                 _flowMsEma = _flowMsEma * 0.9 + fms * 0.1;
                 [udF2 setDouble:_flowMsEma forKey:@"px.flowMsAvg"];
