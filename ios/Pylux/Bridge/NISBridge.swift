@@ -694,14 +694,15 @@ public func px_nis_destroy(_ handle: UnsafeMutableRawPointer?) {
 public func px_vision_flow(_ aPtr: UnsafeRawPointer?, _ bPtr: UnsafeRawPointer?,
                            _ outPtr: UnsafeMutablePointer<UnsafeMutableRawPointer?>?) -> Double {
     guard let a = aPtr, let b = bPtr, let outP = outPtr else { return -1 }
-    let pa = Unmanaged<CVBuffer>.fromOpaque(OpaquePointer(a)).takeUnretainedValue()
-    let pb = Unmanaged<CVBuffer>.fromOpaque(OpaquePointer(b)).takeUnretainedValue()
+    let pa = Unmanaged<CVBuffer>.fromOpaque(a).takeUnretainedValue()
+    let pb = Unmanaged<CVBuffer>.fromOpaque(b).takeUnretainedValue()
     let t0 = CFAbsoluteTimeGetCurrent()
-    let req = VNGenerateOpticalFlowRequest()
+    let req = VNGenerateOpticalFlowRequest(revision: VNGenerateOpticalFlowRequestRevision2)
     req.outputPixelFormat = OSType(0x52476846) // 'RGhF'
     let handler = VNImageRequestHandler(cvPixelBuffers: [pa, pb], options: [:])
     do { try handler.perform([req]) } catch { return -1 }
-    guard let obs = req.results?.first as? VNPixelBufferObservation, let pixBuf = obs.pixelBuffer else { return -1 }
+    guard let obs = req.results?.first as? VNPixelBufferObservation else { return -1 }
+    let pixBuf = obs.pixelBuffer
     outP.pointee = Unmanaged.passRetained(pixBuf).toOpaque()
     return (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
 }
