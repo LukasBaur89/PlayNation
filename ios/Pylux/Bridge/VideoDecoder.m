@@ -17,6 +17,8 @@ extern void px_nis_destroy(void *handle);
 #import <UIKit/UIKit.h>
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
+#import <Vision/Vision.h> // 6328
+#import <CoreVideo/CVMetalTextureCache.h> // 6328
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 #import <os/log.h>
 #include <math.h>
@@ -602,6 +604,29 @@ static NSString *PXFSRShaderSource(void) {
      "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
      "    float4 c = cur.read(gid);\n"
      "    float4 h = hist.read(gid);\n"
+     "    float diff = max(max(abs(c.r - h.r), abs(c.g - h.g)), abs(c.b - h.b));\n"
+     "    float rej = clamp(diff * 6.0, 0.0, 1.0);\n"
+     "    float alpha = mix(1.0 - 0.65 * strength, 1.0, rej);\n"
+     "    dst.write(mix(h, c, alpha), gid);\n"
+     "}\n"
+     "\n"
+     "// 6328: Temporal-Akkumulation mit Flow-Reprojektion (Opt-in px.flowAA).\n"
+     "kernel void px_temporal_accum_flow(texture2d<float, access::sample> cur [[texture(0)]],\n"
+     "                                   texture2d<float, access::sample> hist [[texture(1)]],\n"
+     "                                   texture2d<float, access::sample> flw [[texture(2)]],\n"
+     "                                   texture2d<float, access::write> dst [[texture(3)]],\n"
+     "                                   constant float &strength [[buffer(0)]],\n"
+     "                                   constant uint2 &size [[buffer(1)]],\n"
+     "                                   constant uint2 &flowSize [[buffer(2)]],\n"
+     "                                   uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float4 c = cur.read(gid);\n"
+     "    float2 fuv = (float2(gid) + 0.5) / float2(size);\n"
+     "    float2 fl = flw.sample(s, fuv).rg;\n"
+     "    float2 disp = fl * (float2(size) / float2(flowSize));\n"
+     "    float2 huv = (float2(gid) - disp + 0.5) / float2(size);\n"
+     "    float4 h = hist.sample(s, huv);\n"
      "    float diff = max(max(abs(c.r - h.r), abs(c.g - h.g)), abs(c.b - h.b));\n"
      "    float rej = clamp(diff * 6.0, 0.0, 1.0);\n"
      "    float alpha = mix(1.0 - 0.65 * strength, 1.0, rej);\n"
@@ -1429,6 +1454,11 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     MTLPixelFormat _tmpHistFmt;
     BOOL _tmpReady;
     id<MTLComputePipelineState> _tmpPipe;
+    id<MTLComputePipelineState> _flowPipe; // 6328
+    CVPixelBufferRef _prevSrcPB; // 6328: Vorframe fuer Vision-Flow
+    CVMetalTextureCacheRef _flowTexCache; // 6328
+    CVMetalTextureRef _flowTexHold; // 6328: haelt Flow-Textur bis zum naechsten Frame
+    double _flowMsEma; // 6328
     id<MTLComputePipelineState> _yuvLinPipe; // 6326
     id<MTLComputePipelineState> _p010LinPipe; // 6326
     BOOL _useLinYuv; // 6326: linearer Farbpfad aktiv (Format+Scaler+Pipes ok)
@@ -1516,6 +1546,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _rcasPipe = [self pipeline:lib name:@"px_rcas"];
     _copyHdrPipe = [self pipeline:lib name:@"px_copy_hdr16"];
     _tmpPipe = [self pipeline:lib name:@"px_temporal_accum"]; // 6324 (nur mit px.temporalAA genutzt)
+    _flowPipe = [self pipeline:lib name:@"px_temporal_accum_flow"]; // 6328
     _yuvLinPipe = [self pipeline:lib name:@"px_yuv_to_rgba_lin"]; // 6326
     _p010LinPipe = [self pipeline:lib name:@"px_store_p010_lin"]; // 6326
     _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
@@ -1595,6 +1626,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _texHistB = nil;
     _histValid = NO;
     _texTmpHist[0] = nil; _texTmpHist[1] = nil; _tmpHistW = 0; _tmpHistH = 0; _tmpHistIdx = 0; _tmpReady = NO; // 6324
+    if (_prevSrcPB) { CFRelease(_prevSrcPB); _prevSrcPB = NULL; } if (_flowTexCache) { CFRelease(_flowTexCache); _flowTexCache = NULL; } if (_flowTexHold) { CFRelease(_flowTexHold); _flowTexHold = NULL; } // 6328
     _useLinYuv = NO; // 6326
     _texRcas = nil;
     _texFinal = nil;
@@ -2480,6 +2512,56 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             storeTex = _texFinal;
         }
 
+        // 6328: Vision-Optical-Flow (Opt-in px.flowAA) zwischen Vor- und aktuellem
+        // Quellframe. Skala px.flowScale (Default 0.5) — die Bilddaten bleiben voll
+        // aufgeloest, nur die Bewegungskarte ist grober. Fallback: 6324-Blend.
+        id<MTLTexture> flowTex = nil;
+        uint32_t flowW = 0, flowH = 0;
+        {
+            NSUserDefaults *udF2 = [NSUserDefaults standardUserDefaults];
+            BOOL flowOnPre = [udF2 objectForKey:@"px.flowAA"] ? [udF2 boolForKey:@"px.flowAA"] : NO;
+            if (flowOnPre && _flowPipe && _prevSrcPB && src) {
+                float fscale = [udF2 objectForKey:@"px.flowScale"] ? [udF2 floatForKey:@"px.flowScale"] : 0.5f;
+                if (fscale < 0.1f) fscale = 0.1f;
+                if (fscale > 1.0f) fscale = 1.0f;
+                CFAbsoluteTime ft0 = CFAbsoluteTimeGetCurrent();
+                CIImage *ciA = [CIImage imageWithCVPixelBuffer:_prevSrcPB];
+                CIImage *ciB = [CIImage imageWithCVPixelBuffer:src];
+                if (ciA && ciB) {
+                    if (fscale < 0.999f) {
+                        CGAffineTransform tr = CGAffineTransformMakeScale(fscale, fscale);
+                        ciA = [ciA imageByApplyingTransform:tr];
+                        ciB = [ciB imageByApplyingTransform:tr];
+                    }
+                    VNGenerateOpticalFlowRequest *freq = [[VNGenerateOpticalFlowRequest alloc] init];
+                    freq.outputPixelFormat = (OSType)'RGhF';
+                    VNImageRequestHandler *fh = [[VNImageRequestHandler alloc] initWithCIImages:@[ciA, ciB] options:nil];
+                    NSError *ferr = nil;
+                    if ([fh performRequests:@[freq] error:&ferr]) {
+                        VNPixelBufferObservation *fobs = freq.results.firstObject;
+                        if (fobs && fobs.pixelBuffer) {
+                            CVPixelBufferRef fpb = fobs.pixelBuffer;
+                            if (!_flowTexCache) CVMetalTextureCacheCreate(kCFAllocatorDefault, NULL, _device, NULL, &_flowTexCache);
+                            if (_flowTexCache) {
+                                CVMetalTextureRef ftex = NULL;
+                                CVReturn cvr = CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _flowTexCache, fpb, NULL, MTLPixelFormatRG16Float, CVPixelBufferGetWidth(fpb), CVPixelBufferGetHeight(fpb), 0, &ftex);
+                                if (cvr == kCVReturnSuccess && ftex) {
+                                    if (_flowTexHold) CFRelease(_flowTexHold);
+                                    _flowTexHold = ftex; // Besitz uebernommen, Freigabe naechster Frame
+                                    flowTex = CVMetalTextureGetTexture(ftex);
+                                    flowW = (uint32_t)CVPixelBufferGetWidth(fpb);
+                                    flowH = (uint32_t)CVPixelBufferGetHeight(fpb);
+                                }
+                            }
+                        }
+                    }
+                }
+                double fms = (CFAbsoluteTimeGetCurrent() - ft0) * 1000.0;
+                _flowMsEma = _flowMsEma * 0.9 + fms * 0.1;
+                [udF2 setDouble:_flowMsEma forKey:@"px.flowMsAvg"];
+            }
+        }
+
         // 6324: Temporal Anti-Shimmer (Opt-in, Standard aus). Bewegungsadaptiver
         // History-Blend auf dem Skalierungs-Ergebnis: statische/ruhige Pixel
         // akkumulieren die Vorgeschichte (Krabbeln/Rauschen leiser), bewegte Pixel
@@ -2487,8 +2569,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         // Szenenschnitte fallen durch die Differenz-Ablehnung automatisch auf alpha=1.
         {
             NSUserDefaults *udT = [NSUserDefaults standardUserDefaults];
-            BOOL tmpOn = [udT objectForKey:@"px.temporalAA"] ? [udT boolForKey:@"px.temporalAA"] : NO;
-            if (tmpOn && _tmpPipe && storeTex) {
+            BOOL tmpOn = (flowTex != nil) || ([udT objectForKey:@"px.temporalAA"] ? [udT boolForKey:@"px.temporalAA"] : NO); // 6328
+            if (tmpOn && (_tmpPipe || _flowPipe) && storeTex) {
                 float tmpStr = [udT objectForKey:@"px.temporalAAStrength"] ? [udT floatForKey:@"px.temporalAAStrength"] : 0.5f;
                 if (tmpStr < 0.0f) tmpStr = 0.0f;
                 if (tmpStr > 1.0f) tmpStr = 1.0f;
@@ -2511,10 +2593,20 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:storeTex atIndex:0];
                     [enc setTexture:histPrev atIndex:1];
-                    [enc setTexture:histCur atIndex:2];
-                    [enc setBytes:&effStr length:sizeof(effStr) atIndex:0];
-                    [enc setBytes:&tsz length:sizeof(tsz) atIndex:1];
-                    [self dispatch:enc pipe:_tmpPipe w:tw h:th];
+                    if (flowTex && _flowPipe) { // 6328: reprojizierte History
+                        uint32_t fsz[2] = { flowW, flowH };
+                        [enc setTexture:flowTex atIndex:2];
+                        [enc setTexture:histCur atIndex:3];
+                        [enc setBytes:&effStr length:sizeof(effStr) atIndex:0];
+                        [enc setBytes:&tsz length:sizeof(tsz) atIndex:1];
+                        [enc setBytes:&fsz length:sizeof(fsz) atIndex:2];
+                        [self dispatch:enc pipe:_flowPipe w:tw h:th];
+                    } else {
+                        [enc setTexture:histCur atIndex:2];
+                        [enc setBytes:&effStr length:sizeof(effStr) atIndex:0];
+                        [enc setBytes:&tsz length:sizeof(tsz) atIndex:1];
+                        [self dispatch:enc pipe:_tmpPipe w:tw h:th];
+                    }
                     [enc endEncoding];
                     _tmpHistIdx ^= 1;
                     _tmpReady = YES;
@@ -2522,6 +2614,10 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 }
             }
         }
+
+        // 6328: Vorframe fuer den naechsten Flow-Lauf merken
+        if (_prevSrcPB) { CFRelease(_prevSrcPB); _prevSrcPB = NULL; }
+        if (src) _prevSrcPB = (CVPixelBufferRef)CFRetain(src);
 
         // 6230: wenn die Zielgroesse kleiner ist, selbst mit Lanczos verkleinern
         if (storeW != outW || storeH != outH) {
@@ -4714,6 +4810,7 @@ static void PXPerfTickSample(void) {
         @"adaptResize": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveResize"] == nil || [[NSUserDefaults standardUserDefaults] boolForKey:@"px.adaptiveResize"]),
         @"tmpAA": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.temporalAA"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.temporalAAStrength"] : 0.0), // 6324
         @"hdrLin": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.hdrLinear"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 0.0), // 6327: Gain-Wert
+        @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
         @"brMode":   @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateMode"]),
         // 6213: effektive Present-Tiefe, damit die Latenz-Aenderung messbar ist
