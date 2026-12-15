@@ -627,7 +627,8 @@ static NSString *PXFSRShaderSource(void) {
      "                           constant int &tenBit [[buffer(1)]],\n"
      "                           constant int &use2020 [[buffer(2)]],\n"
      "                           constant int &chromaMode [[buffer(3)]],\n"
-     "                           uint2 gid [[thread_position_in_grid]]) {\n"
+          "                           constant float &gain [[buffer(4)]],\n"
+"                           uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
      "    float2 uv = (float2(gid) + 0.5) / float2(size);\n"
@@ -675,6 +676,7 @@ static NSString *PXFSRShaderSource(void) {
      "        rgb.b = yy + 1.8556 * cb;\n"
      "    }\n"
      "    rgb = float3(px_pq_eotf(rgb.r), px_pq_eotf(rgb.g), px_pq_eotf(rgb.b));\n"
+     "    rgb *= gain; // 6327: Exposure des Linear-Pfads (Live-Regler)\n"
      "    outTex.write(float4(rgb, 1.0), gid); // 6326: linear (PQ-EOTF, 1000 cd/m2 = 1.0)\n"
      "}\n"
 "kernel void px_store_p010_lin(texture2d<float, access::read> src [[texture(0)]],\n"
@@ -2058,6 +2060,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         [enc setBytes:&ten length:sizeof(ten) atIndex:1];
         [enc setBytes:&use2020 length:sizeof(use2020) atIndex:2];
         [enc setBytes:&chromaMode length:sizeof(chromaMode) atIndex:3];
+        if (_useLinYuv && _yuvLinPipe) { float gl = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.hdrLinGain"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 0.25f; [enc setBytes:&gl length:sizeof(gl) atIndex:4]; } // 6327
         [self dispatch:enc pipe:(_useLinYuv && _yuvLinPipe) ? _yuvLinPipe : _yuvPipe w:sw h:sh]; // 6326
 
         [enc endEncoding];
@@ -4710,7 +4713,7 @@ static void PXPerfTickSample(void) {
         @"fecPct":    @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.statFecPct"]),
         @"adaptResize": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveResize"] == nil || [[NSUserDefaults standardUserDefaults] boolForKey:@"px.adaptiveResize"]),
         @"tmpAA": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.temporalAA"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.temporalAAStrength"] : 0.0), // 6324
-        @"hdrLin": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.hdrLinear"] ? 1 : 0), // 6326
+        @"hdrLin": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.hdrLinear"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 0.0), // 6327: Gain-Wert
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
         @"brMode":   @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateMode"]),
         // 6213: effektive Present-Tiefe, damit die Latenz-Aenderung messbar ist
