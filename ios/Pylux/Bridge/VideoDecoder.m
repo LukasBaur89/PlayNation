@@ -1457,6 +1457,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _flowPipe; // 6328
     CVPixelBufferRef _prevSrcPB; // 6328: Vorframe fuer Vision-Flow
     CVMetalTextureCacheRef _flowTexCache; // 6328
+    CIContext *_flowCtx; // 6328: Skalierung der Flow-Eingaben
     CVMetalTextureRef _flowTexHold; // 6328: haelt Flow-Textur bis zum naechsten Frame
     double _flowMsEma; // 6328
     id<MTLComputePipelineState> _yuvLinPipe; // 6326
@@ -2527,15 +2528,24 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 CFAbsoluteTime ft0 = CFAbsoluteTimeGetCurrent();
                 CIImage *ciA = [CIImage imageWithCVPixelBuffer:_prevSrcPB];
                 CIImage *ciB = [CIImage imageWithCVPixelBuffer:src];
+                CVPixelBufferRef pbA = NULL, pbB = NULL;
                 if (ciA && ciB) {
-                    if (fscale < 0.999f) {
+                    int fw2 = (int)lround(CVPixelBufferGetWidth(src) * fscale);
+                    int fh2 = (int)lround(CVPixelBufferGetHeight(src) * fscale);
+                    if (fw2 >= 16 && fh2 >= 16) {
+                        if (!_flowCtx) _flowCtx = [CIContext contextWithMTLDevice:_device options:nil];
                         CGAffineTransform tr = CGAffineTransformMakeScale(fscale, fscale);
-                        ciA = [ciA imageByApplyingTransform:tr];
-                        ciB = [ciB imageByApplyingTransform:tr];
+                        CIImage *sA = [ciA imageByApplyingTransform:tr];
+                        CIImage *sB = [ciB imageByApplyingTransform:tr];
+                        if (CVPixelBufferCreate(kCFAllocatorDefault, fw2, fh2, kCVPixelFormatType_32BGRA, NULL, &pbA) == kCVReturnSuccess &&
+                            CVPixelBufferCreate(kCFAllocatorDefault, fw2, fh2, kCVPixelFormatType_32BGRA, NULL, &pbB) == kCVReturnSuccess) {
+                            [_flowCtx render:sA toCVPixelBuffer:pbA];
+                            [_flowCtx render:sB toCVPixelBuffer:pbB];
+                        }
                     }
-                    VNGenerateOpticalFlowRequest *freq = [[VNGenerateOpticalFlowRequest alloc] init];
+                    VNGenerateOpticalFlowRequest *freq = [[VNGenerateOpticalFlowRequest alloc] initWithRevision:VNGenerateOpticalFlowRequestRevision2];
                     freq.outputPixelFormat = (OSType)'RGhF';
-                    VNImageRequestHandler *fh = [[VNImageRequestHandler alloc] initWithCIImages:@[ciA, ciB] options:nil];
+                    VNImageRequestHandler *fh = (pbA && pbB) ? [[VNImageRequestHandler alloc] initWithCVPixelBuffers:@[pbA, pbB] options:nil] : nil;
                     NSError *ferr = nil;
                     if ([fh performRequests:@[freq] error:&ferr]) {
                         VNPixelBufferObservation *fobs = freq.results.firstObject;
@@ -2556,6 +2566,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                         }
                     }
                 }
+                if (pbA) CFRelease(pbA);
+                if (pbB) CFRelease(pbB);
                 double fms = (CFAbsoluteTimeGetCurrent() - ft0) * 1000.0;
                 _flowMsEma = _flowMsEma * 0.9 + fms * 0.1;
                 [udF2 setDouble:_flowMsEma forKey:@"px.flowMsAvg"];
