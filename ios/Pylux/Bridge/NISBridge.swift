@@ -697,11 +697,30 @@ public func px_vision_flow(_ aPtr: UnsafeRawPointer?, _ bPtr: UnsafeRawPointer?,
     let pa = Unmanaged<CVBuffer>.fromOpaque(a).takeUnretainedValue()
     let pb = Unmanaged<CVBuffer>.fromOpaque(b).takeUnretainedValue()
     let t0 = CFAbsoluteTimeGetCurrent()
-    let req = VNGenerateOpticalFlowRequest(revision: VNGenerateOpticalFlowRequestRevision2)
-    req.outputPixelFormat = OSType(0x52476846) // 'RGhF'
-    let handler = VNImageRequestHandler(cvPixelBuffers: [pa, pb], options: [:])
-    do { try handler.perform([req]) } catch { return -1 }
-    guard let obs = req.results?.first as? VNPixelBufferObservation else { return -1 }
+    // Request zur Laufzeit erzeugen: die Swift-Initialisierer-Signatur variiert
+    // je SDK-Version; wir fragen die Klasse und nehmen, was antwortet.
+    guard let cls = NSClassFromString("VNGenerateOpticalFlowRequest") else { return -1 }
+    let allocd: AnyObject = cls.alloc()
+    let selRev = NSSelectorFromString("initWithRevision:")
+    let reqObj: VNGenerateOpticalFlowRequest
+    if cls.instancesRespond(to: selRev) {
+        typealias InitFn = @convention(c) (AnyObject, Selector, UInt) -> AnyObject
+        let fn = unsafeBitCast(objc_msgSend, to: InitFn.self)
+        guard let r = fn(allocd, selRev, 2) as? VNGenerateOpticalFlowRequest else { return -1 }
+        reqObj = r
+    } else {
+        typealias InitFn0 = @convention(c) (AnyObject, Selector) -> AnyObject
+        let fn0 = unsafeBitCast(objc_msgSend, to: InitFn0.self)
+        guard let r = fn0(allocd, NSSelectorFromString("init")) as? VNGenerateOpticalFlowRequest else { return -1 }
+        reqObj = r
+    }
+    reqObj.outputPixelFormat = OSType(0x52476846) // 'RGhF'
+    let handler = VNSequenceRequestHandler()
+    do {
+        try handler.perform([reqObj], on: pa)
+        try handler.perform([reqObj], on: pb)
+    } catch { return -1 }
+    guard let obs = reqObj.results?.first as? VNPixelBufferObservation else { return -1 }
     let pixBuf = obs.pixelBuffer
     outP.pointee = Unmanaged.passRetained(pixBuf).toOpaque()
     return (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
