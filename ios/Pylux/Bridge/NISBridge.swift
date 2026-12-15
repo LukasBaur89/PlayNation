@@ -1,5 +1,7 @@
 import Foundation
 import Metal
+import Vision // 6328
+import CoreVideo // 6328
 
 /// NVIDIA Image Scaling (NIS) 1.0.3 on Metal: a spatial upscaler with edge-adaptive sharpening, ported from NVIDIA's
 /// MIT-licensed source (github.com/NVIDIAGameWorks/NVIDIAImageScaling, NIS_Scaler.h and NIS_Config.h; notice below).
@@ -682,4 +684,24 @@ public func px_nis_encode(_ handle: UnsafeMutableRawPointer?,
 public func px_nis_destroy(_ handle: UnsafeMutableRawPointer?) {
     guard let h = handle else { return }
     Unmanaged<NISBridge>.fromOpaque(h).release()
+}
+
+/// 6328: Vision-Optical-Flow zwischen zwei CVPixelBuffers (A -> B).
+/// Rueckgabe: Dauer in ms (>= 0) oder -1 bei Fehler. *outPB erhaelt einen
+/// passRetained CVPixelBuffer (RG16F, Displacement in Pixeln der Eingabegroesse);
+/// der Aufrufer gibt ihn mit CFRelease frei.
+@_cdecl("px_vision_flow")
+public func px_vision_flow(_ aPtr: UnsafeRawPointer?, _ bPtr: UnsafeRawPointer?,
+                           _ outPtr: UnsafeMutablePointer<UnsafeMutableRawPointer?>?) -> Double {
+    guard let a = aPtr, let b = bPtr, let outP = outPtr else { return -1 }
+    let pa = Unmanaged<CVBuffer>.fromOpaque(OpaquePointer(a)).takeUnretainedValue()
+    let pb = Unmanaged<CVBuffer>.fromOpaque(OpaquePointer(b)).takeUnretainedValue()
+    let t0 = CFAbsoluteTimeGetCurrent()
+    let req = VNGenerateOpticalFlowRequest()
+    req.outputPixelFormat = OSType(0x52476846) // 'RGhF'
+    let handler = VNImageRequestHandler(cvPixelBuffers: [pa, pb], options: [:])
+    do { try handler.perform([req]) } catch { return -1 }
+    guard let obs = req.results?.first as? VNPixelBufferObservation, let pixBuf = obs.pixelBuffer else { return -1 }
+    outP.pointee = Unmanaged.passRetained(pixBuf).toOpaque()
+    return (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
 }

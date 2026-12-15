@@ -10,6 +10,7 @@ extern void *px_nis_create(void *device, int inW, int inH, int outW, int outH,
                            float sharpness, int hdr);
 extern void px_nis_encode(void *handle, void *cb, void *inTex, void *outTex);
 extern void px_nis_destroy(void *handle);
+extern double px_vision_flow(const void *a, const void *b, void **outPB); // 6328 (NISBridge.swift)
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreImage/CoreImage.h>
@@ -2529,6 +2530,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 CIImage *ciA = [CIImage imageWithCVPixelBuffer:_prevSrcPB];
                 CIImage *ciB = [CIImage imageWithCVPixelBuffer:src];
                 CVPixelBufferRef pbA = NULL, pbB = NULL;
+                double fmsRet = -1; // 6328
                 if (ciA && ciB) {
                     int fw2 = (int)lround(CVPixelBufferGetWidth(src) * fscale);
                     int fh2 = (int)lround(CVPixelBufferGetHeight(src) * fscale);
@@ -2543,14 +2545,10 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                             [_flowCtx render:sB toCVPixelBuffer:pbB];
                         }
                     }
-                    VNGenerateOpticalFlowRequest *freq = [[VNGenerateOpticalFlowRequest alloc] initWithRevision:VNGenerateOpticalFlowRequestRevision2];
-                    freq.outputPixelFormat = (OSType)'RGhF';
-                    VNImageRequestHandler *fh = (pbA && pbB) ? [[VNImageRequestHandler alloc] initWithCVPixelBuffers:@[pbA, pbB] options:nil] : nil;
-                    NSError *ferr = nil;
-                    if ([fh performRequests:@[freq] error:&ferr]) {
-                        VNPixelBufferObservation *fobs = freq.results.firstObject;
-                        if (fobs && fobs.pixelBuffer) {
-                            CVPixelBufferRef fpb = fobs.pixelBuffer;
+                    void *outFlow = NULL;
+                    fmsRet = (pbA && pbB) ? px_vision_flow((__bridge const void *)pbA, (__bridge const void *)pbB, &outFlow) : -1; // 6328
+                    if (outFlow) {
+                        CVPixelBufferRef fpb = (__bridge CVPixelBufferRef)outFlow; // +1 (passRetained)
                             if (!_flowTexCache) CVMetalTextureCacheCreate(kCFAllocatorDefault, NULL, _device, NULL, &_flowTexCache);
                             if (_flowTexCache) {
                                 CVMetalTextureRef ftex = NULL;
@@ -2563,12 +2561,12 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                                     flowH = (uint32_t)CVPixelBufferGetHeight(fpb);
                                 }
                             }
+                            CFRelease(fpb); // 6328: +1 aus Swift-Bridge ausgleichen
                         }
-                    }
                 }
                 if (pbA) CFRelease(pbA);
                 if (pbB) CFRelease(pbB);
-                double fms = (CFAbsoluteTimeGetCurrent() - ft0) * 1000.0;
+                double fms = (fmsRet >= 0.0) ? fmsRet : 0.0; // 6328: Zeit aus Swift-Bridge
                 _flowMsEma = _flowMsEma * 0.9 + fms * 0.1;
                 [udF2 setDouble:_flowMsEma forKey:@"px.flowMsAvg"];
             }
