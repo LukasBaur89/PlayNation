@@ -571,6 +571,7 @@ struct PXStreamingSettingsView: View {
             Section("Streaming") {
                 PXOption(title: "Auflösung", summary: "Höhere Auflösung erfordert eine stabile und schnelle Verbindung.") {
                     Picker("Auflösung", selection: $prefs.resolutionIndex) {
+                        Text("2160p (3840x2160) - Test").tag(4)
                         Text("Beste (1080p)").tag(3)
                         Text("Hoch (720p)").tag(2)
                         Text("Standard (540p)").tag(1)
@@ -973,6 +974,7 @@ vec4 hook() {
             Section("Decoder & Stream (greift beim Verbinden)") {
                 PXOption(title: "Auflösung", summary: "Höhere Auflösung erfordert eine stabile und schnelle Verbindung.") {
                     Picker("Auflösung", selection: $prefs.resolutionIndex) {
+                        Text("2160p (3840x2160) - Test").tag(4)
                         Text("Beste (1080p)").tag(3)
                         Text("Hoch (720p)").tag(2)
                         Text("Standard (540p)").tag(1)
