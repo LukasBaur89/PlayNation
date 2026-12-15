@@ -263,9 +263,9 @@ struct StreamPreferences: Codable {
         let d = UserDefaults.standard
         if d.integer(forKey: "px.bitrateMode") == 2 {
             let v = d.integer(forKey: "px.bitrateValue")
-            if v >= 2000 && v <= 200000 { return v }
+            if v >= 2000 && v <= 1000000 { return v } // 6322: Deckel angehoben (Test bis 1 Gbit/s Anforderung)
         }
-        return (bitrate >= 2000 && bitrate <= 200000) ? bitrate : autoBitrate
+        return (bitrate >= 2000 && bitrate <= 1000000) ? bitrate : autoBitrate
     }
 
     /// Cloud resolution dimensions for PSCloud
@@ -584,8 +584,8 @@ struct SettingsView: View {
                             prefs.save()
                         }
                 }
-                if prefs.bitrate > 0 && (prefs.bitrate < 2000 || prefs.bitrate > 200000) {
-                    Text("Valid range: 2000 - 200000 kbps")
+                if prefs.bitrate > 0 && (prefs.bitrate < 2000 || prefs.bitrate > 1000000) {
+                    Text("Valid range: 2000 - 1000000 kbps")
                         .font(.caption)
                         .foregroundColor(.red)
                 }

@@ -167,7 +167,7 @@ static void PXApplyLiveParams(void) {
                    [k isEqualToString:@"px.bitrateValue"]) {
             int br = [v intValue];
             if (br < 2000) br = 2000;
-            if (br > 200000) br = 200000;
+            if (br > 1000000) br = 1000000; // 6322
             [ud2 setInteger:br forKey:@"px.bitrateValue"];
             [ud2 setInteger:2 forKey:@"px.bitrateMode"];
         } else if ([k isEqualToString:@"postSharp"] || [k isEqualToString:@"px.magicPostSharp"]) {
@@ -3666,7 +3666,7 @@ static void PXUpdateRenderParams(void) {
     // negotiated once at session start, so this cannot change a running stream.
     if (rj[@"bitrate"] != nil) {
         int v = [rj[@"bitrate"] intValue];
-        if (v >= 2000 && v <= 200000) [ud setInteger:v forKey:@"px.bitrateValue"];
+        if (v >= 2000 && v <= 1000000) [ud setInteger:v forKey:@"px.bitrateValue"]; // 6322
     }
     // 6212: the mode as well. effectiveBitrate() only honours px.bitrateValue
     // when px.bitrateMode == 2 (manual); with the mode unset the app silently

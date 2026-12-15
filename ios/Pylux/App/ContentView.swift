@@ -690,7 +690,7 @@ struct PXStreamingSettingsView: View {
     }
 
     private func applyBitrate() {
-        prefs.bitrate = bitrateMode == 0 ? 0 : min(200000, max(2000, bitrateValue))
+        prefs.bitrate = bitrateMode == 0 ? 0 : min(1000000, max(2000, bitrateValue))
         prefs.save()
     }
 }
@@ -885,7 +885,7 @@ vec4 hook() {
         let d = UserDefaults.standard
         let mode = d.integer(forKey: "px.bitrateMode")
         let value = d.integer(forKey: "px.bitrateValue")
-        prefs.bitrate = mode == 0 ? 0 : min(200000, max(2000, value))
+        prefs.bitrate = mode == 0 ? 0 : min(1000000, max(2000, value))
         prefs.save()
     }
 
@@ -1004,7 +1004,7 @@ vec4 hook() {
                 PXLivePicker("Bitrate-Modus", key: "px.bitrateMode", options: [
                     PXLiveOption(0, "Auto"), PXLiveOption(1, "Bitrate-Startwert"), PXLiveOption(2, "Manuell (fest)")],
                     fallback: 0, onChange: { _ in syncBitratePref() })
-                PXLiveIntField("Bitrate", key: "px.bitrateValue", range: 2000...200000, fallback: 100000,
+                PXLiveIntField("Bitrate", key: "px.bitrateValue", range: 2000...1000000, fallback: 100000,
                                suffix: "kbit/s", onChange: { _ in syncBitratePref() })
                 PXLiveToggle("Immer Keyframe anfordern", key: "px.alwaysRequestKeyFrame", fallback: false)
                 PXLivePicker("Swapchain-Tiefe (Present)", key: "px.swapDepth", options: [
