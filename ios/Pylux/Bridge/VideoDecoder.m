@@ -272,6 +272,23 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:f forKey:@"px.audioBassComp"];
         } else if ([k isEqualToString:@"audio3D"] || [k isEqualToString:@"px.audio3D"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.audio3D"];
+        } else if ([k isEqualToString:@"hdrLinGain"] || [k isEqualToString:@"px.hdrLinGain"]) { // 6331: fehlte im Live-Kanal
+            float f = [v floatValue];
+            if (f < 0.02f) f = 0.02f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.hdrLinGain"];
+        } else if ([k isEqualToString:@"shadowLift"] || [k isEqualToString:@"px.shadowLift"]) { // 6331
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 0.15f) f = 0.15f;
+            [ud2 setFloat:f forKey:@"px.shadowLift"];
+        } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
+        } else if ([k isEqualToString:@"flowScale"] || [k isEqualToString:@"px.flowScale"]) { // 6331
+            float f = [v floatValue];
+            if (f < 0.1f) f = 0.1f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.flowScale"];
         }
     }
     [[NSFileManager defaultManager] removeItemAtPath:pp error:nil];
@@ -708,9 +725,12 @@ static NSString *PXFSRShaderSource(void) {
      "                          texture2d<float, access::write> dstY [[texture(1)]],\n"
      "                          texture2d<float, access::write> dstC [[texture(2)]],\n"
      "                          constant uint2 &size [[buffer(0)]],\n"
+     "                          constant float &shadowLift [[buffer(1)]], // 6331\n"
      "                          uint2 ip [[thread_position_in_grid]]) {\n"
      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
      "    float3 rgb = src.read(ip).rgb;\n"
+     "    float lum0 = dot(rgb, float3(0.2627, 0.6780, 0.0593));\n"
+     "    rgb += float3(shadowLift * (1.0 - smoothstep(0.0, 0.20, lum0))); // 6331: nur Tiefen\n"
      "    rgb = float3(px_pq_oetf(rgb.r), px_pq_oetf(rgb.g), px_pq_oetf(rgb.b)); // 6326: linear -> PQ\n"
      "    float y = 0.2627 * rgb.r + 0.6780 * rgb.g + 0.0593 * rgb.b;\n"
      // 6319: kein Dither-Rauschen mehr im 10-Bit-Store.
@@ -724,6 +744,8 @@ static NSString *PXFSRShaderSource(void) {
      "        float3 d = src.read(uint2(clamp(p + int2(0, 1), int2(0), mx))).rgb;\n"
      "        float3 e = src.read(uint2(clamp(p + int2(1, 1), int2(0), mx))).rgb;\n"
      "        float3 avg = (a + c + d + e) * 0.25;\n"
+     "        float lumA = dot(avg, float3(0.2627, 0.6780, 0.0593));\n"
+     "        avg += float3(shadowLift * (1.0 - smoothstep(0.0, 0.20, lumA))); // 6331\n"
      "    avg = float3(px_pq_oetf(avg.r), px_pq_oetf(avg.g), px_pq_oetf(avg.b)); // 6326\n"
      "        float yy = 0.2627 * avg.r + 0.6780 * avg.g + 0.0593 * avg.b;\n"
      "        float cb = (avg.b - yy) / 1.8814;\n"
@@ -1195,6 +1217,33 @@ static NSString *PXFSRShaderSource(void) {
      "    float w = strength * exp(-(d * d) / 0.0015f);\n"
      "    float3 o = mix(c, h, w);\n"
      "    dst.write(float4(o, 1.0), gid);\n"
+     "}\n"
+     "\n"
+     "kernel void px_refine(texture2d<float, access::read> src [[texture(0)]],\n"
+     "                      texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                      constant uint2 &size [[buffer(0)]],\n"
+     "                      constant float &amount [[buffer(1)]],\n"
+     "                      uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    int2 p = int2(gid); int2 mxp = int2(size) - 1;\n"
+     "    float3 c = src.read(uint2(p)).rgb;\n"
+     "    float3 u = src.read(uint2(clamp(p + int2(0, -1), int2(0), mxp))).rgb;\n"
+     "    float3 d = src.read(uint2(clamp(p + int2(0, 1), int2(0), mxp))).rgb;\n"
+     "    float3 l = src.read(uint2(clamp(p + int2(-1, 0), int2(0), mxp))).rgb;\n"
+     "    float3 r = src.read(uint2(clamp(p + int2(1, 0), int2(0), mxp))).rgb;\n"
+     "    float3 w3 = float3(0.2126f, 0.7152f, 0.0722f);\n"
+     "    float lc = dot(c, w3);\n"
+     "    float lu = dot(u, w3), ld = dot(d, w3), ll = dot(l, w3), lr = dot(r, w3);\n"
+     "    float mn = min(min(min(lc, lu), min(ld, ll)), lr);\n"
+     "    float mx = max(max(max(lc, lu), max(ld, ll)), lr);\n"
+     "    float range = mx - mn;\n"
+     "    float hp = lc - 0.25f * (lu + ld + ll + lr);\n"
+     "    float gate = smoothstep(0.0015f, 0.020f, range);\n"
+     "    float lim = 0.35f * range + 0.0008f;\n"
+     "    float delta = clamp(hp * (amount * gate), -lim, lim);\n"
+     "    float lg = smoothstep(0.06f, 0.20f, lc) * (1.0f - smoothstep(0.80f, 0.96f, lc));\n"
+     "    float3 outc = c + float3(delta * lg);\n"
+     "    dst.write(float4(clamp(outc, 0.0f, 1.0f), 1.0f), gid);\n"
      "}\n"
      "\n"
      "kernel void px_edgeaa(texture2d<float, access::read> src [[texture(0)]],\n"
@@ -2969,6 +3018,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             [enc setTexture:oyTex atIndex:1];
             [enc setTexture:ocTex atIndex:2];
             [enc setBytes:&storeSize length:sizeof(storeSize) atIndex:0];
+            if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; } // 6331
             [self dispatch:enc pipe:(_useLinYuv && _p010LinPipe) ? _p010LinPipe : _p010Pipe w:storeW h:storeH]; // 6326
         } else {
             [enc setTexture:storeTex atIndex:0];
@@ -4875,6 +4925,7 @@ static void PXPerfTickSample(void) {
         @"adaptResize": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveResize"] == nil || [[NSUserDefaults standardUserDefaults] boolForKey:@"px.adaptiveResize"]),
         @"tmpAA": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.temporalAA"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.temporalAAStrength"] : 0.0), // 6324
         @"hdrLin": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.hdrLinear"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 0.0), // 6327: Gain-Wert
+        @"shadowLift": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0), // 6331
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
         @"brMode":   @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateMode"]),
