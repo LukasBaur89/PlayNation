@@ -608,6 +608,104 @@ static NSString *PXFSRShaderSource(void) {
      "    dst.write(mix(h, c, alpha), gid);\n"
      "}\n"
      "\n"
+     "// 6326: PQ <-> linear (1000 cd/m2 = 1.0). EOTF/OETF nach BT.2100.\n"
+     "float px_pq_eotf(float e) {\n"
+     "    float ep = pow(clamp(e, 0.0, 1.0), 1.0 / 78.84375);\n"
+     "    float num = max(ep - 0.8359375, 0.0);\n"
+     "    float den = 18.8515625 - 18.6875 * ep;\n"
+     "    return 10.0 * pow(num / den, 1.0 / 0.1593017578125);\n"
+     "}\n"
+     "float px_pq_oetf(float l) {\n"
+     "    float lm = pow(clamp(l, 0.0, 10.0), 0.1593017578125);\n"
+     "    return pow((0.8359375 + 18.8515625 * lm) / (1.0 + 18.6875 * lm), 78.84375);\n"
+     "}\n"
+     "\n"
+"kernel void px_yuv_to_rgba_lin(texture2d<float, access::sample> texY [[texture(0)]],\n"
+     "                           texture2d<float, access::sample> texC [[texture(1)]],\n"
+     "                           texture2d<float, access::write> outTex [[texture(2)]],\n"
+     "                           constant uint2 &size [[buffer(0)]],\n"
+     "                           constant int &tenBit [[buffer(1)]],\n"
+     "                           constant int &use2020 [[buffer(2)]],\n"
+     "                           constant int &chromaMode [[buffer(3)]],\n"
+     "                           uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float2 uv = (float2(gid) + 0.5) / float2(size);\n"
+     "    float y = texY.sample(s, uv).r;\n"
+     "    float2 c;\n"
+     "    if (chromaMode != 0) {\n"
+     "        // 6288: luma-gefuehrtes Chroma (joint bilateral). Verhindert\n"
+     "        // Farbsaume an Kanten, ohne flaechige Farbverlaeufe zu kippen.\n"
+     "        float2 cpx = 1.0 / float2(texC.get_width(), texC.get_height());\n"
+     "        float2 acc = float2(0.0);\n"
+     "        float wacc = 0.0;\n"
+     "        for (int j = -1; j <= 1; j += 2) {\n"
+     "            for (int i = -1; i <= 1; i += 2) {\n"
+     "                float2 off = float2((float)i * 0.25 * cpx.x, (float)j * 0.25 * cpx.y);\n"
+     "                float2 cc = texC.sample(s, uv + off).rg;\n"
+     "                float yy = texY.sample(s, uv + off).r;\n"
+     "                float d = yy - y;\n"
+     "                float w = exp(-(d * d) / 0.0015);\n"
+     "                acc += cc * w;\n"
+     "                wacc += w;\n"
+     "            }\n"
+     "        }\n"
+     "        c = acc / max(wacc, 1e-4);\n"
+     "    } else {\n"
+     "        c = texC.sample(s, uv).rg;\n"
+     "    }\n"
+     "    float yy, cb, cr;\n"
+     "    if (tenBit != 0) {\n"
+     "        yy = (y * 1023.0 - 64.0) / 876.0;\n"
+     "        cb = (c.x * 1023.0 - 512.0) / 896.0;\n"
+     "        cr = (c.y * 1023.0 - 512.0) / 896.0;\n"
+     "    } else {\n"
+     "        yy = (y * 255.0 - 16.0) / 219.0;\n"
+     "        cb = (c.x * 255.0 - 128.0) / 224.0;\n"
+     "        cr = (c.y * 255.0 - 128.0) / 224.0;\n"
+     "    }\n"
+     "    float3 rgb;\n"
+     "    if (use2020 != 0) {\n"
+     "        rgb.r = yy + 1.4746 * cr;\n"
+     "        rgb.g = yy - 0.1646 * cb - 0.5714 * cr;\n"
+     "        rgb.b = yy + 1.8814 * cb;\n"
+     "    } else {\n"
+     "        rgb.r = yy + 1.5748 * cr;\n"
+     "        rgb.g = yy - 0.1873 * cb - 0.4681 * cr;\n"
+     "        rgb.b = yy + 1.8556 * cb;\n"
+     "    }\n"
+     "    rgb = float3(px_pq_eotf(rgb.r), px_pq_eotf(rgb.g), px_pq_eotf(rgb.b));\n"
+     "    outTex.write(float4(rgb, 1.0), gid); // 6326: linear (PQ-EOTF, 1000 cd/m2 = 1.0)\n"
+     "}\n"
+"kernel void px_store_p010_lin(texture2d<float, access::read> src [[texture(0)]],\n"
+     "                          texture2d<float, access::write> dstY [[texture(1)]],\n"
+     "                          texture2d<float, access::write> dstC [[texture(2)]],\n"
+     "                          constant uint2 &size [[buffer(0)]],\n"
+     "                          uint2 ip [[thread_position_in_grid]]) {\n"
+     "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
+     "    float3 rgb = src.read(ip).rgb;\n"
+     "    rgb = float3(px_pq_oetf(rgb.r), px_pq_oetf(rgb.g), px_pq_oetf(rgb.b)); // 6326: linear -> PQ\n"
+     "    float y = 0.2627 * rgb.r + 0.6780 * rgb.g + 0.0593 * rgb.b;\n"
+     // 6319: kein Dither-Rauschen mehr im 10-Bit-Store.
+     "    float y10 = clamp(64.0 + 876.0 * y, 64.0, 940.0);\n"
+     "    dstY.write(float4(y10 / 1023.0, 0.0, 0.0, 1.0), ip);\n"
+     "    if ((ip.x & 1u) == 0u && (ip.y & 1u) == 0u) {\n"
+     "        int2 mx = int2(size) - 1;\n"
+     "        int2 p = int2(ip);\n"
+     "        float3 a = src.read(uint2(p)).rgb;\n"
+     "        float3 c = src.read(uint2(clamp(p + int2(1, 0), int2(0), mx))).rgb;\n"
+     "        float3 d = src.read(uint2(clamp(p + int2(0, 1), int2(0), mx))).rgb;\n"
+     "        float3 e = src.read(uint2(clamp(p + int2(1, 1), int2(0), mx))).rgb;\n"
+     "        float3 avg = (a + c + d + e) * 0.25;\n"
+     "    avg = float3(px_pq_oetf(avg.r), px_pq_oetf(avg.g), px_pq_oetf(avg.b)); // 6326\n"
+     "        float yy = 0.2627 * avg.r + 0.6780 * avg.g + 0.0593 * avg.b;\n"
+     "        float cb = (avg.b - yy) / 1.8814;\n"
+     "        float cr = (avg.r - yy) / 1.4746;\n"
+     "        float c10b = clamp(512.0 + 896.0 * cb, 64.0, 960.0);\n"
+     "        float c10r = clamp(512.0 + 896.0 * cr, 64.0, 960.0);\n"
+     "        dstC.write(float4(c10b / 1023.0, c10r / 1023.0, 0.0, 1.0), uint2(ip.x / 2u, ip.y / 2u));\n"
+     "    }\n"
+     "}\n"
      "kernel void px_copy_hdr16(texture2d<float, access::sample> src [[texture(0)]],\n"
      "                          texture2d<float, access::write> dst [[texture(1)]],\n"
      "                          constant uint2 &size [[buffer(0)]],\n"
@@ -1329,6 +1427,9 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     MTLPixelFormat _tmpHistFmt;
     BOOL _tmpReady;
     id<MTLComputePipelineState> _tmpPipe;
+    id<MTLComputePipelineState> _yuvLinPipe; // 6326
+    id<MTLComputePipelineState> _p010LinPipe; // 6326
+    BOOL _useLinYuv; // 6326: linearer Farbpfad aktiv (Format+Scaler+Pipes ok)
     // 6241: Entkoernung auf der fertigen Zielgroesse (nach der Skalierung)
     id<MTLTexture> _texDnOut;
     id<MTLTexture> _texDnOut2;
@@ -1413,6 +1514,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _rcasPipe = [self pipeline:lib name:@"px_rcas"];
     _copyHdrPipe = [self pipeline:lib name:@"px_copy_hdr16"];
     _tmpPipe = [self pipeline:lib name:@"px_temporal_accum"]; // 6324 (nur mit px.temporalAA genutzt)
+    _yuvLinPipe = [self pipeline:lib name:@"px_yuv_to_rgba_lin"]; // 6326
+    _p010LinPipe = [self pipeline:lib name:@"px_store_p010_lin"]; // 6326
     _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
     _easuPipe = [self pipeline:lib name:@"px_easu"];
     _dnPipe = [self pipeline:lib name:@"px_denoise"];
@@ -1490,6 +1593,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _texHistB = nil;
     _histValid = NO;
     _texTmpHist[0] = nil; _texTmpHist[1] = nil; _tmpHistW = 0; _tmpHistH = 0; _tmpHistIdx = 0; _tmpReady = NO; // 6324
+    _useLinYuv = NO; // 6326
     _texRcas = nil;
     _texFinal = nil;
     _texPqOut = nil;
@@ -1633,9 +1737,22 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     }
     BOOL wantFloat = tenBit && !magic && [udF boolForKey:@"px.floatMid"]
                      && [udF boolForKey:@"px.floatMidOK"];
+    // 6326: HDR-Linear-Sonde (Scaler muss RGBA16F im HDR-Modus erstellen koennen)
+    BOOL hdrLinWanted = tenBit && !magic && [udF boolForKey:@"px.hdrLinear"];
+    if (hdrLinWanted && [udF objectForKey:@"px.hdrLinearOK"] == nil && @available(iOS 16.0, *)) {
+        MTLFXSpatialScalerDescriptor *probeL = [[MTLFXSpatialScalerDescriptor alloc] init];
+        probeL.inputWidth = sw; probeL.inputHeight = sh;
+        probeL.outputWidth = ow; probeL.outputHeight = oh;
+        probeL.colorTextureFormat = MTLPixelFormatRGBA16Float;
+        probeL.outputTextureFormat = MTLPixelFormatRGBA16Float;
+        probeL.colorProcessingMode = MTLFXSpatialScalerColorProcessingModeHDR;
+        id<MTLFXSpatialScaler> probeLin = [probeL newSpatialScalerWithDevice:_device];
+        [udF setBool:(probeLin != nil) forKey:@"px.hdrLinearOK"];
+    }
+    BOOL wantLin = hdrLinWanted && [udF boolForKey:@"px.hdrLinearOK"] && _yuvLinPipe && _p010LinPipe;
     BOOL fmtFallback = [udF boolForKey:@"px.mfxFmtFallback"];
     MTLPixelFormat want = magic ? MTLPixelFormatRGBA8Unorm
-                                : (wantFloat ? MTLPixelFormatRGBA16Float
+                                : ((wantFloat || wantLin) ? MTLPixelFormatRGBA16Float
                                              : (fmtFallback ? MTLPixelFormatBGRA8Unorm
                                                             : (tenBit ? MTLPixelFormatBGR10A2Unorm : MTLPixelFormatBGRA8Unorm)));
     if (_srcTenBit != tenBit || _intermediateFormat != want) {
@@ -1648,6 +1765,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     if (_intermediateFormat == 0) {
         _intermediateFormat = want;
     }
+    _useLinYuv = wantLin && (_intermediateFormat == MTLPixelFormatRGBA16Float); // 6326
     if (!_texYUV || _texW != sw || _texH != sh) {
         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_intermediateFormat
                                                                                       width:sw height:sh mipmapped:NO];
@@ -1704,6 +1822,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                 // 6321: Float wurde sondiert, scheitert aber mit dieser Groesse -> BGR10A2.
                 os_log(g_vdec_log, "[Upscale] RGBA16F MetalFX unsupported, falling back to BGR10A2");
                 [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"px.floatMidOK"];
+                [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"px.hdrLinearOK"]; // 6326
                 [self resetTextures];
                 [self ensureTexturesSrcW:sw srcH:sh outW:ow outH:oh tenBit:tenBit];
             } else if (!_scaler && _intermediateFormat == MTLPixelFormatBGR10A2Unorm) {
@@ -1939,7 +2058,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         [enc setBytes:&ten length:sizeof(ten) atIndex:1];
         [enc setBytes:&use2020 length:sizeof(use2020) atIndex:2];
         [enc setBytes:&chromaMode length:sizeof(chromaMode) atIndex:3];
-        [self dispatch:enc pipe:_yuvPipe w:sw h:sh];
+        [self dispatch:enc pipe:(_useLinYuv && _yuvLinPipe) ? _yuvLinPipe : _yuvPipe w:sw h:sh]; // 6326
 
         [enc endEncoding];
 
@@ -2686,7 +2805,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             [enc setTexture:oyTex atIndex:1];
             [enc setTexture:ocTex atIndex:2];
             [enc setBytes:&storeSize length:sizeof(storeSize) atIndex:0];
-            [self dispatch:enc pipe:_p010Pipe w:storeW h:storeH];
+            [self dispatch:enc pipe:(_useLinYuv && _p010LinPipe) ? _p010LinPipe : _p010Pipe w:storeW h:storeH]; // 6326
         } else {
             [enc setTexture:storeTex atIndex:0];
             [enc setTexture:oyTex atIndex:1];
@@ -4591,6 +4710,7 @@ static void PXPerfTickSample(void) {
         @"fecPct":    @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.statFecPct"]),
         @"adaptResize": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveResize"] == nil || [[NSUserDefaults standardUserDefaults] boolForKey:@"px.adaptiveResize"]),
         @"tmpAA": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.temporalAA"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.temporalAAStrength"] : 0.0), // 6324
+        @"hdrLin": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.hdrLinear"] ? 1 : 0), // 6326
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
         @"brMode":   @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateMode"]),
         // 6213: effektive Present-Tiefe, damit die Latenz-Aenderung messbar ist
