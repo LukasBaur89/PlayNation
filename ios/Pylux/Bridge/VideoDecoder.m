@@ -10,7 +10,6 @@ extern void *px_nis_create(void *device, int inW, int inH, int outW, int outH,
                            float sharpness, int hdr);
 extern void px_nis_encode(void *handle, void *cb, void *inTex, void *outTex);
 extern void px_nis_destroy(void *handle);
-extern double px_vision_flow(const void *a, const void *b, void **outPB); // 6328 (NISBridge.swift)
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreImage/CoreImage.h>
