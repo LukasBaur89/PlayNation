@@ -72,10 +72,13 @@ CHIAKI_EXPORT void chiaki_session_set_service_type_ex(ChiakiSession *session, Ch
 CHIAKI_EXPORT void chiaki_session_get_stream_metrics_ex(ChiakiSession *session,
 		double *bitrate_mbps, double *packet_loss, uint64_t *dropped_frames,
 		double *fps, double *rtt_ms, int *width, int *height,
-		double *target_bitrate_raw, double *upstream_bitrate_raw)
+		double *target_bitrate_raw, double *upstream_bitrate_raw,
+		double *declared_rtt_ms, double *declared_mtu,
+		double *declared_bw_kbps, double *fec_ratio) // 6323
 {
 	double v_bitrate = 0.0, v_loss = 0.0, v_fps = 0.0, v_rtt = 0.0;
 	double v_target = 0.0, v_upstream = 0.0;
+	double v_decl_rtt = 0.0, v_decl_mtu = 0.0, v_decl_bw = 0.0, v_fec = 0.0;
 	uint64_t v_drops = 0;
 	int v_w = 0, v_h = 0;
 	if(session)
@@ -84,6 +87,10 @@ CHIAKI_EXPORT void chiaki_session_get_stream_metrics_ex(ChiakiSession *session,
 		v_bitrate = sc->measured_bitrate;
 		v_target = sc->measured_target_bitrate;
 		v_upstream = sc->measured_upstream_bitrate;
+		v_decl_rtt = sc->measured_declared_rtt_ms;
+		v_decl_mtu = sc->measured_declared_mtu;
+		v_decl_bw = sc->measured_declared_bw_kbps;
+		v_fec = sc->measured_fec_ratio;
 		v_loss = sc->congestion_control.packet_loss;
 		v_fps = sc->measured_fps;
 		v_rtt = sc->measured_rtt_ms;
@@ -112,4 +119,8 @@ CHIAKI_EXPORT void chiaki_session_get_stream_metrics_ex(ChiakiSession *session,
 	if(height) *height = v_h;
 	if(target_bitrate_raw) *target_bitrate_raw = v_target;
 	if(upstream_bitrate_raw) *upstream_bitrate_raw = v_upstream;
+	if(declared_rtt_ms) *declared_rtt_ms = v_decl_rtt;
+	if(declared_mtu) *declared_mtu = v_decl_mtu;
+	if(declared_bw_kbps) *declared_bw_kbps = v_decl_bw;
+	if(fec_ratio) *fec_ratio = v_fec;
 }

@@ -4513,6 +4513,11 @@ static void PXPerfTickSample(void) {
         @"br":       @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.statBitrate"]),
         @"targetBr": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.statTargetBrRaw"]),
         @"upBr":     @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.statUpstreamBrRaw"]),
+        @"declRttMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.statDeclRttMs"]),
+        @"declMtu":   @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.statDeclMtu"]),
+        @"declBw":    @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.statDeclBw"]),
+        @"fecPct":    @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.statFecPct"]),
+        @"adaptResize": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveResize"] == nil || [[NSUserDefaults standardUserDefaults] boolForKey:@"px.adaptiveResize"]),
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
         @"brMode":   @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateMode"]),
         // 6213: effektive Present-Tiefe, damit die Latenz-Aenderung messbar ist

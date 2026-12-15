@@ -185,6 +185,7 @@ ChiakiSessionRef chiaki_session_bridge_create(const ChiakiSessionBridgeConnectIn
     ci.video_profile.bitrate = connect_info->video_bitrate;
     ci.video_profile.codec = (ChiakiCodec)codec_from_int(connect_info->video_codec);
     ci.enable_dualsense = connect_info->enable_dualsense;
+    { id arObj = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveResize"]; ci.disable_adaptive_resize = (arObj && ![arObj boolValue]); } // 6323 (Default an)
     ci.video_profile_auto_downgrade = true;
     // PXPlay reports real packet loss so the console can apply congestion
     // control. Leaving this at 0 clamps every report to 0 and the console
@@ -399,7 +400,8 @@ void chiaki_session_bridge_get_metrics(ChiakiSessionRef ref, ChiakiSessionBridge
     chiaki_session_get_stream_metrics_ex(s->session,
         &out->bitrate_mbps, &out->packet_loss, &out->dropped_frames,
         &out->fps, &out->rtt_ms, &out->width, &out->height,
-        &out->target_bitrate_raw, &out->upstream_bitrate_raw);
+        &out->target_bitrate_raw, &out->upstream_bitrate_raw,
+        &out->declared_rtt_ms, &out->declared_mtu, &out->declared_bw_kbps, &out->fec_ratio);
 }
 
 int chiaki_session_bridge_set_login_pin(ChiakiSessionRef ref, const uint8_t *pin, size_t pin_size)

@@ -91,6 +91,10 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_stream_connection_init(ChiakiStreamConnecti
 	stream_connection->measured_bitrate = 0.0;
 	stream_connection->measured_target_bitrate = 0.0;
 	stream_connection->measured_upstream_bitrate = 0.0;
+	stream_connection->measured_declared_rtt_ms = 0.0;
+	stream_connection->measured_declared_mtu = 0.0;
+	stream_connection->measured_declared_bw_kbps = 0.0;
+	stream_connection->measured_fec_ratio = 0.0;
 	stream_connection->measured_fps = 0.0;
 	stream_connection->measured_rtt_ms = 0.0;
 	stream_connection->measured_loss = 0;
@@ -818,6 +822,11 @@ static void stream_connection_takion_data_idle(ChiakiStreamConnection *stream_co
 			? STREAM_STATS_EMA_ALPHA * q.rtt + (1.0 - STREAM_STATS_EMA_ALPHA) * stream_connection->measured_rtt_ms
 			: (q.rtt > 0.0 ? q.rtt : stream_connection->measured_rtt_ms);
 		stream_connection->measured_loss = q.loss;
+		{ /* 6323: FEC-Anteil dieses Fensters, vor dem Reset unten */
+			ChiakiStreamStats *fst = &stream_connection->video_receiver->frame_processor.stream_stats;
+			uint64_t ftotal = fst->src_units + fst->fec_units;
+			if(ftotal > 0) stream_connection->measured_fec_ratio = (double)fst->fec_units / (double)ftotal;
+		}
 
 		chiaki_stream_stats_reset(&stream_connection->video_receiver->frame_processor.stream_stats);
 		break;
@@ -1155,6 +1164,10 @@ static ChiakiErrorCode stream_connection_send_big(ChiakiStreamConnection *stream
 		launch_spec.max_fps = session->connect_info.video_profile.max_fps;
 		launch_spec.codec = session->connect_info.video_profile.codec;
 		launch_spec.bw_kbps_sent = session->connect_info.video_profile.bitrate;
+		launch_spec.disable_adaptive_resize = session->disable_adaptive_resize; // 6323
+		stream_connection->measured_declared_rtt_ms = (double)launch_spec.rtt;
+		stream_connection->measured_declared_mtu = (double)launch_spec.mtu;
+		stream_connection->measured_declared_bw_kbps = (double)launch_spec.bw_kbps_sent;
 
 		int launch_spec_json_size = chiaki_launchspec_format(launch_spec_buf.json, sizeof(launch_spec_buf.json), &launch_spec);
 		if(launch_spec_json_size < 0)

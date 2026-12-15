@@ -192,6 +192,10 @@ typedef struct ChiakiSessionBridgeMetrics {
     int height;
     double target_bitrate_raw;    // CONNECTIONQUALITY target as sent (usually kbit/s)
     double upstream_bitrate_raw;  // CONNECTIONQUALITY upstream as sent
+    double declared_rtt_ms;     // 6323: an Konsole deklariertes RTT (LaunchSpec)
+    double declared_mtu;        // 6323: deklarierte MTU
+    double declared_bw_kbps;    // 6323: deklarierte bwKbpsSent
+    double fec_ratio;           // 6323: FEC-Anteil 0..1 (letztes Fenster)
 } ChiakiSessionBridgeMetrics;
 
 /**

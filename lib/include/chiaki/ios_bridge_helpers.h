@@ -66,7 +66,9 @@ CHIAKI_EXPORT void chiaki_session_set_service_type_ex(ChiakiSession *session, Ch
 CHIAKI_EXPORT void chiaki_session_get_stream_metrics_ex(ChiakiSession *session,
 		double *bitrate_mbps, double *packet_loss, uint64_t *dropped_frames,
 		double *fps, double *rtt_ms, int *width, int *height,
-		double *target_bitrate_raw, double *upstream_bitrate_raw);
+		double *target_bitrate_raw, double *upstream_bitrate_raw,
+		double *declared_rtt_ms, double *declared_mtu,
+		double *declared_bw_kbps, double *fec_ratio); // 6323
 
 #ifdef __cplusplus
 }

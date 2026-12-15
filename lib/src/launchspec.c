@@ -74,7 +74,7 @@ CHIAKI_EXPORT int chiaki_launchspec_format(char *buf, size_t buf_size, ChiakiLau
 	char *extras[3];
 	if(chiaki_target_is_ps5(launch_spec->target)) // TODO: probably also for ps4, but only 12
 	{
-		extras[0] = ",\"adaptiveStreamMode\": \"resize\"";
+		extras[0] = launch_spec->disable_adaptive_resize ? "" : ",\"adaptiveStreamMode\": \"resize\""; // 6323
 		extras[1] = chiaki_codec_is_h265(launch_spec->codec)
 			? "\"videoCodec\":\"hevc\","
 			: "\"videoCodec\":\"avc\",";

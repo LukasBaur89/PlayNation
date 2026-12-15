@@ -99,6 +99,7 @@ typedef struct chiaki_connect_info_t
 	uint32_t cloud_mtu_in; // MTU in from ping results (0 if not set, will use default)
 	uint32_t cloud_mtu_out; // MTU out from ping results (0 if not set, will use default)
 	uint64_t cloud_rtt_us; // RTT in microseconds from ping results (0 if not set, will use default)
+	bool disable_adaptive_resize; /* 6323: omit adaptiveStreamMode=resize from LaunchSpec (default false = current behaviour) */
 } ChiakiConnectInfo;
 
 
@@ -296,6 +297,7 @@ typedef struct chiaki_session_t
 	// stream (feedback sender) exists; seeded on feedback-sender start.
 	bool ps_chord_enabled;
 	uint32_t ps_chord_hold_ms;
+	bool disable_adaptive_resize; // 6323: copied from connect_info
 } ChiakiSession;
 
 CHIAKI_EXPORT ChiakiErrorCode chiaki_session_init(ChiakiSession *session, ChiakiConnectInfo *connect_info, ChiakiLog *log);

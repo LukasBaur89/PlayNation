@@ -17,6 +17,8 @@ CHIAKI_EXPORT void chiaki_stream_stats_reset(ChiakiStreamStats *stats)
 {
 	stats->frames = 0;
 	stats->bytes = 0;
+	stats->src_units = 0;
+	stats->fec_units = 0;
 }
 
 CHIAKI_EXPORT void chiaki_stream_stats_frame(ChiakiStreamStats *stats, uint64_t size)
@@ -77,6 +79,8 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_frame_processor_alloc_frame(ChiakiFrameProc
 	frame_processor->units_fec_expected = packet->units_in_frame_fec;
 	if(frame_processor->units_fec_expected < 1)
 		frame_processor->units_fec_expected = 1;
+	frame_processor->stream_stats.src_units += frame_processor->units_source_expected;
+	frame_processor->stream_stats.fec_units += frame_processor->units_fec_expected;
 
 	frame_processor->buf_size_per_unit = packet->data_size;
 	if(packet->is_video && packet->unit_index < frame_processor->units_source_expected)

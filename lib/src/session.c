@@ -418,6 +418,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_session_init(ChiakiSession *session, Chiaki
 	session->connect_info.video_profile_auto_downgrade = connect_info->video_profile_auto_downgrade;
 	session->connect_info.enable_keyboard = connect_info->enable_keyboard;
 	session->connect_info.enable_dualsense = connect_info->enable_dualsense;
+	session->disable_adaptive_resize = connect_info->disable_adaptive_resize; // 6323
 
 	return CHIAKI_ERR_SUCCESS;
 

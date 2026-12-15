@@ -60,6 +60,10 @@ struct StreamMetrics {
     let height: Int
     let targetBitrateRaw: Double
     let upstreamBitrateRaw: Double
+    let declaredRttMs: Double
+    let declaredMtu: Double
+    let declaredBwKbps: Double
+    let fecRatio: Double
 }
 
 @MainActor
@@ -251,7 +255,11 @@ final class StreamSession: ObservableObject {
             width: Int(m.width),
             height: Int(m.height),
             targetBitrateRaw: m.target_bitrate_raw,
-            upstreamBitrateRaw: m.upstream_bitrate_raw
+            upstreamBitrateRaw: m.upstream_bitrate_raw,
+            declaredRttMs: m.declared_rtt_ms,
+            declaredMtu: m.declared_mtu,
+            declaredBwKbps: m.declared_bw_kbps,
+            fecRatio: m.fec_ratio
         )
     }
 
@@ -276,6 +284,10 @@ final class StreamSession: ObservableObject {
                 d.set(m.height, forKey: "px.statH")
                 d.set(m.targetBitrateRaw, forKey: "px.statTargetBrRaw")
                 d.set(m.upstreamBitrateRaw, forKey: "px.statUpstreamBrRaw")
+                d.set(m.declaredRttMs, forKey: "px.statDeclRttMs")
+                d.set(m.declaredMtu, forKey: "px.statDeclMtu")
+                d.set(m.declaredBwKbps, forKey: "px.statDeclBw")
+                d.set(m.fecRatio * 100.0, forKey: "px.statFecPct")
                 d.set(Date().timeIntervalSince1970, forKey: "px.statAt")
             }
         }

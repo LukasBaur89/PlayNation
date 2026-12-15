@@ -80,6 +80,12 @@ typedef struct chiaki_stream_connection_t
 	double measured_bitrate;
 	double measured_target_bitrate; /* raw CONNECTIONQUALITY target as sent by console */
 	double measured_upstream_bitrate; /* raw CONNECTIONQUALITY upstream */
+	/* 6323 Diagnose: Werte, die wir der Konsole in der LaunchSpec deklarieren,
+	   plus FEC-Anteil des letzten CONNECTIONQUALITY-Fensters (0..1). */
+	double measured_declared_rtt_ms;
+	double measured_declared_mtu;
+	double measured_declared_bw_kbps;
+	double measured_fec_ratio;
 
 	/**
 	 * Live stream metrics for an optional on-screen stats overlay. These are

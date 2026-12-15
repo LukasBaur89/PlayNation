@@ -18,6 +18,8 @@ typedef struct chiaki_stream_stats_t
 {
 	uint64_t frames;
 	uint64_t bytes;
+	uint64_t src_units; /* 6323: Summe units_source_expected */
+	uint64_t fec_units; /* 6323: Summe units_fec_expected */
 } ChiakiStreamStats;
 
 CHIAKI_EXPORT void chiaki_stream_stats_reset(ChiakiStreamStats *stats);
