@@ -1693,9 +1693,13 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             // Linear leaves the code values untouched; SDR 8-bit keeps perceptual.
             BOOL hdrFmt = (_intermediateFormat == MTLPixelFormatRGBA16Float ||
                            _intermediateFormat == MTLPixelFormatBGR10A2Unorm);
-            desc.colorProcessingMode = hdrFmt ? MTLFXSpatialScalerColorProcessingModeLinear
-                                             : MTLFXSpatialScalerColorProcessingModePerceptual;
+            desc.colorProcessingMode = hdrFmt ? MTLFXSpatialScalerColorProcessingModeHDR
+                                             : MTLFXSpatialScalerColorProcessingModePerceptual; // 6325: PQ-Werte als HDR deklarieren (vorher Linear)
             _scaler = [desc newSpatialScalerWithDevice:_device];
+            if (!_scaler && hdrFmt) { // 6325: HDR-Modus abgelehnt -> Linear als Fallback
+                desc.colorProcessingMode = MTLFXSpatialScalerColorProcessingModeLinear;
+                _scaler = [desc newSpatialScalerWithDevice:_device];
+            }
             if (!_scaler && _intermediateFormat == MTLPixelFormatRGBA16Float) {
                 // 6321: Float wurde sondiert, scheitert aber mit dieser Groesse -> BGR10A2.
                 os_log(g_vdec_log, "[Upscale] RGBA16F MetalFX unsupported, falling back to BGR10A2");
