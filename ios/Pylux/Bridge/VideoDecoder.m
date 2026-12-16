@@ -302,6 +302,11 @@ static void PXApplyLiveParams(void) {
             if (f < 0.65f) f = 0.65f;
             if (f > 1.10f) f = 1.10f;
             [ud2 setFloat:f forKey:@"px.saturation"];
+        } else if ([k isEqualToString:@"dehaze"] || [k isEqualToString:@"px.dehaze"]) { // 6345
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.dehaze"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
             [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
         } else if ([k isEqualToString:@"flowScale"] || [k isEqualToString:@"px.flowScale"]) { // 6331
@@ -884,6 +889,58 @@ static NSString *PXFSRShaderSource(void) {
      "    float diff = max(max(abs(a.r - b.r), abs(a.g - b.g)), abs(a.b - b.b));\n"
      "    float3 col = mix(a, b, 0.5);\n"
      "    col = diff > 0.30 ? b : col; // 6338: Fast-Motion-Fallback (Bridgeplay-Muster)\n"
+     "    dst.write(float4(col, 1.0), gid);\n"
+     "}\n"
+     "\n"
+     "// 6345: Dark-Channel (Viertelaufloesung) fuer Dehaze.\n"
+     "kernel void px_dark_channel(texture2d<float, access::sample> src [[texture(0)]],\n"
+     "                             texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                             constant uint2 &dsize [[buffer(0)]],\n"
+     "                             uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= dsize.x || gid.y >= dsize.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float2 uv = (float2(gid) + 0.5) / float2(dsize);\n"
+     "    float m = 1e30;\n"
+     "    for (int dy = -1; dy <= 1; dy++) {\n"
+     "        for (int dx = -1; dx <= 1; dx++) {\n"
+     "            float3 v = src.sample(s, uv + float2((float)dx, (float)dy) / float2(dsize)).rgb;\n"
+     "            m = min(m, min(v.r, min(v.g, v.b)));\n"
+     "        }\n"
+     "    }\n"
+     "    dst.write(float4(m, 0.0, 0.0, 1.0), gid);\n"
+     "}\n"
+     "\n"
+     "// 6345: Atmosphaeren-Stichprobe (64x36 Gitter -> Shared-Buffer fuer CPU-Perzentil).\n"
+     "kernel void px_atm_est(texture2d<float, access::read> src [[texture(0)]],\n"
+     "                        device float4 *out [[buffer(0)]],\n"
+     "                        constant uint2 &ssize [[buffer(1)]],\n"
+     "                        uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= 64 || gid.y >= 36) return;\n"
+     "    uint2 p = uint2((gid.x + 0.5) * (float2(ssize) / float2(64.0, 36.0)));\n"
+     "    p = min(p, ssize - 1);\n"
+     "    out[gid.y * 64 + gid.x] = float4(src.read(p).rgb, 1.0);\n"
+     "}\n"
+     "\n"
+     "// 6345: Dehaze-Rekonstruktion J=(I-A)/t+A, t aus Dunkelkanal, Himmel-Schutz.\n"
+     "kernel void px_dehaze(texture2d<float, access::sample> cur [[texture(0)]],\n"
+     "                      texture2d<float, access::sample> dark [[texture(1)]],\n"
+     "                      texture2d<float, access::write> dst [[texture(2)]],\n"
+     "                      constant uint2 &size [[buffer(0)]],\n"
+     "                      constant float &strength [[buffer(1)]],\n"
+     "                      constant float4 &atm [[buffer(2)]],\n"
+     "                      uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float2 uv = (float2(gid) + 0.5) / float2(size);\n"
+     "    float3 I = cur.sample(s, uv).rgb;\n"
+     "    float D = dark.sample(s, uv).r;\n"
+     "    float3 w3 = float3(0.2126, 0.7152, 0.0722);\n"
+     "    float Al = max(dot(atm.rgb, w3), 0.01);\n"
+     "    float t = clamp(1.0 - 0.95 * (D / Al), 0.25, 1.0);\n"
+     "    float3 J = (I - atm.rgb) / t + atm.rgb;\n"
+     "    float lumI = dot(I, w3);\n"
+     "    float skyProt = 1.0 - 0.7 * smoothstep(Al * 0.85, Al * 1.15, lumI);\n"
+     "    float3 col = mix(I, J, strength * skyProt);\n"
      "    dst.write(float4(col, 1.0), gid);\n"
      "}\n"
      "\n"
@@ -1639,7 +1696,9 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _gmPipe; // 6329
     id<MTLComputePipelineState> _tilePipe; // 6335
     id<MTLComputePipelineState> _interpPipe; // 6338
+    id<MTLComputePipelineState> _darkPipe, _atmPipe, _dehazePipe; // 6345
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
+    id<MTLTexture> _texDark, _texDehaze; int _darkW, _darkH; id<MTLBuffer> _atmBuf; float _atmEst[4]; long long _dehazeTick; // 6345
     id<MTLTexture> _texPrevFinal, _texInterpMid; BOOL _prevFinalOK; CVPixelBufferRef _outMidPool[3]; int _midRot; int _midW, _midH; BOOL _midTen; // 6338, 6342: Rotation
     CVPixelBufferRef _prevSrcPB; // 6328: Vorframe fuer Vision-Flow
     CVMetalTextureCacheRef _flowTexCache; // 6328
@@ -1739,6 +1798,9 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _gmPipe = [self pipeline:lib name:@"px_temporal_accum_gm"]; // 6329
     _tilePipe = [self pipeline:lib name:@"px_temporal_accum_tile"]; // 6335
     _interpPipe = [self pipeline:lib name:@"px_interp_tile"]; // 6338
+    _darkPipe = [self pipeline:lib name:@"px_dark_channel"]; // 6345
+    _atmPipe = [self pipeline:lib name:@"px_atm_est"]; // 6345
+    _dehazePipe = [self pipeline:lib name:@"px_dehaze"]; // 6345
     _yuvLinPipe = [self pipeline:lib name:@"px_yuv_to_rgba_lin"]; // 6326
     _p010LinPipe = [self pipeline:lib name:@"px_store_p010_lin"]; // 6326
     _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
@@ -3229,6 +3291,76 @@ static long long g_pInterpFrames = 0; // 6338fix
                     [self dispatch:enc pipe:_detailPipe w:storeW h:storeH];
                     [enc endEncoding];
                     storeTex = _texDetail;
+                }
+            }
+        }
+
+        // 6345: Dehaze (Opt-in px.dehaze, Default 0). Dunkelkanal -> Transmission ->
+        // Rekonstruktion (Hazedefy-artig, Echtzeit). Himmel-Schutz im Kernel.
+        {
+            NSUserDefaults *udZ = [NSUserDefaults standardUserDefaults];
+            float dehAmt = [udZ objectForKey:@"px.dehaze"] ? [udZ floatForKey:@"px.dehaze"] : 0.0f;
+            if (dehAmt > 0.001f && _darkPipe && _dehazePipe && storeTex) {
+                int dw = MAX(16, storeW / 4), dh = MAX(16, storeH / 4);
+                if (!_texDark || _darkW != dw || _darkH != dh) {
+                    _texDark = nil; _texDehaze = nil;
+                    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:dw height:dh mipmapped:NO];
+                    td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                    td.storageMode = MTLStorageModePrivate;
+                    _texDark = [_device newTextureWithDescriptor:td];
+                    MTLTextureDescriptor *td2 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:storeTex.pixelFormat width:storeW height:storeH mipmapped:NO];
+                    td2.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                    td2.storageMode = MTLStorageModePrivate;
+                    _texDehaze = [_device newTextureWithDescriptor:td2];
+                    _darkW = dw; _darkH = dh;
+                }
+                if (!_atmBuf) {
+                    _atmBuf = [_device newBufferWithLength:64 * 36 * sizeof(float4) options:MTLResourceStorageModeShared];
+                    _atmEst[0] = 0.14f; _atmEst[1] = 0.15f; _atmEst[2] = 0.16f; _atmEst[3] = 0.0f;
+                }
+                _dehazeTick++;
+                if ((_dehazeTick % 20) == 0 && _atmBuf) { // alle 20 Frames: A aus Vorframe-Buffer lesen
+                    const float *ab = (const float *)[_atmBuf contents];
+                    if (ab) {
+                        float mxv[3] = {0, 0, 0};
+                        for (int i = 0; i < 64 * 36; i++) for (int c = 0; c < 3; c++) mxv[c] = fmaxf(mxv[c], ab[i * 4 + c]);
+                        float sum[3] = {0, 0, 0}; int cnt = 0;
+                        for (int i = 0; i < 64 * 36; i++) {
+                            float lum = ab[i * 4] * 0.2126f + ab[i * 4 + 1] * 0.7152f + ab[i * 4 + 2] * 0.0722f;
+                            float mxAll = fmaxf(mxv[0], fmaxf(mxv[1], mxv[2]));
+                            if (lum > 0.9f * mxAll) { for (int c = 0; c < 3; c++) sum[c] += ab[i * 4 + c]; cnt++; }
+                        }
+                        if (cnt > 0) for (int c = 0; c < 3; c++) _atmEst[c] = sum[c] / cnt;
+                    }
+                }
+                if (_texDark && _texDehaze) {
+                    uint32_t dsz[2] = { (uint32_t)dw, (uint32_t)dh };
+                    uint32_t ssz[2] = { (uint32_t)storeW, (uint32_t)storeH };
+                    float4 atmV = { _atmEst[0], _atmEst[1], _atmEst[2], 0.0f };
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:storeTex atIndex:0];
+                    [enc setTexture:_texDark atIndex:1];
+                    [enc setBytes:&dsz length:sizeof(dsz) atIndex:0];
+                    [self dispatch:enc pipe:_darkPipe w:dw h:dh];
+                    [enc endEncoding];
+                    if ((_dehazeTick % 20) == 0 && _atmPipe && _atmBuf) {
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:storeTex atIndex:0];
+                        [enc setBuffer:_atmBuf offset:0 atIndex:0];
+                        [enc setBytes:&ssz length:sizeof(ssz) atIndex:1];
+                        [self dispatch:enc pipe:_atmPipe w:64 h:36];
+                        [enc endEncoding];
+                    }
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:storeTex atIndex:0];
+                    [enc setTexture:_texDark atIndex:1];
+                    [enc setTexture:_texDehaze atIndex:2];
+                    [enc setBytes:&ssz length:sizeof(ssz) atIndex:0];
+                    [enc setBytes:&dehAmt length:sizeof(dehAmt) atIndex:1];
+                    [enc setBytes:&atmV length:sizeof(atmV) atIndex:2];
+                    [self dispatch:enc pipe:_dehazePipe w:storeW h:storeH];
+                    [enc endEncoding];
+                    storeTex = _texDehaze;
                 }
             }
         }
@@ -5234,6 +5366,7 @@ static void PXPerfTickSample(void) {
         @"paperWhite": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0), // 6333
         @"detailAmt": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.detailAmt"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.detailAmt"] : 0.0), // 6337
         @"saturation": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0), // 6344
+        @"dehaze": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.dehaze"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.dehaze"] : 0.0), // 6345
         @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
