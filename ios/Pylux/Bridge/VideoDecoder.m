@@ -3124,6 +3124,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                         [blit0 endEncoding];
                                         _prevInValid = YES; _tResetPending = YES;
                                     }
+                                    BOOL denseOn = NO; BOOL jitOn = NO; float jitSignF = 1.0f; float mvSignF2 = -1.0f; // 6369fix: Deklarationen ausserhalb kernelsOn
                                     BOOL kernelsOn = [udTS objectForKey:@"px.tempKernels"] ? [udTS boolForKey:@"px.tempKernels"] : YES; // 6369
                                     if (kernelsOn) {
                                     enc = [cb computeCommandEncoder];
@@ -3149,8 +3150,8 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                       [enc setBytes:&isz length:sizeof(isz) atIndex:0];
                                       [enc setBytes:&mvSignF length:sizeof(mvSignF) atIndex:1];
                                       [self dispatch:enc pipe:_mvExpandPipe w:sw h:sh]; [enc endEncoding]; } // 6368
-                                    BOOL denseOn = [udTS objectForKey:@"px.denseFlow"] ? [udTS boolForKey:@"px.denseFlow"] : YES; // 6367
-                                    float mvSignF2 = [udTS objectForKey:@"px.mvSign"] ? [udTS floatForKey:@"px.mvSign"] : -1.0f; // 6367
+                                    denseOn = [udTS objectForKey:@"px.denseFlow"] ? [udTS boolForKey:@"px.denseFlow"] : YES; // 6367/6369fix
+                                    mvSignF2 = [udTS objectForKey:@"px.mvSign"] ? [udTS floatForKey:@"px.mvSign"] : -1.0f; // 6367/6369fix
                                     if (denseOn) {
                                         enc = [cb computeCommandEncoder];
                                         [enc setTexture:_texPrevIn atIndex:0];
@@ -3162,8 +3163,8 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                         [self dispatch:enc pipe:_mvRefinePipe w:sw h:sh];
                                         [enc endEncoding];
                                     }
-                                    BOOL jitOn = [udTS objectForKey:@"px.tempJitter"] ? [udTS boolForKey:@"px.tempJitter"] : NO; // 6363/6368
-                                    float jitSignF = [udTS objectForKey:@"px.jitSign"] ? [udTS floatForKey:@"px.jitSign"] : 1.0f; // 6366: gemessen besser
+                                    jitOn = [udTS objectForKey:@"px.tempJitter"] ? [udTS boolForKey:@"px.tempJitter"] : NO; // 6363/6369fix
+                                    jitSignF = [udTS objectForKey:@"px.jitSign"] ? [udTS floatForKey:@"px.jitSign"] : 1.0f; // 6366/6369fix
                                     if (jitOn) {
                                         enc = [cb computeCommandEncoder];
                                         [enc setTexture:srcTex atIndex:0];
