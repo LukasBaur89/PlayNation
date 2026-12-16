@@ -935,6 +935,8 @@ static NSString *PXFSRShaderSource(void) {
      "kernel void px_dehaze(texture2d<float, access::sample> cur [[texture(0)]],\n"
      "                      texture2d<float, access::sample> dark [[texture(1)]],\n"
      "                      texture2d<float, access::write> dst [[texture(2)]],\n"
+     "                      texture2d<float, access::sample> prevSm [[texture(3)]],\n"
+     "                      texture2d<float, access::write> outSm [[texture(4)]],\n"
      "                      constant uint2 &size [[buffer(0)]],\n"
      "                      constant float &strength [[buffer(1)]],\n"
      "                      constant float4 &atm [[buffer(2)]],\n"
@@ -943,7 +945,10 @@ static NSString *PXFSRShaderSource(void) {
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
      "    float2 uv = (float2(gid) + 0.5) / float2(size);\n"
      "    float3 I = cur.sample(s, uv).rgb;\n"
-     "    float D = dark.sample(s, uv).r;\n"
+     "    float Draw = dark.sample(s, uv).r;\n"
+     "    float Dprev = prevSm.sample(s, uv).r;\n"
+     "    float D = mix(Dprev, Draw, 0.5); // 6349: zeitlich geglaettet\n"
+     "    if ((gid.x & 3u) == 0 && (gid.y & 3u) == 0) { uint2 dg = gid.xy >> 2u; if (dg.x < outSm.get_width() && dg.y < outSm.get_height()) outSm.write(float4(D, 0.0, 0.0, 1.0), dg); } // 6349\n"
      "    float3 w3 = float3(0.2126, 0.7152, 0.0722);\n"
      "    float Al = max(dot(atm.rgb, w3), 0.01);\n"
      "    float t = clamp(1.0 - 0.95 * (D / Al), 0.25, 1.0);\n"
@@ -1709,6 +1714,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _darkPipe, _atmPipe, _dehazePipe; // 6345
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
     id<MTLTexture> _texDark, _texDehaze; int _darkW, _darkH; id<MTLBuffer> _atmBuf; float _atmEst[4]; long long _dehazeTick; // 6345
+    id<MTLTexture> _texDarkSm[2]; int _darkSmIdx; // 6349
     id<MTLTexture> _texPrevFinal, _texInterpMid; BOOL _prevFinalOK; CVPixelBufferRef _outMidPool[3]; int _midRot; int _midW, _midH; BOOL _midTen; // 6338, 6342: Rotation
     CVPixelBufferRef _prevSrcPB; // 6328: Vorframe fuer Vision-Flow
     CVMetalTextureCacheRef _flowTexCache; // 6328
@@ -3322,6 +3328,9 @@ static long long g_pInterpFrames = 0; // 6338fix
                     td2.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
                     td2.storageMode = MTLStorageModePrivate;
                     _texDehaze = [_device newTextureWithDescriptor:td2];
+                    _texDarkSm[0] = nil; _texDarkSm[1] = nil; _darkSmIdx = 0; // 6349
+                    _texDarkSm[0] = [_device newTextureWithDescriptor:td];
+                    _texDarkSm[1] = [_device newTextureWithDescriptor:td];
                     _darkW = dw; _darkH = dh;
                 }
                 if (!_atmBuf) {
@@ -3340,10 +3349,10 @@ static long long g_pInterpFrames = 0; // 6338fix
                             float mxAll = fmaxf(mxv[0], fmaxf(mxv[1], mxv[2]));
                             if (lum > 0.9f * mxAll) { for (int c = 0; c < 3; c++) sum[c] += ab[i * 4 + c]; cnt++; }
                         }
-                        if (cnt > 0) for (int c = 0; c < 3; c++) _atmEst[c] = sum[c] / cnt;
+                        if (cnt > 0) for (int c = 0; c < 3; c++) _atmEst[c] = _atmEst[c] * 0.92f + (sum[c] / cnt) * 0.08f; // 6349: EMA statt Sprung
                     }
                 }
-                if (_texDark && _texDehaze) {
+                if (_texDark && _texDehaze && _texDarkSm[0] && _texDarkSm[1]) { // 6349
                     uint32_t dsz[2] = { (uint32_t)dw, (uint32_t)dh };
                     uint32_t ssz[2] = { (uint32_t)storeW, (uint32_t)storeH };
                     float atmV[4] = { _atmEst[0], _atmEst[1], _atmEst[2], 0.0f }; // 6345fix
@@ -3365,11 +3374,14 @@ static long long g_pInterpFrames = 0; // 6338fix
                     [enc setTexture:storeTex atIndex:0];
                     [enc setTexture:_texDark atIndex:1];
                     [enc setTexture:_texDehaze atIndex:2];
+                    [enc setTexture:_texDarkSm[_darkSmIdx] atIndex:3]; // 6349 prev
+                    [enc setTexture:_texDarkSm[_darkSmIdx ^ 1] atIndex:4]; // 6349 out
                     [enc setBytes:&ssz length:sizeof(ssz) atIndex:0];
                     [enc setBytes:&dehAmt length:sizeof(dehAmt) atIndex:1];
                     [enc setBytes:&atmV length:sizeof(atmV) atIndex:2];
                     [self dispatch:enc pipe:_dehazePipe w:storeW h:storeH];
                     [enc endEncoding];
+                    _darkSmIdx ^= 1; // 6349 Ping-Pong
                     storeTex = _texDehaze;
                 }
             }
