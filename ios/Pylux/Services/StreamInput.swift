@@ -199,7 +199,7 @@ class StreamInput {
         let susLy = sustained(ly, prevL.1, lastStable.ly)
         let susRx = sustained(rx, prevR.0, lastStable.rx)
         let susRy = sustained3(ry, prevR.1, prev2R.1, lastStable.ry) // 6340: RY nur 3er
-        if susLx || susLy || susRx || susRy {
+        if susLx || susLy || susRx { // 6347: RY nie per Bypass (Spikes)
             rawHistL[rawHistIdx] = (lx, ly)
             rawHistR[rawHistIdx] = (rx, ry)
             rawHistIdx = (rawHistIdx + 1) % 5
@@ -222,6 +222,7 @@ class StreamInput {
                  rx: median5(rawHistR.map { $0.0 }),
                  ry: median5(rawHistR.map { $0.1 }))
         if mode == 2 {
+            f.ry = max(lastStable.ry - 0.25, min(lastStable.ry + 0.25, f.ry)) // 6347: RY-Slew
             // 6262: Ausreisser nicht "anschleichen", sondern verwerfen.
             // Bleibt die neue Lage mehrere Abtastungen lang bestehen, wird sie
             // sofort voll uebernommen. Ein echter schneller Ausschlag fuehlt
