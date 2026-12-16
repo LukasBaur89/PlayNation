@@ -776,6 +776,7 @@ static NSString *PXFSRShaderSource(void) {
      "    rgb *= (1.0 - 0.25 * paperWhite * pwBell); // 6333: nur Mitten\n"
      "    float lumS = dot(rgb, float3(0.2126, 0.7152, 0.0722)); // 6344\n"
      "    rgb = mix(float3(lumS), rgb, saturation); // 6344\n"
+     "    rgb = mix(rgb, float3(lumS), tonemap * 0.45 * smoothstep(0.38, 0.78, lumS)); // 6352: Hoehen entsaettigen\n"
      "    float y = 0.2627 * rgb.r + 0.6780 * rgb.g + 0.0593 * rgb.b;\n"
      // 6319: kein Dither-Rauschen mehr im 10-Bit-Store.
      "    float y10 = clamp(64.0 + 876.0 * y, 64.0, 940.0);\n"
@@ -798,6 +799,7 @@ static NSString *PXFSRShaderSource(void) {
      "        avg *= (1.0 - 0.25 * paperWhite * pwBellA); // 6333\n"
      "        float lumSA = dot(avg, float3(0.2126, 0.7152, 0.0722)); // 6344\n"
      "        avg = mix(float3(lumSA), avg, saturation); // 6344\n"
+     "        avg = mix(avg, float3(lumSA), tonemap * 0.45 * smoothstep(0.38, 0.78, lumSA)); // 6352\n"
      "        float yy = 0.2627 * avg.r + 0.6780 * avg.g + 0.0593 * avg.b;\n"
      "        float cb = (avg.b - yy) / 1.8814;\n"
      "        float cr = (avg.r - yy) / 1.4746;\n"
