@@ -319,6 +319,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:f forKey:@"px.localContrast"];
         } else if ([k isEqualToString:@"autoGain"] || [k isEqualToString:@"px.autoGain"]) { // 6354
             [ud2 setBool:([v intValue] != 0) forKey:@"px.autoGain"];
+        } else if ([k isEqualToString:@"directRGB"] || [k isEqualToString:@"px.directRGB"]) { // 6356
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.directRGB"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
             [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
         } else if ([k isEqualToString:@"flowScale"] || [k isEqualToString:@"px.flowScale"]) { // 6331
@@ -994,6 +996,37 @@ static NSString *PXFSRShaderSource(void) {
      "    float gate = smoothstep(0.002, 0.020, adet) * (1.0 - smoothstep(0.15, 0.40, adet));\n"
      "    float d = clamp(det * strength * gate, -0.08, 0.08);\n"
      "    dst.write(float4(clamp(c + float3(d), 0.0, 8.0), 1.0), gid);\n"
+     "}\n"
+     "\n"
+     "// 6356: RGB-Direkt-Store (linear -> Reinhard -> PQ -> Drawable, kein 4:2:0).\n"
+     "kernel void px_direct_rgb10(texture2d<float, access::sample> src [[texture(0)]],\n"
+     "                            texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                            constant uint2 &dsize [[buffer(0)]],\n"
+     "                            constant uint2 &vsize [[buffer(1)]],\n"
+     "                            constant float4 &rect [[buffer(2)]],\n"
+     "                            constant float &shadowLift [[buffer(3)]],\n"
+     "                            constant float &paperWhite [[buffer(4)]],\n"
+     "                            constant float &saturation [[buffer(5)]],\n"
+     "                            constant float &tonemap [[buffer(6)]],\n"
+     "                            constant float &autoFactor [[buffer(7)]],\n"
+     "                            uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= dsize.x || gid.y >= dsize.y) return;\n"
+     "    float2 vp = (float2(gid) - rect.xy) / max(rect.zw, float2(1.0));\n"
+     "    if (vp.x < 0.0 || vp.y < 0.0 || vp.x > 1.0 || vp.y > 1.0) { dst.write(float4(0.0, 0.0, 0.0, 1.0), gid); return; }\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float3 rgb = src.sample(s, vp).rgb;\n"
+     "    float tmMx = max(rgb.r, max(rgb.g, rgb.b)) * 1000.0;\n"
+     "    float tmF = 1.0 / (1.0 + tonemap * 1.1 * sqrt(max(tmMx * 0.01, 0.0)));\n"
+     "    rgb *= tmF * autoFactor;\n"
+     "    rgb = float3(px_pq_oetf(rgb.r), px_pq_oetf(rgb.g), px_pq_oetf(rgb.b));\n"
+     "    float lum0 = dot(rgb, float3(0.2627, 0.6780, 0.0593));\n"
+     "    rgb += float3(shadowLift * (1.0 - smoothstep(0.0, 0.30, lum0)));\n"
+     "    float pwBell = smoothstep(0.15, 0.45, lum0) * (1.0 - smoothstep(0.65, 0.90, lum0));\n"
+     "    rgb *= (1.0 - 0.25 * paperWhite * pwBell);\n"
+     "    float lumS = dot(rgb, float3(0.2126, 0.7152, 0.0722));\n"
+     "    rgb = mix(float3(lumS), rgb, saturation);\n"
+     "    rgb = mix(rgb, float3(lumS), tonemap * 0.45 * smoothstep(0.38, 0.78, lumS));\n"
+     "    dst.write(float4(clamp(rgb, 0.0, 1.0), 1.0), gid);\n"
      "}\n"
      "\n"
      "kernel void px_copy_hdr16(texture2d<float, access::sample> src [[texture(0)]],\n"
@@ -1750,6 +1783,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _interpPipe; // 6338
     id<MTLComputePipelineState> _darkPipe, _atmPipe, _dehazePipe; // 6345
     id<MTLComputePipelineState> _lcPipe; // 6353
+    id<MTLComputePipelineState> _directPipe; // 6356
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
     id<MTLTexture> _texLC; int _lcW, _lcH; MTLPixelFormat _lcFmt; // 6353
     id<MTLTexture> _texDark, _texDehaze; int _darkW, _darkH; id<MTLBuffer> _atmBuf; float _atmEst[4]; long long _dehazeTick; // 6345
@@ -1858,6 +1892,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _atmPipe = [self pipeline:lib name:@"px_atm_est"]; // 6345
     _dehazePipe = [self pipeline:lib name:@"px_dehaze"]; // 6345
     _lcPipe = [self pipeline:lib name:@"px_localcontrast"]; // 6353
+    _directPipe = [self pipeline:lib name:@"px_direct_rgb10"]; // 6356
     _yuvLinPipe = [self pipeline:lib name:@"px_yuv_to_rgba_lin"]; // 6326
     _p010LinPipe = [self pipeline:lib name:@"px_store_p010_lin"]; // 6326
     _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
@@ -2190,6 +2225,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
 static CVPixelBufferRef g_pMidPB = NULL; static BOOL g_pMidReady = NO; // 6338
 static CMTime g_pPrevPts = {0, 1, 0, 0}; static BOOL g_pPrevPtsValid = NO; // 6338
 static long long g_pInterpFrames = 0; // 6338fix
+static BOOL g_directPresented = NO; // 6356
 - (CVPixelBufferRef)newOutputBuffer:(int)w h:(int)h tenBit:(BOOL)tenBit CF_RETURNS_RETAINED {
     OSType fmt = tenBit ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA;
     if (_pool && (_poolW != w || _poolH != h || _poolFmt != fmt)) {
@@ -3411,7 +3447,7 @@ static long long g_pInterpFrames = 0; // 6338fix
                             }
                             float topMean = cntT ? (sumT / cntT) : mxL;
                             float meanEff = fmaxf(topMean * _autoFactor, 1e-5f);
-                            float ratio = 0.040f / meanEff; // 6355: Ziel zur Post-Gain-Skala
+                            float ratio = 0.025f / meanEff; // 6356: Ziel an gemessener Skala (TopMean ~0.022 sonnig)
                             if (ratio < 0.92f || ratio > 1.08f) {
                                 float targetF = sqrtf(ratio) * _autoFactor;
                                 if (targetF < 0.65f) targetF = 0.65f;
@@ -3572,6 +3608,47 @@ static long long g_pInterpFrames = 0; // 6338fix
                     }
                     if (myRef) CFRelease(myRef);
                     if (mcRef) CFRelease(mcRef);
+                }
+            }
+        }
+
+        // 6356: RGB-Direkt-Praesentation (Opt-in px.directRGB, Default aus). Wie PXPlay:
+        // Finaltextur direkt aufs Drawable (BGR10A2/PQ), kein P010-Roundtrip.
+        g_directPresented = NO;
+        {
+            NSUserDefaults *udDR = [NSUserDefaults standardUserDefaults];
+            BOOL directOn = [udDR objectForKey:@"px.directRGB"] ? [udDR boolForKey:@"px.directRGB"] : NO;
+            if (directOn && _directPipe && g_pLayerRef && storeTex) {
+                id<CAMetalDrawable> drawable = nil;
+                @try { drawable = [g_pLayerRef nextDrawable]; } @catch (NSException *ex) { drawable = nil; }
+                if (drawable && drawable.texture.pixelFormat == MTLPixelFormatBGR10A2Unorm) {
+                    id<MTLTexture> dt = drawable.texture;
+                    float scDR = (float)dt.width / (float)storeW;
+                    float vwDR = storeW * scDR, vhDR = storeH * scDR;
+                    float vxDR = (dt.width - vwDR) * 0.5f, vyDR = (dt.height - vhDR) * 0.5f;
+                    uint32_t dszDR[2] = { (uint32_t)dt.width, (uint32_t)dt.height };
+                    uint32_t vszDR[2] = { (uint32_t)storeW, (uint32_t)storeH };
+                    float rectDR[4] = { vxDR, vyDR, vwDR, vhDR };
+                    float shLDR = [udDR objectForKey:@"px.shadowLift"] ? [udDR floatForKey:@"px.shadowLift"] : 0.0f;
+                    float pwHDR = [udDR objectForKey:@"px.paperWhite"] ? [udDR floatForKey:@"px.paperWhite"] : 0.0f;
+                    float satDR = [udDR objectForKey:@"px.saturation"] ? [udDR floatForKey:@"px.saturation"] : 1.0f;
+                    float tmDR = [udDR objectForKey:@"px.tonemap"] ? [udDR floatForKey:@"px.tonemap"] : 0.0f;
+                    float afDR = (_autoFactor > 0.01f) ? _autoFactor : 1.0f;
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:storeTex atIndex:0];
+                    [enc setTexture:dt atIndex:1];
+                    [enc setBytes:&dszDR length:sizeof(dszDR) atIndex:0];
+                    [enc setBytes:&vszDR length:sizeof(vszDR) atIndex:1];
+                    [enc setBytes:&rectDR length:sizeof(rectDR) atIndex:2];
+                    [enc setBytes:&shLDR length:sizeof(shLDR) atIndex:3];
+                    [enc setBytes:&pwHDR length:sizeof(pwHDR) atIndex:4];
+                    [enc setBytes:&satDR length:sizeof(satDR) atIndex:5];
+                    [enc setBytes:&tmDR length:sizeof(tmDR) atIndex:6];
+                    [enc setBytes:&afDR length:sizeof(afDR) atIndex:7];
+                    [self dispatch:enc pipe:_directPipe w:dt.width h:dt.height];
+                    [enc endEncoding];
+                    [cb presentDrawable:drawable];
+                    g_directPresented = YES;
                 }
             }
         }
@@ -5515,6 +5592,7 @@ static void PXPerfTickSample(void) {
         @"dehaze": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.dehaze"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.dehaze"] : 0.0), // 6345
         @"localContrast": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.localContrast"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.localContrast"] : 0.0), // 6353
         @"autoFactor": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.autoFactorLive"] ? [[NSUserDefaults standardUserDefaults] doubleForKey:@"px.autoFactorLive"] : 1.0), // 6354fix
+        @"directRGB": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.directRGB"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.directRGB"] : NO), // 6356
         @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
@@ -7083,7 +7161,7 @@ static void outputCallback(void *decompressionOutputRefCon,
                                 PXEnqueueFrame(layerStrong, (CVImageBufferRef)g_pMidPB, midPts, frameNum);
                         }
                         g_pMidReady = NO;
-                        PXEnqueueFrame(layerStrong, (CVImageBufferRef)out, pts, frameNum);
+                        if (!g_directPresented) PXEnqueueFrame(layerStrong, (CVImageBufferRef)out, pts, frameNum); // 6356
                         g_pPrevPts = pts; g_pPrevPtsValid = YES; // 6338
                         CVPixelBufferRelease(out);
                     } else {
