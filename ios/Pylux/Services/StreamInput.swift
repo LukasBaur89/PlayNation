@@ -188,11 +188,15 @@ class StreamInput {
         let prevIdx = (rawHistIdx + 4) % 5
         let prevL = rawHistL[prevIdx]
         let prevR = rawHistR[prevIdx]
+        let prev2R = rawHistR[(rawHistIdx + 3) % 5] // 6340
         func sustained(_ cur: Float, _ prev: Float, _ base: Float) -> Bool {
             (cur - base > 0.35 && prev - base > 0.35) || (cur - base < -0.35 && prev - base < -0.35)
         }
+        func sustained3(_ cur: Float, _ p1: Float, _ p2: Float, _ base: Float) -> Bool { // 6340: RY-Spikes paarweise -> 3 Polls
+            (cur - base > 0.35 && p1 - base > 0.35 && p2 - base > 0.35) || (cur - base < -0.35 && p1 - base < -0.35 && p2 - base < -0.35)
+        }
         if sustained(lx, prevL.0, lastStable.lx) || sustained(ly, prevL.1, lastStable.ly)
-            || sustained(rx, prevR.0, lastStable.rx) || sustained(ry, prevR.1, lastStable.ry) {
+            || sustained(rx, prevR.0, lastStable.rx) || sustained3(ry, prevR.1, prev2R.1, lastStable.ry) { // 6340: RY nur 3er
             rawHistL[rawHistIdx] = (lx, ly)
             rawHistR[rawHistIdx] = (rx, ry)
             rawHistIdx = (rawHistIdx + 1) % 5
