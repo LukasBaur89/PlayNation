@@ -3388,6 +3388,7 @@ static long long g_pInterpFrames = 0; // 6338fix
             BOOL autoOn = [udAG objectForKey:@"px.autoGain"] ? [udAG boolForKey:@"px.autoGain"] : NO;
             if (!autoOn) {
                 _autoFactor = 1.0f;
+                [udAG setDouble:1.0 forKey:@"px.autoFactorLive"]; // 6354fix
             } else {
                 if (_autoFactor < 0.01f) _autoFactor = 1.0f;
                 if (!_atmBuf) {
@@ -3416,6 +3417,7 @@ static long long g_pInterpFrames = 0; // 6338fix
                                 if (targetF < 0.65f) targetF = 0.65f;
                                 if (targetF > 1.50f) targetF = 1.50f;
                                 _autoFactor = _autoFactor * 0.85f + targetF * 0.15f;
+                                [udAG setDouble:(double)_autoFactor forKey:@"px.autoFactorLive"]; // 6354fix
                             }
                         }
                     }
@@ -5512,7 +5514,7 @@ static void PXPerfTickSample(void) {
         @"tonemap": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tonemap"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tonemap"] : 0.0), // 6346
         @"dehaze": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.dehaze"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.dehaze"] : 0.0), // 6345
         @"localContrast": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.localContrast"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.localContrast"] : 0.0), // 6353
-        @"autoFactor": @((_autoFactor > 0.01f) ? _autoFactor : 1.0), // 6354
+        @"autoFactor": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.autoFactorLive"] ? [[NSUserDefaults standardUserDefaults] doubleForKey:@"px.autoFactorLive"] : 1.0), // 6354fix
         @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
