@@ -1097,6 +1097,7 @@ vec4 hook() {
                 PXLiveToggle("Temporal-Jitter (mit Sonde testen)", key: "px.tempJitter", fallback: false) // 6363
                 PXLiveSlider("MV-Vorzeichen (Sonden-Test)", key: "px.mvSign", range: -1.0...1.0, step: 1.0, format: "%.0f", fallback: -1.0) // 6364
                 PXLiveSlider("Jitter-Vorzeichen (Sonden-Test)", key: "px.jitSign", range: -1.0...1.0, step: 1.0, format: "%.0f", fallback: 1.0) // 6366
+                PXLiveToggle("Dichte MV-Verfeinerung (Lucas-Kanade)", key: "px.denseFlow", fallback: true) // 6367
                 PXLiveSlider("Tonkurve PXPlay-Stil (0=aus)", key: "px.tonemap", range: 0.0...1.0, step: 0.05, fallback: 0.0) // 6346
                 PXLiveToggle("16-Bit-Zwischenpuffer (mfx16; SDR im Code derzeit aus, HDR immer an)", key: "px.mfx16", fallback: false)
                 PXLivePicker("Qualitätspreset (renderingPreset)", key: "px.renderingPreset", options: [
