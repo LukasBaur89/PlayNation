@@ -326,6 +326,16 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.tempScaler"];
         } else if ([k isEqualToString:@"tempJitter"] || [k isEqualToString:@"px.tempJitter"]) { // 6361
             [ud2 setBool:([v intValue] != 0) forKey:@"px.tempJitter"];
+        } else if ([k isEqualToString:@"mvSign"] || [k isEqualToString:@"px.mvSign"]) { // 6364
+            float f = [v floatValue];
+            if (f < -1.0f) f = -1.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.mvSign"];
+        } else if ([k isEqualToString:@"jitSign"] || [k isEqualToString:@"px.jitSign"]) { // 6364
+            float f = [v floatValue];
+            if (f < -1.0f) f = -1.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.jitSign"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
             [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
         } else if ([k isEqualToString:@"flowScale"] || [k isEqualToString:@"px.flowScale"]) { // 6331
@@ -1067,7 +1077,7 @@ static NSString *PXFSRShaderSource(void) {
      "    float2 best = float2(0.0);\n"
      "    float bestErr = 1e30;\n"
      "    for (int pass = 0; pass < 2; pass++) {\n"
-     "        int range = pass == 0 ? 14 : 2;\n"
+     "        int range = pass == 0 ? 20 : 2; // 6364\n"
      "        int step = pass == 0 ? 2 : 1;\n"
      "        float2 c0 = best;\n"
      "        for (int dy = -range; dy <= range; dy += step) {\n"
@@ -1118,12 +1128,13 @@ static NSString *PXFSRShaderSource(void) {
      "kernel void px_mv_expand(texture2d<float, access::sample> grid [[texture(0)]],\n"
      "                         texture2d<float, access::write> dst [[texture(1)]],\n"
      "                         constant uint2 &isize [[buffer(0)]],\n"
+     "                         constant float &mvsign [[buffer(1)]], // 6364\n"
      "                         uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= isize.x || gid.y >= isize.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
      "    float2 uv = (float2(gid) + 0.5) / float2(isize);\n"
      "    float2 v = grid.sample(s, uv).rg;\n"
-     "    dst.write(float4(v.x, v.y, 0.0, 1.0), gid);\n"
+     "    dst.write(float4(v.x * mvsign, v.y * mvsign, 0.0, 1.0), gid); // 6364\n"
      "}\n"
      "\n"
      "// 6358: Jitter-Kopie (Farbtextur um Halton-Offset resampled).\n"
@@ -3077,11 +3088,14 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     [enc endEncoding];
                                     enc = [cb computeCommandEncoder];
                                     [enc setTexture:_texMVGrid2 atIndex:0]; // 6361
-                                    [enc setTexture:_texMV atIndex:1];
-                                    [enc setBytes:&isz length:sizeof(isz) atIndex:0];
-                                    [self dispatch:enc pipe:_mvExpandPipe w:sw h:sh];
+                                    { float mvSignF = [udTS objectForKey:@"px.mvSign"] ? [udTS floatForKey:@"px.mvSign"] : -1.0f; // 6364
+                                      [enc setTexture:_texMV atIndex:1];
+                                      [enc setBytes:&isz length:sizeof(isz) atIndex:0];
+                                      [enc setBytes:&mvSignF length:sizeof(mvSignF) atIndex:1];
+                                      [self dispatch:enc pipe:_mvExpandPipe w:sw h:sh]; }
                                     [enc endEncoding];
                                     BOOL jitOn = [udTS objectForKey:@"px.tempJitter"] ? [udTS boolForKey:@"px.tempJitter"] : NO; // 6363
+                                    float jitSignF = [udTS objectForKey:@"px.jitSign"] ? [udTS floatForKey:@"px.jitSign"] : -1.0f; // 6364
                                     if (jitOn) {
                                         enc = [cb computeCommandEncoder];
                                         [enc setTexture:srcTex atIndex:0];
@@ -3102,8 +3116,8 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     _tScaler.depthTexture = _texDepthFull;
                                     _tScaler.motionTexture = _texMV;
                                     _tScaler.outputTexture = _texRcas;
-                                    _tScaler.jitterOffsetX = jitOn ? jx : 0.0f; // 6361
-                                    _tScaler.jitterOffsetY = jitOn ? jy : 0.0f; // 6361
+                                    _tScaler.jitterOffsetX = jitOn ? jx * jitSignF : 0.0f; // 6364
+                                    _tScaler.jitterOffsetY = jitOn ? jy * jitSignF : 0.0f; // 6364
                                     _tScaler.motionVectorScaleX = 1.0f;
                                     _tScaler.motionVectorScaleY = 1.0f;
                                     _tScaler.reset = _tResetPending || ((_prevGmErr > 15.0f) && (_tResetCd <= 0)); // 6360 Cooldown
@@ -5881,6 +5895,8 @@ static void PXPerfTickSample(void) {
         @"directRGB": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.directRGB"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.directRGB"] : NO), // 6356
         @"tempScalerOK": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempScalerOK"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempScalerOK"] : NO), // 6357
         @"tempJitter": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempJitter"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempJitter"] : NO), // 6363
+        @"mvSign": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.mvSign"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.mvSign"] : -1.0), // 6364
+        @"jitSign": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.jitSign"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.jitSign"] : -1.0), // 6364
         @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
