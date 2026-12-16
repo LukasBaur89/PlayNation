@@ -3336,7 +3336,7 @@ static long long g_pInterpFrames = 0; // 6338fix
                 if (_texDark && _texDehaze) {
                     uint32_t dsz[2] = { (uint32_t)dw, (uint32_t)dh };
                     uint32_t ssz[2] = { (uint32_t)storeW, (uint32_t)storeH };
-                    float4 atmV = { _atmEst[0], _atmEst[1], _atmEst[2], 0.0f };
+                    float atmV[4] = { _atmEst[0], _atmEst[1], _atmEst[2], 0.0f }; // 6345fix
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:storeTex atIndex:0];
                     [enc setTexture:_texDark atIndex:1];
