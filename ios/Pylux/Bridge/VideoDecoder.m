@@ -306,6 +306,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:f forKey:@"px.flowScale"];
         } else if ([k isEqualToString:@"tileFlow"] || [k isEqualToString:@"px.tileFlow"]) { // 6335
             [ud2 setBool:([v intValue] != 0) forKey:@"px.tileFlow"];
+        } else if ([k isEqualToString:@"frameInterp"] || [k isEqualToString:@"px.frameInterp"]) { // 6338
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.frameInterp"];
         }
     }
     [[NSFileManager defaultManager] removeItemAtPath:pp error:nil];
@@ -840,6 +842,33 @@ static NSString *PXFSRShaderSource(void) {
      "    float rej = clamp(diff * 14.0, 0.0, 1.0);\n"
      "    float alpha = mix(1.0 - 0.45 * strength, 1.0, rej);\n"
      "    dst.write(mix(h, c, alpha), gid);\n"
+     "}\n"
+     "\n"
+     "// 6338: Zwischenbild bei t=0.5 aus Kachel-Vektoren (prev +0.5 / cur -0.5).\n"
+     "kernel void px_interp_tile(texture2d<float, access::sample> prv [[texture(0)]],\n"
+     "                           texture2d<float, access::sample> cur [[texture(1)]],\n"
+     "                           texture2d<float, access::write> dst [[texture(2)]],\n"
+     "                           constant uint2 &size [[buffer(0)]],\n"
+     "                           constant float2 *tiles [[buffer(1)]], // 8x5, Ausgabepixel, prev->cur\n"
+     "                           uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float2 guv = (float2(gid) + 0.5) / float2(size);\n"
+     "    float2 tp = float2(guv.x * 8.0 - 0.5, guv.y * 5.0 - 0.5);\n"
+     "    int2 t0 = int2(clamp(floor(tp), float2(0.0), float2(6.0, 3.0)));\n"
+     "    float2 fr = clamp(tp - float2(t0), 0.0, 1.0);\n"
+     "    float2 s00 = tiles[t0.y * 8 + t0.x];\n"
+     "    float2 s10 = tiles[t0.y * 8 + min(t0.x + 1, 7)];\n"
+     "    float2 s01 = tiles[min(t0.y + 1, 4) * 8 + t0.x];\n"
+     "    float2 s11 = tiles[min(t0.y + 1, 4) * 8 + min(t0.x + 1, 7)];\n"
+     "    float2 sh = mix(mix(s00, s10, fr.x), mix(s01, s11, fr.x), fr.y);\n"
+     "    float2 f2 = float2(gid);\n"
+     "    float3 a = prv.sample(s, (f2 - 0.5 * sh + 0.5) / float2(size)).rgb;\n"
+     "    float3 b = cur.sample(s, (f2 + 0.5 * sh + 0.5) / float2(size)).rgb;\n"
+     "    float diff = max(max(abs(a.r - b.r), abs(a.g - b.g)), abs(a.b - b.b));\n"
+     "    float3 col = mix(a, b, 0.5);\n"
+     "    col = diff > 0.30 ? b : col; // 6338: Fast-Motion-Fallback (Bridgeplay-Muster)\n"
+     "    dst.write(float4(col, 1.0), gid);\n"
      "}\n"
      "\n"
      "kernel void px_copy_hdr16(texture2d<float, access::sample> src [[texture(0)]],\n"
@@ -1593,7 +1622,9 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _flowPipe; // 6328 (ungenutzt, Vision verworfen)
     id<MTLComputePipelineState> _gmPipe; // 6329
     id<MTLComputePipelineState> _tilePipe; // 6335
+    id<MTLComputePipelineState> _interpPipe; // 6338
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
+    id<MTLTexture> _texPrevFinal, _texInterpMid; BOOL _prevFinalOK; CVPixelBufferRef _outMidPB; int _midW, _midH; BOOL _midTen; long long _interpFrames; // 6338
     CVPixelBufferRef _prevSrcPB; // 6328: Vorframe fuer Vision-Flow
     CVMetalTextureCacheRef _flowTexCache; // 6328
     CIContext *_flowCtx; // 6328: Skalierung der Flow-Eingaben
@@ -1691,6 +1722,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _flowPipe = [self pipeline:lib name:@"px_temporal_accum_flow"]; // 6328
     _gmPipe = [self pipeline:lib name:@"px_temporal_accum_gm"]; // 6329
     _tilePipe = [self pipeline:lib name:@"px_temporal_accum_tile"]; // 6335
+    _interpPipe = [self pipeline:lib name:@"px_interp_tile"]; // 6338
     _yuvLinPipe = [self pipeline:lib name:@"px_yuv_to_rgba_lin"]; // 6326
     _p010LinPipe = [self pipeline:lib name:@"px_store_p010_lin"]; // 6326
     _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
@@ -3173,6 +3205,69 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             }
         }
 
+        // 6338: Frame-Interpolation (Opt-in px.frameInterp, Default aus). Erzeugt das
+        // Halbzeit-Bild aus PrevFinal+Ist (Kachel-Vektoren) und speichert es in den
+        // Mid-Puffer; der Callback enqueued es mit Halbzeit-PTS vor dem echten Frame.
+        BOOL interpOnHost = NO;
+        {
+            NSUserDefaults *udI = [NSUserDefaults standardUserDefaults];
+            interpOnHost = [udI objectForKey:@"px.frameInterp"] ? [udI boolForKey:@"px.frameInterp"] : NO;
+            if (interpOnHost && tileOk && _interpPipe && _prevFinalOK && storeTex) {
+                if (!_texInterpMid || _midW != storeW || _midH != storeH) {
+                    _texInterpMid = nil;
+                    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:storeTex.pixelFormat width:storeW height:storeH mipmapped:NO];
+                    td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                    td.storageMode = MTLStorageModePrivate;
+                    _texInterpMid = [_device newTextureWithDescriptor:td];
+                }
+                if (!_outMidPB || _midW != storeW || _midH != storeH || _midTen != tenBit) {
+                    if (_outMidPB) { CVPixelBufferRelease(_outMidPB); _outMidPB = NULL; }
+                    _outMidPB = [self newOutputBuffer:storeW h:storeH tenBit:tenBit];
+                    _midW = storeW; _midH = storeH; _midTen = tenBit;
+                    _prevFinalOK = NO; // Groessewechsel: PrevFinal ungueltig
+                }
+                if (_texInterpMid && _prevFinalOK && _outMidPB) {
+                    CVMetalTextureRef myRef = NULL, mcRef = NULL;
+                    id<MTLTexture> myTex = nil, mcTex = nil;
+                    if (tenBit) {
+                        CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _outMidPB, NULL, MTLPixelFormatR16Unorm, storeW, storeH, 0, &myRef);
+                        CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _outMidPB, NULL, MTLPixelFormatRG16Unorm, (storeW + 1) / 2, (storeH + 1) / 2, 1, &mcRef);
+                    } else {
+                        CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _outMidPB, NULL, MTLPixelFormatBGRA8Unorm, storeW, storeH, 0, &myRef);
+                    }
+                    myTex = myRef ? CVMetalTextureGetTexture(myRef) : nil;
+                    mcTex = mcRef ? CVMetalTextureGetTexture(mcRef) : nil;
+                    if (myTex && (!tenBit || mcTex)) {
+                        uint32_t isz[2] = { (uint32_t)storeW, (uint32_t)storeH };
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:_texPrevFinal atIndex:0];
+                        [enc setTexture:storeTex atIndex:1];
+                        [enc setTexture:_texInterpMid atIndex:2];
+                        [enc setBytes:&isz length:sizeof(isz) atIndex:0];
+                        [enc setBytes:&tileShifts length:sizeof(tileShifts) atIndex:1];
+                        [self dispatch:enc pipe:_interpPipe w:storeW h:storeH];
+                        [enc endEncoding];
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:_texInterpMid atIndex:0];
+                        [enc setTexture:myTex atIndex:1];
+                        if (tenBit) {
+                            [enc setTexture:mcTex atIndex:2];
+                            [enc setBytes:&isz length:sizeof(isz) atIndex:0];
+                            if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; } // 6338
+                            [self dispatch:enc pipe:(_useLinYuv && _p010LinPipe) ? _p010LinPipe : _p010Pipe w:storeW h:storeH];
+                        } else {
+                            [enc setBytes:&isz length:sizeof(isz) atIndex:0];
+                            [self dispatch:enc pipe:_bgraPipe w:storeW h:storeH];
+                        }
+                        [enc endEncoding];
+                        g_pMidPB = _outMidPB; g_pMidReady = YES; _interpFrames++;
+                    }
+                    if (myRef) CFRelease(myRef);
+                    if (mcRef) CFRelease(mcRef);
+                }
+            }
+        }
+
         // 4. Store
         uint32_t storeSize[2] = { (uint32_t)storeW, (uint32_t)storeH };
         enc = [cb computeCommandEncoder];
@@ -3190,6 +3285,22 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             [self dispatch:enc pipe:_bgraPipe w:storeW h:storeH];
         }
         [enc endEncoding];
+
+        if (interpOnHost && storeTex) { // 6338: Ist-Frame als naechstes PrevFinal sichern
+            if (!_texPrevFinal || _texPrevFinal.width != (NSUInteger)storeW || _texPrevFinal.height != (NSUInteger)storeH || _texPrevFinal.pixelFormat != storeTex.pixelFormat) {
+                _texPrevFinal = nil;
+                MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:storeTex.pixelFormat width:storeW height:storeH mipmapped:NO];
+                td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                td.storageMode = MTLStorageModePrivate;
+                _texPrevFinal = [_device newTextureWithDescriptor:td];
+            }
+            if (_texPrevFinal) {
+                id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+                [blit copyFromTexture:storeTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(storeW, storeH, 1) toTexture:_texPrevFinal destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                [blit endEncoding];
+                _prevFinalOK = YES;
+            }
+        }
 
         // 6234: optionaler Bilddump direkt aus der fertigen Textur
         id<MTLBuffer> shotBuf = nil;
@@ -5091,6 +5202,7 @@ static void PXPerfTickSample(void) {
         @"shadowLift": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0), // 6331
         @"paperWhite": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0), // 6333
         @"detailAmt": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.detailAmt"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.detailAmt"] : 0.0), // 6337
+        @"tileInterp": @(_interpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
         @"brMode":   @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateMode"]),
@@ -6528,6 +6640,8 @@ static CVPixelBufferRef PXCreateFSRBuffer(CVPixelBufferRef src) {
 
 // MARK: - Async display enqueue (keeps the decoder thread free)
 
+static CVPixelBufferRef g_pMidPB = NULL; static BOOL g_pMidReady = NO; // 6338
+static CMTime g_pPrevPts = {0, 1, 0, 0}; static BOOL g_pPrevPtsValid = NO; // 6338
 static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
                            CVImageBufferRef displayBuffer,
                            CMTime pts,
@@ -6651,7 +6765,15 @@ static void outputCallback(void *decompressionOutputRefCon,
                 dispatch_async(gPXFSRQueue, ^{
                     CVPixelBufferRef out = PXCreateFSRBuffer(input);
                     if (out) {
+                        if (g_pMidReady && g_pMidPB && g_pPrevPtsValid) { // 6338: Mid vor dem echten Frame
+                            CMTime diffT = CMTimeSubtract(pts, g_pPrevPts);
+                            CMTime midPts = CMTimeAdd(g_pPrevPts, CMTimeMultiplyByRatio(diffT, 1, 2));
+                            if (CMTimeCompare(midPts, g_pPrevPts) > 0 && CMTimeCompare(midPts, pts) < 0)
+                                PXEnqueueFrame(layerStrong, (CVImageBufferRef)g_pMidPB, midPts, frameNum);
+                        }
+                        g_pMidReady = NO;
                         PXEnqueueFrame(layerStrong, (CVImageBufferRef)out, pts, frameNum);
+                        g_pPrevPts = pts; g_pPrevPtsValid = YES; // 6338
                         CVPixelBufferRelease(out);
                     } else {
                         PXEnqueueFrame(layerStrong, (CVImageBufferRef)input, pts, frameNum);
