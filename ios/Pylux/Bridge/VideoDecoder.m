@@ -2707,6 +2707,7 @@ static long long g_pInterpFrames = 0; // 6338fix
         int gmShiftX = 0, gmShiftY = 0;
         BOOL tileOk = NO; // 6335
         float tileShifts[40][2]; // 6335: 8x5 in Ausgabepixeln
+        float gmErrAvg = 999.0f; // 6341
         {
             NSUserDefaults *udF2 = [NSUserDefaults standardUserDefaults];
             BOOL flowOnPre = [udF2 objectForKey:@"px.flowAA"] ? [udF2 boolForKey:@"px.flowAA"] : NO;
@@ -2829,6 +2830,7 @@ static long long g_pInterpFrames = 0; // 6338fix
                             CVPixelBufferUnlockBaseAddress(pbA, kCVPixelBufferLock_ReadOnly);
                             CVPixelBufferUnlockBaseAddress(pbB, kCVPixelBufferLock_ReadOnly);
                             long nsamp = (long)((tw + 3) / 4) * ((th + 3) / 4); // 6330
+                            if (nsamp > 0) gmErrAvg = bestErr / (float)nsamp; // 6341
                             if (nsamp > 0 && bestErr / nsamp < 24) {
                                 gmOk = YES;
                                 gmShiftX = (int)lround(bestDx * (CVPixelBufferGetWidth(src) / (float)fw2));
@@ -2872,6 +2874,13 @@ static long long g_pInterpFrames = 0; // 6338fix
                     id<MTLTexture> histCur = _texTmpHist[_tmpHistIdx ^ 1];
                     uint32_t tsz[2] = { (uint32_t)tw, (uint32_t)th };
                     float effStr = _tmpReady ? tmpStr : 0.0f;
+                    { // 6341: Fast-Motion-Fallback
+                        int mm = abs(gmShiftX) + abs(gmShiftY);
+                        float motF = 1.0f;
+                        if (mm > 24) motF = fmaxf(0.0f, fminf(1.0f, 1.0f - (mm - 24) / 70.0f));
+                        if (gmErrAvg > 15.0f) motF = 0.0f;
+                        effStr *= motF;
+                    }
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:storeTex atIndex:0];
                     [enc setTexture:histPrev atIndex:1];
