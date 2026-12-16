@@ -3133,7 +3133,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     dd.storageMode = MTLStorageModePrivate;
                                     _texDepthDummy = [_device newTextureWithDescriptor:dd];
                                     _texDepthFull = [_device newTextureWithDescriptor:dd];
-                                    MTLTextureDescriptor *gd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:96 height:54 mipmapped:NO]; // 6372
+                                    MTLTextureDescriptor *gd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:48 height:27 mipmapped:NO]; // 6375 (6372: 96x54)
                                     gd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
                                     gd.storageMode = MTLStorageModePrivate;
                                     _texMVGrid = [_device newTextureWithDescriptor:gd];
@@ -3159,7 +3159,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     { float f = 0.5f; int idx = _tFrame + 1; float r = 0.0f; while (idx > 0) { r += f * (float)(idx % 2); idx /= 2; f *= 0.5f; } jx = r - 0.5f; }
                                     { float f = 1.0f / 3.0f; int idx = _tFrame + 1; float r = 0.0f; while (idx > 0) { r += f * (float)(idx % 3); idx /= 3; f /= 3.0f; } jy = r - 0.5f; }
                                     uint32_t isz[2] = { (uint32_t)sw, (uint32_t)sh };
-                                    uint32_t gsz[2] = { 96, 54 }; // 6372
+                                    uint32_t gsz[2] = { 48, 27 }; // 6375
                                     float jitV[2] = { jx, jy }; // 6359fix
                                     float gmvV[2] = { _prevGmX, _prevGmY }; // 6359fix
                                     if (!_prevInValid) {
@@ -3179,7 +3179,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     [enc setTexture:_texMVGrid atIndex:2];
                                     [enc setBytes:&isz length:sizeof(isz) atIndex:0];
                                     [enc setBytes:&gsz length:sizeof(gsz) atIndex:1];
-                                    [self dispatch:enc pipe:_mvEstPipe w:96 h:54]; // 6372
+                                    [self dispatch:enc pipe:_mvEstPipe w:48 h:27]; // 6375
                                     [enc endEncoding];
                                     } // 6373 est zu
                                     if (tMask & 2) { // 6373 smooth
@@ -3189,7 +3189,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     [enc setTexture:_texMVGrid2 atIndex:2];
                                     [enc setBytes:&gsz length:sizeof(gsz) atIndex:0];
                                     [enc setBytes:&isz length:sizeof(isz) atIndex:1];
-                                    [self dispatch:enc pipe:_mvSmoothPipe w:96 h:54]; // 6372
+                                    [self dispatch:enc pipe:_mvSmoothPipe w:48 h:27]; // 6375
                                     [enc endEncoding];
                                     } // 6373 smooth zu
                                     if (tMask & 4) { // 6373 fused
