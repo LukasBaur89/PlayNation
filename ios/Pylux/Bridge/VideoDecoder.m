@@ -338,6 +338,16 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:f forKey:@"px.jitSign"];
         } else if ([k isEqualToString:@"denseFlow"] || [k isEqualToString:@"px.denseFlow"]) { // 6367
             [ud2 setBool:([v intValue] != 0) forKey:@"px.denseFlow"];
+        } else if ([k isEqualToString:@"tempAutoExp"] || [k isEqualToString:@"px.tempAutoExp"]) { // 6369
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.tempAutoExp"];
+        } else if ([k isEqualToString:@"tempKernels"] || [k isEqualToString:@"px.tempKernels"]) { // 6369
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.tempKernels"];
+        } else if ([k isEqualToString:@"tempDepthMode"] || [k isEqualToString:@"px.tempDepthMode"]) { // 6369
+            [ud2 setInteger:[v integerValue] forKey:@"px.tempDepthMode"];
+        } else if ([k isEqualToString:@"tempResetMode"] || [k isEqualToString:@"px.tempResetMode"]) { // 6369
+            [ud2 setInteger:[v integerValue] forKey:@"px.tempResetMode"];
+        } else if ([k isEqualToString:@"tempRecreate"] || [k isEqualToString:@"px.tempRecreate"]) { // 6369
+            [ud2 setInteger:[v integerValue] forKey:@"px.tempRecreate"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
             [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
         } else if ([k isEqualToString:@"flowScale"] || [k isEqualToString:@"px.flowScale"]) { // 6331
@@ -2538,6 +2548,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
         _frozen = NULL;
     }
     if (CVPixelBufferGetPlaneCount(src) < 2) return NULL;
+    @autoreleasepool { // 6369: Pool pro Frame (Leck-Hypothese)
     @synchronized (self) {
         int sw = (int)CVPixelBufferGetWidth(src);
         int sh = (int)CVPixelBufferGetHeight(src);
@@ -3050,6 +3061,8 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                         if (!tsOn && (_tScaler || _tFailed)) { _tScaler = nil; _texMV = nil; _texMVGrid = nil; _texJit = nil; _texDepthFull = nil; _texDepthDummy = nil; _texMVGrid2 = nil; _texMVRef = nil; _texPrevIn = nil; _prevInValid = NO; _tInitDone = NO; _tFailed = NO; _tFrame = 0; _tResetCd = 0; } // 6360: Release bei Aus
                         if (tsOn && (_tFrame % 20) == 0 && os_proc_available_memory() < (size_t)1800 * 1024 * 1024) { _tScaler = nil; _texMV = nil; _texMVGrid = nil; _texJit = nil; _texDepthFull = nil; _texDepthDummy = nil; _texMVGrid2 = nil; _texMVRef = nil; _texPrevIn = nil; _prevInValid = NO; _tInitDone = NO; _tFailed = NO; _tFrame = 0; _tResetCd = 0; _tFailed = YES; [udTS setBool:NO forKey:@"px.tempScaler"]; tsOn = NO; } // 6360: Watchdog
                         if (_tResetCd > 0) _tResetCd--; // 6360
+                        int tRecreate = [udTS integerForKey:@"px.tempRecreate"]; // 6369, 0=aus
+                        if (tRecreate > 0 && _tScaler && _tFrame > 0 && (_tFrame % tRecreate) == 0) _tScaler = nil; // 6369
                         if (tsOn && !_tFailed && _mvPipe && srcTex && _texRcas) {
                             if (!_tScaler && @available(iOS 16.0, *)) {
                                 MTLFXTemporalScalerDescriptor *tdesc = [[MTLFXTemporalScalerDescriptor alloc] init];
@@ -3059,7 +3072,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                 tdesc.depthTextureFormat = MTLPixelFormatR32Float; // 6358: Parallaxen-Tiefe als R32
                                 tdesc.motionTextureFormat = MTLPixelFormatRG16Float;
                                 tdesc.outputTextureFormat = _intermediateFormat;
-                                tdesc.autoExposureEnabled = YES; // 6358: Apple-AutoExposure im Temporal-Pfad
+                                tdesc.autoExposureEnabled = [udTS objectForKey:@"px.tempAutoExp"] ? [udTS boolForKey:@"px.tempAutoExp"] : YES; // 6369 (6358 Basis)
                                 if ([MTLFXTemporalScalerDescriptor supportsDevice:_device]) _tScaler = [tdesc newTemporalScalerWithDevice:_device];
                                 [udTS setBool:(_tScaler != nil) forKey:@"px.tempScalerOK"];
                                 if (!_tScaler) _tFailed = YES; // 6360
@@ -3111,6 +3124,8 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                         [blit0 endEncoding];
                                         _prevInValid = YES; _tResetPending = YES;
                                     }
+                                    BOOL kernelsOn = [udTS objectForKey:@"px.tempKernels"] ? [udTS boolForKey:@"px.tempKernels"] : YES; // 6369
+                                    if (kernelsOn) {
                                     enc = [cb computeCommandEncoder];
                                     [enc setTexture:_texPrevIn atIndex:0];
                                     [enc setTexture:srcTex atIndex:1];
@@ -3165,15 +3180,18 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     [enc setBytes:&gmvV length:sizeof(gmvV) atIndex:1];
                                     [self dispatch:enc pipe:_depthParaPipe w:sw h:sh];
                                     [enc endEncoding];
+                                    } // 6369 kernelsOn-Ende
                                     _tScaler.colorTexture = jitOn ? _texJit : srcTex; // 6361
-                                    _tScaler.depthTexture = _texDepthFull;
+                                    int tDepthMode = [udTS objectForKey:@"px.tempDepthMode"] ? [udTS integerForKey:@"px.tempDepthMode"] : 0; // 6369
+                                    _tScaler.depthTexture = (tDepthMode == 1) ? _texDepthDummy : _texDepthFull; // 6369
                                     _tScaler.motionTexture = denseOn ? _texMVRef : _texMV; // 6367
                                     _tScaler.outputTexture = _texRcas;
                                     _tScaler.jitterOffsetX = jitOn ? jx * jitSignF : 0.0f; // 6364
                                     _tScaler.jitterOffsetY = jitOn ? jy * jitSignF : 0.0f; // 6364
                                     _tScaler.motionVectorScaleX = 1.0f;
                                     _tScaler.motionVectorScaleY = 1.0f;
-                                    _tScaler.reset = _tResetPending || ((_prevGmErr > 15.0f) && (_tResetCd <= 0)); // 6360 Cooldown
+                                    int tResetMode = [udTS objectForKey:@"px.tempResetMode"] ? [udTS integerForKey:@"px.tempResetMode"] : 0; // 6369
+                                    _tScaler.reset = (tResetMode == 2) ? YES : (_tResetPending || (tResetMode == 0 && (_prevGmErr > 15.0f) && (_tResetCd <= 0))); // 6369
                                     _tResetPending = NO;
                                     if (_tScaler.reset) _tResetCd = 120; // 6360
                                     [_tScaler encodeToCommandBuffer:cb];
@@ -4119,6 +4137,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
         CFRelease(yRef); CFRelease(cRef);
         return out;
     }
+    } // 6369 Pool-Ende
 }
 
 @end
@@ -5951,6 +5970,11 @@ static void PXPerfTickSample(void) {
         @"mvSign": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.mvSign"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.mvSign"] : -1.0), // 6364
         @"jitSign": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.jitSign"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.jitSign"] : 1.0), // 6366
         @"denseFlow": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.denseFlow"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.denseFlow"] : YES), // 6367
+        @"tempAutoExp": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempAutoExp"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempAutoExp"] : YES), // 6369
+        @"tempKernels": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempKernels"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempKernels"] : YES), // 6369
+        @"tempDepthMode": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempDepthMode"]), // 6369
+        @"tempResetMode": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempResetMode"]), // 6369
+        @"tempRecreate": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempRecreate"]), // 6369
         @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),

@@ -1098,6 +1098,11 @@ vec4 hook() {
                 PXLiveSlider("MV-Vorzeichen (Sonden-Test)", key: "px.mvSign", range: -1.0...1.0, step: 1.0, format: "%.0f", fallback: -1.0) // 6364
                 PXLiveSlider("Jitter-Vorzeichen (Sonden-Test)", key: "px.jitSign", range: -1.0...1.0, step: 1.0, format: "%.0f", fallback: 1.0) // 6366
                 PXLiveToggle("Dichte MV-Verfeinerung (Lucas-Kanade)", key: "px.denseFlow", fallback: true) // 6367
+                PXLiveToggle("Temporal-AutoExposure (Leck-Test)", key: "px.tempAutoExp", fallback: true) // 6369
+                PXLiveToggle("Temporal-MV-Kerne (Leck-Test)", key: "px.tempKernels", fallback: true) // 6369
+                PXLiveSlider("Temporal-Tiefe 0=Parallaxe 1=Dummy", key: "px.tempDepthMode", range: 0.0...1.0, step: 1.0, format: "%.0f", fallback: 0.0) // 6369
+                PXLiveSlider("Temporal-Reset 0=auto 1=nie 2=immer", key: "px.tempResetMode", range: 0.0...2.0, step: 1.0, format: "%.0f", fallback: 0.0) // 6369
+                PXLiveSlider("Temporal-Neuerstellung alle N Frames (0=aus)", key: "px.tempRecreate", range: 0.0...240.0, step: 30.0, format: "%.0f", fallback: 0.0) // 6369
                 PXLiveSlider("Tonkurve PXPlay-Stil (0=aus)", key: "px.tonemap", range: 0.0...1.0, step: 0.05, fallback: 0.0) // 6346
                 PXLiveToggle("16-Bit-Zwischenpuffer (mfx16; SDR im Code derzeit aus, HDR immer an)", key: "px.mfx16", fallback: false)
                 PXLivePicker("Qualitätspreset (renderingPreset)", key: "px.renderingPreset", options: [
