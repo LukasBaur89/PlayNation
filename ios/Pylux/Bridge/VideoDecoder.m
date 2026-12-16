@@ -3315,7 +3315,7 @@ static long long g_pInterpFrames = 0; // 6338fix
                     _darkW = dw; _darkH = dh;
                 }
                 if (!_atmBuf) {
-                    _atmBuf = [_device newBufferWithLength:64 * 36 * sizeof(float4) options:MTLResourceStorageModeShared];
+                    _atmBuf = [_device newBufferWithLength:64 * 36 * sizeof(float) * 4 options:MTLResourceStorageModeShared];
                     _atmEst[0] = 0.14f; _atmEst[1] = 0.15f; _atmEst[2] = 0.16f; _atmEst[3] = 0.0f;
                 }
                 _dehazeTick++;
