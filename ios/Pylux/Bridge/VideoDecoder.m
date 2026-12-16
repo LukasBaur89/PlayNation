@@ -3147,7 +3147,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                         [self dispatch:enc pipe:_mvRefinePipe w:sw h:sh];
                                         [enc endEncoding];
                                     }
-                                    BOOL jitOn // 6368: stray endEncoding entfernt = [udTS objectForKey:@"px.tempJitter"] ? [udTS boolForKey:@"px.tempJitter"] : NO; // 6363
+                                    BOOL jitOn = [udTS objectForKey:@"px.tempJitter"] ? [udTS boolForKey:@"px.tempJitter"] : NO; // 6363/6368
                                     float jitSignF = [udTS objectForKey:@"px.jitSign"] ? [udTS floatForKey:@"px.jitSign"] : 1.0f; // 6366: gemessen besser
                                     if (jitOn) {
                                         enc = [cb computeCommandEncoder];
