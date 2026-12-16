@@ -1098,8 +1098,8 @@ static NSString *PXFSRShaderSource(void) {
      "            for (int dx = -range; dx <= range; dx += step) {\n"
      "                float2 disp = c0 + float2((float)dx, (float)dy);\n"
      "                float err = 0.0;\n"
-     "                for (int oy = -15; oy <= 15; oy += 5) {\n"
-     "                    for (int ox = -15; ox <= 15; ox += 5) {\n"
+     "                for (int oy = -12; oy <= 12; oy += 8) { // 6371: 4 Taps statt 7\n"
+     "                    for (int ox = -12; ox <= 12; ox += 8) { // 6371\n"
      "                        float2 off = float2((float)ox, (float)oy);\n"
      "                        float lc = dot(cur.sample(s, (center + off) / float2(isize)).rgb, w3);\n"
      "                        float lp = dot(prev.sample(s, (center + off - disp) / float2(isize)).rgb, w3);\n"
@@ -1119,8 +1119,8 @@ static NSString *PXFSRShaderSource(void) {
      "        for (int k = 0; k < 4; k++) {\n"
      "            float2 disp = best + dirs[k];\n"
      "            float err = 0.0;\n"
-     "            for (int oy = -15; oy <= 15; oy += 5) {\n"
-     "                for (int ox = -15; ox <= 15; ox += 5) {\n"
+     "            for (int oy = -12; oy <= 12; oy += 8) { // 6371: 4 Taps statt 7\n"
+     "                for (int ox = -12; ox <= 12; ox += 8) { // 6371\n"
      "                    float2 off = float2((float)ox, (float)oy);\n"
      "                    float lc = dot(cur.sample(s, (center + off) / float2(isize)).rgb, w3);\n"
      "                    float lp = dot(prev.sample(s, (center + off - disp) / float2(isize)).rgb, w3);\n"
@@ -1136,6 +1136,25 @@ static NSString *PXFSRShaderSource(void) {
      "        best += float2(oxs, oys);\n"
      "    }\n"
      "    dst.write(float4(best.x, best.y, 0.0, 1.0), gid);\n"
+     "}\n"
+     "\n"
+     "// 6371: Expand + Parallaxen-Tiefe in einem Pass.\n"
+     "kernel void px_mv_expand_depth(texture2d<float, access::sample> grid [[texture(0)]],\n"
+     "                               texture2d<float, access::write> mvOut [[texture(1)]],\n"
+     "                               texture2d<float, access::write> depthOut [[texture(2)]],\n"
+     "                               constant uint2 &isize [[buffer(0)]],\n"
+     "                               constant float2 &gmv [[buffer(1)]],\n"
+     "                               constant float &mvsign [[buffer(2)]],\n"
+     "                               uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= isize.x || gid.y >= isize.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float2 uv = (float2(gid) + 0.5) / float2(isize);\n"
+     "    float2 v = grid.sample(s, uv).rg;\n"
+     "    float2 mv = v * mvsign;\n"
+     "    mvOut.write(float4(mv.x, mv.y, 0.0, 1.0), gid);\n"
+     "    float rel = length(mv - gmv);\n"
+     "    float d = mix(1.0, clamp(0.8 / (rel * 2.0 + 0.8), 0.0, 1.0), 0.5);\n"
+     "    depthOut.write(float4(d, 0.0, 0.0, 1.0), gid);\n"
      "}\n"
      "\n"
      "// 6358: MV-Raster -> volle Aufloesung (bilinear).\n"
@@ -1996,6 +2015,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLTexture> _texMVGrid, _texMVGrid2, _texJit, _texDepthFull, _texPrevIn; BOOL _prevInValid; float _prevGmX, _prevGmY, _prevGmErr; id<MTLComputePipelineState> _mvEstPipe, _mvExpandPipe, _jitCopyPipe, _depthParaPipe, _mvSmoothPipe; // 6358/6361
     id<MTLTexture> _texMVRef; id<MTLComputePipelineState> _mvRefinePipe; // 6367
     id<MTLTexture> _texTempOut; BOOL _tOut1080; // 6370
+    id<MTLComputePipelineState> _mvExpDepthPipe; // 6371
     BOOL _tInitDone, _tFailed; int _tResetCd; // 6360
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
     id<MTLTexture> _texLC; int _lcW, _lcH; MTLPixelFormat _lcFmt; // 6353
@@ -2113,6 +2133,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _depthParaPipe = [self pipeline:lib name:@"px_depth_para"]; // 6358
     _mvSmoothPipe = [self pipeline:lib name:@"px_mv_smooth"]; // 6361
     _mvRefinePipe = [self pipeline:lib name:@"px_mv_refine"]; // 6367
+    _mvExpDepthPipe = [self pipeline:lib name:@"px_mv_expand_depth"]; // 6371
     _yuvLinPipe = [self pipeline:lib name:@"px_yuv_to_rgba_lin"]; // 6326
     _p010LinPipe = [self pipeline:lib name:@"px_store_p010_lin"]; // 6326
     _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
@@ -3151,10 +3172,13 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     enc = [cb computeCommandEncoder];
                                     [enc setTexture:_texMVGrid2 atIndex:0]; // 6361
                                     { float mvSignF = [udTS objectForKey:@"px.mvSign"] ? [udTS floatForKey:@"px.mvSign"] : -1.0f; // 6364
+                                      float gmvF[2] = { _prevGmX, _prevGmY }; // 6371
                                       [enc setTexture:_texMV atIndex:1];
+                                      [enc setTexture:_texDepthFull atIndex:2]; // 6371
                                       [enc setBytes:&isz length:sizeof(isz) atIndex:0];
-                                      [enc setBytes:&mvSignF length:sizeof(mvSignF) atIndex:1];
-                                      [self dispatch:enc pipe:_mvExpandPipe w:sw h:sh]; [enc endEncoding]; } // 6368
+                                      [enc setBytes:&gmvF length:sizeof(gmvF) atIndex:1]; // 6371
+                                      [enc setBytes:&mvSignF length:sizeof(mvSignF) atIndex:2];
+                                      [self dispatch:enc pipe:_mvExpDepthPipe w:sw h:sh]; [enc endEncoding]; } // 6371
                                     denseOn = [udTS objectForKey:@"px.denseFlow"] ? [udTS boolForKey:@"px.denseFlow"] : YES; // 6367/6369fix
                                     mvSignF2 = [udTS objectForKey:@"px.mvSign"] ? [udTS floatForKey:@"px.mvSign"] : -1.0f; // 6367/6369fix
                                     if (denseOn) {
@@ -3179,13 +3203,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                         [self dispatch:enc pipe:_jitCopyPipe w:sw h:sh];
                                         [enc endEncoding];
                                     }
-                                    enc = [cb computeCommandEncoder];
-                                    [enc setTexture:(denseOn ? _texMVRef : _texMV) atIndex:0]; // 6367
-                                    [enc setTexture:_texDepthFull atIndex:1];
-                                    [enc setBytes:&isz length:sizeof(isz) atIndex:0];
-                                    [enc setBytes:&gmvV length:sizeof(gmvV) atIndex:1];
-                                    [self dispatch:enc pipe:_depthParaPipe w:sw h:sh];
-                                    [enc endEncoding];
+                                    // 6371: Depth aus fused Expand (kein eigener Depth-Encoder mehr)
                                     } // 6369 kernelsOn-Ende
                                     _tScaler.colorTexture = jitOn ? _texJit : srcTex; // 6361
                                     int tDepthMode = [udTS objectForKey:@"px.tempDepthMode"] ? [udTS integerForKey:@"px.tempDepthMode"] : 0; // 6369
