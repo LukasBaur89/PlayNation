@@ -195,12 +195,16 @@ class StreamInput {
         func sustained3(_ cur: Float, _ p1: Float, _ p2: Float, _ base: Float) -> Bool { // 6340: RY-Spikes paarweise -> 3 Polls
             (cur - base > 0.35 && p1 - base > 0.35 && p2 - base > 0.35) || (cur - base < -0.35 && p1 - base < -0.35 && p2 - base < -0.35)
         }
-        if sustained(lx, prevL.0, lastStable.lx) || sustained(ly, prevL.1, lastStable.ly)
-            || sustained(rx, prevR.0, lastStable.rx) || sustained3(ry, prevR.1, prev2R.1, lastStable.ry) { // 6340: RY nur 3er
+        let susLx = sustained(lx, prevL.0, lastStable.lx) // 6343: pro Achse
+        let susLy = sustained(ly, prevL.1, lastStable.ly)
+        let susRx = sustained(rx, prevR.0, lastStable.rx)
+        let susRy = sustained3(ry, prevR.1, prev2R.1, lastStable.ry) // 6340: RY nur 3er
+        if susLx || susLy || susRx || susRy {
             rawHistL[rawHistIdx] = (lx, ly)
             rawHistR[rawHistIdx] = (rx, ry)
             rawHistIdx = (rawHistIdx + 1) % 5
-            lastStable = (lx, ly, rx, ry)
+            lastStable = (susLx ? lx : lastStable.lx, susLy ? ly : lastStable.ly,
+                          susRx ? rx : lastStable.rx, susRy ? ry : lastStable.ry)
             stickPendingCount = 0
             return lastStable
         }
