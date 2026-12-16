@@ -1105,6 +1105,7 @@ vec4 hook() {
                 PXLiveSlider("Temporal-Neuerstellung alle N Frames (0=aus)", key: "px.tempRecreate", range: 0.0...240.0, step: 30.0, format: "%.0f", fallback: 0.0) // 6369
                 PXLiveToggle("Temporal-Ausgabe 1080p, dann Spatial (schneller)", key: "px.tempOut1080", fallback: true) // 6370
                 PXLiveSlider("Temporal-Kernelmaske 0-31 (16=Jitter 8=Refine 4=Expand 2=Smooth 1=Est)", key: "px.tempKernelMask", range: 0.0...31.0, step: 1.0, format: "%.0f", fallback: 31.0) // 6373
+                PXLiveSlider("Temporal-MV-Zeitglättung (1=aus, 0,3=stark)", key: "px.tempMVAlpha", range: 0.05...1.0, step: 0.05, format: "%.2f", fallback: 0.45) // 6376
                 PXLiveSlider("Tonkurve PXPlay-Stil (0=aus)", key: "px.tonemap", range: 0.0...1.0, step: 0.05, fallback: 0.0) // 6346
                 PXLiveToggle("16-Bit-Zwischenpuffer (mfx16; SDR im Code derzeit aus, HDR immer an)", key: "px.mfx16", fallback: false)
                 PXLivePicker("Qualitätspreset (renderingPreset)", key: "px.renderingPreset", options: [
