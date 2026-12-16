@@ -1085,6 +1085,8 @@ vec4 hook() {
                 PXLiveSlider("HDR-Linear Gain (experimentell)", key: "px.hdrLinGain", range: 0.02...1.0, step: 0.01, fallback: 0.25) // 6327
                 PXLiveSlider("Schatten-Lift (nur Tiefen, 0=aus)", key: "px.shadowLift", range: 0.0...0.10, step: 0.005, fallback: 0.0) // 6332
                 PXLiveSlider("HDR-Kontrast Papierweiß (Mitten, 0=aus, −=Gegenzug)", key: "px.paperWhite", range: -1.0...1.0, step: 0.05, fallback: 0.0) // 6334
+                PXLiveSlider("Detail-Transfer (Textur, 0=aus)", key: "px.detailAmt", range: 0.0...1.5, step: 0.05, fallback: 0.0) // 6337
+                PXLiveSlider("Detail-Schwelle (Rauschgrenze)", key: "px.detailFloor", range: 0.0...0.05, step: 0.002, fallback: 0.008) // 6337
                 PXLiveToggle("16-Bit-Zwischenpuffer (mfx16; SDR im Code derzeit aus, HDR immer an)", key: "px.mfx16", fallback: false)
                 PXLivePicker("Qualitätspreset (renderingPreset)", key: "px.renderingPreset", options: [
                     PXLiveOption(0, "Standard"), PXLiveOption(1, "Hohe Qualität (HQ)"),

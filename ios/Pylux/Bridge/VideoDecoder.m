@@ -287,6 +287,16 @@ static void PXApplyLiveParams(void) {
             if (f < -1.0f) f = -1.0f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.paperWhite"];
+        } else if ([k isEqualToString:@"detailAmt"] || [k isEqualToString:@"px.detailAmt"]) { // 6337
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.5f) f = 1.5f;
+            [ud2 setFloat:f forKey:@"px.detailAmt"];
+        } else if ([k isEqualToString:@"detailFloor"] || [k isEqualToString:@"px.detailFloor"]) { // 6337
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 0.05f) f = 0.05f;
+            [ud2 setFloat:f forKey:@"px.detailFloor"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
             [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
         } else if ([k isEqualToString:@"flowScale"] || [k isEqualToString:@"px.flowScale"]) { // 6331
@@ -870,7 +880,7 @@ static NSString *PXFSRShaderSource(void) {
      "    // Rauschen (8-Bit); echtes Struktur-Detail bleibt erhalten.\n"
      "    float mag = fabs(detail);\n"
      "    float kept = sign(detail) * fmax(mag - floorAmt, 0.0f);\n"
-     "    dst.write(float4(clamp(h + kept, 0.0f, 1.0f), 1.0f), gid);\n"
+     "    dst.write(float4(clamp(h + kept, 0.0f, 8.0f), 1.0f), gid); // 6337: HDR-safe statt 1.0-Clamp\n"
      "}\n"
      "\n"
      "inline void px_easu_set(thread float2 &dir, thread float &len, float2 pp,\n"
@@ -1583,6 +1593,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _flowPipe; // 6328 (ungenutzt, Vision verworfen)
     id<MTLComputePipelineState> _gmPipe; // 6329
     id<MTLComputePipelineState> _tilePipe; // 6335
+    id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
     CVPixelBufferRef _prevSrcPB; // 6328: Vorframe fuer Vision-Flow
     CVMetalTextureCacheRef _flowTexCache; // 6328
     CIContext *_flowCtx; // 6328: Skalierung der Flow-Eingaben
@@ -3127,6 +3138,37 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                     [self dispatch:enc pipe:_dnPipe w:storeW h:storeH];
                     [enc endEncoding];
                     storeTex = _texDnOut2;
+                }
+            }
+        }
+
+        // 6337: Detail-Transfer (Opt-in px.detailAmt, Default 0). Hochfrequenz der
+        // eigenen Textur mit Rauschschwelle wird addiert (kein Sync, kein Clamp-Verlust).
+        {
+            NSUserDefaults *udD = [NSUserDefaults standardUserDefaults];
+            float detAmt = [udD objectForKey:@"px.detailAmt"] ? [udD floatForKey:@"px.detailAmt"] : 0.0f;
+            if (detAmt > 0.001f && _detailPipe && storeTex) {
+                float detFloor = [udD objectForKey:@"px.detailFloor"] ? [udD floatForKey:@"px.detailFloor"] : 0.008f;
+                if (!_texDetail || _detW != storeW || _detH != storeH || _detFmt != storeTex.pixelFormat) {
+                    _texDetail = nil;
+                    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:storeTex.pixelFormat width:storeW height:storeH mipmapped:NO];
+                    td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                    td.storageMode = MTLStorageModePrivate;
+                    _texDetail = [_device newTextureWithDescriptor:td];
+                    _detW = storeW; _detH = storeH; _detFmt = storeTex.pixelFormat;
+                }
+                if (_texDetail) {
+                    uint32_t detSize[2] = { (uint32_t)storeW, (uint32_t)storeH };
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:storeTex atIndex:0];
+                    [enc setTexture:storeTex atIndex:1];
+                    [enc setTexture:_texDetail atIndex:2];
+                    [enc setBytes:&detSize length:sizeof(detSize) atIndex:0];
+                    [enc setBytes:&detAmt length:sizeof(detAmt) atIndex:1];
+                    [enc setBytes:&detFloor length:sizeof(detFloor) atIndex:2];
+                    [self dispatch:enc pipe:_detailPipe w:storeW h:storeH];
+                    [enc endEncoding];
+                    storeTex = _texDetail;
                 }
             }
         }
@@ -5048,6 +5090,7 @@ static void PXPerfTickSample(void) {
         @"hdrLin": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.hdrLinear"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 0.0), // 6327: Gain-Wert
         @"shadowLift": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0), // 6331
         @"paperWhite": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0), // 6333
+        @"detailAmt": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.detailAmt"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.detailAmt"] : 0.0), // 6337
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
         @"brMode":   @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateMode"]),
