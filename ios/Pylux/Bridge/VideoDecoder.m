@@ -11,6 +11,7 @@ extern void *px_nis_create(void *device, int inW, int inH, int outW, int outH,
 extern void px_nis_encode(void *handle, void *cb, void *inTex, void *outTex);
 extern void px_nis_destroy(void *handle);
 #import <AVFoundation/AVFoundation.h>
+#include <os/proc.h> // 6360 watchdog
 #import <CoreMedia/CoreMedia.h>
 #import <CoreImage/CoreImage.h>
 #import <ImageIO/ImageIO.h>
@@ -1884,6 +1885,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _directPipe; // 6356
     id<MTLFXTemporalScaler> _tScaler; id<MTLTexture> _texMV, _texDepthDummy; float _prevTileShifts[40][2]; int _tFrame; BOOL _tResetPending; id<MTLComputePipelineState> _mvPipe; // 6357
     id<MTLTexture> _texMVGrid, _texJit, _texDepthFull, _texPrevIn; BOOL _prevInValid; float _prevGmX, _prevGmY, _prevGmErr; id<MTLComputePipelineState> _mvEstPipe, _mvExpandPipe, _jitCopyPipe, _depthParaPipe; // 6358
+    BOOL _tInitDone, _tFailed; int _tResetCd; // 6360
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
     id<MTLTexture> _texLC; int _lcW, _lcH; MTLPixelFormat _lcFmt; // 6353
     id<MTLTexture> _texDark, _texDehaze; int _darkW, _darkH; id<MTLBuffer> _atmBuf; float _atmEst[4]; long long _dehazeTick; // 6345
@@ -2945,7 +2947,10 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                     {
                         NSUserDefaults *udTS = [NSUserDefaults standardUserDefaults];
                         BOOL tsOn = [udTS objectForKey:@"px.tempScaler"] ? [udTS boolForKey:@"px.tempScaler"] : NO;
-                        if (tsOn && _mvPipe && srcTex && _texRcas) {
+                        if (!tsOn && _tScaler) { _tScaler = nil; _texMV = nil; _texMVGrid = nil; _texJit = nil; _texDepthFull = nil; _texDepthDummy = nil; _texPrevIn = nil; _prevInValid = NO; _tInitDone = NO; _tFailed = NO; _tFrame = 0; _tResetCd = 0; } // 6360: Release bei Aus
+                        if (tsOn && (_tFrame % 120) == 0 && os_proc_available_memory() < (size_t)1800 * 1024 * 1024) { _tScaler = nil; _texMV = nil; _texMVGrid = nil; _texJit = nil; _texDepthFull = nil; _texDepthDummy = nil; _texPrevIn = nil; _prevInValid = NO; _tInitDone = NO; _tFailed = NO; _tFrame = 0; _tResetCd = 0; _tFailed = YES; [udTS setBool:NO forKey:@"px.tempScaler"]; tsOn = NO; } // 6360: Watchdog
+                        if (_tResetCd > 0) _tResetCd--; // 6360
+                        if (tsOn && !_tFailed && _mvPipe && srcTex && _texRcas) {
                             if (!_tScaler && @available(iOS 16.0, *)) {
                                 MTLFXTemporalScalerDescriptor *tdesc = [[MTLFXTemporalScalerDescriptor alloc] init];
                                 tdesc.inputWidth = sw; tdesc.inputHeight = sh;
@@ -2957,10 +2962,11 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                 tdesc.autoExposureEnabled = YES; // 6358: Apple-AutoExposure im Temporal-Pfad
                                 if ([MTLFXTemporalScalerDescriptor supportsDevice:_device]) _tScaler = [tdesc newTemporalScalerWithDevice:_device];
                                 [udTS setBool:(_tScaler != nil) forKey:@"px.tempScalerOK"];
+                                if (!_tScaler) _tFailed = YES; // 6360
                                 _tResetPending = YES;
                             }
                             if (_tScaler) {
-                                if (!_texMV || _texMV.width != (NSUInteger)sw || _texMV.height != (NSUInteger)sh) {
+                                if (!_tInitDone || !_texMV || _texMV.width != (NSUInteger)sw || _texMV.height != (NSUInteger)sh) { // 6360
                                     _texMV = nil;
                                     MTLTextureDescriptor *mvd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:sw height:sh mipmapped:NO];
                                     mvd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
@@ -2981,6 +2987,8 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     _texJit = [_device newTextureWithDescriptor:jd];
                                     _texPrevIn = [_device newTextureWithDescriptor:jd];
                                     _prevInValid = NO;
+                                    _tInitDone = YES; // 6360
+                                    if (!_texMV || !_texMVGrid || !_texJit || !_texDepthFull || !_texPrevIn) _tFailed = YES; // 6360
                                     _tResetPending = YES;
                                 }
                                 if (_texMV && _texMVGrid && _texJit && _texDepthFull && _texPrevIn) {
@@ -3034,8 +3042,9 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     _tScaler.jitterOffsetY = jy;
                                     _tScaler.motionVectorScaleX = 1.0f;
                                     _tScaler.motionVectorScaleY = 1.0f;
-                                    _tScaler.reset = _tResetPending || (_prevGmErr > 15.0f);
+                                    _tScaler.reset = _tResetPending || ((_prevGmErr > 15.0f) && (_tResetCd <= 0)); // 6360 Cooldown
                                     _tResetPending = NO;
+                                    if (_tScaler.reset) _tResetCd = 120; // 6360
                                     [_tScaler encodeToCommandBuffer:cb];
                                     id<MTLBlitCommandEncoder> blit1 = [cb blitCommandEncoder];
                                     [blit1 copyFromTexture:srcTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(sw, sh, 1) toTexture:_texPrevIn destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
