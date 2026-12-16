@@ -1091,6 +1091,7 @@ vec4 hook() {
                 PXLiveSlider("Sättigung (1,0=Original, kleiner=dezenter)", key: "px.saturation", range: 0.65...1.10, step: 0.05, fallback: 1.0) // 6344
                 PXLiveSlider("Dunst-Entfernung Dehaze (0=aus)", key: "px.dehaze", range: 0.0...1.0, step: 0.05, fallback: 0.0) // 6345
                 PXLiveSlider("Lokaler Kontrast (Textur-Körper, 0=aus)", key: "px.localContrast", range: 0.0...1.5, step: 0.1, fallback: 0.0) // 6353
+                PXLiveToggle("Auto-Belichtung (experimentell)", key: "px.autoGain", fallback: false) // 6354
                 PXLiveSlider("Tonkurve PXPlay-Stil (0=aus)", key: "px.tonemap", range: 0.0...1.0, step: 0.05, fallback: 0.0) // 6346
                 PXLiveToggle("16-Bit-Zwischenpuffer (mfx16; SDR im Code derzeit aus, HDR immer an)", key: "px.mfx16", fallback: false)
                 PXLivePicker("Qualitätspreset (renderingPreset)", key: "px.renderingPreset", options: [

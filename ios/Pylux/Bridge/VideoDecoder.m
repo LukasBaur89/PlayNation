@@ -317,6 +317,8 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 1.5f) f = 1.5f;
             [ud2 setFloat:f forKey:@"px.localContrast"];
+        } else if ([k isEqualToString:@"autoGain"] || [k isEqualToString:@"px.autoGain"]) { // 6354
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.autoGain"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
             [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
         } else if ([k isEqualToString:@"flowScale"] || [k isEqualToString:@"px.flowScale"]) { // 6331
@@ -768,12 +770,13 @@ static NSString *PXFSRShaderSource(void) {
      "                          constant float &paperWhite [[buffer(2)]], // 6333\n"
      "                          constant float &saturation [[buffer(3)]], // 6344\n"
      "                          constant float &tonemap [[buffer(4)]], // 6346\n"
+     "                          constant float &autoFactor [[buffer(5)]], // 6354\n"
      "                          uint2 ip [[thread_position_in_grid]]) {\n"
      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
      "    float3 rgb = src.read(ip).rgb;\n"
      "    float tmMx = max(rgb.r, max(rgb.g, rgb.b)) * 1000.0; // 6350: cd/m2 post-gain\n"
      "    float tmF = 1.0 / (1.0 + tonemap * 1.1 * sqrt(max(tmMx * 0.01, 0.0))); // 6350: linear Reinhard, hue-erhaltend\n"
-     "    rgb *= tmF; // 6350\n"
+     "    rgb *= tmF * autoFactor; // 6350/6354\n"
      "    rgb = float3(px_pq_oetf(rgb.r), px_pq_oetf(rgb.g), px_pq_oetf(rgb.b)); // 6326: linear -> PQ\n"
      "    float lum0 = dot(rgb, float3(0.2627, 0.6780, 0.0593)); // 6332: Lift in PQ-Domaene\n"
      "    rgb += float3(shadowLift * (1.0 - smoothstep(0.0, 0.30, lum0))); // 6332: nur Tiefen\n"
@@ -796,7 +799,7 @@ static NSString *PXFSRShaderSource(void) {
      "        float3 avg = (a + c + d + e) * 0.25;\n"
      "    float tmMxA = max(avg.r, max(avg.g, avg.b)) * 1000.0; // 6350\n"
      "    float tmFA = 1.0 / (1.0 + tonemap * 1.1 * sqrt(max(tmMxA * 0.01, 0.0))); // 6350\n"
-     "    avg *= tmFA; // 6350\n"
+     "    avg *= tmFA * autoFactor; // 6350/6354\n"
      "    avg = float3(px_pq_oetf(avg.r), px_pq_oetf(avg.g), px_pq_oetf(avg.b)); // 6326\n"
      "        float lumA = dot(avg, float3(0.2627, 0.6780, 0.0593)); // 6332\n"
      "        avg += float3(shadowLift * (1.0 - smoothstep(0.0, 0.30, lumA))); // 6332\n"
@@ -1750,6 +1753,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
     id<MTLTexture> _texLC; int _lcW, _lcH; MTLPixelFormat _lcFmt; // 6353
     id<MTLTexture> _texDark, _texDehaze; int _darkW, _darkH; id<MTLBuffer> _atmBuf; float _atmEst[4]; long long _dehazeTick; // 6345
+    float _autoFactor; long long _autoTick; // 6354
     id<MTLTexture> _texDarkSm[2]; int _darkSmIdx; // 6349
     id<MTLTexture> _texPrevFinal, _texInterpMid; BOOL _prevFinalOK; CVPixelBufferRef _outMidPool[3]; int _midRot; int _midW, _midH; BOOL _midTen; // 6338, 6342: Rotation
     CVPixelBufferRef _prevSrcPB; // 6328: Vorframe fuer Vision-Flow
@@ -3377,6 +3381,57 @@ static long long g_pInterpFrames = 0; // 6338fix
             }
         }
 
+        // 6354: Auto-Belichtung (Opt-in px.autoGain, Default aus). Ziel: Top-Helligkeit
+        // konstant -> Sonne dunkelt ab, Schatten/Wolken bleiben, ohne Pumpen (EMA).
+        {
+            NSUserDefaults *udAG = [NSUserDefaults standardUserDefaults];
+            BOOL autoOn = [udAG objectForKey:@"px.autoGain"] ? [udAG boolForKey:@"px.autoGain"] : NO;
+            if (!autoOn) {
+                _autoFactor = 1.0f;
+            } else {
+                if (_autoFactor < 0.01f) _autoFactor = 1.0f;
+                if (!_atmBuf) {
+                    _atmBuf = [_device newBufferWithLength:64 * 36 * sizeof(float) * 4 options:MTLResourceStorageModeShared];
+                }
+                _autoTick++;
+                if ((_autoTick % 20) == 0 && _atmBuf) {
+                    const float *ab2 = (const float *)[_atmBuf contents];
+                    if (ab2) {
+                        float mxL = 0.0f;
+                        for (int i = 0; i < 64 * 36; i++) {
+                            float lum = ab2[i * 4] * 0.2126f + ab2[i * 4 + 1] * 0.7152f + ab2[i * 4 + 2] * 0.0722f;
+                            mxL = fmaxf(mxL, lum);
+                        }
+                        if (mxL > 0.001f) {
+                            float sumT = 0.0f; int cntT = 0;
+                            for (int i = 0; i < 64 * 36; i++) {
+                                float lum = ab2[i * 4] * 0.2126f + ab2[i * 4 + 1] * 0.7152f + ab2[i * 4 + 2] * 0.0722f;
+                                if (lum > 0.85f * mxL) { sumT += lum; cntT++; }
+                            }
+                            float topMean = cntT ? (sumT / cntT) : mxL;
+                            float meanEff = fmaxf(topMean * _autoFactor, 1e-5f);
+                            float ratio = 0.085f / meanEff;
+                            if (ratio < 0.92f || ratio > 1.08f) {
+                                float targetF = sqrtf(ratio) * _autoFactor;
+                                if (targetF < 0.65f) targetF = 0.65f;
+                                if (targetF > 1.50f) targetF = 1.50f;
+                                _autoFactor = _autoFactor * 0.85f + targetF * 0.15f;
+                            }
+                        }
+                    }
+                    if (_atmPipe && storeTex) {
+                        uint32_t sszA[2] = { (uint32_t)storeW, (uint32_t)storeH };
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:storeTex atIndex:0];
+                        [enc setBuffer:_atmBuf offset:0 atIndex:0];
+                        [enc setBytes:&sszA length:sizeof(sszA) atIndex:1];
+                        [self dispatch:enc pipe:_atmPipe w:64 h:36];
+                        [enc endEncoding];
+                    }
+                }
+            }
+        }
+
         // 6345: Dehaze (Opt-in px.dehaze, Default 0). Dunkelkanal -> Transmission ->
         // Rekonstruktion (Hazedefy-artig, Echtzeit). Himmel-Schutz im Kernel.
         {
@@ -3504,7 +3559,7 @@ static long long g_pInterpFrames = 0; // 6338fix
                         if (tenBit) {
                             [enc setTexture:mcTex atIndex:2];
                             [enc setBytes:&isz length:sizeof(isz) atIndex:0];
-                            if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; float satA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0f; [enc setBytes:&satA length:sizeof(satA) atIndex:3]; float tmA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.tonemap"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tonemap"] : 0.0f; [enc setBytes:&tmA length:sizeof(tmA) atIndex:4]; } // 6346
+                            if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; float satA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0f; [enc setBytes:&satA length:sizeof(satA) atIndex:3]; float tmA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.tonemap"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tonemap"] : 0.0f; [enc setBytes:&tmA length:sizeof(tmA) atIndex:4]; float afA = (_autoFactor > 0.01f) ? _autoFactor : 1.0f; [enc setBytes:&afA length:sizeof(afA) atIndex:5]; } // 6354
                             [self dispatch:enc pipe:(_useLinYuv && _p010LinPipe) ? _p010LinPipe : _p010Pipe w:storeW h:storeH];
                         } else {
                             [enc setBytes:&isz length:sizeof(isz) atIndex:0];
@@ -3527,7 +3582,7 @@ static long long g_pInterpFrames = 0; // 6338fix
             [enc setTexture:oyTex atIndex:1];
             [enc setTexture:ocTex atIndex:2];
             [enc setBytes:&storeSize length:sizeof(storeSize) atIndex:0];
-            if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; float satA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0f; [enc setBytes:&satA length:sizeof(satA) atIndex:3]; float tmA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.tonemap"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tonemap"] : 0.0f; [enc setBytes:&tmA length:sizeof(tmA) atIndex:4]; } // 6346
+            if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; float satA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0f; [enc setBytes:&satA length:sizeof(satA) atIndex:3]; float tmA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.tonemap"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tonemap"] : 0.0f; [enc setBytes:&tmA length:sizeof(tmA) atIndex:4]; float afA = (_autoFactor > 0.01f) ? _autoFactor : 1.0f; [enc setBytes:&afA length:sizeof(afA) atIndex:5]; } // 6354
             [self dispatch:enc pipe:(_useLinYuv && _p010LinPipe) ? _p010LinPipe : _p010Pipe w:storeW h:storeH]; // 6326
         } else {
             [enc setTexture:storeTex atIndex:0];
@@ -5457,6 +5512,7 @@ static void PXPerfTickSample(void) {
         @"tonemap": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tonemap"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tonemap"] : 0.0), // 6346
         @"dehaze": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.dehaze"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.dehaze"] : 0.0), // 6345
         @"localContrast": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.localContrast"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.localContrast"] : 0.0), // 6353
+        @"autoFactor": @((_autoFactor > 0.01f) ? _autoFactor : 1.0), // 6354
         @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
