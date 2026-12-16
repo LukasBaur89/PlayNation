@@ -1092,14 +1092,14 @@ static NSString *PXFSRShaderSource(void) {
      "    float bestErr = 1e30;\n"
      "    for (int pass = 0; pass < 2; pass++) {\n"
      "        int range = pass == 0 ? 12 : 2; // 6370 (6364: 20)\n"
-     "        int step = pass == 0 ? 2 : 1;\n"
+     "        int step = pass == 0 ? 3 : 1; // 6372\n"
      "        float2 c0 = best;\n"
      "        for (int dy = -range; dy <= range; dy += step) {\n"
      "            for (int dx = -range; dx <= range; dx += step) {\n"
      "                float2 disp = c0 + float2((float)dx, (float)dy);\n"
      "                float err = 0.0;\n"
-     "                for (int oy = -12; oy <= 12; oy += 8) { // 6371: 4 Taps statt 7\n"
-     "                    for (int ox = -12; ox <= 12; ox += 8) { // 6371\n"
+     "                for (int oy = -8; oy <= 8; oy += 8) { // 6372: 3 Taps\n"
+     "                    for (int ox = -8; ox <= 8; ox += 8) { // 6372\n"
      "                        float2 off = float2((float)ox, (float)oy);\n"
      "                        float lc = dot(cur.sample(s, (center + off) / float2(isize)).rgb, w3);\n"
      "                        float lp = dot(prev.sample(s, (center + off - disp) / float2(isize)).rgb, w3);\n"
@@ -1119,8 +1119,8 @@ static NSString *PXFSRShaderSource(void) {
      "        for (int k = 0; k < 4; k++) {\n"
      "            float2 disp = best + dirs[k];\n"
      "            float err = 0.0;\n"
-     "            for (int oy = -12; oy <= 12; oy += 8) { // 6371: 4 Taps statt 7\n"
-     "                for (int ox = -12; ox <= 12; ox += 8) { // 6371\n"
+     "            for (int oy = -8; oy <= 8; oy += 8) { // 6372: 3 Taps\n"
+     "                for (int ox = -8; ox <= 8; ox += 8) { // 6372\n"
      "                    float2 off = float2((float)ox, (float)oy);\n"
      "                    float lc = dot(cur.sample(s, (center + off) / float2(isize)).rgb, w3);\n"
      "                    float lp = dot(prev.sample(s, (center + off - disp) / float2(isize)).rgb, w3);\n"
@@ -3115,7 +3115,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     dd.storageMode = MTLStorageModePrivate;
                                     _texDepthDummy = [_device newTextureWithDescriptor:dd];
                                     _texDepthFull = [_device newTextureWithDescriptor:dd];
-                                    MTLTextureDescriptor *gd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:48 height:27 mipmapped:NO];
+                                    MTLTextureDescriptor *gd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:96 height:54 mipmapped:NO]; // 6372
                                     gd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
                                     gd.storageMode = MTLStorageModePrivate;
                                     _texMVGrid = [_device newTextureWithDescriptor:gd];
@@ -3141,7 +3141,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     { float f = 0.5f; int idx = _tFrame + 1; float r = 0.0f; while (idx > 0) { r += f * (float)(idx % 2); idx /= 2; f *= 0.5f; } jx = r - 0.5f; }
                                     { float f = 1.0f / 3.0f; int idx = _tFrame + 1; float r = 0.0f; while (idx > 0) { r += f * (float)(idx % 3); idx /= 3; f /= 3.0f; } jy = r - 0.5f; }
                                     uint32_t isz[2] = { (uint32_t)sw, (uint32_t)sh };
-                                    uint32_t gsz[2] = { 48, 27 };
+                                    uint32_t gsz[2] = { 96, 54 }; // 6372
                                     float jitV[2] = { jx, jy }; // 6359fix
                                     float gmvV[2] = { _prevGmX, _prevGmY }; // 6359fix
                                     if (!_prevInValid) {
@@ -3159,7 +3159,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     [enc setTexture:_texMVGrid atIndex:2];
                                     [enc setBytes:&isz length:sizeof(isz) atIndex:0];
                                     [enc setBytes:&gsz length:sizeof(gsz) atIndex:1];
-                                    [self dispatch:enc pipe:_mvEstPipe w:48 h:27];
+                                    [self dispatch:enc pipe:_mvEstPipe w:96 h:54]; // 6372
                                     [enc endEncoding];
                                     enc = [cb computeCommandEncoder];
                                     [enc setTexture:_texMVGrid atIndex:0];
@@ -3167,7 +3167,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     [enc setTexture:_texMVGrid2 atIndex:2];
                                     [enc setBytes:&gsz length:sizeof(gsz) atIndex:0];
                                     [enc setBytes:&isz length:sizeof(isz) atIndex:1];
-                                    [self dispatch:enc pipe:_mvSmoothPipe w:48 h:27]; // 6361
+                                    [self dispatch:enc pipe:_mvSmoothPipe w:96 h:54]; // 6372
                                     [enc endEncoding];
                                     enc = [cb computeCommandEncoder];
                                     [enc setTexture:_texMVGrid2 atIndex:0]; // 6361
