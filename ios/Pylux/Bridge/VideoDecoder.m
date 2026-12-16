@@ -282,9 +282,9 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 0.10f) f = 0.10f; // 6332: PQ-Domaene, max 0.10
             [ud2 setFloat:f forKey:@"px.shadowLift"];
-        } else if ([k isEqualToString:@"paperWhite"] || [k isEqualToString:@"px.paperWhite"]) { // 6333
+        } else if ([k isEqualToString:@"paperWhite"] || [k isEqualToString:@"px.paperWhite"]) { // 6333, 6334 bipolar
             float f = [v floatValue];
-            if (f < 0.0f) f = 0.0f;
+            if (f < -1.0f) f = -1.0f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.paperWhite"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
