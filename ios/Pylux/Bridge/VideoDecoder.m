@@ -312,6 +312,11 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.dehaze"];
+        } else if ([k isEqualToString:@"localContrast"] || [k isEqualToString:@"px.localContrast"]) { // 6353
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.5f) f = 1.5f;
+            [ud2 setFloat:f forKey:@"px.localContrast"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
             [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
         } else if ([k isEqualToString:@"flowScale"] || [k isEqualToString:@"px.flowScale"]) { // 6331
@@ -961,6 +966,31 @@ static NSString *PXFSRShaderSource(void) {
      "    float skyProt = 1.0 - 0.7 * smoothstep(Al * 0.85, Al * 1.15, lumI);\n"
      "    float3 col = mix(I, J, strength * skyProt);\n"
      "    dst.write(float4(col, 1.0), gid);\n"
+     "}\n"
+     "\n"
+     "// 6353: Lokaler Kontrast (mesoskalig, halo-begrenzt) fuer Textur-Koerper.\n"
+     "kernel void px_localcontrast(texture2d<float, access::read> src [[texture(0)]],\n"
+     "                             texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                             constant uint2 &size [[buffer(0)]],\n"
+     "                             constant float &strength [[buffer(1)]],\n"
+     "                             uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    int2 p = int2(gid); int2 mxp = int2(size) - 1;\n"
+     "    float3 w3 = float3(0.2126, 0.7152, 0.0722);\n"
+     "    float3 c = src.read(gid).rgb;\n"
+     "    float lc = dot(c, w3);\n"
+     "    float acc = lc; float wsum = 1.0;\n"
+     "    const int offs[4] = {3, 9, -3, -9};\n"
+     "    for (int i = 0; i < 4; i++) {\n"
+     "        acc += dot(src.read((uint2)clamp(p + int2(offs[i], 0), int2(0), mxp)).rgb, w3); wsum += 1.0;\n"
+     "        acc += dot(src.read((uint2)clamp(p + int2(0, offs[i]), int2(0), mxp)).rgb, w3); wsum += 1.0;\n"
+     "    }\n"
+     "    float blur = acc / wsum;\n"
+     "    float det = lc - blur;\n"
+     "    float adet = abs(det);\n"
+     "    float gate = smoothstep(0.002, 0.020, adet) * (1.0 - smoothstep(0.15, 0.40, adet));\n"
+     "    float d = clamp(det * strength * gate, -0.08, 0.08);\n"
+     "    dst.write(float4(clamp(c + float3(d), 0.0, 8.0), 1.0), gid);\n"
      "}\n"
      "\n"
      "kernel void px_copy_hdr16(texture2d<float, access::sample> src [[texture(0)]],\n"
@@ -1716,7 +1746,9 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _tilePipe; // 6335
     id<MTLComputePipelineState> _interpPipe; // 6338
     id<MTLComputePipelineState> _darkPipe, _atmPipe, _dehazePipe; // 6345
+    id<MTLComputePipelineState> _lcPipe; // 6353
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
+    id<MTLTexture> _texLC; int _lcW, _lcH; MTLPixelFormat _lcFmt; // 6353
     id<MTLTexture> _texDark, _texDehaze; int _darkW, _darkH; id<MTLBuffer> _atmBuf; float _atmEst[4]; long long _dehazeTick; // 6345
     id<MTLTexture> _texDarkSm[2]; int _darkSmIdx; // 6349
     id<MTLTexture> _texPrevFinal, _texInterpMid; BOOL _prevFinalOK; CVPixelBufferRef _outMidPool[3]; int _midRot; int _midW, _midH; BOOL _midTen; // 6338, 6342: Rotation
@@ -1821,6 +1853,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _darkPipe = [self pipeline:lib name:@"px_dark_channel"]; // 6345
     _atmPipe = [self pipeline:lib name:@"px_atm_est"]; // 6345
     _dehazePipe = [self pipeline:lib name:@"px_dehaze"]; // 6345
+    _lcPipe = [self pipeline:lib name:@"px_localcontrast"]; // 6353
     _yuvLinPipe = [self pipeline:lib name:@"px_yuv_to_rgba_lin"]; // 6326
     _p010LinPipe = [self pipeline:lib name:@"px_store_p010_lin"]; // 6326
     _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
@@ -3313,6 +3346,33 @@ static long long g_pInterpFrames = 0; // 6338fix
                     [self dispatch:enc pipe:_detailPipe w:storeW h:storeH];
                     [enc endEncoding];
                     storeTex = _texDetail;
+                }
+            }
+        }
+
+        // 6353: Lokaler Kontrast (Opt-in px.localContrast, Default 0)
+        {
+            NSUserDefaults *udLC = [NSUserDefaults standardUserDefaults];
+            float lcAmt = [udLC objectForKey:@"px.localContrast"] ? [udLC floatForKey:@"px.localContrast"] : 0.0f;
+            if (lcAmt > 0.001f && _lcPipe && storeTex) {
+                if (!_texLC || _lcW != storeW || _lcH != storeH || _lcFmt != storeTex.pixelFormat) {
+                    _texLC = nil;
+                    MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:storeTex.pixelFormat width:storeW height:storeH mipmapped:NO];
+                    td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                    td.storageMode = MTLStorageModePrivate;
+                    _texLC = [_device newTextureWithDescriptor:td];
+                    _lcW = storeW; _lcH = storeH; _lcFmt = storeTex.pixelFormat;
+                }
+                if (_texLC) {
+                    uint32_t lcSize[2] = { (uint32_t)storeW, (uint32_t)storeH };
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:storeTex atIndex:0];
+                    [enc setTexture:_texLC atIndex:1];
+                    [enc setBytes:&lcSize length:sizeof(lcSize) atIndex:0];
+                    [enc setBytes:&lcAmt length:sizeof(lcAmt) atIndex:1];
+                    [self dispatch:enc pipe:_lcPipe w:storeW h:storeH];
+                    [enc endEncoding];
+                    storeTex = _texLC;
                 }
             }
         }
@@ -5396,6 +5456,7 @@ static void PXPerfTickSample(void) {
         @"saturation": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0), // 6344
         @"tonemap": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tonemap"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tonemap"] : 0.0), // 6346
         @"dehaze": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.dehaze"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.dehaze"] : 0.0), // 6345
+        @"localContrast": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.localContrast"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.localContrast"] : 0.0), // 6353
         @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
