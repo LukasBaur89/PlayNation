@@ -294,6 +294,8 @@ static void PXApplyLiveParams(void) {
             if (f < 0.1f) f = 0.1f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.flowScale"];
+        } else if ([k isEqualToString:@"tileFlow"] || [k isEqualToString:@"px.tileFlow"]) { // 6335
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.tileFlow"];
         }
     }
     [[NSFileManager defaultManager] removeItemAtPath:pp error:nil];
@@ -780,6 +782,33 @@ static NSString *PXFSRShaderSource(void) {
      "    float diff = max(max(abs(c.r - h.r), abs(c.g - h.g)), abs(c.b - h.b));\n"
      "    float rej = clamp(diff * 14.0, 0.0, 1.0); // 6333: schaerfere Ablehnung = weniger Geist\n"
      "    float alpha = mix(1.0 - 0.45 * strength, 1.0, rej); // 6333\n"
+     "    dst.write(mix(h, c, alpha), gid);\n"
+     "}\n"
+     "\n"
+     "// 6335: Kachel-Warp (bilinear zwischen Kachel-Zentren), Ablehnung wie 6333.\n"
+     "kernel void px_temporal_accum_tile(texture2d<float, access::sample> cur [[texture(0)]],\n"
+     "                                   texture2d<float, access::sample> hist [[texture(1)]],\n"
+     "                                   texture2d<float, access::write> dst [[texture(2)]],\n"
+     "                                   constant float &strength [[buffer(0)]],\n"
+     "                                   constant uint2 &size [[buffer(1)]],\n"
+     "                                   constant float2 *tiles [[buffer(2)]], // 8x5, Ausgabepixel\n"
+     "                                   uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    float4 c = cur.read(gid);\n"
+     "    float2 guv = (float2(gid) + 0.5) / float2(size);\n"
+     "    float2 tp = float2(guv.x * 8.0 - 0.5, guv.y * 5.0 - 0.5);\n"
+     "    int2 t0 = int2(clamp(floor(tp), float2(0.0), float2(6.0, 3.0)));\n"
+     "    float2 fr = clamp(tp - float2(t0), 0.0, 1.0);\n"
+     "    float2 s00 = tiles[t0.y * 8 + t0.x];\n"
+     "    float2 s10 = tiles[t0.y * 8 + min(t0.x + 1, 7)];\n"
+     "    float2 s01 = tiles[min(t0.y + 1, 4) * 8 + t0.x];\n"
+     "    float2 s11 = tiles[min(t0.y + 1, 4) * 8 + min(t0.x + 1, 7)];\n"
+     "    float2 sh = mix(mix(s00, s10, fr.x), mix(s01, s11, fr.x), fr.y);\n"
+     "    int2 hp = clamp(int2((float2(gid) - sh) + 0.5), int2(0), int2(int(size.x) - 1, int(size.y) - 1));\n"
+     "    float4 h = hist.read((uint2)hp);\n"
+     "    float diff = max(max(abs(c.r - h.r), abs(c.g - h.g)), abs(c.b - h.b));\n"
+     "    float rej = clamp(diff * 14.0, 0.0, 1.0);\n"
+     "    float alpha = mix(1.0 - 0.45 * strength, 1.0, rej);\n"
      "    dst.write(mix(h, c, alpha), gid);\n"
      "}\n"
      "\n"
@@ -1533,6 +1562,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _tmpPipe;
     id<MTLComputePipelineState> _flowPipe; // 6328 (ungenutzt, Vision verworfen)
     id<MTLComputePipelineState> _gmPipe; // 6329
+    id<MTLComputePipelineState> _tilePipe; // 6335
     CVPixelBufferRef _prevSrcPB; // 6328: Vorframe fuer Vision-Flow
     CVMetalTextureCacheRef _flowTexCache; // 6328
     CIContext *_flowCtx; // 6328: Skalierung der Flow-Eingaben
@@ -1629,6 +1659,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _tmpPipe = [self pipeline:lib name:@"px_temporal_accum"]; // 6324 (nur mit px.temporalAA genutzt)
     _flowPipe = [self pipeline:lib name:@"px_temporal_accum_flow"]; // 6328
     _gmPipe = [self pipeline:lib name:@"px_temporal_accum_gm"]; // 6329
+    _tilePipe = [self pipeline:lib name:@"px_temporal_accum_tile"]; // 6335
     _yuvLinPipe = [self pipeline:lib name:@"px_yuv_to_rgba_lin"]; // 6326
     _p010LinPipe = [self pipeline:lib name:@"px_store_p010_lin"]; // 6326
     _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
@@ -2602,9 +2633,12 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         // Ergebnis = globaler Shift in Ausgabepixeln fuer den Warp-Kernel.
         BOOL gmOk = NO;
         int gmShiftX = 0, gmShiftY = 0;
+        BOOL tileOk = NO; // 6335
+        float tileShifts[40][2]; // 6335: 8x5 in Ausgabepixeln
         {
             NSUserDefaults *udF2 = [NSUserDefaults standardUserDefaults];
             BOOL flowOnPre = [udF2 objectForKey:@"px.flowAA"] ? [udF2 boolForKey:@"px.flowAA"] : NO;
+            BOOL tileFlowOn = [udF2 objectForKey:@"px.tileFlow"] ? [udF2 boolForKey:@"px.tileFlow"] : NO; // 6335
             if (flowOnPre && _gmPipe && _prevSrcPB && src) {
                 float fscale = [udF2 objectForKey:@"px.flowScale"] ? [udF2 floatForKey:@"px.flowScale"] : 0.35f; // 6330
                 if (fscale < 0.1f) fscale = 0.1f;
@@ -2669,6 +2703,57 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                                     }
                                 }
                             }
+                            { // 6335: Kachel-Suche, Seed = globaler Shift (bestDx/bestDy, Puffer noch gelockt)
+                                long nsampG = (long)((tw + 3) / 4) * ((th + 3) / 4);
+                                if (tileFlowOn && nsampG > 0 && bestErr / nsampG < 24) {
+                                    float scX = CVPixelBufferGetWidth(src) / (float)fw2;
+                                    float scY = CVPixelBufferGetHeight(src) / (float)fh2;
+                                    const int GX = 8, GY = 5;
+                                    int okCount = 0;
+                                    for (int gy = 0; gy < GY; gy++) {
+                                        for (int gx = 0; gx < GX; gx++) {
+                                            int tx0 = gx * fw2 / GX, ty0 = gy * fh2 / GY;
+                                            int pw = (gx == GX - 1) ? fw2 - tx0 : fw2 / GX;
+                                            int ph = (gy == GY - 1) ? fh2 - ty0 : fh2 / GY;
+                                            int bdx = bestDx, bdy = bestDy; long berr = ((long)1 << 60);
+                                            for (int pass = 0; pass < 2; pass++) {
+                                                int range = pass == 0 ? 12 : 3;
+                                                int step = pass == 0 ? 4 : 1;
+                                                int cdx = bdx, cdy = bdy;
+                                                for (int dy = -range; dy <= range; dy += step) {
+                                                    for (int dx = -range; dx <= range; dx += step) {
+                                                        int cx = cdx + dx, cy = cdy + dy;
+                                                        if (tx0 + cx < 0 || ty0 + cy < 0 || tx0 + cx + pw > fw2 || ty0 + cy + ph > fh2) continue;
+                                                        long err = 0;
+                                                        for (int y = 0; y < ph; y += 4) {
+                                                            const uint8_t *ra = pa + (size_t)(ty0 + y) * stA + (size_t)tx0 * 4;
+                                                            const uint8_t *rb = pb + (size_t)(ty0 + cy + y) * stB + (size_t)(tx0 + cx) * 4;
+                                                            for (int x = 0; x < pw; x += 4) {
+                                                                int la = (ra[x * 4 + 2] * 77 + ra[x * 4 + 1] * 150 + ra[x * 4] * 29) >> 8;
+                                                                int lb = (rb[x * 4 + 2] * 77 + rb[x * 4 + 1] * 150 + rb[x * 4] * 29) >> 8;
+                                                                err += llabs((long)la - (long)lb);
+                                                                if (err >= berr) break;
+                                                            }
+                                                            if (err >= berr) break;
+                                                        }
+                                                        if (err < berr) { berr = err; bdx = cx; bdy = cy; }
+                                                    }
+                                                }
+                                            }
+                                            long nsT = (long)((pw + 3) / 4) * ((ph + 3) / 4);
+                                            if (nsT > 0 && berr / nsT < 28) {
+                                                tileShifts[gy * GX + gx][0] = bdx * scX;
+                                                tileShifts[gy * GX + gx][1] = bdy * scY;
+                                                okCount++;
+                                            } else {
+                                                tileShifts[gy * GX + gx][0] = bestDx * scX;
+                                                tileShifts[gy * GX + gx][1] = bestDy * scY;
+                                            }
+                                        }
+                                    }
+                                    tileOk = okCount >= 30; // 6335: sonst globaler Pfad
+                                }
+                            }
                             CVPixelBufferUnlockBaseAddress(pbA, kCVPixelBufferLock_ReadOnly);
                             CVPixelBufferUnlockBaseAddress(pbB, kCVPixelBufferLock_ReadOnly);
                             long nsamp = (long)((tw + 3) / 4) * ((th + 3) / 4); // 6330
@@ -2718,7 +2803,13 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:storeTex atIndex:0];
                     [enc setTexture:histPrev atIndex:1];
-                    if (gmOk && _gmPipe) { // 6329: Global-Motion-warpte History
+                    if (tileOk && _tilePipe) { // 6335: Kachel-Warp
+                        [enc setTexture:histCur atIndex:2];
+                        [enc setBytes:&effStr length:sizeof(effStr) atIndex:0];
+                        [enc setBytes:&tsz length:sizeof(tsz) atIndex:1];
+                        [enc setBytes:&tileShifts length:sizeof(tileShifts) atIndex:2];
+                        [self dispatch:enc pipe:_tilePipe w:tw h:th];
+                    } else if (gmOk && _gmPipe) { // 6329: Global-Motion-warpte History
                         int32_t gsh[2] = { gmShiftX, gmShiftY };
                         [enc setTexture:histCur atIndex:2];
                         [enc setBytes:&effStr length:sizeof(effStr) atIndex:0];
