@@ -3411,11 +3411,11 @@ static long long g_pInterpFrames = 0; // 6338fix
                             }
                             float topMean = cntT ? (sumT / cntT) : mxL;
                             float meanEff = fmaxf(topMean * _autoFactor, 1e-5f);
-                            float ratio = 0.085f / meanEff;
+                            float ratio = 0.040f / meanEff; // 6355: Ziel zur Post-Gain-Skala
                             if (ratio < 0.92f || ratio > 1.08f) {
                                 float targetF = sqrtf(ratio) * _autoFactor;
                                 if (targetF < 0.65f) targetF = 0.65f;
-                                if (targetF > 1.50f) targetF = 1.50f;
+                                if (targetF > 1.35f) targetF = 1.35f; // 6355
                                 _autoFactor = _autoFactor * 0.85f + targetF * 0.15f;
                                 [udAG setDouble:(double)_autoFactor forKey:@"px.autoFactorLive"]; // 6354fix
                             }
