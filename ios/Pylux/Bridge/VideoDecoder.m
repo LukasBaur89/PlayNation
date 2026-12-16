@@ -2331,6 +2331,7 @@ static CVPixelBufferRef g_pMidPB = NULL; static BOOL g_pMidReady = NO; // 6338
 static CMTime g_pPrevPts = {0, 1, 0, 0}; static BOOL g_pPrevPtsValid = NO; // 6338
 static long long g_pInterpFrames = 0; // 6338fix
 static BOOL g_directPresented = NO; // 6356
+static __weak CAMetalLayer *g_pLayerRef; // 6359fix
 - (CVPixelBufferRef)newOutputBuffer:(int)w h:(int)h tenBit:(BOOL)tenBit CF_RETURNS_RETAINED {
     OSType fmt = tenBit ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA;
     if (_pool && (_poolW != w || _poolH != h || _poolFmt != fmt)) {
@@ -2989,8 +2990,8 @@ static BOOL g_directPresented = NO; // 6356
                                     { float f = 1.0f / 3.0f; int idx = _tFrame + 1; float r = 0.0f; while (idx > 0) { r += f * (float)(idx % 3); idx /= 3; f /= 3.0f; } jy = r - 0.5f; }
                                     uint32_t isz[2] = { (uint32_t)sw, (uint32_t)sh };
                                     uint32_t gsz[2] = { 48, 27 };
-                                    float2 jitV = { jx, jy };
-                                    float2 gmvV = { _prevGmX, _prevGmY };
+                                    float jitV[2] = { jx, jy }; // 6359fix
+                                    float gmvV[2] = { _prevGmX, _prevGmY }; // 6359fix
                                     if (!_prevInValid) {
                                         id<MTLBlitCommandEncoder> blit0 = [cb blitCommandEncoder];
                                         [blit0 copyFromTexture:srcTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(sw, sh, 1) toTexture:_texPrevIn destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
@@ -4219,7 +4220,7 @@ static pl_tex g_pTC;
 static int g_pSW, g_pSH;
 static BOOL g_pTenBit;
 static BOOL g_pReady;
-static __weak CAMetalLayer *g_pLayerRef;
+// 6359fix: Deklaration nach oben verlegt (vor PXCreateFSRBuffer/directRGB)
 // 6117: VK_EXT_metal_objects lets MetalFX read libplacebo's offscreen texture
 // directly instead of round-tripping through the CPU.
 static PFN_vkExportMetalObjectsEXT g_pExportMetal;
