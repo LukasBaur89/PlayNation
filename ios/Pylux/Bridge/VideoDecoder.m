@@ -1000,7 +1000,7 @@ static NSString *PXFSRShaderSource(void) {
      "    float3 c = src.read(gid).rgb;\n"
      "    float lc = dot(c, w3);\n"
      "    float acc = lc; float wsum = 1.0;\n"
-     "    const int offs[4] = {3, 9, -3, -9};\n"
+     "    const int offs[4] = {6, 18, -6, -18}; // 6366: groesserer Radius\n"
      "    for (int i = 0; i < 4; i++) {\n"
      "        acc += dot(src.read((uint2)clamp(p + int2(offs[i], 0), int2(0), mxp)).rgb, w3); wsum += 1.0;\n"
      "        acc += dot(src.read((uint2)clamp(p + int2(0, offs[i]), int2(0), mxp)).rgb, w3); wsum += 1.0;\n"
@@ -1008,8 +1008,8 @@ static NSString *PXFSRShaderSource(void) {
      "    float blur = acc / wsum;\n"
      "    float det = lc - blur;\n"
      "    float adet = abs(det);\n"
-     "    float gate = smoothstep(0.002, 0.020, adet) * (1.0 - smoothstep(0.15, 0.40, adet));\n"
-     "    float d = clamp(det * strength * gate, -0.08, 0.08);\n"
+     "    float gate = smoothstep(0.002, 0.020, adet) * (1.0 - smoothstep(0.20, 0.55, adet)); // 6366\n"
+     "    float d = clamp(det * strength * gate, -0.15, 0.15); // 6366\n"
      "    dst.write(float4(clamp(c + float3(d), 0.0, 8.0), 1.0), gid);\n"
      "}\n"
      "\n"
@@ -1144,7 +1144,7 @@ static NSString *PXFSRShaderSource(void) {
      "                           constant float2 &jit [[buffer(1)]],\n"
      "                           uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= isize.x || gid.y >= isize.y) return;\n"
-     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    constexpr sampler s(coord::normalized, filter::nearest, address::clamp_to_edge); // 6366: kein Bilinear-Blur\n"
      "    float2 uv = (float2(gid) - jit + 0.5) / float2(isize);\n"
      "    dst.write(float4(src.sample(s, uv).rgb, 1.0), gid);\n"
      "}\n"
@@ -3095,7 +3095,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                       [self dispatch:enc pipe:_mvExpandPipe w:sw h:sh]; }
                                     [enc endEncoding];
                                     BOOL jitOn = [udTS objectForKey:@"px.tempJitter"] ? [udTS boolForKey:@"px.tempJitter"] : NO; // 6363
-                                    float jitSignF = [udTS objectForKey:@"px.jitSign"] ? [udTS floatForKey:@"px.jitSign"] : -1.0f; // 6364
+                                    float jitSignF = [udTS objectForKey:@"px.jitSign"] ? [udTS floatForKey:@"px.jitSign"] : 1.0f; // 6366: gemessen besser
                                     if (jitOn) {
                                         enc = [cb computeCommandEncoder];
                                         [enc setTexture:srcTex atIndex:0];
@@ -5896,7 +5896,7 @@ static void PXPerfTickSample(void) {
         @"tempScalerOK": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempScalerOK"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempScalerOK"] : NO), // 6357
         @"tempJitter": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempJitter"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempJitter"] : NO), // 6363
         @"mvSign": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.mvSign"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.mvSign"] : -1.0), // 6364
-        @"jitSign": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.jitSign"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.jitSign"] : -1.0), // 6364
+        @"jitSign": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.jitSign"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.jitSign"] : 1.0), // 6366
         @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
