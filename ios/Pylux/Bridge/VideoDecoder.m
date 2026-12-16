@@ -3133,7 +3133,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                       [enc setTexture:_texMV atIndex:1];
                                       [enc setBytes:&isz length:sizeof(isz) atIndex:0];
                                       [enc setBytes:&mvSignF length:sizeof(mvSignF) atIndex:1];
-                                      [self dispatch:enc pipe:_mvExpandPipe w:sw h:sh]; }
+                                      [self dispatch:enc pipe:_mvExpandPipe w:sw h:sh]; [enc endEncoding]; } // 6368
                                     BOOL denseOn = [udTS objectForKey:@"px.denseFlow"] ? [udTS boolForKey:@"px.denseFlow"] : YES; // 6367
                                     float mvSignF2 = [udTS objectForKey:@"px.mvSign"] ? [udTS floatForKey:@"px.mvSign"] : -1.0f; // 6367
                                     if (denseOn) {
@@ -3147,8 +3147,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                         [self dispatch:enc pipe:_mvRefinePipe w:sw h:sh];
                                         [enc endEncoding];
                                     }
-                                    [enc endEncoding];
-                                    BOOL jitOn = [udTS objectForKey:@"px.tempJitter"] ? [udTS boolForKey:@"px.tempJitter"] : NO; // 6363
+                                    BOOL jitOn // 6368: stray endEncoding entfernt = [udTS objectForKey:@"px.tempJitter"] ? [udTS boolForKey:@"px.tempJitter"] : NO; // 6363
                                     float jitSignF = [udTS objectForKey:@"px.jitSign"] ? [udTS floatForKey:@"px.jitSign"] : 1.0f; // 6366: gemessen besser
                                     if (jitOn) {
                                         enc = [cb computeCommandEncoder];
