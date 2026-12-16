@@ -1630,7 +1630,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _tilePipe; // 6335
     id<MTLComputePipelineState> _interpPipe; // 6338
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
-    id<MTLTexture> _texPrevFinal, _texInterpMid; BOOL _prevFinalOK; CVPixelBufferRef _outMidPB; int _midW, _midH; BOOL _midTen; // 6338
+    id<MTLTexture> _texPrevFinal, _texInterpMid; BOOL _prevFinalOK; CVPixelBufferRef _outMidPool[3]; int _midRot; int _midW, _midH; BOOL _midTen; // 6338, 6342: Rotation
     CVPixelBufferRef _prevSrcPB; // 6328: Vorframe fuer Vision-Flow
     CVMetalTextureCacheRef _flowTexCache; // 6328
     CIContext *_flowCtx; // 6328: Skalierung der Flow-Eingaben
@@ -3230,7 +3230,7 @@ static long long g_pInterpFrames = 0; // 6338fix
         {
             NSUserDefaults *udI = [NSUserDefaults standardUserDefaults];
             interpOnHost = [udI objectForKey:@"px.frameInterp"] ? [udI boolForKey:@"px.frameInterp"] : NO;
-            if (interpOnHost && tileOk && _interpPipe && _prevFinalOK && storeTex) {
+            if (interpOnHost && tileOk && _interpPipe && _prevFinalOK && storeTex && gmErrAvg < 10.0f && (abs(gmShiftX) + abs(gmShiftY)) < 80) { // 6342: nur sicher+moderatem Tempo
                 if (!_texInterpMid || _midW != storeW || _midH != storeH) {
                     _texInterpMid = nil;
                     MTLTextureDescriptor *td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:storeTex.pixelFormat width:storeW height:storeH mipmapped:NO];
@@ -3238,20 +3238,23 @@ static long long g_pInterpFrames = 0; // 6338fix
                     td.storageMode = MTLStorageModePrivate;
                     _texInterpMid = [_device newTextureWithDescriptor:td];
                 }
-                if (!_outMidPB || _midW != storeW || _midH != storeH || _midTen != tenBit) {
-                    if (_outMidPB) { CVPixelBufferRelease(_outMidPB); _outMidPB = NULL; }
-                    _outMidPB = [self newOutputBuffer:storeW h:storeH tenBit:tenBit];
+                if (!_outMidPool[0] || _midW != storeW || _midH != storeH || _midTen != tenBit) {
+                    for (int mi = 0; mi < 3; mi++) { if (_outMidPool[mi]) { CVPixelBufferRelease(_outMidPool[mi]); _outMidPool[mi] = NULL; } } // 6342
+                    _outMidPool[0] = [self newOutputBuffer:storeW h:storeH tenBit:tenBit];
+                    _outMidPool[1] = [self newOutputBuffer:storeW h:storeH tenBit:tenBit];
+                    _outMidPool[2] = [self newOutputBuffer:storeW h:storeH tenBit:tenBit];
                     _midW = storeW; _midH = storeH; _midTen = tenBit;
                     _prevFinalOK = NO; // Groessewechsel: PrevFinal ungueltig
                 }
-                if (_texInterpMid && _prevFinalOK && _outMidPB) {
+                _midRot = (_midRot + 1) % 3; // 6342: naechster freier Slot
+                if (_texInterpMid && _prevFinalOK && _outMidPool[_midRot]) {
                     CVMetalTextureRef myRef = NULL, mcRef = NULL;
                     id<MTLTexture> myTex = nil, mcTex = nil;
                     if (tenBit) {
-                        CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _outMidPB, NULL, MTLPixelFormatR16Unorm, storeW, storeH, 0, &myRef);
-                        CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _outMidPB, NULL, MTLPixelFormatRG16Unorm, (storeW + 1) / 2, (storeH + 1) / 2, 1, &mcRef);
+                        CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _outMidPool[_midRot], NULL, MTLPixelFormatR16Unorm, storeW, storeH, 0, &myRef); // 6342
+                        CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _outMidPool[_midRot], NULL, MTLPixelFormatRG16Unorm, (storeW + 1) / 2, (storeH + 1) / 2, 1, &mcRef); // 6342
                     } else {
-                        CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _outMidPB, NULL, MTLPixelFormatBGRA8Unorm, storeW, storeH, 0, &myRef);
+                        CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _outMidPool[_midRot], NULL, MTLPixelFormatBGRA8Unorm, storeW, storeH, 0, &myRef); // 6342
                     }
                     myTex = myRef ? CVMetalTextureGetTexture(myRef) : nil;
                     mcTex = mcRef ? CVMetalTextureGetTexture(mcRef) : nil;
@@ -3278,7 +3281,7 @@ static long long g_pInterpFrames = 0; // 6338fix
                             [self dispatch:enc pipe:_bgraPipe w:storeW h:storeH];
                         }
                         [enc endEncoding];
-                        g_pMidPB = _outMidPB; g_pMidReady = YES; g_pInterpFrames++; // 6338fix
+                        g_pMidPB = _outMidPool[_midRot]; g_pMidReady = YES; g_pInterpFrames++; // 6342
                     }
                     if (myRef) CFRelease(myRef);
                     if (mcRef) CFRelease(mcRef);
