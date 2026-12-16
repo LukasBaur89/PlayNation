@@ -2118,8 +2118,10 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
             // Linear leaves the code values untouched; SDR 8-bit keeps perceptual.
             BOOL hdrFmt = (_intermediateFormat == MTLPixelFormatRGBA16Float ||
                            _intermediateFormat == MTLPixelFormatBGR10A2Unorm);
-            desc.colorProcessingMode = hdrFmt ? MTLFXSpatialScalerColorProcessingModeHDR
-                                             : MTLFXSpatialScalerColorProcessingModePerceptual; // 6325: PQ-Werte als HDR deklarieren (vorher Linear)
+            BOOL linFmt6351 = wantLin && (_intermediateFormat == MTLPixelFormatRGBA16Float); // 6351
+            desc.colorProcessingMode = linFmt6351 ? MTLFXSpatialScalerColorProcessingModeLinear
+                                             : (hdrFmt ? MTLFXSpatialScalerColorProcessingModeHDR
+                                             : MTLFXSpatialScalerColorProcessingModePerceptual); // 6351: Linear-Pfad als Linear deklarieren
             _scaler = [desc newSpatialScalerWithDevice:_device];
             if (!_scaler && hdrFmt) { // 6325: HDR-Modus abgelehnt -> Linear als Fallback
                 desc.colorProcessingMode = MTLFXSpatialScalerColorProcessingModeLinear;
