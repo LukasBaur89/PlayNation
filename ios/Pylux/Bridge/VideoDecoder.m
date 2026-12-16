@@ -348,6 +348,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:[v integerValue] forKey:@"px.tempResetMode"];
         } else if ([k isEqualToString:@"tempRecreate"] || [k isEqualToString:@"px.tempRecreate"]) { // 6369
             [ud2 setInteger:[v integerValue] forKey:@"px.tempRecreate"];
+        } else if ([k isEqualToString:@"tempKernelMask"] || [k isEqualToString:@"px.tempKernelMask"]) { // 6373
+            [ud2 setInteger:[v integerValue] forKey:@"px.tempKernelMask"];
         } else if ([k isEqualToString:@"tempOut1080"] || [k isEqualToString:@"px.tempOut1080"]) { // 6370
             [ud2 setBool:([v intValue] != 0) forKey:@"px.tempOut1080"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
@@ -3152,7 +3154,9 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     }
                                     BOOL denseOn = NO; BOOL jitOn = NO; float jitSignF = 1.0f; float mvSignF2 = -1.0f; // 6369fix: Deklarationen ausserhalb kernelsOn
                                     BOOL kernelsOn = [udTS objectForKey:@"px.tempKernels"] ? [udTS boolForKey:@"px.tempKernels"] : YES; // 6369
+                                    int tMask = [udTS objectForKey:@"px.tempKernelMask"] ? [udTS integerForKey:@"px.tempKernelMask"] : 31; // 6373
                                     if (kernelsOn) {
+                                    if (tMask & 1) { // 6373 est
                                     enc = [cb computeCommandEncoder];
                                     [enc setTexture:_texPrevIn atIndex:0];
                                     [enc setTexture:srcTex atIndex:1];
@@ -3161,6 +3165,8 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     [enc setBytes:&gsz length:sizeof(gsz) atIndex:1];
                                     [self dispatch:enc pipe:_mvEstPipe w:96 h:54]; // 6372
                                     [enc endEncoding];
+                                    } // 6373 est zu
+                                    if (tMask & 2) { // 6373 smooth
                                     enc = [cb computeCommandEncoder];
                                     [enc setTexture:_texMVGrid atIndex:0];
                                     [enc setTexture:srcTex atIndex:1];
@@ -3169,6 +3175,8 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     [enc setBytes:&isz length:sizeof(isz) atIndex:1];
                                     [self dispatch:enc pipe:_mvSmoothPipe w:96 h:54]; // 6372
                                     [enc endEncoding];
+                                    } // 6373 smooth zu
+                                    if (tMask & 4) { // 6373 fused
                                     enc = [cb computeCommandEncoder];
                                     [enc setTexture:_texMVGrid2 atIndex:0]; // 6361
                                     { float mvSignF = [udTS objectForKey:@"px.mvSign"] ? [udTS floatForKey:@"px.mvSign"] : -1.0f; // 6364
@@ -3179,9 +3187,10 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                       [enc setBytes:&gmvF length:sizeof(gmvF) atIndex:1]; // 6371
                                       [enc setBytes:&mvSignF length:sizeof(mvSignF) atIndex:2];
                                       [self dispatch:enc pipe:_mvExpDepthPipe w:sw h:sh]; [enc endEncoding]; } // 6371
+                                    } // 6373 fused zu
                                     denseOn = [udTS objectForKey:@"px.denseFlow"] ? [udTS boolForKey:@"px.denseFlow"] : YES; // 6367/6369fix
                                     mvSignF2 = [udTS objectForKey:@"px.mvSign"] ? [udTS floatForKey:@"px.mvSign"] : -1.0f; // 6367/6369fix
-                                    if (denseOn) {
+                                    if (denseOn && (tMask & 8)) { // 6373 refine
                                         enc = [cb computeCommandEncoder];
                                         [enc setTexture:_texPrevIn atIndex:0];
                                         [enc setTexture:srcTex atIndex:1];
@@ -3194,7 +3203,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     }
                                     jitOn = [udTS objectForKey:@"px.tempJitter"] ? [udTS boolForKey:@"px.tempJitter"] : NO; // 6363/6369fix
                                     jitSignF = [udTS objectForKey:@"px.jitSign"] ? [udTS floatForKey:@"px.jitSign"] : 1.0f; // 6366/6369fix
-                                    if (jitOn) {
+                                    if (jitOn && (tMask & 16)) { // 6373 jitter
                                         enc = [cb computeCommandEncoder];
                                         [enc setTexture:srcTex atIndex:0];
                                         [enc setTexture:_texJit atIndex:1];
@@ -6000,6 +6009,7 @@ static void PXPerfTickSample(void) {
         @"tempResetMode": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempResetMode"]), // 6369
         @"tempRecreate": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempRecreate"]), // 6369
         @"tempOut1080": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempOut1080"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempOut1080"] : YES), // 6370
+        @"tempKernelMask": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempKernelMask"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempKernelMask"] : 31), // 6373
         @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
