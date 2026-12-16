@@ -324,6 +324,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.directRGB"];
         } else if ([k isEqualToString:@"tempScaler"] || [k isEqualToString:@"px.tempScaler"]) { // 6357
             [ud2 setBool:([v intValue] != 0) forKey:@"px.tempScaler"];
+        } else if ([k isEqualToString:@"tempJitter"] || [k isEqualToString:@"px.tempJitter"]) { // 6361
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.tempJitter"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
             [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
         } else if ([k isEqualToString:@"flowScale"] || [k isEqualToString:@"px.flowScale"]) { // 6331
@@ -1086,6 +1088,29 @@ static NSString *PXFSRShaderSource(void) {
      "            }\n"
      "        }\n"
      "    }\n"
+     "    { // 6361: Subpixel-Parabel um bestes Integer-MV\n"
+     "        float eC = bestErr;\n"
+     "        float2 dirs[4] = { float2(1.0, 0.0), float2(-1.0, 0.0), float2(0.0, 1.0), float2(0.0, -1.0) };\n"
+     "        float errs[4] = { 0.0, 0.0, 0.0, 0.0 };\n"
+     "        for (int k = 0; k < 4; k++) {\n"
+     "            float2 disp = best + dirs[k];\n"
+     "            float err = 0.0;\n"
+     "            for (int oy = -15; oy <= 15; oy += 5) {\n"
+     "                for (int ox = -15; ox <= 15; ox += 5) {\n"
+     "                    float2 off = float2((float)ox, (float)oy);\n"
+     "                    float lc = dot(cur.sample(s, (center + off) / float2(isize)).rgb, w3);\n"
+     "                    float lp = dot(prev.sample(s, (center + off - disp) / float2(isize)).rgb, w3);\n"
+     "                    err += abs(lc - lp);\n"
+     "                }\n"
+     "            }\n"
+     "            errs[k] = err;\n"
+     "        }\n"
+     "        float denX = max(errs[0] - 2.0 * eC + errs[1], 1e-4);\n"
+     "        float denY = max(errs[2] - 2.0 * eC + errs[3], 1e-4);\n"
+     "        float oxs = clamp(0.5 * (errs[1] - errs[0]) / denX, -1.0, 1.0);\n"
+     "        float oys = clamp(0.5 * (errs[3] - errs[2]) / denY, -1.0, 1.0);\n"
+     "        best += float2(oxs, oys);\n"
+     "    }\n"
      "    dst.write(float4(best.x, best.y, 0.0, 1.0), gid);\n"
      "}\n"
      "\n"
@@ -1124,8 +1149,34 @@ static NSString *PXFSRShaderSource(void) {
      "    float2 uv = (float2(gid) + 0.5) / float2(isize);\n"
      "    float2 v = mv.sample(s, uv).rg;\n"
      "    float rel = length(v - gmv);\n"
-     "    float d = clamp(0.8 / (rel * 2.0 + 0.8), 0.0, 1.0);\n"
+     "    float d = mix(1.0, clamp(0.8 / (rel * 2.0 + 0.8), 0.0, 1.0), 0.5); // 6361: halb-konstant\n"
      "    dst.write(float4(d, 0.0, 0.0, 1.0), gid);\n"
+     "}\n"
+     "\n"
+     "// 6361: MV-Glattung (luma-gefuehrt, Grid->Grid2).\n"
+     "kernel void px_mv_smooth(texture2d<float, access::sample> gridIn [[texture(0)]],\n"
+     "                         texture2d<float, access::sample> cur [[texture(1)]],\n"
+     "                         texture2d<float, access::write> gridOut [[texture(2)]],\n"
+     "                         constant uint2 &gsize [[buffer(0)]],\n"
+     "                         constant uint2 &isize [[buffer(1)]],\n"
+     "                         uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= gsize.x || gid.y >= gsize.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float3 w3 = float3(0.2126, 0.7152, 0.0722);\n"
+     "    float2 guv = (float2(gid) + 0.5) / float2(gsize);\n"
+     "    float lumC = dot(cur.sample(s, guv).rgb, w3);\n"
+     "    float2 acc = gridIn.sample(s, guv).rg * 2.0;\n"
+     "    float wsum = 2.0;\n"
+     "    const int2 noff[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };\n"
+     "    for (int i = 0; i < 4; i++) {\n"
+     "        float2 nuv = guv + float2(noff[i]) / float2(gsize);\n"
+     "        float lumN = dot(cur.sample(s, nuv).rgb, w3);\n"
+     "        float dl = lumN - lumC;\n"
+     "        float w = exp(-(dl * dl) / 0.002);\n"
+     "        acc += gridIn.sample(s, nuv).rg * w;\n"
+     "        wsum += w;\n"
+     "    }\n"
+     "    gridOut.write(float4(acc / wsum, 0.0, 1.0), gid);\n"
      "}\n"
      "\n"
      "kernel void px_copy_hdr16(texture2d<float, access::sample> src [[texture(0)]],\n"
@@ -1884,7 +1935,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _lcPipe; // 6353
     id<MTLComputePipelineState> _directPipe; // 6356
     id<MTLFXTemporalScaler> _tScaler; id<MTLTexture> _texMV, _texDepthDummy; float _prevTileShifts[40][2]; int _tFrame; BOOL _tResetPending; id<MTLComputePipelineState> _mvPipe; // 6357
-    id<MTLTexture> _texMVGrid, _texJit, _texDepthFull, _texPrevIn; BOOL _prevInValid; float _prevGmX, _prevGmY, _prevGmErr; id<MTLComputePipelineState> _mvEstPipe, _mvExpandPipe, _jitCopyPipe, _depthParaPipe; // 6358
+    id<MTLTexture> _texMVGrid, _texMVGrid2, _texJit, _texDepthFull, _texPrevIn; BOOL _prevInValid; float _prevGmX, _prevGmY, _prevGmErr; id<MTLComputePipelineState> _mvEstPipe, _mvExpandPipe, _jitCopyPipe, _depthParaPipe, _mvSmoothPipe; // 6358/6361
     BOOL _tInitDone, _tFailed; int _tResetCd; // 6360
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
     id<MTLTexture> _texLC; int _lcW, _lcH; MTLPixelFormat _lcFmt; // 6353
@@ -2000,6 +2051,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _mvExpandPipe = [self pipeline:lib name:@"px_mv_expand"]; // 6358
     _jitCopyPipe = [self pipeline:lib name:@"px_jitter_copy"]; // 6358
     _depthParaPipe = [self pipeline:lib name:@"px_depth_para"]; // 6358
+    _mvSmoothPipe = [self pipeline:lib name:@"px_mv_smooth"]; // 6361
     _yuvLinPipe = [self pipeline:lib name:@"px_yuv_to_rgba_lin"]; // 6326
     _p010LinPipe = [self pipeline:lib name:@"px_store_p010_lin"]; // 6326
     _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
@@ -2947,8 +2999,8 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                     {
                         NSUserDefaults *udTS = [NSUserDefaults standardUserDefaults];
                         BOOL tsOn = [udTS objectForKey:@"px.tempScaler"] ? [udTS boolForKey:@"px.tempScaler"] : NO;
-                        if (!tsOn && _tScaler) { _tScaler = nil; _texMV = nil; _texMVGrid = nil; _texJit = nil; _texDepthFull = nil; _texDepthDummy = nil; _texPrevIn = nil; _prevInValid = NO; _tInitDone = NO; _tFailed = NO; _tFrame = 0; _tResetCd = 0; } // 6360: Release bei Aus
-                        if (tsOn && (_tFrame % 120) == 0 && os_proc_available_memory() < (size_t)1800 * 1024 * 1024) { _tScaler = nil; _texMV = nil; _texMVGrid = nil; _texJit = nil; _texDepthFull = nil; _texDepthDummy = nil; _texPrevIn = nil; _prevInValid = NO; _tInitDone = NO; _tFailed = NO; _tFrame = 0; _tResetCd = 0; _tFailed = YES; [udTS setBool:NO forKey:@"px.tempScaler"]; tsOn = NO; } // 6360: Watchdog
+                        if (!tsOn && _tScaler) { _tScaler = nil; _texMV = nil; _texMVGrid = nil; _texJit = nil; _texDepthFull = nil; _texDepthDummy = nil; _texMVGrid2 = nil; // 6361 _texPrevIn = nil; _prevInValid = NO; _tInitDone = NO; _tFailed = NO; _tFrame = 0; _tResetCd = 0; } // 6360: Release bei Aus
+                        if (tsOn && (_tFrame % 120) == 0 && os_proc_available_memory() < (size_t)1800 * 1024 * 1024) { _tScaler = nil; _texMV = nil; _texMVGrid = nil; _texJit = nil; _texDepthFull = nil; _texDepthDummy = nil; _texMVGrid2 = nil; // 6361 _texPrevIn = nil; _prevInValid = NO; _tInitDone = NO; _tFailed = NO; _tFrame = 0; _tResetCd = 0; _tFailed = YES; [udTS setBool:NO forKey:@"px.tempScaler"]; tsOn = NO; } // 6360: Watchdog
                         if (_tResetCd > 0) _tResetCd--; // 6360
                         if (tsOn && !_tFailed && _mvPipe && srcTex && _texRcas) {
                             if (!_tScaler && @available(iOS 16.0, *)) {
@@ -2981,6 +3033,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     gd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
                                     gd.storageMode = MTLStorageModePrivate;
                                     _texMVGrid = [_device newTextureWithDescriptor:gd];
+                                    _texMVGrid2 = [_device newTextureWithDescriptor:gd]; // 6361
                                     MTLTextureDescriptor *jd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_intermediateFormat width:sw height:sh mipmapped:NO];
                                     jd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
                                     jd.storageMode = MTLStorageModePrivate;
@@ -2988,10 +3041,10 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     _texPrevIn = [_device newTextureWithDescriptor:jd];
                                     _prevInValid = NO;
                                     _tInitDone = YES; // 6360
-                                    if (!_texMV || !_texMVGrid || !_texJit || !_texDepthFull || !_texPrevIn) _tFailed = YES; // 6360
+                                    if (!_texMV || !_texMVGrid || !_texMVGrid2 || !_texJit || !_texDepthFull || !_texPrevIn) _tFailed = YES; // 6360/6361
                                     _tResetPending = YES;
                                 }
-                                if (_texMV && _texMVGrid && _texJit && _texDepthFull && _texPrevIn) {
+                                if (_texMV && _texMVGrid && _texMVGrid2 && _texJit && _texDepthFull && _texPrevIn) { // 6361
                                     _tFrame++;
                                     float jx = 0.0f, jy = 0.0f;
                                     { float f = 0.5f; int idx = _tFrame + 1; float r = 0.0f; while (idx > 0) { r += f * (float)(idx % 2); idx /= 2; f *= 0.5f; } jx = r - 0.5f; }
@@ -3016,17 +3069,28 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     [enc endEncoding];
                                     enc = [cb computeCommandEncoder];
                                     [enc setTexture:_texMVGrid atIndex:0];
+                                    [enc setTexture:srcTex atIndex:1];
+                                    [enc setTexture:_texMVGrid2 atIndex:2];
+                                    [enc setBytes:&gsz length:sizeof(gsz) atIndex:0];
+                                    [enc setBytes:&isz length:sizeof(isz) atIndex:1];
+                                    [self dispatch:enc pipe:_mvSmoothPipe w:48 h:27]; // 6361
+                                    [enc endEncoding];
+                                    enc = [cb computeCommandEncoder];
+                                    [enc setTexture:_texMVGrid2 atIndex:0]; // 6361
                                     [enc setTexture:_texMV atIndex:1];
                                     [enc setBytes:&isz length:sizeof(isz) atIndex:0];
                                     [self dispatch:enc pipe:_mvExpandPipe w:sw h:sh];
                                     [enc endEncoding];
-                                    enc = [cb computeCommandEncoder];
-                                    [enc setTexture:srcTex atIndex:0];
-                                    [enc setTexture:_texJit atIndex:1];
-                                    [enc setBytes:&isz length:sizeof(isz) atIndex:0];
-                                    [enc setBytes:&jitV length:sizeof(jitV) atIndex:1];
-                                    [self dispatch:enc pipe:_jitCopyPipe w:sw h:sh];
-                                    [enc endEncoding];
+                                    BOOL jitOn = [udTS objectForKey:@"px.tempJitter"] ? [udTS boolForKey:@"px.tempJitter"] : YES; // 6361
+                                    if (jitOn) {
+                                        enc = [cb computeCommandEncoder];
+                                        [enc setTexture:srcTex atIndex:0];
+                                        [enc setTexture:_texJit atIndex:1];
+                                        [enc setBytes:&isz length:sizeof(isz) atIndex:0];
+                                        [enc setBytes:&jitV length:sizeof(jitV) atIndex:1];
+                                        [self dispatch:enc pipe:_jitCopyPipe w:sw h:sh];
+                                        [enc endEncoding];
+                                    }
                                     enc = [cb computeCommandEncoder];
                                     [enc setTexture:_texMV atIndex:0];
                                     [enc setTexture:_texDepthFull atIndex:1];
@@ -3034,12 +3098,12 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     [enc setBytes:&gmvV length:sizeof(gmvV) atIndex:1];
                                     [self dispatch:enc pipe:_depthParaPipe w:sw h:sh];
                                     [enc endEncoding];
-                                    _tScaler.colorTexture = _texJit;
+                                    _tScaler.colorTexture = jitOn ? _texJit : srcTex; // 6361
                                     _tScaler.depthTexture = _texDepthFull;
                                     _tScaler.motionTexture = _texMV;
                                     _tScaler.outputTexture = _texRcas;
-                                    _tScaler.jitterOffsetX = jx;
-                                    _tScaler.jitterOffsetY = jy;
+                                    _tScaler.jitterOffsetX = jitOn ? jx : 0.0f; // 6361
+                                    _tScaler.jitterOffsetY = jitOn ? jy : 0.0f; // 6361
                                     _tScaler.motionVectorScaleX = 1.0f;
                                     _tScaler.motionVectorScaleY = 1.0f;
                                     _tScaler.reset = _tResetPending || ((_prevGmErr > 15.0f) && (_tResetCd <= 0)); // 6360 Cooldown
@@ -5816,6 +5880,7 @@ static void PXPerfTickSample(void) {
         @"autoFactor": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.autoFactorLive"] ? [[NSUserDefaults standardUserDefaults] doubleForKey:@"px.autoFactorLive"] : 1.0), // 6354fix
         @"directRGB": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.directRGB"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.directRGB"] : NO), // 6356
         @"tempScalerOK": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempScalerOK"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempScalerOK"] : NO), // 6357
+        @"tempJitter": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempJitter"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempJitter"] : YES), // 6361
         @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
