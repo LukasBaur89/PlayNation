@@ -302,6 +302,11 @@ static void PXApplyLiveParams(void) {
             if (f < 0.65f) f = 0.65f;
             if (f > 1.10f) f = 1.10f;
             [ud2 setFloat:f forKey:@"px.saturation"];
+        } else if ([k isEqualToString:@"tonemap"] || [k isEqualToString:@"px.tonemap"]) { // 6346
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.tonemap"];
         } else if ([k isEqualToString:@"dehaze"] || [k isEqualToString:@"px.dehaze"]) { // 6345
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
@@ -757,9 +762,11 @@ static NSString *PXFSRShaderSource(void) {
      "                          constant float &shadowLift [[buffer(1)]], // 6331\n"
      "                          constant float &paperWhite [[buffer(2)]], // 6333\n"
      "                          constant float &saturation [[buffer(3)]], // 6344\n"
+     "                          constant float &tonemap [[buffer(4)]], // 6346\n"
      "                          uint2 ip [[thread_position_in_grid]]) {\n"
      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
      "    float3 rgb = src.read(ip).rgb;\n"
+     "    { float tmK = tonemap * 2.5; rgb = rgb * (1.0 + tmK * 0.18) / (1.0 + tmK * rgb); } // 6346: Schulter, bei 0 identisch\n"
      "    rgb = float3(px_pq_oetf(rgb.r), px_pq_oetf(rgb.g), px_pq_oetf(rgb.b)); // 6326: linear -> PQ\n"
      "    float lum0 = dot(rgb, float3(0.2627, 0.6780, 0.0593)); // 6332: Lift in PQ-Domaene\n"
      "    rgb += float3(shadowLift * (1.0 - smoothstep(0.0, 0.30, lum0))); // 6332: nur Tiefen\n"
@@ -779,6 +786,7 @@ static NSString *PXFSRShaderSource(void) {
      "        float3 d = src.read(uint2(clamp(p + int2(0, 1), int2(0), mx))).rgb;\n"
      "        float3 e = src.read(uint2(clamp(p + int2(1, 1), int2(0), mx))).rgb;\n"
      "        float3 avg = (a + c + d + e) * 0.25;\n"
+     "    { float tmK = tonemap * 2.5; avg = avg * (1.0 + tmK * 0.18) / (1.0 + tmK * avg); } // 6346\n"
      "    avg = float3(px_pq_oetf(avg.r), px_pq_oetf(avg.g), px_pq_oetf(avg.b)); // 6326\n"
      "        float lumA = dot(avg, float3(0.2627, 0.6780, 0.0593)); // 6332\n"
      "        avg += float3(shadowLift * (1.0 - smoothstep(0.0, 0.30, lumA))); // 6332\n"
@@ -3416,7 +3424,7 @@ static long long g_pInterpFrames = 0; // 6338fix
                         if (tenBit) {
                             [enc setTexture:mcTex atIndex:2];
                             [enc setBytes:&isz length:sizeof(isz) atIndex:0];
-                            if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; float satA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0f; [enc setBytes:&satA length:sizeof(satA) atIndex:3]; } // 6344
+                            if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; float satA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0f; [enc setBytes:&satA length:sizeof(satA) atIndex:3]; float tmA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.tonemap"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tonemap"] : 0.0f; [enc setBytes:&tmA length:sizeof(tmA) atIndex:4]; } // 6346
                             [self dispatch:enc pipe:(_useLinYuv && _p010LinPipe) ? _p010LinPipe : _p010Pipe w:storeW h:storeH];
                         } else {
                             [enc setBytes:&isz length:sizeof(isz) atIndex:0];
@@ -3439,7 +3447,7 @@ static long long g_pInterpFrames = 0; // 6338fix
             [enc setTexture:oyTex atIndex:1];
             [enc setTexture:ocTex atIndex:2];
             [enc setBytes:&storeSize length:sizeof(storeSize) atIndex:0];
-            if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; float satA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0f; [enc setBytes:&satA length:sizeof(satA) atIndex:3]; } // 6344
+            if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; float satA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0f; [enc setBytes:&satA length:sizeof(satA) atIndex:3]; float tmA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.tonemap"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tonemap"] : 0.0f; [enc setBytes:&tmA length:sizeof(tmA) atIndex:4]; } // 6346
             [self dispatch:enc pipe:(_useLinYuv && _p010LinPipe) ? _p010LinPipe : _p010Pipe w:storeW h:storeH]; // 6326
         } else {
             [enc setTexture:storeTex atIndex:0];
@@ -5366,6 +5374,7 @@ static void PXPerfTickSample(void) {
         @"paperWhite": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0), // 6333
         @"detailAmt": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.detailAmt"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.detailAmt"] : 0.0), // 6337
         @"saturation": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0), // 6344
+        @"tonemap": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tonemap"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tonemap"] : 0.0), // 6346
         @"dehaze": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.dehaze"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.dehaze"] : 0.0), // 6345
         @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
