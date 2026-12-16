@@ -297,6 +297,11 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 0.05f) f = 0.05f;
             [ud2 setFloat:f forKey:@"px.detailFloor"];
+        } else if ([k isEqualToString:@"saturation"] || [k isEqualToString:@"px.saturation"]) { // 6344
+            float f = [v floatValue];
+            if (f < 0.65f) f = 0.65f;
+            if (f > 1.10f) f = 1.10f;
+            [ud2 setFloat:f forKey:@"px.saturation"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
             [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
         } else if ([k isEqualToString:@"flowScale"] || [k isEqualToString:@"px.flowScale"]) { // 6331
@@ -746,6 +751,7 @@ static NSString *PXFSRShaderSource(void) {
      "                          constant uint2 &size [[buffer(0)]],\n"
      "                          constant float &shadowLift [[buffer(1)]], // 6331\n"
      "                          constant float &paperWhite [[buffer(2)]], // 6333\n"
+     "                          constant float &saturation [[buffer(3)]], // 6344\n"
      "                          uint2 ip [[thread_position_in_grid]]) {\n"
      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
      "    float3 rgb = src.read(ip).rgb;\n"
@@ -754,6 +760,8 @@ static NSString *PXFSRShaderSource(void) {
      "    rgb += float3(shadowLift * (1.0 - smoothstep(0.0, 0.30, lum0))); // 6332: nur Tiefen\n"
      "    float pwBell = smoothstep(0.15, 0.45, lum0) * (1.0 - smoothstep(0.65, 0.90, lum0)); // 6333\n"
      "    rgb *= (1.0 - 0.25 * paperWhite * pwBell); // 6333: nur Mitten\n"
+     "    float lumS = dot(rgb, float3(0.2126, 0.7152, 0.0722)); // 6344\n"
+     "    rgb = mix(float3(lumS), rgb, saturation); // 6344\n"
      "    float y = 0.2627 * rgb.r + 0.6780 * rgb.g + 0.0593 * rgb.b;\n"
      // 6319: kein Dither-Rauschen mehr im 10-Bit-Store.
      "    float y10 = clamp(64.0 + 876.0 * y, 64.0, 940.0);\n"
@@ -771,6 +779,8 @@ static NSString *PXFSRShaderSource(void) {
      "        avg += float3(shadowLift * (1.0 - smoothstep(0.0, 0.30, lumA))); // 6332\n"
      "        float pwBellA = smoothstep(0.15, 0.45, lumA) * (1.0 - smoothstep(0.65, 0.90, lumA)); // 6333\n"
      "        avg *= (1.0 - 0.25 * paperWhite * pwBellA); // 6333\n"
+     "        float lumSA = dot(avg, float3(0.2126, 0.7152, 0.0722)); // 6344\n"
+     "        avg = mix(float3(lumSA), avg, saturation); // 6344\n"
      "        float yy = 0.2627 * avg.r + 0.6780 * avg.g + 0.0593 * avg.b;\n"
      "        float cb = (avg.b - yy) / 1.8814;\n"
      "        float cr = (avg.r - yy) / 1.4746;\n"
@@ -3274,7 +3284,7 @@ static long long g_pInterpFrames = 0; // 6338fix
                         if (tenBit) {
                             [enc setTexture:mcTex atIndex:2];
                             [enc setBytes:&isz length:sizeof(isz) atIndex:0];
-                            if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; } // 6338
+                            if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; float satA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0f; [enc setBytes:&satA length:sizeof(satA) atIndex:3]; } // 6344
                             [self dispatch:enc pipe:(_useLinYuv && _p010LinPipe) ? _p010LinPipe : _p010Pipe w:storeW h:storeH];
                         } else {
                             [enc setBytes:&isz length:sizeof(isz) atIndex:0];
@@ -3297,7 +3307,7 @@ static long long g_pInterpFrames = 0; // 6338fix
             [enc setTexture:oyTex atIndex:1];
             [enc setTexture:ocTex atIndex:2];
             [enc setBytes:&storeSize length:sizeof(storeSize) atIndex:0];
-            if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; } // 6333
+            if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; float satA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0f; [enc setBytes:&satA length:sizeof(satA) atIndex:3]; } // 6344
             [self dispatch:enc pipe:(_useLinYuv && _p010LinPipe) ? _p010LinPipe : _p010Pipe w:storeW h:storeH]; // 6326
         } else {
             [enc setTexture:storeTex atIndex:0];
@@ -5223,6 +5233,7 @@ static void PXPerfTickSample(void) {
         @"shadowLift": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0), // 6331
         @"paperWhite": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0), // 6333
         @"detailAmt": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.detailAmt"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.detailAmt"] : 0.0), // 6337
+        @"saturation": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0), // 6344
         @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
