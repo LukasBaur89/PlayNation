@@ -1630,7 +1630,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _tilePipe; // 6335
     id<MTLComputePipelineState> _interpPipe; // 6338
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
-    id<MTLTexture> _texPrevFinal, _texInterpMid; BOOL _prevFinalOK; CVPixelBufferRef _outMidPB; int _midW, _midH; BOOL _midTen; long long _interpFrames; // 6338
+    id<MTLTexture> _texPrevFinal, _texInterpMid; BOOL _prevFinalOK; CVPixelBufferRef _outMidPB; int _midW, _midH; BOOL _midTen; // 6338
     CVPixelBufferRef _prevSrcPB; // 6328: Vorframe fuer Vision-Flow
     CVMetalTextureCacheRef _flowTexCache; // 6328
     CIContext *_flowCtx; // 6328: Skalierung der Flow-Eingaben
@@ -2056,6 +2056,9 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     }
 }
 
+static CVPixelBufferRef g_pMidPB = NULL; static BOOL g_pMidReady = NO; // 6338
+static CMTime g_pPrevPts = {0, 1, 0, 0}; static BOOL g_pPrevPtsValid = NO; // 6338
+static long long g_pInterpFrames = 0; // 6338fix
 - (CVPixelBufferRef)newOutputBuffer:(int)w h:(int)h tenBit:(BOOL)tenBit CF_RETURNS_RETAINED {
     OSType fmt = tenBit ? kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange : kCVPixelFormatType_32BGRA;
     if (_pool && (_poolW != w || _poolH != h || _poolFmt != fmt)) {
@@ -3266,7 +3269,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                             [self dispatch:enc pipe:_bgraPipe w:storeW h:storeH];
                         }
                         [enc endEncoding];
-                        g_pMidPB = _outMidPB; g_pMidReady = YES; _interpFrames++;
+                        g_pMidPB = _outMidPB; g_pMidReady = YES; g_pInterpFrames++; // 6338fix
                     }
                     if (myRef) CFRelease(myRef);
                     if (mcRef) CFRelease(mcRef);
@@ -5208,7 +5211,7 @@ static void PXPerfTickSample(void) {
         @"shadowLift": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0), // 6331
         @"paperWhite": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0), // 6333
         @"detailAmt": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.detailAmt"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.detailAmt"] : 0.0), // 6337
-        @"tileInterp": @(_interpFrames), // 6338: Mid-Frames gesamt
+        @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
         @"brMode":   @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateMode"]),
@@ -6646,8 +6649,6 @@ static CVPixelBufferRef PXCreateFSRBuffer(CVPixelBufferRef src) {
 
 // MARK: - Async display enqueue (keeps the decoder thread free)
 
-static CVPixelBufferRef g_pMidPB = NULL; static BOOL g_pMidReady = NO; // 6338
-static CMTime g_pPrevPts = {0, 1, 0, 0}; static BOOL g_pPrevPtsValid = NO; // 6338
 static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
                            CVImageBufferRef displayBuffer,
                            CMTime pts,
