@@ -1301,7 +1301,7 @@ static NSString *PXFSRShaderSource(void) {
      "    if (sEdge > best) { best = sEdge; col = float3(1.0, 1.0, 1.0); }\n"
      "    if (sNoise > best) { best = sNoise; col = float3(0.55, 0.32, 0.1); }\n"
      "    if (sDark > best) { best = sDark; col = float3(0.15, 0.2, 0.75); }\n"
-     "    if (d.a * 0.35 > best) { best = d.a * 0.35; col = float3(0.1, 0.9, 0.9); }\n"
+     "    if (d.a > 0.85 && d.a * 0.35 > best) { best = d.a * 0.35; col = float3(0.1, 0.9, 0.9); } // 6393\n"
      "    float a = (best < 0.25) ? 0.0 : clamp(best * 1.4, 0.0, 0.7);\n"
      "    dst.write(float4(mix(c, col, a), 1.0), gid);\n"
      "}\n"
