@@ -3641,73 +3641,7 @@ extern uint32_t PXVisionFmt(void);
                                     [blit1 copyFromTexture:srcTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(sw, sh, 1) toTexture:_texPrevIn destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
                                     [blit1 endEncoding];
                                     useTemp = YES;
-                                    { float spatAmt = [udTS objectForKey:@"px.tempSpatAmt"] ? [udTS floatForKey:@"px.tempSpatAmt"] : 0.6f; // 6397
-                                      float pipAmt = [udTS objectForKey:@"px.tempPiperAmt"] ? [udTS floatForKey:@"px.tempPiperAmt"] : 0.0f; // 6398
-                                      id<MTLTexture> aiTex = nil; float useAmt = 0.0f;
-                                      if (!_tOut1080 && pipAmt > 0.001f) { // 6398 Piper-Versuch
-                                          int pw = PXPiperInW(); int ph = PXPiperInH();
-                                          if (pw > 0 && ph > 0) {
-                                              if (!_piperInBuf || CVPixelBufferGetWidth(_piperInBuf) != (size_t)pw || CVPixelBufferGetHeight(_piperInBuf) != (size_t)ph) {
-                                                  if (_piperInBuf) CVPixelBufferRelease(_piperInBuf);
-                                                  NSDictionary *piperAttrs = @{(__bridge NSString *)kCVPixelBufferMetalCompatibilityKey: @YES}; // 6398
-                                                  CVPixelBufferCreate(kCFAllocatorDefault, pw, ph, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)piperAttrs, &_piperInBuf);
-                                              }
-                                              if (_piperInBuf) {
-                                                  CVMetalTextureRef inRef = NULL;
-                                                  if (CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _piperInBuf, NULL, MTLPixelFormatBGRA8Unorm, pw, ph, 0, &inRef) == kCVReturnSuccess) {
-                                                      id<MTLTexture> inTex = CVMetalTextureGetTexture(inRef);
-                                                      uint32_t psz[2] = { (uint32_t)pw, (uint32_t)ph };
-                                                      enc = [cb computeCommandEncoder];
-                                                      [enc setTexture:srcTex atIndex:0];
-                                                      [enc setTexture:inTex atIndex:1];
-                                                      [enc setBytes:&psz length:sizeof(psz) atIndex:0];
-                                                      [self dispatch:enc pipe:_copyHdrPipe w:pw h:ph];
-                                                      [enc endEncoding];
-                                                      PXPiperSubmit(_piperInBuf);
-                                                      CFRelease(inRef);
-                                                  }
-                                              }
-                                          }
-                                          CVPixelBufferRef pb = PXPiperLatest();
-                                          [[NSUserDefaults standardUserDefaults] setBool:(PXPiperOK() != 0) forKey:@"px.piperOK"]; // 6398
-                                          if (pb && PXPiperDivisor() <= 3) {
-                                              size_t bppP = CVPixelBufferGetWidth(pb) ? (CVPixelBufferGetBytesPerRow(pb) / CVPixelBufferGetWidth(pb)) : 0;
-                                              MTLPixelFormat pf = (bppP == 4) ? MTLPixelFormatBGRA8Unorm : (bppP == 8) ? MTLPixelFormatRG32Float : (bppP == 16) ? MTLPixelFormatRGBA32Float : MTLPixelFormatInvalid;
-                                              CVMetalTextureRef outRef = NULL;
-                                              if (pf != MTLPixelFormatInvalid && CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, pb, NULL, pf, CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb), 0, &outRef) == kCVReturnSuccess) {
-                                                  aiTex = CVMetalTextureGetTexture(outRef);
-                                                  useAmt = pipAmt;
-                                                  CFRelease(outRef);
-                                              }
-                                          }
-                                      }
-                                      if (!aiTex && !_tOut1080 && spatAmt > 0.001f && _texSpatOut && _scaler && _detailPipe) { // 6397 Spatial-Fallback
-                                          _scaler.colorTexture = srcTex;
-                                          _scaler.outputTexture = _texSpatOut;
-                                          [_scaler encodeToCommandBuffer:cb];
-                                          aiTex = _texSpatOut;
-                                          useAmt = spatAmt;
-                                      }
-                                      if (aiTex && useAmt > 0.001f && _detailPipe) {
-                                          if (!_texDetail || _detW != outW || _detH != outH || _detFmt != _texRcas.pixelFormat) { _texDetail = nil; MTLTextureDescriptor *td2 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_texRcas.pixelFormat width:outW height:outH mipmapped:NO]; td2.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; td2.storageMode = MTLStorageModePrivate; _texDetail = [_device newTextureWithDescriptor:td2]; _detW = outW; _detH = outH; _detFmt = _texRcas.pixelFormat; }
-                                          if (_texDetail) {
-                                              float detFloor2 = [udTS objectForKey:@"px.detailFloor"] ? [udTS floatForKey:@"px.detailFloor"] : 0.002f;
-                                              uint32_t csz[2] = { (uint32_t)outW, (uint32_t)outH };
-                                              enc = [cb computeCommandEncoder];
-                                              [enc setTexture:_texRcas atIndex:0];
-                                              [enc setTexture:aiTex atIndex:1];
-                                              [enc setTexture:_texDetail atIndex:2];
-                                              [enc setBytes:&csz length:sizeof(csz) atIndex:0];
-                                              [enc setBytes:&useAmt length:sizeof(useAmt) atIndex:1];
-                                              [enc setBytes:&detFloor2 length:sizeof(detFloor2) atIndex:2];
-                                              [self dispatch:enc pipe:_detailPipe w:outW h:outH];
-                                              [enc endEncoding];
-                                              id<MTLBlitCommandEncoder> blitS = [cb blitCommandEncoder];
-                                              [blitS copyFromTexture:_texDetail sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(outW, outH, 1) toTexture:_texRcas destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
-                                              [blitS endEncoding];
-                                          }
-                                      } }
-                                }
+                                                                    }
                             }
                         }
                     }
@@ -3716,6 +3650,73 @@ extern uint32_t PXVisionFmt(void);
                         _scaler.outputTexture = _texRcas;
                         [_scaler encodeToCommandBuffer:cb];
                     }
+                    { NSUserDefaults *udC = [NSUserDefaults standardUserDefaults]; // 6400
+                      float spatAmt = [udC objectForKey:@"px.tempSpatAmt"] ? [udC floatForKey:@"px.tempSpatAmt"] : 0.6f;
+                      float pipAmt = [udC objectForKey:@"px.tempPiperAmt"] ? [udC floatForKey:@"px.tempPiperAmt"] : 0.0f;
+                      id<MTLTexture> aiTex = nil; float useAmt = 0.0f;
+                      if (useTemp && !_tOut1080 && pipAmt > 0.001f) { // 6400 Piper (nur Panel)
+                          int pw = PXPiperInW(); int ph = PXPiperInH();
+                          if (pw > 0 && ph > 0) {
+                              if (!_piperInBuf || CVPixelBufferGetWidth(_piperInBuf) != (size_t)pw || CVPixelBufferGetHeight(_piperInBuf) != (size_t)ph) {
+                                  if (_piperInBuf) CVPixelBufferRelease(_piperInBuf);
+                                  NSDictionary *piperAttrs = @{(__bridge NSString *)kCVPixelBufferMetalCompatibilityKey: @YES};
+                                  CVPixelBufferCreate(kCFAllocatorDefault, pw, ph, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)piperAttrs, &_piperInBuf);
+                              }
+                              if (_piperInBuf) {
+                                  CVMetalTextureRef inRef = NULL;
+                                  if (CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _piperInBuf, NULL, MTLPixelFormatBGRA8Unorm, pw, ph, 0, &inRef) == kCVReturnSuccess) {
+                                      id<MTLTexture> inTex = CVMetalTextureGetTexture(inRef);
+                                      uint32_t psz[2] = { (uint32_t)pw, (uint32_t)ph };
+                                      enc = [cb computeCommandEncoder];
+                                      [enc setTexture:srcTex atIndex:0];
+                                      [enc setTexture:inTex atIndex:1];
+                                      [enc setBytes:&psz length:sizeof(psz) atIndex:0];
+                                      [self dispatch:enc pipe:_copyHdrPipe w:pw h:ph];
+                                      [enc endEncoding];
+                                      PXPiperSubmit(_piperInBuf);
+                                      CFRelease(inRef);
+                                  }
+                              }
+                          }
+                          CVPixelBufferRef pb = PXPiperLatest();
+                          [[NSUserDefaults standardUserDefaults] setBool:(PXPiperOK() != 0) forKey:@"px.piperOK"];
+                          if (pb && PXPiperDivisor() <= 3) {
+                              size_t bppP = CVPixelBufferGetWidth(pb) ? (CVPixelBufferGetBytesPerRow(pb) / CVPixelBufferGetWidth(pb)) : 0;
+                              MTLPixelFormat pf = (bppP == 4) ? MTLPixelFormatBGRA8Unorm : (bppP == 8) ? MTLPixelFormatRG32Float : (bppP == 16) ? MTLPixelFormatRGBA32Float : MTLPixelFormatInvalid;
+                              CVMetalTextureRef outRef = NULL;
+                              if (pf != MTLPixelFormatInvalid && CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, pb, NULL, pf, CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb), 0, &outRef) == kCVReturnSuccess) {
+                                  aiTex = CVMetalTextureGetTexture(outRef);
+                                  useAmt = pipAmt;
+                                  CFRelease(outRef);
+                              }
+                          }
+                      }
+                      if (!aiTex && useTemp && spatAmt > 0.001f && _texSpatOut && _scaler && _detailPipe) { // 6400 Spatial-Detail (beide Modi)
+                          _scaler.colorTexture = srcTex;
+                          _scaler.outputTexture = _texSpatOut;
+                          [_scaler encodeToCommandBuffer:cb];
+                          aiTex = _texSpatOut;
+                          useAmt = spatAmt;
+                      }
+                      if (aiTex && useAmt > 0.001f && _detailPipe && _texRcas) {
+                          if (!_texDetail || _detW != outW || _detH != outH || _detFmt != _texRcas.pixelFormat) { _texDetail = nil; MTLTextureDescriptor *td2 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_texRcas.pixelFormat width:outW height:outH mipmapped:NO]; td2.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; td2.storageMode = MTLStorageModePrivate; _texDetail = [_device newTextureWithDescriptor:td2]; _detW = outW; _detH = outH; _detFmt = _texRcas.pixelFormat; }
+                          if (_texDetail) {
+                              float detFloor2 = [udC objectForKey:@"px.detailFloor"] ? [udC floatForKey:@"px.detailFloor"] : 0.002f;
+                              uint32_t csz[2] = { (uint32_t)outW, (uint32_t)outH };
+                              enc = [cb computeCommandEncoder];
+                              [enc setTexture:_texRcas atIndex:0];
+                              [enc setTexture:aiTex atIndex:1];
+                              [enc setTexture:_texDetail atIndex:2];
+                              [enc setBytes:&csz length:sizeof(csz) atIndex:0];
+                              [enc setBytes:&useAmt length:sizeof(useAmt) atIndex:1];
+                              [enc setBytes:&detFloor2 length:sizeof(detFloor2) atIndex:2];
+                              [self dispatch:enc pipe:_detailPipe w:outW h:outH];
+                              [enc endEncoding];
+                              id<MTLBlitCommandEncoder> blitS = [cb blitCommandEncoder];
+                              [blitS copyFromTexture:_texDetail sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(outW, outH, 1) toTexture:_texRcas destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                              [blitS endEncoding];
+                          }
+                      } }
                 }
             }
         }
