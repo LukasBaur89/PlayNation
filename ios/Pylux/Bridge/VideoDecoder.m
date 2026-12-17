@@ -1580,7 +1580,7 @@ static NSString *PXFSRShaderSource(void) {
      "    float2 pt = 1.0f / float2((float)ai.get_width(), (float)ai.get_height());\n"
      "    float3 h = hdr.sample(s, uv).rgb;\n"
      "    float3 w3 = float3(0.2126f, 0.7152f, 0.0722f);\n"
-     "    float2 auv = uv + warp;\n"
+     "    float2 auv = clamp(uv + warp, abs(warp) * 0.5, 1.0 - abs(warp) * 0.5); // 6429 Kanten-Clamp gegen Warp-Streaks\n"
      "    float al = dot(ai.sample(s, auv).rgb, w3);\n"
      "    float blur = 0.0f;\n"
      "    blur += dot(ai.sample(s, auv + float2(-pt.x, 0.0f)).rgb, w3);\n"
