@@ -5,7 +5,7 @@ import CoreImage
 
 // 6396: Apple Vision Dense Optical Flow (iOS 18+, pixelBuffer iOS 27+).
 // Stateful: eine Request-Instanz wird sequentiell mit Frames gefuettert.
-// Gibt den Flow-Pixelbuffer (Default-Format TwoComponent32Float) zurueck.
+// Neue Vision-API: perform(on:) async gibt die Observation direkt zurueck.
 @available(iOS 18.0, *)
 public final class VisionFlowTracker {
     private var request: TrackOpticalFlowRequest?
@@ -16,7 +16,6 @@ public final class VisionFlowTracker {
     public func flow(from pixelBuffer: CVPixelBuffer, accuracy: Int) -> CVPixelBuffer? {
         if request == nil {
             let req = TrackOpticalFlowRequest()
-            // supportedOutputPixelFormatTypes waehlen: RG Float bevorzugt
             if let nf = req.supportedOutputPixelFormatTypes.first(where: { $0 == kCVPixelFormatType_TwoComponent32Float }) {
                 req.outputPixelFormatType = nf
                 chosenFormat = nf
@@ -28,17 +27,21 @@ public final class VisionFlowTracker {
             request = req
         }
         guard let req = request else { return nil }
-        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, options: [:])
-        do {
-            try handler.perform([req])
-        } catch {
-            return nil
+        var resultPb: CVPixelBuffer? = nil
+        let sem = DispatchSemaphore(value: 0)
+        Task {
+            do {
+                let obs = try await req.perform(on: pixelBuffer)
+                if #available(iOS 27.0, *) {
+                    resultPb = obs.pixelBuffer
+                }
+            } catch {
+                resultPb = nil
+            }
+            sem.signal()
         }
-        guard let obs = req.results?.first else { return nil }
-        if #available(iOS 27.0, *) {
-            return obs.pixelBuffer
-        }
-        return nil
+        sem.wait()
+        return resultPb
     }
 }
 
