@@ -6441,6 +6441,7 @@ static BOOL PXMetalFXWanted(void);
 static BOOL PXEwaPresentInterp(void);
 static BOOL PXEwaPresentTexture(pl_tex tex, int w, int h);
 
+extern void PXScreenRecStart(void); extern void PXScreenRecStop(void); // 6426
 void PXPlaceboTick(void) {
     // 6317: Live-Kanal zuerst, damit er in JEDEM Modus greift - auch ohne
     // libplacebo-Kontext (z. B. keine Skalierung) und ohne FSR-Durchlauf.
@@ -6451,12 +6452,10 @@ void PXPlaceboTick(void) {
         BOOL wantRec = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.screenRec"];
         if (wantRec && !recOn6425) {
             recOn6425 = YES;
-            Class cls6425 = NSClassFromString(@"Pylux.ScreenRecHelper") ?: NSClassFromString(@"ScreenRecHelper");
-            if (cls6425) [cls6425 performSelector:@selector(startRecording)];
+            PXScreenRecStart(); // 6426 C-Bridge direkt (kein Klassen-Lookup)
         } else if (!wantRec && recOn6425) {
             recOn6425 = NO;
-            Class cls6425 = NSClassFromString(@"Pylux.ScreenRecHelper") ?: NSClassFromString(@"ScreenRecHelper");
-            if (cls6425) [cls6425 performSelector:@selector(stopRecording)];
+            PXScreenRecStop();
         }
     }
     { // 6409 Praesentations-Pacer + 6413 Dejitter-FIFO: aeltestes fertiges Frame taktet gleichmaessig (~60 Hz), Jitter wird gepuffert
