@@ -2901,7 +2901,64 @@ extern uint64_t PXVisionGen(void); // 6413 aus 6410
 }
 
 static double g_rendCpuMs, g_rendStage1Ms, g_rendStage2Ms; // 6413 aus 6412: GPU-Stufenzeiten (vor Renderpfad, CI-Fix)
+static float g_gmX6410, g_gmY6410, g_gmErr6410; // 6418: letzte GM-Schaetzung fuer perf.json
 static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfad beschrieben)
+
+- (void)estimateGlobalMotion6418 (Methode aus 6410):(CVPixelBufferRef)cur outW:(int)outW outH:(int)outH {
+    _prevGmX = 0.0f; _prevGmY = 0.0f; _prevGmErr = 0.0f;
+    CVPixelBufferRef prev = _prevSrcPB;
+    if (!cur || !prev || prev == cur) return;
+    if (CVPixelBufferGetPlaneCount(cur) < 1 || CVPixelBufferGetPlaneCount(prev) < 1) return;
+    OSType fmtC = CVPixelBufferGetPixelFormatType(cur);
+    BOOL is10 = (fmtC == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange || fmtC == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange);
+    BOOL is8 = (fmtC == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange || fmtC == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange);
+    if (!is10 && !is8) return;
+    int w = (int)CVPixelBufferGetWidthOfPlane(cur, 0), h = (int)CVPixelBufferGetHeightOfPlane(cur, 0);
+    int pw = (int)CVPixelBufferGetWidthOfPlane(prev, 0), ph = (int)CVPixelBufferGetHeightOfPlane(prev, 0);
+    if (w < 128 || h < 96 || pw != w || ph != h || outW <= 0 || outH <= 0) return;
+    if (CVPixelBufferLockBaseAddress(cur, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return;
+    if (CVPixelBufferLockBaseAddress(prev, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) { CVPixelBufferUnlockBaseAddress(cur, kCVPixelBufferLock_ReadOnly); return; }
+    const uint8_t *baseC = (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(cur, 0);
+    const uint8_t *baseP = (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(prev, 0);
+    size_t stC = CVPixelBufferGetBytesPerRowOfPlane(cur, 0), stP = CVPixelBufferGetBytesPerRowOfPlane(prev, 0);
+    if (!baseC || !baseP || !stC || !stP) { CVPixelBufferUnlockBaseAddress(prev, kCVPixelBufferLock_ReadOnly); CVPixelBufferUnlockBaseAddress(cur, kCVPixelBufferLock_ReadOnly); return; }
+    int tw = w / 4; if (tw > 240) tw = 240;
+    int th = h / 4; if (th > 135) th = 135;
+    int tx0 = (w - tw) / 2, ty0 = (h - th) / 2;
+    int stepX = tw / 20; if (stepX < 4) stepX = 4;
+    int stepY = th / 12; if (stepY < 4) stepY = 4;
+    long nsamp = 0;
+    for (int y = 0; y < th; y += stepY) for (int x = 0; x < tw; x += stepX) nsamp++;
+    if (nsamp <= 0) { CVPixelBufferUnlockBaseAddress(prev, kCVPixelBufferLock_ReadOnly); CVPixelBufferUnlockBaseAddress(cur, kCVPixelBufferLock_ReadOnly); return; }
+    __block long long bestErr = (1LL << 60); __block int bestDx = 0, bestDy = 0;
+    void (^evalSh)(int, int) = ^(int dx, int dy) {
+        int cx0 = tx0 + dx, cy0 = ty0 + dy;
+        if (cx0 < 0 || cy0 < 0 || cx0 + tw > w || cy0 + th > h) return;
+        long long err = 0;
+        for (int y = 0; y < th; y += stepY) {
+            const uint8_t *rp = baseP + (size_t)(ty0 + y) * stP;
+            const uint8_t *rc = baseC + (size_t)(cy0 + y) * stC;
+            const uint16_t *rp16 = (const uint16_t *)rp;
+            const uint16_t *rc16 = (const uint16_t *)rc;
+            for (int x = 0; x < tw; x += stepX) {
+                int vp = is10 ? (int)((rp16[tx0 + x] >> 8) & 0xFF) : (int)rp[tx0 + x];
+                int vc = is10 ? (int)((rc16[cx0 + x] >> 8) & 0xFF) : (int)rc[cx0 + x];
+                int d = vp - vc; err += (d < 0) ? -d : d;
+                if (err >= bestErr) break;
+            }
+            if (err >= bestErr) break;
+        }
+        if (err < bestErr) { bestErr = err; bestDx = dx; bestDy = dy; }
+    };
+    for (int dy = -24; dy <= 24; dy += 3) for (int dx = -24; dx <= 24; dx += 3) evalSh(dx, dy);
+    for (int dy = bestDy - 2; dy <= bestDy + 2; dy++) for (int dx = bestDx - 2; dx <= bestDx + 2; dx++) evalSh(dx, dy);
+    float meanErr = (float)bestErr / (float)nsamp;
+    _prevGmErr = meanErr;
+    if (meanErr < 24.0f) { _prevGmX = (float)bestDx * ((float)w / (float)outW); _prevGmY = (float)bestDy * ((float)h / (float)outH); }
+    g_gmX6410 = _prevGmX; g_gmY6410 = _prevGmY; g_gmErr6410 = _prevGmErr; // 6418 Telemetrie
+    CVPixelBufferUnlockBaseAddress(prev, kCVPixelBufferLock_ReadOnly);
+    CVPixelBufferUnlockBaseAddress(cur, kCVPixelBufferLock_ReadOnly);
+}
 
 - (CVPixelBufferRef)render:(CVPixelBufferRef)src width:(int)outW height:(int)outH sharpness:(float)sharp {
     if (!_ready || !src || outW <= 0 || outH <= 0) return NULL;
@@ -3432,6 +3489,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                         if (_tResetCd > 0) _tResetCd--; // 6360
                         int tRecreate = [udTS integerForKey:@"px.tempRecreate"]; // 6369, 0=aus
                         if (tRecreate > 0 && _tScaler && _tFrame > 0 && (_tFrame % tRecreate) == 0) _tScaler = nil; // 6369
+                        if (tsOn && ![udTS boolForKey:@"px.flowAA"]) [self estimateGlobalMotion6410:src outW:outW outH:outH]; // 6418 aus 6410: _prevGmX/Y/Err auch ohne flowAA
                         if (tsOn && !_tFailed && _mvPipe && srcTex && _texRcas) {
                             if (!_tScaler && @available(iOS 16.0, *)) {
                                 MTLFXTemporalScalerDescriptor *tdesc = [[MTLFXTemporalScalerDescriptor alloc] init];
@@ -3555,7 +3613,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                             [enc setTexture:_texMV atIndex:0];
                                             [enc setTexture:_texDepthFull atIndex:1];
                                             [enc setBytes:&isz length:sizeof(isz) atIndex:0];
-                                            [enc setBytes:&gmvV length:sizeof(gmvV) atIndex:1];
+                                            { float gmvNeg[2] = { -_prevGmX, -_prevGmY }; [enc setBytes:&gmvNeg length:sizeof(gmvNeg) atIndex:1]; } // 6418: gmv in MetalFX-Konvention (prev-cur) wie _texMV
                                             [self dispatch:enc pipe:_depthParaPipe w:sw h:sh];
                                             [enc endEncoding];
                                             visionMV = YES;
@@ -6550,6 +6608,7 @@ static void PXPerfTickSample(void) {
         @"interpHz": @(g_pSecInterp / dt),
         @"renderMs": @(g_pSecRenderMs),
         @"cpuMs":    @(g_rendCpuMs), @"stage1Ms": @(g_rendStage1Ms), @"stage2Ms": @(g_rendStage2Ms), // 6413 aus 6412
+        @"gmX":      @(g_gmX6410), @"gmY": @(g_gmY6410), @"gmErr": @(g_gmErr6410), // 6418
         @"linkDurMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.linkDurMs"]),
         @"upscaler": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.upscaler"]),
         @"fg":       @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.frameGeneration"]),
