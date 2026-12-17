@@ -396,6 +396,8 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 6.0f) f = 6.0f;
             [ud2 setFloat:f forKey:@"px.tempMVErrMax"];
+        } else if ([k isEqualToString:@"tempGrid"] || [k isEqualToString:@"px.tempGrid"]) { // 6388
+            [ud2 setInteger:([v integerValue] == 96 ? 96 : 48) forKey:@"px.tempGrid"];
         } else if ([k isEqualToString:@"debugColors"] || [k isEqualToString:@"px.debugColors"]) { // 6385
             [ud2 setBool:([v intValue] != 0) forKey:@"px.debugColors"];
         } else if ([k isEqualToString:@"tempOut1080"] || [k isEqualToString:@"px.tempOut1080"]) { // 6370
@@ -1405,7 +1407,7 @@ static NSString *PXFSRShaderSource(void) {
      "    float3 w3 = float3(0.2126, 0.7152, 0.0722);\n"
      "    float2 uv = (float2(gid) + 0.5) / float2(isize);\n"
      "    float2 d = mvIn.read(gid).rg * mvsign;\n"
-     "    for (int it = 0; it < 1; it++) { // 6370: 1 Iteration\n"
+     "    for (int it = 0; it < 2; it++) { // 6388: 2 Iterationen\n"
      "        float A00 = 0.0, A01 = 0.0, A11 = 0.0, bx = 0.0, by = 0.0;\n"
      "        for (int oy = -1; oy <= 1; oy++) {\n"
      "            for (int ox = -1; ox <= 1; ox++) {\n"
@@ -1420,7 +1422,7 @@ static NSString *PXFSRShaderSource(void) {
      "        float det = A00 * A11 - A01 * A01;\n"
      "        if (det < 1e-7) break;\n"
      "        float2 delta = float2(-(A11 * bx - A01 * by) / det, -(-A01 * bx + A00 * by) / det);\n"
-     "        d += clamp(delta, float2(-2.0), float2(2.0));\n"
+     "        d += clamp(delta, float2(-3.0), float2(3.0)); // 6388\n"
      "    }\n"
      "    mvOut.write(float4(d.x * mvsign, d.y * mvsign, 0.0, 1.0), gid);\n"
      "}\n"
@@ -3286,7 +3288,8 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                 _tResetPending = YES;
                             }
                             if (_tScaler) {
-                                if (!_tInitDone || !_texMV || _texMV.width != (NSUInteger)sw || _texMV.height != (NSUInteger)sh) { // 6360
+                                int gridW = ([udTS integerForKey:@"px.tempGrid"] == 96) ? 96 : 48; int gridH = (gridW == 96) ? 54 : 27; // 6388
+                                if (!_tInitDone || !_texMV || _texMV.width != (NSUInteger)sw || _texMV.height != (NSUInteger)sh || _texMVGrid.width != (NSUInteger)gridW || _texMVGrid.height != (NSUInteger)gridH) { // 6360/6388
                                     _texMV = nil;
                                     MTLTextureDescriptor *mvd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:sw height:sh mipmapped:NO];
                                     mvd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
@@ -3297,7 +3300,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     dd.storageMode = MTLStorageModePrivate;
                                     _texDepthDummy = [_device newTextureWithDescriptor:dd];
                                     _texDepthFull = [_device newTextureWithDescriptor:dd];
-                                    MTLTextureDescriptor *gd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:48 height:27 mipmapped:NO]; // 6375 (6372: 96x54)
+                                    MTLTextureDescriptor *gd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:gridW height:gridH mipmapped:NO]; // 6388
                                     gd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
                                     gd.storageMode = MTLStorageModePrivate;
                                     _texMVGrid = [_device newTextureWithDescriptor:gd];
@@ -3336,7 +3339,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     { float f = 0.5f; int idx = ((_jitPeriod > 0) ? ((_tFrame % _jitPeriod) + 1) : (_tFrame + 1)); float r = 0.0f; while (idx > 0) { r += f * (float)(idx % 2); idx /= 2; f *= 0.5f; } jx = r - 0.5f; }
                                     { float f = 1.0f / 3.0f; int idx = ((_jitPeriod > 0) ? ((_tFrame % _jitPeriod) + 1) : (_tFrame + 1)); float r = 0.0f; while (idx > 0) { r += f * (float)(idx % 3); idx /= 3; f /= 3.0f; } jy = r - 0.5f; }
                                     uint32_t isz[2] = { (uint32_t)sw, (uint32_t)sh };
-                                    uint32_t gsz[2] = { 48, 27 }; // 6375
+                                    uint32_t gsz[2] = { (uint32_t)gridW, (uint32_t)gridH }; // 6388
                                     float jitV[2] = { jx, jy }; // 6359fix
                                     float gmvV[2] = { _prevGmX, _prevGmY }; // 6359fix
                                     if (!_prevInValid) {
@@ -3363,7 +3366,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     [enc setBytes:&dzF length:sizeof(dzF) atIndex:3];
                                     float emF = [udTS objectForKey:@"px.tempMVErrMax"] ? [udTS floatForKey:@"px.tempMVErrMax"] : 1.2f; // 6384
                                     [enc setBytes:&emF length:sizeof(emF) atIndex:4];
-                                    [self dispatch:enc pipe:_mvEstPipe w:48 h:27]; // 6375
+                                    [self dispatch:enc pipe:_mvEstPipe w:gridW h:gridH]; // 6388
                                     [enc endEncoding];
                                     } // 6373 est zu
                                     if (tMask & 2) { // 6373 smooth
@@ -3373,7 +3376,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     [enc setTexture:_texMVGrid2 atIndex:2];
                                     [enc setBytes:&gsz length:sizeof(gsz) atIndex:0];
                                     [enc setBytes:&isz length:sizeof(isz) atIndex:1];
-                                    [self dispatch:enc pipe:_mvSmoothPipe w:48 h:27]; // 6375
+                                    [self dispatch:enc pipe:_mvSmoothPipe w:gridW h:gridH]; // 6388
                                     [enc endEncoding];
                                     } // 6373 smooth zu
                                     { float aF = _tResetPending ? 1.0f : ([udTS objectForKey:@"px.tempMVAlpha"] ? [udTS floatForKey:@"px.tempMVAlpha"] : 0.45f); // 6376
@@ -3385,7 +3388,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                       [enc setTexture:_texMVGrid3 atIndex:2];
                                       [enc setBytes:&gsz length:sizeof(gsz) atIndex:0];
                                       [enc setBytes:&aF length:sizeof(aF) atIndex:1];
-                                      [self dispatch:enc pipe:_mvBlendPipe w:48 h:27];
+                                      [self dispatch:enc pipe:_mvBlendPipe w:gridW h:gridH]; // 6388
                                       [enc endEncoding]; }
                                     if (tMask & 4) { // 6373 fused
                                     enc = [cb computeCommandEncoder];
@@ -3402,7 +3405,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                       [self dispatch:enc pipe:_mvExpDepthPipe w:sw h:sh]; [enc endEncoding]; } // 6371
                                     } // 6373 fused zu
                                     { id<MTLBlitCommandEncoder> blitG = [cb blitCommandEncoder]; // 6376 Prev fortfuehren
-                                      [blitG copyFromTexture:_texMVGrid3 sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(48, 27, 1) toTexture:_texMVGridPrev destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                                      [blitG copyFromTexture:_texMVGrid3 sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(gridW, gridH, 1) toTexture:_texMVGridPrev destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
                                       [blitG endEncoding]; }
                                     denseOn = [udTS objectForKey:@"px.denseFlow"] ? [udTS boolForKey:@"px.denseFlow"] : YES; // 6367/6369fix
                                     mvSignF2 = [udTS objectForKey:@"px.mvSign"] ? [udTS floatForKey:@"px.mvSign"] : -1.0f; // 6367/6369fix
@@ -6278,6 +6281,7 @@ static void PXPerfTickSample(void) {
         @"tempReactiveUI": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempReactiveUI"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempReactiveUI"] : 0.8), // 6380
         @"tempMaskEMA": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempMaskEMA"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempMaskEMA"] : 0.5), // 6383
         @"tempMVErrMax": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempMVErrMax"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempMVErrMax"] : 1.2), // 6384
+        @"tempGrid": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempGrid"]), // 6388
         @"debugColors": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.debugColors"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.debugColors"] : NO), // 6385
         @"reactiveFmt": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.reactiveFmt"]), // 6380
         @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
