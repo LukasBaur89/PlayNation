@@ -1159,18 +1159,6 @@ static NSString *PXFSRShaderSource(void) {
      "    dst.write(float4(sh.x, sh.y, 0.0, 1.0), gid);\n"
      "}\n"
      "\n"
-          "// 6404: CHW-Float -> BGRA (Piper-Output, GPU statt CPU-Schleife).\n"
-     "kernel void px_chw_to_bgra(device const float *chw [[buffer(0)]],\n"
-     "                           texture2d<float, access::write> dst [[texture(0)]],\n"
-     "                           constant uint2 &osize [[buffer(1)]],\n"
-     "                           uint2 gid [[thread_position_in_grid]]) {\n"
-     "    if (gid.x >= osize.x || gid.y >= osize.y) return;\n"
-     "    uint o = gid.y * osize.x + gid.x;\n"
-     "    uint plane = osize.x * osize.y;\n"
-     "    float3 c = float3(chw[o], chw[plane + o], chw[2 * plane + o]);\n"
-     "    dst.write(float4(clamp(c.bgr, 0.0, 1.0), 1.0), gid);\n"
-     "}\n"
-     "\n"
      "// 6396: Vision-Flow -> MV-Textur (Skalierung/Vorzeichen als Uniform).\n"
      "kernel void px_vision_convert(texture2d<float, access::sample> flow [[texture(0)]],\n"
      "                              texture2d<float, access::write> dst [[texture(1)]],\n"
@@ -2314,7 +2302,6 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLTexture> _texTempOut; BOOL _tOut1080; // 6370
     id<MTLTexture> _texSpatOut; // 6397
     CVPixelBufferRef _piperInBuf; float _piperAccX; float _piperAccY; // 6401
-    id<MTLTexture> _texPiperOut; id<MTLBuffer> _piperFloatBuf; id<MTLComputePipelineState> _chwConvPipe; // 6404
     id<MTLComputePipelineState> _mvExpDepthPipe; // 6371
     id<MTLComputePipelineState> _mvBlendPipe; // 6376
     id<MTLComputePipelineState> _jitCopyLinPipe; // 6378
@@ -2442,7 +2429,6 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _maskBlurPipe = [self pipeline:lib name:@"px_mask_blur"]; // 6381
     _dbgOverlayPipe = [self pipeline:lib name:@"px_debug_overlay"]; // 6385
     _visionConvPipe = [self pipeline:lib name:@"px_vision_convert"]; // 6396
-    _chwConvPipe = [self pipeline:lib name:@"px_chw_to_bgra"]; // 6404
     _depthParaPipe = [self pipeline:lib name:@"px_depth_para"]; // 6358
     _mvSmoothPipe = [self pipeline:lib name:@"px_mv_smooth"]; // 6361
     _mvRefinePipe = [self pipeline:lib name:@"px_mv_refine"]; // 6367
@@ -2881,7 +2867,6 @@ extern CVPixelBufferRef PXPiperLatest(void);
 extern uint64_t PXPiperDivisor(void);
 extern int32_t PXPiperOK(void);
 extern double PXPiperMs(void);
-extern id PXPiperLatestArray(void); // 6404
 extern int32_t PXPiperInW(void);
 extern int32_t PXPiperInH(void);
 extern CVPixelBufferRef PXVisionLatest(void);
@@ -3724,37 +3709,22 @@ extern uint32_t PXVisionFmt(void);
                                       [enc setBytes:&psz length:sizeof(psz) atIndex:0];
                                       [self dispatch:enc pipe:_copyHdrPipe w:pw h:ph];
                                       [enc endEncoding];
-                                      if (fabsf(_prevGmX) + fabsf(_prevGmY) < 6.0f) { PXPiperSubmit(_piperInBuf); _piperAccX = 0.0f; _piperAccY = 0.0f; } // 6404 Submit-Gate
-                                      // 6404: Reset im Submit-Gate oben
+                                      if (fabsf(_prevGmX) + fabsf(_prevGmY) < 6.0f) { PXPiperSubmit(_piperInBuf); _piperAccX = 0.0f; _piperAccY = 0.0f; } // 6405 Submit-Gate langsam (Reset hier); Ausgabepfad bleibt Swift-BGRA wie 6403
                                       CFRelease(inRef);
                                   }
                               }
                           }
                           _piperAccX += _prevGmX; _piperAccY += _prevGmY; // 6401
-                          id arrObj = PXPiperLatestArray(); // 6404
+                          CVPixelBufferRef pb = PXPiperLatest();
                           [[NSUserDefaults standardUserDefaults] setBool:(PXPiperOK() != 0) forKey:@"px.piperOK"];
-                          if (arrObj && PXPiperDivisor() <= 14 && fabsf(_piperAccX) < 48.0f && fabsf(_piperAccY) < 48.0f && _chwConvPipe) { // 6404
-                              NSArray<NSNumber *> *shape = [arrObj valueForKey:@"shape"];
-                              if (shape.count >= 4) {
-                                  NSUInteger owP = [shape[3] unsignedIntegerValue]; NSUInteger ohP = [shape[2] unsignedIntegerValue];
-                                  void *dp = (__bridge void *)[arrObj valueForKey:@"dataPointer"];
-                                  NSUInteger needBytes = owP * ohP * 3 * sizeof(float);
-                                  if (dp && owP > 0 && ohP > 0 && needBytes == [[arrObj valueForKey:@"count"] unsignedIntegerValue] * sizeof(float)) {
-                                      if (!_texPiperOut || _texPiperOut.width != owP || _texPiperOut.height != ohP) { _texPiperOut = nil; MTLTextureDescriptor *pod = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:owP height:ohP mipmapped:NO]; pod.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; pod.storageMode = MTLStorageModePrivate; _texPiperOut = [_device newTextureWithDescriptor:pod]; }
-                                      if (!_piperFloatBuf || _piperFloatBuf.length < needBytes) _piperFloatBuf = [_device newBufferWithLength:needBytes options:MTLResourceStorageModeShared];
-                                      if (_texPiperOut && _piperFloatBuf) {
-                                          memcpy(_piperFloatBuf.contents, dp, needBytes);
-                                          uint32_t osz[2] = { (uint32_t)owP, (uint32_t)ohP };
-                                          enc = [cb computeCommandEncoder];
-                                          [enc setBuffer:_piperFloatBuf offset:0 atIndex:0];
-                                          [enc setTexture:_texPiperOut atIndex:0];
-                                          [enc setBytes:&osz length:sizeof(osz) atIndex:1];
-                                          [self dispatch:enc pipe:_chwConvPipe w:(int)owP h:(int)ohP];
-                                          [enc endEncoding];
-                                          aiTex = _texPiperOut;
-                                          useAmt = pipAmt;
-                                      }
-                                  }
+                          if (pb && PXPiperDivisor() <= 14 && fabsf(_piperAccX) < 48.0f && fabsf(_piperAccY) < 48.0f) { // 6401
+                              size_t bppP = CVPixelBufferGetWidth(pb) ? (CVPixelBufferGetBytesPerRow(pb) / CVPixelBufferGetWidth(pb)) : 0;
+                              MTLPixelFormat pf = (bppP == 4) ? MTLPixelFormatBGRA8Unorm : (bppP == 8) ? MTLPixelFormatRG32Float : (bppP == 16) ? MTLPixelFormatRGBA32Float : MTLPixelFormatInvalid;
+                              CVMetalTextureRef outRef = NULL;
+                              if (pf != MTLPixelFormatInvalid && CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, pb, NULL, pf, CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb), 0, &outRef) == kCVReturnSuccess) {
+                                  aiTex = CVMetalTextureGetTexture(outRef);
+                                  useAmt = pipAmt;
+                                  CFRelease(outRef);
                               }
                           }
                       }
