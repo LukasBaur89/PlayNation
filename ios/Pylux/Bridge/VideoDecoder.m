@@ -410,6 +410,11 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.tempVisionFlow"];
         } else if ([k isEqualToString:@"tempVisionAcc"] || [k isEqualToString:@"px.tempVisionAcc"]) { // 6396
             [ud2 setInteger:[v integerValue] forKey:@"px.tempVisionAcc"];
+        } else if ([k isEqualToString:@"tempVisionEvery"] || [k isEqualToString:@"px.tempVisionEvery"]) { // 6399
+            int ev = [v intValue];
+            if (ev < 1) ev = 1;
+            if (ev > 6) ev = 6;
+            [ud2 setInteger:ev forKey:@"px.tempVisionEvery"];
         } else if ([k isEqualToString:@"tempVisionSign"] || [k isEqualToString:@"px.tempVisionSign"]) { // 6396
             float f = [v floatValue];
             if (f < -1.0f) f = -1.0f;
@@ -2835,6 +2840,10 @@ extern uint32_t PXVisionFmt(void);
 
 - (void)submitVisionFlow:(CVPixelBufferRef)src { // 6396fix8: C-Bridge
     if (!src) return;
+    static uint64_t submitN = 0; // 6399
+    int every = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempVisionEvery"]; // 6399
+    if (every < 1) every = 1;
+    if (every > 1 && (++submitN % (uint64_t)every) != 0) return; // 6399 Drossel gegen Mikroruckler
     int acc = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempVisionAcc"];
     PXVisionSubmit(src, acc);
 }
@@ -6495,7 +6504,7 @@ static void PXPerfTickSample(void) {
         @"tempSpatAmt": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempSpatAmt"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempSpatAmt"] : 0.6), // 6397
         @"piperOK": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.piperOK"]), // 6398
         @"piperMs": @(PXPiperMs()), // 6398
-        @"piperErr": @([[NSUserDefaults standardUserDefaults] stringForKey:@"px.piperErr"] ?: @""), // 6398fix
+        @"piperErr": ([[NSUserDefaults standardUserDefaults] stringForKey:@"px.piperErr"] ?: @""), // 6398fix
         @"visionOn": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempVisionFlow"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempVisionFlow"] : NO), // 6396
         @"visionOK": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.visionOK"]), // 6396
         @"visionFmt": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.visionFmt"]), // 6396
