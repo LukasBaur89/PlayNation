@@ -57,7 +57,7 @@ public final class VisionFlowTracker {
                         var row = p
                         for gx in 0..<gridW {
                             let nx = (Float(gx) + 0.5) / Float(gridW)
-                            let f = obs.flow(at: NormalizedPoint(x: nx, y: ny))
+                            let f = obs.flow(at: NormalizedPoint(x: CGFloat(nx), y: CGFloat(ny)))
                             row[0] = f.0
                             row[1] = f.1
                             row[2] = 0
