@@ -454,6 +454,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:[v floatValue] forKey:@"px.dupFrac"];
         } else if ([k isEqualToString:@"pacer"] || [k isEqualToString:@"px.pacer"]) { // 6409
             [ud2 setBool:([v intValue] != 0) forKey:@"px.pacer"];
+        } else if ([k isEqualToString:@"screenRec"] || [k isEqualToString:@"px.screenRec"]) { // 6424
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.screenRec"];
         }
     }
     [[NSFileManager defaultManager] removeItemAtPath:pp error:nil];
