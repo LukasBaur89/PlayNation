@@ -2302,6 +2302,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLTexture> _texTempOut; BOOL _tOut1080; // 6370
     id<MTLTexture> _texSpatOut; // 6397
     CVPixelBufferRef _piperInBuf; float _piperAccX; float _piperAccY; // 6401
+    double _piperLastSubmitT; // 6406
     id<MTLComputePipelineState> _mvExpDepthPipe; // 6371
     id<MTLComputePipelineState> _mvBlendPipe; // 6376
     id<MTLComputePipelineState> _jitCopyLinPipe; // 6378
@@ -3703,13 +3704,19 @@ extern uint32_t PXVisionFmt(void);
                                   if (CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _piperInBuf, NULL, MTLPixelFormatBGRA8Unorm, pw, ph, 0, &inRef) == kCVReturnSuccess) {
                                       id<MTLTexture> inTex = CVMetalTextureGetTexture(inRef);
                                       uint32_t psz[2] = { (uint32_t)pw, (uint32_t)ph };
-                                      enc = [cb computeCommandEncoder];
-                                      [enc setTexture:srcTex atIndex:0];
-                                      [enc setTexture:inTex atIndex:1];
-                                      [enc setBytes:&psz length:sizeof(psz) atIndex:0];
-                                      [self dispatch:enc pipe:_copyHdrPipe w:pw h:ph];
-                                      [enc endEncoding];
-                                      if (fabsf(_prevGmX) + fabsf(_prevGmY) < 6.0f) { PXPiperSubmit(_piperInBuf); _piperAccX = 0.0f; _piperAccY = 0.0f; } // 6405 Submit-Gate langsam (Reset hier); Ausgabepfad bleibt Swift-BGRA wie 6403
+                                      float pipGate = [udC objectForKey:@"px.tempPiperGate"] ? [udC floatForKey:@"px.tempPiperGate"] : 2.0f; // 6406
+                                      float pipMinMs = [udC objectForKey:@"px.tempPiperMinMs"] ? [udC floatForKey:@"px.tempPiperMinMs"] : 1500.0f; // 6406
+                                      CFAbsoluteTime nowT = CFAbsoluteTimeGetCurrent(); // 6406
+                                      BOOL pipGo = (fabsf(_prevGmX) + fabsf(_prevGmY) < pipGate) && ((nowT - _piperLastSubmitT) * 1000.0 >= (double)pipMinMs); // 6406
+                                      if (pipGo) {
+                                          enc = [cb computeCommandEncoder];
+                                          [enc setTexture:srcTex atIndex:0];
+                                          [enc setTexture:inTex atIndex:1];
+                                          [enc setBytes:&psz length:sizeof(psz) atIndex:0];
+                                          [self dispatch:enc pipe:_copyHdrPipe w:pw h:ph];
+                                          [enc endEncoding];
+                                          PXPiperSubmit(_piperInBuf); _piperAccX = 0.0f; _piperAccY = 0.0f; _piperLastSubmitT = nowT; // 6406
+                                      }
                                       CFRelease(inRef);
                                   }
                               }

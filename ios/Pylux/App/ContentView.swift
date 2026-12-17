@@ -1119,6 +1119,8 @@ vec4 hook() {
                 PXLiveSlider("Temporal-Spatial-Detail (0=aus)", key: "px.tempSpatAmt", range: 0.0...1.5, step: 0.1, format: "%.1f", fallback: 0.6) // 6397
                 PXLiveSlider("PiperSR-Detail (ANE, 0=aus)", key: "px.tempPiperAmt", range: 0.0...1.5, step: 0.1, format: "%.1f", fallback: 0.0) // 6398
                 PXLiveSlider("Piper-Warp-Korrektur (-1..1)", key: "px.tempPiperWarp", range: -2.0...2.0, step: 0.5, format: "%.1f", fallback: -1.0) // 6401
+                PXLiveSlider("Piper-Submit-Gate Bewegung px/Frame", key: "px.tempPiperGate", range: 0.0...12.0, step: 1.0, format: "%.0f", fallback: 2.0) // 6406
+                PXLiveSlider("Piper-Mindestabstand ms", key: "px.tempPiperMinMs", range: 0.0...5000.0, step: 250.0, format: "%.0f", fallback: 1500.0) // 6406
                 PXLiveToggle("Vision-Flow (Apple, dichte MVs)", key: "px.tempVisionFlow", fallback: false) // 6396
                 PXLiveSlider("Vision-Genauigkeit (0-3)", key: "px.tempVisionAcc", range: 0.0...3.0, step: 1.0, format: "%.0f", fallback: 1.0) // 6396
                 PXLiveSlider("Temporal-MV-Grid (48/96/128)", key: "px.tempGrid", range: 48.0...128.0, step: 8.0, format: "%.0f", fallback: 48.0) // 6389
