@@ -6277,6 +6277,9 @@ static dispatch_semaphore_t g_pPaceSem;
 // 6207: which presentation path actually runs, and whether the
 // display layer's queue is the thing that grows.
 static uint64_t g_pAvEnq, g_pAvDrop, g_pSecAvEnq, g_pSecAvDrop, g_pSecLastAvEnq, g_pSecLastAvDrop;
+static uint64_t g_pDupSkip, g_pSecLastDupSkip; // 6407
+static CVPixelBufferRef g_pLastOutPB; // 6407
+static uint8_t g_dupPrev[48*27]; static BOOL g_dupPrevValid; static int g_dupPrevW, g_dupPrevH; // 6407
 static uint64_t g_pPerfTicks, g_pPerfBusy, g_pPerfNoFrame, g_pPerfReplaced, g_pPerfLateTicks;
 // 6197: forward declaration - sampled from PXPlaceboTick below.
 static void PXPerfTickSample(void);
@@ -6500,6 +6503,7 @@ static void PXPerfTickSample(void) {
         @"lowPower": @([[NSProcessInfo processInfo] isLowPowerModeEnabled]),
         @"memMB":    @(PXFootprintMB()),
         @"avEnq":    @((double)(g_pAvEnq - g_pSecLastAvEnq) / dt),
+        @"dupSkip":  @((double)(g_pDupSkip - g_pSecLastDupSkip) / dt), // 6407
         @"avDrop":   @((double)(g_pAvDrop - g_pSecLastAvDrop) / dt),
         @"paceDepth": @(g_pPaceCount),
         // 6212: delivered and requested bitrate in the same file as the rest of
@@ -6591,6 +6595,7 @@ static void PXPerfTickSample(void) {
     g_pSecLastBusy = g_pPerfBusy;
     g_pSecLastNoFrame = g_pPerfNoFrame;
     g_pSecLastAvEnq = g_pAvEnq;
+    g_pSecLastDupSkip = g_pDupSkip; // 6407
     g_pSecLastAvDrop = g_pAvDrop;
     // 6202: write off the display-link thread. A synchronous disk write once per
     // second on the main run loop can stall input handling for tens of ms.
@@ -8050,6 +8055,51 @@ static void PXFSRInitQueue(void) {
     });
 }
 
+static NSLock *PXDupOutLock(void) { // 6407 Lock fuer g_pLastOutPB (kein dispatch_sync noetig)
+    static NSLock *lk = nil;
+    static dispatch_once_t onceTok;
+    dispatch_once(&onceTok, ^{ lk = [[NSLock alloc] init]; });
+    return lk;
+}
+
+static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float fracMax) { // 6407
+    if (!buf) return NO;
+    int w = (int)CVPixelBufferGetWidth(buf), h = (int)CVPixelBufferGetHeight(buf);
+    if (w < 64 || h < 48) return NO;
+    OSType fmt = CVPixelBufferGetPixelFormatType(buf);
+    BOOL biplanar = (CVPixelBufferGetPlaneCount(buf) >= 2);
+    BOOL bgra = (fmt == kCVPixelFormatType_32BGRA || fmt == kCVPixelFormatType_32ARGB);
+    if (!biplanar && !bgra) return NO;
+    if (CVPixelBufferLockBaseAddress(buf, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return NO;
+    const int GW = 48, GH = 27;
+    uint8_t cur[48*27];
+    if (biplanar) {
+        const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(buf, 0);
+        size_t stride = CVPixelBufferGetBytesPerRowOfPlane(buf, 0);
+        int pw = (int)CVPixelBufferGetWidthOfPlane(buf, 0), ph = (int)CVPixelBufferGetHeightOfPlane(buf, 0);
+        if (!base || stride == 0 || pw < 64 || ph < 48) { CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly); return NO; }
+        for (int y = 0; y < GH; y++) { int sy = (y * ph) / GH; const uint8_t *row = base + (size_t)sy * stride; for (int x = 0; x < GW; x++) { cur[y*GW+x] = row[(x * pw) / GW]; } }
+    } else {
+        const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddress(buf);
+        size_t stride = CVPixelBufferGetBytesPerRow(buf);
+        int comp = (fmt == kCVPixelFormatType_32BGRA) ? 1 : 2;
+        if (!base || stride == 0) { CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly); return NO; }
+        for (int y = 0; y < GH; y++) { int sy = (y * h) / GH; const uint8_t *row = base + (size_t)sy * stride; for (int x = 0; x < GW; x++) { cur[y*GW+x] = row[((x * w) / GW) * 4 + comp]; } }
+    }
+    CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly);
+    BOOL dup = NO;
+    if (g_dupPrevValid && g_dupPrevW == w && g_dupPrevH == h) {
+        long sum = 0; int changed = 0;
+        for (int i = 0; i < GW*GH; i++) { int d = (int)cur[i] - (int)g_dupPrev[i]; if (d < 0) d = -d; sum += d; if (d > 6) changed++; }
+        float mean = (float)sum / (float)(GW*GH);
+        float frac = (float)changed / (float)(GW*GH);
+        dup = (mean <= meanMax && frac <= fracMax);
+    }
+    memcpy(g_dupPrev, cur, sizeof(cur));
+    g_dupPrevW = w; g_dupPrevH = h; g_dupPrevValid = YES;
+    return dup;
+}
+
 static void outputCallback(void *decompressionOutputRefCon,
                            void *sourceFrameRefCon,
                            OSStatus status,
@@ -8110,6 +8160,29 @@ static void outputCallback(void *decompressionOutputRefCon,
         // building latency.
         if (pxfUpscaleMode > 0) {
             PXFSRInitQueue();
+            { // 6407 Duplikat-Skip: identisches Bild -> letztes Ergebnis erneut zeigen, GPU-Kette auslassen
+                NSUserDefaults *udDup = [NSUserDefaults standardUserDefaults];
+                BOOL dupOn = [udDup objectForKey:@"px.dupSkip"] ? [udDup boolForKey:@"px.dupSkip"] : YES;
+                if (dupOn && g_pLastOutPB) {
+                    float dupMean = [udDup objectForKey:@"px.dupThresh"] ? [udDup floatForKey:@"px.dupThresh"] : 1.5f;
+                    float dupFrac = [udDup objectForKey:@"px.dupFrac"] ? [udDup floatForKey:@"px.dupFrac"] : 0.01f;
+                    if (PXIsDuplicateDecodedFrame(imageBuffer, dupMean, dupFrac)) {
+                        CVPixelBufferRef hold = NULL;
+                        [PXDupOutLock() lock];
+                        if (g_pLastOutPB) hold = (CVPixelBufferRef)CFRetain(g_pLastOutPB);
+                        [PXDupOutLock() unlock];
+                        if (hold) {
+                            g_pDupSkip++;
+                            CMTime ptsD = presentationTimeStamp;
+                            if (!CMTIME_IS_VALID(ptsD) || !CMTIME_IS_NUMERIC(ptsD)) ptsD = CMTimeMake((int64_t)dec.framesDecoded, 90000);
+                            PXEnqueueFrame(layer, (CVImageBufferRef)hold, ptsD, dec.framesDecoded);
+                            CFRelease(hold);
+                            if (filtered) CVPixelBufferRelease(filtered);
+                            return;
+                        }
+                    }
+                }
+            }
             if (dispatch_semaphore_wait(gPXFSRSem, DISPATCH_TIME_NOW) == 0) {
                 CVPixelBufferRef input = (CVPixelBufferRef)imageBuffer;
                 CFRetain(input);
@@ -8122,6 +8195,10 @@ static void outputCallback(void *decompressionOutputRefCon,
                 dispatch_async(gPXFSRQueue, ^{
                     CVPixelBufferRef out = PXCreateFSRBuffer(input);
                     if (out) {
+                        [PXDupOutLock() lock];
+                        if (g_pLastOutPB) CFRelease(g_pLastOutPB);
+                        g_pLastOutPB = (CVPixelBufferRef)CFRetain(out); // 6407 fuer Duplikat-Skip
+                        [PXDupOutLock() unlock];
                         if (g_pMidReady && g_pMidPB && g_pPrevPtsValid) { // 6338: Mid vor dem echten Frame
                             CMTime diffT = CMTimeSubtract(pts, g_pPrevPts);
                             CMTime midPts = CMTimeAdd(g_pPrevPts, CMTimeMultiplyByRatio(diffT, 1, 2));
