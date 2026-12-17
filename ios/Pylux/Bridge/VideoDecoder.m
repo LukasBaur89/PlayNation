@@ -2257,7 +2257,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _mvMaskPipe; // 6380
     id<MTLComputePipelineState> _maskBlurPipe; // 6381
     id<MTLComputePipelineState> _dbgOverlayPipe; // 6385
-    id<MTLComputePipelineState> _visionConvPipe; id _visionReq; dispatch_queue_t _visionQueue; CVPixelBufferRef _visionFlowBuf; BOOL _visionBusy; uint64_t _visionGen; uint64_t _visionLastFedGen; uint64_t _visionFlowDiv; // 6396
+    id<MTLComputePipelineState> _visionConvPipe; id _visionBridge; CVPixelBufferRef _visionFlowBuf; uint64_t _visionFlowDiv; // 6396fix
     BOOL _tInitDone, _tFailed; int _tResetCd; // 6360
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
     id<MTLTexture> _texLC; int _lcW, _lcH; MTLPixelFormat _lcFmt; // 6353
@@ -2808,54 +2808,16 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
 }
 
 
-- (void)submitVisionFlow:(CVPixelBufferRef)src { // 6396
-    if (_visionBusy || !src) return;
-    if (@available(iOS 18.0, *)) {
-        if (!_visionReq) {
-            VNTrackOpticalFlowRequest *req = [[VNTrackOpticalFlowRequest alloc] init];
-            if (!req) return;
-            OSType chosen = 0;
-            for (NSNumber *n in req.supportedOutputPixelFormatTypes) {
-                OSType f = (OSType)[n unsignedIntValue];
-                if (f == kCVPixelFormatType_64RGFloat) { chosen = f; break; }
-                if (!chosen && f == kCVPixelFormatType_128RGBAFloat) chosen = f;
-            }
-            if (!chosen && req.supportedOutputPixelFormatTypes.count) chosen = (OSType)[req.supportedOutputPixelFormatTypes.firstObject unsignedIntValue];
-            if (chosen) req.outputPixelFormatType = chosen;
-            int acc = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempVisionAcc"];
-            req.computationAccuracy = (acc == 3) ? VNTrackOpticalFlowRequestComputationAccuracyVeryHigh : (acc == 2) ? VNTrackOpticalFlowRequestComputationAccuracyHigh : (acc == 1) ? VNTrackOpticalFlowRequestComputationAccuracyMedium : VNTrackOpticalFlowRequestComputationAccuracyLow;
-            _visionReq = req;
-            [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)chosen forKey:@"px.visionFmt"];
-            [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"px.visionOK"];
-        }
-        if (!_visionQueue) _visionQueue = dispatch_queue_create("px.visionflow", DISPATCH_QUEUE_SERIAL);
-        _visionBusy = YES;
-        CVPixelBufferRetain(src);
-        uint64_t gen = ++_visionGen;
-        uint64_t div = gen - _visionLastFedGen;
-        if (div < 1) div = 1;
-        _visionLastFedGen = gen;
-        dispatch_async(_visionQueue, ^{
-            VNImageRequestHandler *h = [[VNImageRequestHandler alloc] initWithCVPixelBuffer:src options:@{}];
-            NSError *err = nil;
-            [h performRequests:@[self->_visionReq] error:&err];
-            CVPixelBufferRef pb = nil;
-            if (!err) {
-                VNOpticalFlowObservation *obs = self->_visionReq.results.firstObject;
-                if (obs && [obs respondsToSelector:@selector(pixelBuffer)]) pb = obs.pixelBuffer;
-            }
-            @synchronized (self) {
-                if (pb) {
-                    CVPixelBufferRef old = self->_visionFlowBuf;
-                    self->_visionFlowBuf = CVPixelBufferRetain(pb);
-                    if (old) CVPixelBufferRelease(old);
-                    self->_visionFlowDiv = div;
-                }
-                self->_visionBusy = NO;
-            }
-            CVPixelBufferRelease(src);
-        });
+- (void)submitVisionFlow:(CVPixelBufferRef)src { // 6396fix: Swift-Bridge (Vision ist Swift-only in ObjC)
+    if (!src) return;
+    if (!_visionBridge) {
+        Class cls = NSClassFromString(@"Pylux.VisionFlowBridge");
+        if (!cls) cls = NSClassFromString(@"VisionFlowBridge");
+        if (!cls) return;
+        _visionBridge = [[cls alloc] init];
     }
+    int acc = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempVisionAcc"];
+    [_visionBridge performSelector:@selector(submit:accuracy:) withObject:(__bridge id)src withObject:@(acc)];
 }
 
 - (CVPixelBufferRef)render:(CVPixelBufferRef)src width:(int)outW height:(int)outH sharpness:(float)sharp {
@@ -3473,6 +3435,19 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     int tMask = [udTS objectForKey:@"px.tempKernelMask"] ? [udTS integerForKey:@"px.tempKernelMask"] : 31; // 6373
                                     if (kernelsOn) {
                                     BOOL visionMV = NO; // 6396
+                                    if (visionOn && _visionBridge) { // 6396fix: Ergebnis aus Bridge lesen
+                                        id pbObj = [_visionBridge valueForKey:@"latestPixelBuffer"];
+                                        if (pbObj && pbObj != [NSNull null]) {
+                                            CVPixelBufferRef oldB = _visionFlowBuf;
+                                            _visionFlowBuf = (__bridge CVPixelBufferRef)pbObj;
+                                            CVPixelBufferRetain(_visionFlowBuf);
+                                            if (oldB) CVPixelBufferRelease(oldB);
+                                            _visionFlowDiv = [[_visionBridge valueForKey:@"latestDivisor"] unsignedLongLongValue];
+                                            OSType vf = (OSType)[[_visionBridge valueForKey:@"chosenFormat"] unsignedIntValue];
+                                            if (vf) [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)vf forKey:@"px.visionFmt"];
+                                            [[NSUserDefaults standardUserDefaults] setBool:[[_visionBridge valueForKey:@"ok"] boolValue] forKey:@"px.visionOK"];
+                                        }
+                                    }
                                     if (visionOn && _visionFlowBuf && _visionConvPipe) {
                                         CVMetalTextureRef flowRef = NULL;
                                         OSType flowFmt = CVPixelBufferGetPixelFormatType(_visionFlowBuf);
