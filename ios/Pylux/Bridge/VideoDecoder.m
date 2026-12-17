@@ -396,6 +396,17 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 6.0f) f = 6.0f;
             [ud2 setFloat:f forKey:@"px.tempMVErrMax"];
+        } else if ([k isEqualToString:@"tempVisionFlow"] || [k isEqualToString:@"px.tempVisionFlow"]) { // 6396
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.tempVisionFlow"];
+        } else if ([k isEqualToString:@"tempVisionAcc"] || [k isEqualToString:@"px.tempVisionAcc"]) { // 6396
+            [ud2 setInteger:[v integerValue] forKey:@"px.tempVisionAcc"];
+        } else if ([k isEqualToString:@"tempVisionSign"] || [k isEqualToString:@"px.tempVisionSign"]) { // 6396
+            float f = [v floatValue];
+            if (f < -1.0f) f = -1.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.tempVisionSign"];
+        } else if ([k isEqualToString:@"tempVisionScale"] || [k isEqualToString:@"px.tempVisionScale"]) { // 6396
+            [ud2 setFloat:[v floatValue] forKey:@"px.tempVisionScale"];
         } else if ([k isEqualToString:@"tempGrid"] || [k isEqualToString:@"px.tempGrid"]) { // 6388
             { int gv = [v integerValue]; [ud2 setInteger:(gv >= 120 ? 128 : (gv >= 88 ? 96 : 48)) forKey:@"px.tempGrid"]; } // 6389
         } else if ([k isEqualToString:@"debugColors"] || [k isEqualToString:@"px.debugColors"]) { // 6385
@@ -1126,6 +1137,19 @@ static NSString *PXFSRShaderSource(void) {
      "    float2 s11 = tiles[min(t0.y + 1, 4) * 8 + min(t0.x + 1, 7)];\n"
      "    float2 sh = mix(mix(s00, s10, fr.x), mix(s01, s11, fr.x), fr.y);\n"
      "    dst.write(float4(sh.x, sh.y, 0.0, 1.0), gid);\n"
+     "}\n"
+     "\n"
+     "// 6396: Vision-Flow -> MV-Textur (Skalierung/Vorzeichen als Uniform).\n"
+     "kernel void px_vision_convert(texture2d<float, access::sample> flow [[texture(0)]],\n"
+     "                              texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                              constant uint2 &isize [[buffer(0)]],\n"
+     "                              constant float &mvscale [[buffer(1)]],\n"
+     "                              uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= isize.x || gid.y >= isize.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float2 uv = (float2(gid) + 0.5) / float2(isize);\n"
+     "    float2 f = flow.sample(s, uv).rg;\n"
+     "    dst.write(float4(f.x * mvscale, f.y * mvscale, 0.0, 1.0), gid);\n"
      "}\n"
      "\n"
      "// 6358: Dichte MV-Schaetzung (Blocksuche am Luma, grob->fein).\n"
@@ -2233,6 +2257,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _mvMaskPipe; // 6380
     id<MTLComputePipelineState> _maskBlurPipe; // 6381
     id<MTLComputePipelineState> _dbgOverlayPipe; // 6385
+    id<MTLComputePipelineState> _visionConvPipe; id _visionReq; dispatch_queue_t _visionQueue; CVPixelBufferRef _visionFlowBuf; BOOL _visionBusy; uint64_t _visionGen; uint64_t _visionLastFedGen; uint64_t _visionFlowDiv; // 6396
     BOOL _tInitDone, _tFailed; int _tResetCd; // 6360
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
     id<MTLTexture> _texLC; int _lcW, _lcH; MTLPixelFormat _lcFmt; // 6353
@@ -2351,6 +2376,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _mvMaskPipe = [self pipeline:lib name:@"px_reactive_mask"]; // 6380
     _maskBlurPipe = [self pipeline:lib name:@"px_mask_blur"]; // 6381
     _dbgOverlayPipe = [self pipeline:lib name:@"px_debug_overlay"]; // 6385
+    _visionConvPipe = [self pipeline:lib name:@"px_vision_convert"]; // 6396
     _depthParaPipe = [self pipeline:lib name:@"px_depth_para"]; // 6358
     _mvSmoothPipe = [self pipeline:lib name:@"px_mv_smooth"]; // 6361
     _mvRefinePipe = [self pipeline:lib name:@"px_mv_refine"]; // 6367
@@ -2779,6 +2805,57 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
     NSUInteger tw = pipe.threadExecutionWidth;
     NSUInteger th = MAX(1, MIN(pipe.maxTotalThreadsPerThreadgroup / tw, 8));
     [enc dispatchThreads:MTLSizeMake(w, h, 1) threadsPerThreadgroup:MTLSizeMake(tw, th, 1)];
+}
+
+
+- (void)submitVisionFlow:(CVPixelBufferRef)src { // 6396
+    if (_visionBusy || !src) return;
+    if (@available(iOS 18.0, *)) {
+        if (!_visionReq) {
+            VNTrackOpticalFlowRequest *req = [[VNTrackOpticalFlowRequest alloc] init];
+            if (!req) return;
+            OSType chosen = 0;
+            for (NSNumber *n in req.supportedOutputPixelFormatTypes) {
+                OSType f = (OSType)[n unsignedIntValue];
+                if (f == kCVPixelFormatType_64RGFloat) { chosen = f; break; }
+                if (!chosen && f == kCVPixelFormatType_128RGBAFloat) chosen = f;
+            }
+            if (!chosen && req.supportedOutputPixelFormatTypes.count) chosen = (OSType)[req.supportedOutputPixelFormatTypes.firstObject unsignedIntValue];
+            if (chosen) req.outputPixelFormatType = chosen;
+            int acc = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempVisionAcc"];
+            req.computationAccuracy = (acc == 3) ? VNTrackOpticalFlowRequestComputationAccuracyVeryHigh : (acc == 2) ? VNTrackOpticalFlowRequestComputationAccuracyHigh : (acc == 1) ? VNTrackOpticalFlowRequestComputationAccuracyMedium : VNTrackOpticalFlowRequestComputationAccuracyLow;
+            _visionReq = req;
+            [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)chosen forKey:@"px.visionFmt"];
+            [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"px.visionOK"];
+        }
+        if (!_visionQueue) _visionQueue = dispatch_queue_create("px.visionflow", DISPATCH_QUEUE_SERIAL);
+        _visionBusy = YES;
+        CVPixelBufferRetain(src);
+        uint64_t gen = ++_visionGen;
+        uint64_t div = gen - _visionLastFedGen;
+        if (div < 1) div = 1;
+        _visionLastFedGen = gen;
+        dispatch_async(_visionQueue, ^{
+            VNImageRequestHandler *h = [[VNImageRequestHandler alloc] initWithCVPixelBuffer:src options:@{}];
+            NSError *err = nil;
+            [h performRequests:@[self->_visionReq] error:&err];
+            CVPixelBufferRef pb = nil;
+            if (!err) {
+                VNOpticalFlowObservation *obs = self->_visionReq.results.firstObject;
+                if (obs && [obs respondsToSelector:@selector(pixelBuffer)]) pb = obs.pixelBuffer;
+            }
+            @synchronized (self) {
+                if (pb) {
+                    CVPixelBufferRef old = self->_visionFlowBuf;
+                    self->_visionFlowBuf = CVPixelBufferRetain(pb);
+                    if (old) CVPixelBufferRelease(old);
+                    self->_visionFlowDiv = div;
+                }
+                self->_visionBusy = NO;
+            }
+            CVPixelBufferRelease(src);
+        });
+    }
 }
 
 - (CVPixelBufferRef)render:(CVPixelBufferRef)src width:(int)outW height:(int)outH sharpness:(float)sharp {
@@ -3389,10 +3466,41 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                         [blit0 endEncoding];
                                         _prevInValid = YES; _tResetPending = YES;
                                     }
+                                    BOOL visionOn = [udTS objectForKey:@"px.tempVisionFlow"] ? [udTS boolForKey:@"px.tempVisionFlow"] : NO; // 6396
+                                    if (visionOn) [self submitVisionFlow:src]; // 6396
                                     BOOL denseOn = NO; BOOL jitOn = NO; float jitSignF = 1.0f; float mvSignF2 = -1.0f; BOOL reactiveOn = NO; // 6369fix: Deklarationen ausserhalb kernelsOn
                                     BOOL kernelsOn = [udTS objectForKey:@"px.tempKernels"] ? [udTS boolForKey:@"px.tempKernels"] : YES; // 6369
                                     int tMask = [udTS objectForKey:@"px.tempKernelMask"] ? [udTS integerForKey:@"px.tempKernelMask"] : 31; // 6373
                                     if (kernelsOn) {
+                                    BOOL visionMV = NO; // 6396
+                                    if (visionOn && _visionFlowBuf && _visionConvPipe) {
+                                        CVMetalTextureRef flowRef = NULL;
+                                        OSType flowFmt = CVPixelBufferGetPixelFormatType(_visionFlowBuf);
+                                        MTLPixelFormat mf = (flowFmt == kCVPixelFormatType_64RGFloat) ? MTLPixelFormatRG32Float : (flowFmt == kCVPixelFormatType_128RGBAFloat) ? MTLPixelFormatRGBA32Float : MTLPixelFormatInvalid;
+                                        if (mf != MTLPixelFormatInvalid && CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _visionFlowBuf, NULL, mf, CVPixelBufferGetWidth(_visionFlowBuf), CVPixelBufferGetHeight(_visionFlowBuf), 0, &flowRef) == kCVReturnSuccess) {
+                                            id<MTLTexture> flowTex = CVMetalTextureGetTexture(flowRef);
+                                            float vSign = [udTS objectForKey:@"px.tempVisionSign"] ? [udTS floatForKey:@"px.tempVisionSign"] : -1.0f; // 6396
+                                            float vScale = [udTS objectForKey:@"px.tempVisionScale"] ? [udTS floatForKey:@"px.tempVisionScale"] : 1.0f; // 6396
+                                            float mvS = vSign * vScale / (float)(_visionFlowDiv > 0 ? _visionFlowDiv : 1); // 6396
+                                            enc = [cb computeCommandEncoder];
+                                            [enc setTexture:flowTex atIndex:0];
+                                            [enc setTexture:_texMV atIndex:1];
+                                            [enc setBytes:&isz length:sizeof(isz) atIndex:0];
+                                            [enc setBytes:&mvS length:sizeof(mvS) atIndex:1];
+                                            [self dispatch:enc pipe:_visionConvPipe w:sw h:sh];
+                                            [enc endEncoding];
+                                            enc = [cb computeCommandEncoder]; // 6396 Tiefe aus Vision-MV
+                                            [enc setTexture:_texMV atIndex:0];
+                                            [enc setTexture:_texDepthFull atIndex:1];
+                                            [enc setBytes:&isz length:sizeof(isz) atIndex:0];
+                                            [enc setBytes:&gmvV length:sizeof(gmvV) atIndex:1];
+                                            [self dispatch:enc pipe:_depthParaPipe w:sw h:sh];
+                                            [enc endEncoding];
+                                            visionMV = YES;
+                                            CFRelease(flowRef);
+                                        }
+                                    }
+                                    if (!visionMV) {
                                     if (tMask & 1) { // 6373 est
                                     enc = [cb computeCommandEncoder];
                                     [enc setTexture:_texPrevIn atIndex:0];
@@ -3461,6 +3569,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                         [self dispatch:enc pipe:_mvRefinePipe w:sw h:sh];
                                         [enc endEncoding];
                                     }
+                                    } // 6396 visionMV-else ende
                                     jitOn = [udTS objectForKey:@"px.tempJitter"] ? [udTS boolForKey:@"px.tempJitter"] : NO; // 6363/6369fix
                                     jitSignF = [udTS objectForKey:@"px.jitSign"] ? [udTS floatForKey:@"px.jitSign"] : 1.0f; // 6366/6369fix
                                     if (jitOn && (tMask & 16)) { // 6373 jitter
@@ -6322,6 +6431,9 @@ static void PXPerfTickSample(void) {
         @"tempReactiveUI": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempReactiveUI"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempReactiveUI"] : 0.8), // 6380
         @"tempMaskEMA": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempMaskEMA"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempMaskEMA"] : 0.5), // 6383
         @"tempMVErrMax": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempMVErrMax"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempMVErrMax"] : 1.2), // 6384
+        @"visionOn": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempVisionFlow"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempVisionFlow"] : NO), // 6396
+        @"visionOK": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.visionOK"]), // 6396
+        @"visionFmt": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.visionFmt"]), // 6396
         @"tempGrid": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempGrid"]), // 6388
         @"debugColors": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.debugColors"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.debugColors"] : NO), // 6385
         @"reactiveFmt": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.reactiveFmt"]), // 6380
