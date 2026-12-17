@@ -3,6 +3,7 @@ import Vision
 import CoreVideo
 import CoreImage
 import CoreML
+import Accelerate // 6403: vImage-Konvertierungen
 
 // 6396: Apple Vision Dense Optical Flow (iOS 18+).
 // pixelBuffer ist erst in der iOS-27-SDK deklariert; der CI-Runner kennt sie
@@ -226,15 +227,29 @@ public final class PiperSRBridge {
             let stride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
             let ptr = arr.dataPointer.bindMemory(to: Float.self, capacity: inW * inH * 3)
             let plane = inW * inH
-            for y in 0..<min(inH, srcH) {
-                let row = base.advanced(by: y * stride).assumingMemoryBound(to: UInt8.self)
-                for x in 0..<min(inW, srcW) {
-                    let o = y * inW + x
-                    ptr[o] = Float(row[x * 4 + 2]) / 255.0
-                    ptr[plane + o] = Float(row[x * 4 + 1]) / 255.0
-                    ptr[2 * plane + o] = Float(row[x * 4 + 0]) / 255.0
+            var convOK = false
+            // 6403: vImage NEON statt Swift-Schleife (Stufen-Timing unten)
+            if srcW == inW && srcH == inH {
+                var srcBuf = vImage_Buffer(data: base, height: vImagePixelCount(inH), width: vImagePixelCount(inW), rowBytes: stride)
+                var rBuf = vImage_Buffer(data: ptr, height: vImagePixelCount(inH), width: vImagePixelCount(inW), rowBytes: inW * 4)
+                var gBuf = vImage_Buffer(data: ptr.advanced(by: plane), height: vImagePixelCount(inH), width: vImagePixelCount(inW), rowBytes: inW * 4)
+                var bBuf = vImage_Buffer(data: ptr.advanced(by: 2 * plane), height: vImagePixelCount(inH), width: vImagePixelCount(inW), rowBytes: inW * 4)
+                let st = vImageConvert_BGRA8888ToRGBF(&srcBuf, &rBuf, &gBuf, &bBuf, kvImageNoFlags)
+                convOK = (st == kvImageNoError)
+            }
+            if !convOK {
+                for y in 0..<min(inH, srcH) {
+                    let row = base.advanced(by: y * stride).assumingMemoryBound(to: UInt8.self)
+                    for x in 0..<min(inW, srcW) {
+                        let o = y * inW + x
+                        ptr[o] = Float(row[x * 4 + 2]) / 255.0
+                        ptr[plane + o] = Float(row[x * 4 + 1]) / 255.0
+                        ptr[2 * plane + o] = Float(row[x * 4 + 0]) / 255.0
+                    }
                 }
             }
+            UserDefaults.standard.set(Date().timeIntervalSince(t0) * 1000.0, forKey: "px.piperMsIn") // 6403
+            let tPred0 = Date()
             let fv = MLFeatureValue(multiArray: arr)
             let provider: MLDictionaryFeatureProvider
             do {
@@ -250,7 +265,9 @@ public final class PiperSRBridge {
                 UserDefaults.standard.set("pred:\(error.localizedDescription)", forKey: "px.piperErr")
                 return
             }
-            // Output: MultiArray CHW -> BGRA-CVPixelBuffer
+            UserDefaults.standard.set(Date().timeIntervalSince(tPred0) * 1000.0, forKey: "px.piperMsPred") // 6403
+            let tOut0 = Date()
+            // Output: MultiArray CHW -> BGRA-CVPixelBuffer (6403: vImage)
             var pb: CVPixelBuffer? = nil
             if let ma = out.featureValue(for: outName)?.multiArrayValue {
                 let shape = ma.shape.map { $0.intValue }
@@ -264,14 +281,23 @@ public final class PiperSRBridge {
                             let ostride = CVPixelBufferGetBytesPerRowOfPlane(obuf, 0)
                             let srcPtr = ma.dataPointer.bindMemory(to: Float.self, capacity: ow * oh * 3)
                             let oplane = ow * oh
-                            for y in 0..<oh {
-                                let orow = obase.advanced(by: y * ostride).assumingMemoryBound(to: UInt8.self)
-                                for x in 0..<ow {
-                                    let o = y * ow + x
-                                    orow[x * 4 + 0] = UInt8(max(0, min(255, srcPtr[2 * oplane + o] * 255.0)))
-                                    orow[x * 4 + 1] = UInt8(max(0, min(255, srcPtr[oplane + o] * 255.0)))
-                                    orow[x * 4 + 2] = UInt8(max(0, min(255, srcPtr[o] * 255.0)))
-                                    orow[x * 4 + 3] = 255
+                            var convOK2 = false
+                            var rS = vImage_Buffer(data: srcPtr, height: vImagePixelCount(oh), width: vImagePixelCount(ow), rowBytes: ow * 4)
+                            var gS = vImage_Buffer(data: srcPtr.advanced(by: oplane), height: vImagePixelCount(oh), width: vImagePixelCount(ow), rowBytes: ow * 4)
+                            var bS = vImage_Buffer(data: srcPtr.advanced(by: 2 * oplane), height: vImagePixelCount(oh), width: vImagePixelCount(ow), rowBytes: ow * 4)
+                            var dS = vImage_Buffer(data: obase, height: vImagePixelCount(oh), width: vImagePixelCount(ow), rowBytes: ostride)
+                            let st2 = vImageConvert_RGBFToBGRA8888(&rS, &gS, &bS, &dS, kvImageNoFlags)
+                            convOK2 = (st2 == kvImageNoError)
+                            if !convOK2 {
+                                for y in 0..<oh {
+                                    let orow = obase.advanced(by: y * ostride).assumingMemoryBound(to: UInt8.self)
+                                    for x in 0..<ow {
+                                        let o = y * ow + x
+                                        orow[x * 4 + 0] = UInt8(max(0, min(255, srcPtr[2 * oplane + o] * 255.0)))
+                                        orow[x * 4 + 1] = UInt8(max(0, min(255, srcPtr[oplane + o] * 255.0)))
+                                        orow[x * 4 + 2] = UInt8(max(0, min(255, srcPtr[o] * 255.0)))
+                                        orow[x * 4 + 3] = 255
+                                    }
                                 }
                             }
                         }
@@ -280,6 +306,7 @@ public final class PiperSRBridge {
                     }
                 }
             }
+            UserDefaults.standard.set(Date().timeIntervalSince(tOut0) * 1000.0, forKey: "px.piperMsOut") // 6403
             self.lastMs = Date().timeIntervalSince(t0) * 1000.0
             DispatchQueue.main.async {
                 if let pb {
