@@ -11,13 +11,9 @@ public func PXScreenRecStop() { ScreenRecHelper.stopRecording() }
 
 @objc public final class ScreenRecHelper: NSObject {
     @objc public static func startRecording() {
-        Task {
-            do {
-                try await RPScreenRecorder.shared().startRecording()
-                UserDefaults.standard.set("recording", forKey: "px.recState")
-            } catch {
-                UserDefaults.standard.set("startErr:\(error.localizedDescription)", forKey: "px.recState")
-            }
+        // 6427: Completion-Paar wie stopRecording(withOutput:) - Async-Start + WithOutput-Stop war ein Mix (Permission-Fehler)
+        RPScreenRecorder.shared().startRecording(withMicrophoneEnabled: false) { err in
+            UserDefaults.standard.set(err == nil ? "recording" : "startErr:\(err!.localizedDescription)", forKey: "px.recState")
         }
     }
 
