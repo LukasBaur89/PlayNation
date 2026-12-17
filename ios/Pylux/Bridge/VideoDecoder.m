@@ -1087,8 +1087,10 @@ static NSString *PXFSRShaderSource(void) {
      "kernel void px_mv_est(texture2d<float, access::sample> prev [[texture(0)]],\n"
      "                      texture2d<float, access::sample> cur [[texture(1)]],\n"
      "                      texture2d<float, access::write> dst [[texture(2)]],\n"
+     "                      texture2d<float, access::sample> prevGrid [[texture(3)]],\n"
      "                      constant uint2 &isize [[buffer(0)]],\n"
      "                      constant uint2 &gsize [[buffer(1)]],\n"
+     "                      constant float &usePrev [[buffer(2)]],\n"
      "                      uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= gsize.x || gid.y >= gsize.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -1103,11 +1105,12 @@ static NSString *PXFSRShaderSource(void) {
      "            lc[ty * 3 + tx] = dot(cur.sample(s, (center + off) / iszF).rgb, w3);\n"
      "        }\n"
      "    }\n"
-     "    float2 best = float2(0.0);\n"
+     "    float2 pred = usePrev > 0.5 ? prevGrid.sample(s, (float2(gid) + 0.5) / float2(gsize)).rg : float2(0.0);\n"
+     "    float2 best = pred;\n"
      "    float bestErr = 1e30;\n"
      "    for (int dy = -12; dy <= 12; dy += 4) {\n"
      "        for (int dx = -12; dx <= 12; dx += 4) {\n"
-     "            float2 disp = float2(float(dx), float(dy));\n"
+     "            float2 disp = pred + float2(float(dx), float(dy));\n"
      "            float err = 0.0;\n"
      "            for (int ty = 0; ty < 3; ty++) {\n"
      "                for (int tx = 0; tx < 3; tx++) {\n"
@@ -3201,8 +3204,11 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     [enc setTexture:_texPrevIn atIndex:0];
                                     [enc setTexture:srcTex atIndex:1];
                                     [enc setTexture:_texMVGrid atIndex:2];
+                                    [enc setTexture:_texMVGridPrev atIndex:3]; // 6377
+                                    float usePrevF = (_tResetPending || _prevGmErr > 15.0f) ? 0.0f : 1.0f; // 6377
                                     [enc setBytes:&isz length:sizeof(isz) atIndex:0];
                                     [enc setBytes:&gsz length:sizeof(gsz) atIndex:1];
+                                    [enc setBytes:&usePrevF length:sizeof(usePrevF) atIndex:2];
                                     [self dispatch:enc pipe:_mvEstPipe w:48 h:27]; // 6375
                                     [enc endEncoding];
                                     } // 6373 est zu
