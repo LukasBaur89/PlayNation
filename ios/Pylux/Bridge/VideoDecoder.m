@@ -3690,7 +3690,7 @@ extern uint32_t PXVisionFmt(void);
                       float spatAmt = [udC objectForKey:@"px.tempSpatAmt"] ? [udC floatForKey:@"px.tempSpatAmt"] : 0.6f;
                       float pipAmt = [udC objectForKey:@"px.tempPiperAmt"] ? [udC floatForKey:@"px.tempPiperAmt"] : 0.0f;
                       id<MTLTexture> aiTex = nil; float useAmt = 0.0f;
-                      if (useTemp && !_tOut1080 && pipAmt > 0.001f) { // 6400 Piper (nur Panel)
+                      if (useTemp && pipAmt > 0.001f) { // 6402 Piper auch Zwei-Stufen
                           int pw = PXPiperInW(); int ph = PXPiperInH();
                           if (pw > 0 && ph > 0) {
                               if (!_piperInBuf || CVPixelBufferGetWidth(_piperInBuf) != (size_t)pw || CVPixelBufferGetHeight(_piperInBuf) != (size_t)ph) {
