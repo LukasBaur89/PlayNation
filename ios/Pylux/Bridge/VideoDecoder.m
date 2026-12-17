@@ -2994,8 +2994,8 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
     CVPixelBufferUnlockBaseAddress(cur, kCVPixelBufferLock_ReadOnly);
 }
 
-- (CVPixelBufferRef)render:(CVPixelBufferRef)src width:(int)outW height:(int)outH sharpness:(float)sharp {
-    if (!_ready || !src || outW <= 0 || outH <= 0) return NULL;
+- (CVPixelBufferRef)render:(CVPixelBufferRef)src width:(int)outW height:(int)outH sharpness:(float)sharp completion:(void (^)(CVPixelBufferRef))completion { // 6428 async
+    if (!_ready || !src || outW <= 0 || outH <= 0) { if (completion) completion(nil); return nil; } // 6428
     // 6308: Mess-Freeze. Bei px.freeze=1 wird immer derselbe Quellframe
     // verarbeitet, damit A/B-Vergleiche wirklich dasselbe Bild vergleichen.
     BOOL fz = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.freeze"];
@@ -3006,13 +3006,13 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         CVPixelBufferRelease(_frozen);
         _frozen = NULL;
     }
-    if (CVPixelBufferGetPlaneCount(src) < 2) return NULL;
+    if (CVPixelBufferGetPlaneCount(src) < 2) { if (completion) completion(nil); return nil; } // 6428
     @autoreleasepool { // 6369: Pool pro Frame (Leck-Hypothese)
     @synchronized (self) {
         CFAbsoluteTime rendT0 = CFAbsoluteTimeGetCurrent(); id<MTLCommandBuffer> rendCb1 = nil; // 6413 aus 6412: Encode-Zeit + Stufen-Split
         int sw = (int)CVPixelBufferGetWidth(src);
         int sh = (int)CVPixelBufferGetHeight(src);
-        if (sw <= 0 || sh <= 0) return NULL;
+        if (sw <= 0 || sh <= 0) { if (completion) completion(nil); return nil; } // 6428
         int superRes = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.superRes"];
         OSType fmt = CVPixelBufferGetPixelFormatType(src);
         BOOL tenBit = (fmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
@@ -3041,7 +3041,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
 
         (void)sharp;
         [self ensureTexturesSrcW:sw srcH:sh outW:outW outH:outH tenBit:tenBit];
-        if (!_texYUV || !_texYUV2 || !_texRcas || !_texFinal || (!magic && !_scaler)) return NULL; // 6421 +_texYUV2
+        if (!_texYUV || !_texYUV2 || !_texRcas || !_texFinal || (!magic && !_scaler)) { if (completion) completion(nil); return nil; } // 6428 // 6421 +_texYUV2
 
         MTLPixelFormat yFmt = tenBit ? MTLPixelFormatR16Unorm : MTLPixelFormatR8Unorm;
         MTLPixelFormat cFmt = tenBit ? MTLPixelFormatRG16Unorm : MTLPixelFormatRG8Unorm;
@@ -3053,13 +3053,13 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         if (r1 != kCVReturnSuccess || r2 != kCVReturnSuccess || !yRef || !cRef) {
             if (yRef) CFRelease(yRef);
             if (cRef) CFRelease(cRef);
-            return NULL;
+            { if (completion) completion(nil); return nil; } // 6428
         }
         id<MTLTexture> yTex = CVMetalTextureGetTexture(yRef);
         id<MTLTexture> cTex = CVMetalTextureGetTexture(cRef);
         if (!yTex || !cTex) {
             CFRelease(yRef); CFRelease(cRef);
-            return NULL;
+            { if (completion) completion(nil); return nil; } // 6428
         }
 
         // 6230: eigene Hochwert-Verkleinerung auf die Bildschirmgroesse.
@@ -3086,7 +3086,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         CVPixelBufferRef out = [self newOutputBuffer:storeW h:storeH tenBit:tenBit];
         if (!out) {
             CFRelease(yRef); CFRelease(cRef);
-            return NULL;
+            { if (completion) completion(nil); return nil; } // 6428
         }
         CVMetalTextureRef oyRef = NULL, ocRef = NULL;
         if (tenBit) {
@@ -3105,7 +3105,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
             if (ocRef) CFRelease(ocRef);
             CFRelease(yRef); CFRelease(cRef);
             CVPixelBufferRelease(out);
-            return NULL;
+            { if (completion) completion(nil); return nil; } // 6428
         }
 
         id<MTLCommandBuffer> cb = [_queue commandBuffer];
@@ -3308,7 +3308,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                 if (ocRef) CFRelease(ocRef);
                 CFRelease(yRef); CFRelease(cRef);
                 CVPixelBufferRelease(out);
-                return NULL;
+                { if (completion) completion(nil); return nil; } // 6428
             }
             id<MTLCommandBuffer> cb2 = [_queue commandBuffer];
             NSUserDefaults *magicDefaults = [NSUserDefaults standardUserDefaults];
@@ -3326,7 +3326,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                 if (ocRef) CFRelease(ocRef);
                 CFRelease(yRef); CFRelease(cRef);
                 CVPixelBufferRelease(out);
-                return NULL;
+                { if (completion) completion(nil); return nil; } // 6428
             }
             mc_nscaler_input_frame_t inFrame;
             mc_nscaler_output_frame_t outFrame;
@@ -3420,7 +3420,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                 if (ocRef) CFRelease(ocRef);
                 CFRelease(yRef); CFRelease(cRef);
                 CVPixelBufferRelease(out);
-                return NULL;
+                { if (completion) completion(nil); return nil; } // 6428
             }
             cb = cb2;
 #else
@@ -3428,7 +3428,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
             if (ocRef) CFRelease(ocRef);
             CFRelease(yRef); CFRelease(cRef);
             CVPixelBufferRelease(out);
-            return NULL;
+            { if (completion) completion(nil); return nil; } // 6428
 #endif
         } else {
             // 6282: FSR1 EASU als kantenadaptiver 10-Bit-Upscaler (HDR).
@@ -4729,7 +4729,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         }
 
         // 6234: optionaler Bilddump direkt aus der fertigen Textur
-        id<MTLBuffer> shotBuf = nil;
+        __block id<MTLBuffer> shotBuf = nil; // 6428 (Handler schreibt)
         size_t shotPitch = 0;
         if (g_pWantShot && _intermediateFormat != MTLPixelFormatRGBA16Float) {
             g_pWantShot = NO;
@@ -4752,62 +4752,56 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         }
 
         { double cpuMs = (CFAbsoluteTimeGetCurrent() - rendT0) * 1000.0; if (cpuMs > 0 && cpuMs < 1000) g_rendCpuMs = cpuMs; } // 6413 aus 6412
-        [cb commit];
-        [cb waitUntilCompleted];
-        { double g1 = rendCb1 ? (rendCb1.GPUEndTime - rendCb1.GPUStartTime) * 1000.0 : 0; double g2 = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0; if (g1 > 0 && g1 < 1000) g_rendStage1Ms = g1; if (g2 > 0 && g2 < 1000) g_rendStage2Ms = g2; double gTot = rendCb1 ? g1 + g2 : g2; if (gTot > 0 && gTot < 1000) g_pSecRenderMs = gTot; } // 6413 aus 6412
-
-        if (shotBuf) {
-            NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
-            if (docs.length) {
-                NSData *raw = [NSData dataWithBytes:shotBuf.contents length:shotPitch * (size_t)storeH];
-                [raw writeToFile:[docs stringByAppendingPathComponent:@"shot.raw"] atomically:YES];
-                int fmtFlag = (_intermediateFormat == MTLPixelFormatRGBA8Unorm) ? 1 : 0;
-                NSDictionary *meta = @{ @"w": @(storeW), @"h": @(storeH),
-                                        @"pitch": @(shotPitch), @"fmt": @(fmtFlag) };
-                NSData *mj = [NSJSONSerialization dataWithJSONObject:meta options:0 error:nil];
-                [mj writeToFile:[docs stringByAppendingPathComponent:@"shot.json"] atomically:YES];
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> doneCb) { // 6428 async statt waitUntilCompleted (serielle Queue = Reihenfolge sicher)
+            { double g1 = rendCb1 ? (rendCb1.GPUEndTime - rendCb1.GPUStartTime) * 1000.0 : 0; double g2 = (doneCb.GPUEndTime - doneCb.GPUStartTime) * 1000.0; if (g1 > 0 && g1 < 1000) g_rendStage1Ms = g1; if (g2 > 0 && g2 < 1000) g_rendStage2Ms = g2; double gTot = rendCb1 ? g1 + g2 : g2; if (gTot > 0 && gTot < 1000) g_pSecRenderMs = gTot; } // 6413 aus 6412
+            if (shotBuf) {
+                NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+                if (docs.length) {
+                    NSData *raw = [NSData dataWithBytes:shotBuf.contents length:shotPitch * (size_t)storeH];
+                    [raw writeToFile:[docs stringByAppendingPathComponent:@"shot.raw"] atomically:YES];
+                    int fmtFlag = (_intermediateFormat == MTLPixelFormatRGBA8Unorm) ? 1 : 0;
+                    NSDictionary *meta = @{ @"w": @(storeW), @"h": @(storeH),
+                                             @"pitch": @(shotPitch), @"fmt": @(fmtFlag) };
+                    NSData *mj = [NSJSONSerialization dataWithJSONObject:meta options:0 error:nil];
+                    [mj writeToFile:[docs stringByAppendingPathComponent:@"shot.json"] atomically:YES];
+                }
+                shotBuf = nil;
             }
-            shotBuf = nil;
-        }
-
-        if (cb.error) {
-            if (!_loggedError) {
-                _loggedError = YES;
-                os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[FSR] GPU error: %{public}@", cb.error.localizedDescription);
+            if (doneCb.error) {
+                if (!_loggedError) {
+                    _loggedError = YES;
+                    os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[FSR] GPU error: %{public}@", doneCb.error.localizedDescription);
+                }
+                if (oyRef) CFRelease(oyRef);
+                if (ocRef) CFRelease(ocRef);
+                CFRelease(yRef); CFRelease(cRef);
+                CVPixelBufferRelease(out);
+                if (completion) completion(nil);
+                return;
+            }
+            PXMagicDiag(out, storeW, storeH, superRes);
+            if (tenBit) {
+                CVBufferSetAttachment(out, kCVImageBufferColorPrimariesKey,
+                                      kCVImageBufferColorPrimaries_ITU_R_2020, kCVAttachmentMode_ShouldPropagate);
+                CVBufferSetAttachment(out, kCVImageBufferTransferFunctionKey,
+                                      kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, kCVAttachmentMode_ShouldPropagate);
+                CVBufferSetAttachment(out, kCVImageBufferYCbCrMatrixKey,
+                                      kCVImageBufferYCbCrMatrix_ITU_R_2020, kCVAttachmentMode_ShouldPropagate);
+            } else {
+                CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                if (srgb) {
+                    CVBufferSetAttachment(out, kCVImageBufferCGColorSpaceKey, srgb,
+                                          kCVAttachmentMode_ShouldPropagate);
+                    CGColorSpaceRelease(srgb);
+                }
             }
             if (oyRef) CFRelease(oyRef);
             if (ocRef) CFRelease(ocRef);
             CFRelease(yRef); CFRelease(cRef);
-            CVPixelBufferRelease(out);
-            return NULL;
-        }
-
-        // 6223: Bildrate und optionaler Bilddump fuer diesen Pfad
-        PXMagicDiag(out, storeW, storeH, superRes);
-        if (tenBit) {
-            CVBufferSetAttachment(out, kCVImageBufferColorPrimariesKey,
-                                  kCVImageBufferColorPrimaries_ITU_R_2020, kCVAttachmentMode_ShouldPropagate);
-            CVBufferSetAttachment(out, kCVImageBufferTransferFunctionKey,
-                                  kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, kCVAttachmentMode_ShouldPropagate);
-            CVBufferSetAttachment(out, kCVImageBufferYCbCrMatrixKey,
-                                  kCVImageBufferYCbCrMatrix_ITU_R_2020, kCVAttachmentMode_ShouldPropagate);
-        } else {
-            // 6225: Der Puffer ist RGB (BGRA). 6222 hatte hier BT.709-Video-
-            // angaben gesetzt - der Layer wendet darauf eine Videomatrix an,
-            // daher kamen die flauen, angehobenen Farben. Fuer RGB ist der
-            // Farbraum die richtige Angabe.
-            CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-            if (srgb) {
-                CVBufferSetAttachment(out, kCVImageBufferCGColorSpaceKey, srgb,
-                                      kCVAttachmentMode_ShouldPropagate);
-                CGColorSpaceRelease(srgb);
-            }
-        }
-
-        if (oyRef) CFRelease(oyRef);
-        if (ocRef) CFRelease(ocRef);
-        CFRelease(yRef); CFRelease(cRef);
-        return out;
+            if (completion) completion(out);
+        }];
+        [cb commit];
+        return nil; // 6428: Ergebnis kommt per Completion, wenn die GPU fertig ist
     }
     } // 6369 Pool-Ende
 }
@@ -8121,19 +8115,17 @@ void PXPlaceboPresentFrame(CVPixelBufferRef src) {
 
 /// Runs PXPlay's Apple upscaling path (MetalFX, Super Resolution 2K/4K).
 /// Returns a +1 buffer or NULL when upscaling is off / unsupported.
-static CVPixelBufferRef PXCreateFSRBuffer(CVPixelBufferRef src) {
-    if (!src) return NULL;
+static void PXCreateFSRBufferAsync(CVPixelBufferRef src, void (^completion)(CVPixelBufferRef)) { // 6428 (vorher PXCreateFSRBuffer sync)
+    if (!src) { if (completion) completion(nil); return; }
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     int superRes = (int)[defaults integerForKey:@"px.superRes"];
-    if (superRes <= 0) return NULL;
+    if (superRes <= 0) { if (completion) completion(nil); return; }
     double mult = (superRes == 2 || superRes >= 3) ? 2.0 : 1.5;
     int sw = (int)CVPixelBufferGetWidth(src);
     int sh = (int)CVPixelBufferGetHeight(src);
-    if (sw <= 0 || sh <= 0) return NULL;
+    if (sw <= 0 || sh <= 0) { if (completion) completion(nil); return; }
     int ow = (int)lround((double)sw * mult);
     int oh = (int)lround((double)sh * mult);
-    // 6320: MetalFX direkt auf die Panelgroesse (2732x1537) statt 2x + Display-Downscale.
-    // Standard an fuer superRes >= 3; px.mfxPanel=0 stellt das alte 2x-Verhalten wieder her.
     BOOL panelNative = (superRes >= 3) &&
         ([defaults objectForKey:@"px.mfxPanel"] == nil ? YES : [defaults boolForKey:@"px.mfxPanel"]);
     if (panelNative) {
@@ -8154,17 +8146,16 @@ static CVPixelBufferRef PXCreateFSRBuffer(CVPixelBufferRef src) {
 #ifdef PX_HAVE_LIBPLACEBO
     if ([[NSUserDefaults standardUserDefaults] integerForKey:@"px.placebo"] > 0) {
         CVPixelBufferRef placeboOut = [[PXPlaceboRenderer shared] render:src width:ow height:oh];
-        if (placeboOut) return placeboOut;
+        if (placeboOut) { if (completion) completion(placeboOut); return; }
     }
 #endif
-    CVPixelBufferRef out = [[PXFSRRenderer shared] render:src width:ow height:oh sharpness:1.0f];
     static BOOL loggedUpscale = NO;
-    if (out && !loggedUpscale) {
+    if (!loggedUpscale) {
         loggedUpscale = YES;
         os_log(g_vdec_log, "[Upscale] MetalFX %{public}dx%{public}d -> %{public}dx%{public}d",
                sw, sh, ow, oh);
     }
-    return out;
+    [[PXFSRRenderer shared] render:src width:ow height:oh sharpness:1.0f completion:completion]; // 6428
 }
 
 
@@ -8371,35 +8362,36 @@ static void outputCallback(void *decompressionOutputRefCon,
                 __strong AVSampleBufferDisplayLayer *layerStrong = layer;
                 uint64_t frameNum = dec.framesDecoded;
                 dispatch_async(gPXFSRQueue, ^{
-                    CVPixelBufferRef out = PXCreateFSRBuffer(input);
-                    if (out) {
-                        [PXDupOutLock() lock];
-                        if (g_pLastOutPB) CFRelease(g_pLastOutPB);
-                        g_pLastOutPB = (CVPixelBufferRef)CFRetain(out); // 6407 fuer Duplikat-Skip
-                        [PXDupOutLock() unlock];
-                        if (g_pMidReady && g_pMidPB && g_pPrevPtsValid) { // 6338: Mid vor dem echten Frame
-                            CMTime diffT = CMTimeSubtract(pts, g_pPrevPts);
-                            CMTime midPts = CMTimeAdd(g_pPrevPts, CMTimeMultiplyByRatio(diffT, 1, 2));
-                            if (CMTimeCompare(midPts, g_pPrevPts) > 0 && CMTimeCompare(midPts, pts) < 0)
-                                PXEnqueueFrame(layerStrong, (CVImageBufferRef)g_pMidPB, midPts, frameNum);
-                        }
-                        g_pMidReady = NO;
-                        if (!g_directPresented) { // 6409 Pacer: Latest speichern statt sofort enqueuen
-                            NSUserDefaults *udP2 = [NSUserDefaults standardUserDefaults];
-                            BOOL pacerOn2 = [udP2 objectForKey:@"px.pacer"] ? [udP2 boolForKey:@"px.pacer"] : YES;
-                            if (pacerOn2) {
-                                PX_PacePush((CVPixelBufferRef)out, pts, frameNum); // 6413 FIFO statt Latest-only
-                            } else {
-                                PXEnqueueFrame(layerStrong, (CVImageBufferRef)out, pts, frameNum);
+                    PXCreateFSRBufferAsync(input, ^(CVPixelBufferRef out) { // 6428 async: Push + Signal erst bei GPU-Fertig
+                        if (out) {
+                            [PXDupOutLock() lock];
+                            if (g_pLastOutPB) CFRelease(g_pLastOutPB);
+                            g_pLastOutPB = (CVPixelBufferRef)CFRetain(out); // 6407 fuer Duplikat-Skip
+                            [PXDupOutLock() unlock];
+                            if (g_pMidReady && g_pMidPB && g_pPrevPtsValid) { // 6338: Mid vor dem echten Frame
+                                CMTime diffT = CMTimeSubtract(pts, g_pPrevPts);
+                                CMTime midPts = CMTimeAdd(g_pPrevPts, CMTimeMultiplyByRatio(diffT, 1, 2));
+                                if (CMTimeCompare(midPts, g_pPrevPts) > 0 && CMTimeCompare(midPts, pts) < 0)
+                                    PXEnqueueFrame(layerStrong, (CVImageBufferRef)g_pMidPB, midPts, frameNum);
                             }
+                            g_pMidReady = NO;
+                            if (!g_directPresented) { // 6409 Pacer: Latest speichern statt sofort enqueuen
+                                NSUserDefaults *udP2 = [NSUserDefaults standardUserDefaults];
+                                BOOL pacerOn2 = [udP2 objectForKey:@"px.pacer"] ? [udP2 boolForKey:@"px.pacer"] : YES;
+                                if (pacerOn2) {
+                                    PX_PacePush((CVPixelBufferRef)out, pts, frameNum); // 6413 FIFO statt Latest-only
+                                } else {
+                                    PXEnqueueFrame(layerStrong, (CVImageBufferRef)out, pts, frameNum);
+                                }
+                            }
+                            g_pPrevPts = pts; g_pPrevPtsValid = YES; // 6338
+                            CVPixelBufferRelease(out);
+                        } else {
+                            PXEnqueueFrame(layerStrong, (CVImageBufferRef)input, pts, frameNum);
                         }
-                        g_pPrevPts = pts; g_pPrevPtsValid = YES; // 6338
-                        CVPixelBufferRelease(out);
-                    } else {
-                        PXEnqueueFrame(layerStrong, (CVImageBufferRef)input, pts, frameNum);
-                    }
-                    CVPixelBufferRelease(input);
-                    dispatch_semaphore_signal(gPXFSRSem);
+                        CFRelease(input);
+                        dispatch_semaphore_signal(gPXFSRSem); // 6428: erst nach GPU-Fertig (gosync war hier der Engpass)
+                    });
                 });
             }
             if (filtered) CVPixelBufferRelease(filtered);
