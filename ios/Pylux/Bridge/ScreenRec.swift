@@ -16,21 +16,11 @@ import ReplayKit
     }
 
     @objc public static func stopRecording() {
-        Task {
-            do {
-                let url = try await RPScreenRecorder.shared().stopRecording()
-                guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-                let dst = docs.appendingPathComponent("rec.mov")
-                try? FileManager.default.removeItem(at: dst)
-                do {
-                    try FileManager.default.moveItem(at: url, to: dst)
-                } catch {
-                    try FileManager.default.copyItem(at: url, to: dst)
-                }
-                UserDefaults.standard.set("stopped", forKey: "px.recState")
-            } catch {
-                UserDefaults.standard.set("stopErr:\(error.localizedDescription)", forKey: "px.recState")
-            }
+        guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let dst = docs.appendingPathComponent("rec.mov")
+        try? FileManager.default.removeItem(at: dst)
+        RPScreenRecorder.shared().stopRecording(withOutput: dst) { err in
+            UserDefaults.standard.set(err == nil ? "stopped" : "stopErr:\(err!.localizedDescription)", forKey: "px.recState")
         }
     }
 }
