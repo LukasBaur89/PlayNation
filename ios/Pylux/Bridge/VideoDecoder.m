@@ -3218,7 +3218,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                 tdesc.outputTextureFormat = _intermediateFormat;
                                 tdesc.autoExposureEnabled = [udTS objectForKey:@"px.tempAutoExp"] ? [udTS boolForKey:@"px.tempAutoExp"] : YES; // 6369 (6358 Basis)
                                 BOOL reactiveDescOn = [udTS objectForKey:@"px.tempReactive"] ? [udTS boolForKey:@"px.tempReactive"] : NO; // 6380
-                                tdesc.isReactiveMaskTextureEnabled = reactiveDescOn;
+                                tdesc.reactiveMaskTextureEnabled = reactiveDescOn;
                                 if (reactiveDescOn) { MTLPixelFormat rfmt = tdesc.reactiveMaskTextureFormat; if (rfmt == MTLPixelFormatInvalid) rfmt = MTLPixelFormatR8Unorm; _reactiveFmt = rfmt; tdesc.reactiveMaskTextureFormat = rfmt; [udTS setInteger:(NSInteger)rfmt forKey:@"px.reactiveFmt"]; } // 6380
                                 if ([MTLFXTemporalScalerDescriptor supportsDevice:_device]) _tScaler = [tdesc newTemporalScalerWithDevice:_device];
                                 [udTS setBool:(_tScaler != nil) forKey:@"px.tempScalerOK"];
