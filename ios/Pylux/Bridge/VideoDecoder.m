@@ -6446,30 +6446,17 @@ void PXPlaceboTick(void) {
     // libplacebo-Kontext (z. B. keine Skalierung) und ohne FSR-Durchlauf.
     PXApplyLiveParams();
     PXPerfTickSample();
-    { // 6423 ReplayKit-Aufnahme (Diagnose): px.screenRec -> Documents/rec.mov
-        static BOOL recOn6423 = NO;
+    { // 6423/6425 ReplayKit-Aufnahme via Swift-Helper (async API)
+        static BOOL recOn6425 = NO;
         BOOL wantRec = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.screenRec"];
-        if (wantRec && !recOn6423) {
-            recOn6423 = YES;
-            [[RPScreenRecorder sharedRecorder] startRecordingWithMicrophoneEnabled:NO handler:^(NSError *err) { if (err) recOn6423 = NO; }];
-        } else if (!wantRec && recOn6423) {
-            recOn6423 = NO;
-            void (^stopHandler6423)(NSURL *, NSError *) = ^(NSURL *url, NSError *err) {
-                if (url && !err) {
-                    NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
-                    if (docs.length) {
-                        NSURL *dstURL = [NSURL fileURLWithPath:[docs stringByAppendingPathComponent:@"rec.mov"]];
-                        [[NSFileManager defaultManager] removeItemAtURL:dstURL error:nil];
-                        NSError *mvErr = nil;
-                        if (![[NSFileManager defaultManager] moveItemAtURL:url toURL:dstURL error:&mvErr]) [[NSFileManager defaultManager] copyItemAtURL:url toURL:dstURL error:nil];
-                    }
-                }
-            };
-            id rec6423 = [RPScreenRecorder sharedRecorder];
-            SEL stopSel6423 = NSSelectorFromString(@"stopRecordingWithOutputURLHandler:");
-            if ([rec6423 respondsToSelector:stopSel6423]) {
-                ((void (*)(id, SEL, id))objc_msgSend)(rec6423, stopSel6423, stopHandler6423); // 6423fix: Header ohne Deklaration -> dynamisch
-            }
+        if (wantRec && !recOn6425) {
+            recOn6425 = YES;
+            Class cls6425 = NSClassFromString(@"Pylux.ScreenRecHelper") ?: NSClassFromString(@"ScreenRecHelper");
+            if (cls6425) [cls6425 performSelector:@selector(startRecording)];
+        } else if (!wantRec && recOn6425) {
+            recOn6425 = NO;
+            Class cls6425 = NSClassFromString(@"Pylux.ScreenRecHelper") ?: NSClassFromString(@"ScreenRecHelper");
+            if (cls6425) [cls6425 performSelector:@selector(stopRecording)];
         }
     }
     { // 6409 Praesentations-Pacer + 6413 Dejitter-FIFO: aeltestes fertiges Frame taktet gleichmaessig (~60 Hz), Jitter wird gepuffert
@@ -6682,6 +6669,7 @@ static void PXPerfTickSample(void) {
         @"enqGapMs": @(g_enqGapEmaMs), // 6409
         @"enqGapMaxMs": @(g_enqGapMaxMs), // 6409
         @"gapB0": @(g_gapB0), @"gapB1": @(g_gapB1), @"gapB2": @(g_gapB2), @"gapB3": @(g_gapB3), @"fsDrop": @(g_fsDrop), // 6422
+        @"recState": @([[NSUserDefaults standardUserDefaults] stringForKey:@"px.recState"] ?: @""), // 6425
         @"avDrop":   @((double)(g_pAvDrop - g_pSecLastAvDrop) / dt),
         @"paceDepth": @(g_pPaceCount),
         // 6212: delivered and requested bitrate in the same file as the rest of
