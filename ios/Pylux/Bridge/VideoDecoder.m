@@ -401,6 +401,11 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 1.5f) f = 1.5f;
             [ud2 setFloat:f forKey:@"px.tempSpatAmt"];
+        } else if ([k isEqualToString:@"tempPiperAmt"] || [k isEqualToString:@"px.tempPiperAmt"]) { // 6398
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.5f) f = 1.5f;
+            [ud2 setFloat:f forKey:@"px.tempPiperAmt"];
         } else if ([k isEqualToString:@"tempVisionFlow"] || [k isEqualToString:@"px.tempVisionFlow"]) { // 6396
             [ud2 setBool:([v intValue] != 0) forKey:@"px.tempVisionFlow"];
         } else if ([k isEqualToString:@"tempVisionAcc"] || [k isEqualToString:@"px.tempVisionAcc"]) { // 6396
@@ -2257,6 +2262,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLTexture> _texMVRef; id<MTLComputePipelineState> _mvRefinePipe; // 6367
     id<MTLTexture> _texTempOut; BOOL _tOut1080; // 6370
     id<MTLTexture> _texSpatOut; // 6397
+    CVPixelBufferRef _piperInBuf; // 6398
     id<MTLComputePipelineState> _mvExpDepthPipe; // 6371
     id<MTLComputePipelineState> _mvBlendPipe; // 6376
     id<MTLComputePipelineState> _jitCopyLinPipe; // 6378
@@ -2815,6 +2821,13 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
 
 
 extern void PXVisionSubmit(CVPixelBufferRef src, int32_t acc); // 6396fix8
+extern void PXPiperSubmit(CVPixelBufferRef src); // 6398
+extern CVPixelBufferRef PXPiperLatest(void);
+extern uint64_t PXPiperDivisor(void);
+extern int32_t PXPiperOK(void);
+extern double PXPiperMs(void);
+extern int32_t PXPiperInW(void);
+extern int32_t PXPiperInH(void);
 extern CVPixelBufferRef PXVisionLatest(void);
 extern uint64_t PXVisionDivisor(void);
 extern int32_t PXVisionOK(void);
@@ -3620,20 +3633,63 @@ extern uint32_t PXVisionFmt(void);
                                     [blit1 endEncoding];
                                     useTemp = YES;
                                     { float spatAmt = [udTS objectForKey:@"px.tempSpatAmt"] ? [udTS floatForKey:@"px.tempSpatAmt"] : 0.6f; // 6397
-                                      if (!_tOut1080 && spatAmt > 0.001f && _texSpatOut && _scaler && _detailPipe) {
+                                      float pipAmt = [udTS objectForKey:@"px.tempPiperAmt"] ? [udTS floatForKey:@"px.tempPiperAmt"] : 0.0f; // 6398
+                                      id<MTLTexture> aiTex = nil; float useAmt = 0.0f;
+                                      if (!_tOut1080 && pipAmt > 0.001f) { // 6398 Piper-Versuch
+                                          int pw = PXPiperInW(); int ph = PXPiperInH();
+                                          if (pw > 0 && ph > 0) {
+                                              if (!_piperInBuf || CVPixelBufferGetWidth(_piperInBuf) != (size_t)pw || CVPixelBufferGetHeight(_piperInBuf) != (size_t)ph) {
+                                                  if (_piperInBuf) CVPixelBufferRelease(_piperInBuf);
+                                                  NSDictionary *piperAttrs = @{(__bridge NSString *)kCVPixelBufferMetalCompatibilityKey: @YES}; // 6398
+                                                  CVPixelBufferCreate(kCFAllocatorDefault, pw, ph, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)piperAttrs, &_piperInBuf);
+                                              }
+                                              if (_piperInBuf) {
+                                                  CVMetalTextureRef inRef = NULL;
+                                                  if (CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _piperInBuf, NULL, MTLPixelFormatBGRA8Unorm, pw, ph, 0, &inRef) == kCVReturnSuccess) {
+                                                      id<MTLTexture> inTex = CVMetalTextureGetTexture(inRef);
+                                                      uint32_t psz[2] = { (uint32_t)pw, (uint32_t)ph };
+                                                      enc = [cb computeCommandEncoder];
+                                                      [enc setTexture:srcTex atIndex:0];
+                                                      [enc setTexture:inTex atIndex:1];
+                                                      [enc setBytes:&psz length:sizeof(psz) atIndex:0];
+                                                      [self dispatch:enc pipe:_copyHdrPipe w:pw h:ph];
+                                                      [enc endEncoding];
+                                                      PXPiperSubmit(_piperInBuf);
+                                                      CFRelease(inRef);
+                                                  }
+                                              }
+                                          }
+                                          CVPixelBufferRef pb = PXPiperLatest();
+                                          [[NSUserDefaults standardUserDefaults] setBool:(PXPiperOK() != 0) forKey:@"px.piperOK"]; // 6398
+                                          if (pb && PXPiperDivisor() <= 3) {
+                                              size_t bppP = CVPixelBufferGetWidth(pb) ? (CVPixelBufferGetBytesPerRow(pb) / CVPixelBufferGetWidth(pb)) : 0;
+                                              MTLPixelFormat pf = (bppP == 4) ? MTLPixelFormatBGRA8Unorm : (bppP == 8) ? MTLPixelFormatRG32Float : (bppP == 16) ? MTLPixelFormatRGBA32Float : MTLPixelFormatInvalid;
+                                              CVMetalTextureRef outRef = NULL;
+                                              if (pf != MTLPixelFormatInvalid && CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, pb, NULL, pf, CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb), 0, &outRef) == kCVReturnSuccess) {
+                                                  aiTex = CVMetalTextureGetTexture(outRef);
+                                                  useAmt = pipAmt;
+                                                  CFRelease(outRef);
+                                              }
+                                          }
+                                      }
+                                      if (!aiTex && !_tOut1080 && spatAmt > 0.001f && _texSpatOut && _scaler && _detailPipe) { // 6397 Spatial-Fallback
                                           _scaler.colorTexture = srcTex;
                                           _scaler.outputTexture = _texSpatOut;
                                           [_scaler encodeToCommandBuffer:cb];
+                                          aiTex = _texSpatOut;
+                                          useAmt = spatAmt;
+                                      }
+                                      if (aiTex && useAmt > 0.001f && _detailPipe) {
                                           if (!_texDetail || _detW != outW || _detH != outH || _detFmt != _texRcas.pixelFormat) { _texDetail = nil; MTLTextureDescriptor *td2 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_texRcas.pixelFormat width:outW height:outH mipmapped:NO]; td2.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; td2.storageMode = MTLStorageModePrivate; _texDetail = [_device newTextureWithDescriptor:td2]; _detW = outW; _detH = outH; _detFmt = _texRcas.pixelFormat; }
                                           if (_texDetail) {
                                               float detFloor2 = [udTS objectForKey:@"px.detailFloor"] ? [udTS floatForKey:@"px.detailFloor"] : 0.002f;
                                               uint32_t csz[2] = { (uint32_t)outW, (uint32_t)outH };
                                               enc = [cb computeCommandEncoder];
                                               [enc setTexture:_texRcas atIndex:0];
-                                              [enc setTexture:_texSpatOut atIndex:1];
+                                              [enc setTexture:aiTex atIndex:1];
                                               [enc setTexture:_texDetail atIndex:2];
                                               [enc setBytes:&csz length:sizeof(csz) atIndex:0];
-                                              [enc setBytes:&spatAmt length:sizeof(spatAmt) atIndex:1];
+                                              [enc setBytes:&useAmt length:sizeof(useAmt) atIndex:1];
                                               [enc setBytes:&detFloor2 length:sizeof(detFloor2) atIndex:2];
                                               [self dispatch:enc pipe:_detailPipe w:outW h:outH];
                                               [enc endEncoding];
@@ -6437,6 +6493,8 @@ static void PXPerfTickSample(void) {
         @"tempMaskEMA": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempMaskEMA"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempMaskEMA"] : 0.5), // 6383
         @"tempMVErrMax": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempMVErrMax"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempMVErrMax"] : 1.2), // 6384
         @"tempSpatAmt": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempSpatAmt"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempSpatAmt"] : 0.6), // 6397
+        @"piperOK": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.piperOK"]), // 6398
+        @"piperMs": @(PXPiperMs()), // 6398
         @"visionOn": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempVisionFlow"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempVisionFlow"] : NO), // 6396
         @"visionOK": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.visionOK"]), // 6396
         @"visionFmt": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.visionFmt"]), // 6396

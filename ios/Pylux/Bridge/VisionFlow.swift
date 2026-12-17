@@ -2,6 +2,7 @@ import Foundation
 import Vision
 import CoreVideo
 import CoreImage
+import CoreML
 
 // 6396: Apple Vision Dense Optical Flow (iOS 18+).
 // pixelBuffer ist erst in der iOS-27-SDK deklariert; der CI-Runner kennt sie
@@ -111,6 +112,107 @@ public func PXVisionOK() -> Int32 {
 public func PXVisionFmt() -> UInt32 {
     if #available(iOS 18.0, *) { return sharedVisionBridge?.chosenFormat ?? 0 }
     return 0
+}
+
+// 6398: PiperSR (ANE-SR) als Detail-Quelle. Async, busy-skip, Divisor wie Vision.
+public final class PiperSRBridge {
+    private var model: MLModel?
+    private var queue = DispatchQueue(label: "px.pipersr", qos: .userInitiated)
+    private var busy = false
+    private var gen: UInt64 = 0
+    private var lastGen: UInt64 = 0
+    public var latestPixelBuffer: CVPixelBuffer?
+    public var latestDivisor: UInt64 = 1
+    public var ok: Bool = false
+    public var lastMs: Double = 0
+    public var inW = 0
+    public var inH = 0
+    private var inName = ""
+    private var outName = ""
+
+    public func ensureLoaded() { _ = loadModel() }
+
+    private func loadModel() -> MLModel? {
+        if let model { return model }
+        guard let url = Bundle.main.url(forResource: "PiperSR_2x_video_720p", withExtension: "mlpackage") else { return nil }
+        let cfg = MLModelConfiguration()
+        cfg.computeUnits = .cpuAndNeuralEngine
+        guard let m = try? MLModel(contentsOf: url, configuration: cfg) else { return nil }
+        let desc = m.modelDescription
+        if let inp = desc.input.first(where: { $0.type == .image }) {
+            inName = inp.name
+            inW = inp.imageConstraint?.pixelsWide ?? 1280
+            inH = inp.imageConstraint?.pixelsHigh ?? 720
+        }
+        if let out = desc.output.first(where: { $0.type == .image }) {
+            outName = out.name
+        }
+        model = m
+        return m
+    }
+
+    public func submit(_ pixelBuffer: CVPixelBuffer) {
+        guard !busy else { return }
+        busy = true
+        gen &+= 1
+        let myGen = gen
+        queue.async { [weak self] in
+            guard let self else { return }
+            defer {
+                DispatchQueue.main.async { self.busy = false }
+            }
+            guard let m = self.loadModel() else { return }
+            let t0 = Date()
+            guard let fv = try? MLFeatureValue(cvPixelBuffer: pixelBuffer) else { return }
+            let provider = try? MLDictionaryFeatureProvider(dictionary: [inName: fv])
+            guard let provider, let out = try? m.prediction(featureProvider: provider) else { return }
+            let pb = out.featureValue(for: outName)?.imageBufferValue
+            self.lastMs = Date().timeIntervalSince(t0) * 1000.0
+            DispatchQueue.main.async {
+                if let pb {
+                    self.latestPixelBuffer = pb
+                    let div = self.lastGen == 0 ? 1 : max(1, myGen &- self.lastGen)
+                    self.latestDivisor = div
+                    self.lastGen = myGen
+                    self.ok = true
+                }
+            }
+        }
+    }
+}
+
+private var sharedPiperBridge: PiperSRBridge?
+
+@_cdecl("PXPiperSubmit")
+public func PXPiperSubmit(_ src: CVPixelBuffer) {
+    if sharedPiperBridge == nil { sharedPiperBridge = PiperSRBridge() }
+    sharedPiperBridge?.submit(src)
+}
+
+@_cdecl("PXPiperLatest")
+public func PXPiperLatest() -> CVPixelBuffer? { sharedPiperBridge?.latestPixelBuffer }
+
+@_cdecl("PXPiperDivisor")
+public func PXPiperDivisor() -> UInt64 { sharedPiperBridge?.latestDivisor ?? 1 }
+
+@_cdecl("PXPiperOK")
+public func PXPiperOK() -> Int32 { (sharedPiperBridge?.ok ?? false) ? 1 : 0 }
+
+@_cdecl("PXPiperMs")
+public func PXPiperMs() -> Double { sharedPiperBridge?.lastMs ?? 0 }
+
+@_cdecl("PXPiperInW")
+public func PXPiperInW() -> Int32 {
+    if sharedPiperBridge == nil { sharedPiperBridge = PiperSRBridge() }
+    sharedPiperBridge?.ensureLoaded()
+    return Int32(sharedPiperBridge?.inW ?? 0)
+}
+
+@_cdecl("PXPiperInH")
+public func PXPiperInH() -> Int32 {
+    if sharedPiperBridge == nil { sharedPiperBridge = PiperSRBridge() }
+    sharedPiperBridge?.ensureLoaded()
+    return Int32(sharedPiperBridge?.inH ?? 0)
 }
 
 // 6396fix8: C-Bridge statt NSClassFromString-Raten

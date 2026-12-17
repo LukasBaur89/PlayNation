@@ -39,6 +39,7 @@
 		A1000131 /* LoginWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000132 /* LoginWebView.swift */; };
 		A1000140 /* ChiakiAudioOutputIOS.m in Sources */ = {isa = PBXBuildFile; fileRef = A1000142 /* ChiakiAudioOutputIOS.m */; };
 		C9100001 /* NISBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9100002 /* NISBridge.swift */; };
+		F6398001 /* PiperSR_2x_video_720p.mlpackage in Resources */ = {isa = PBXBuildFile; fileRef = F6398002 /* PiperSR_2x_video_720p.mlpackage */; }; // 6398
 		F6396001 /* VisionFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6396002 /* VisionFlow.swift */; }; // 6396
 		A1000145 /* PyluxAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000146 /* PyluxAppDelegate.swift */; };
 		A1000147 /* StreamTouchControlsOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000148 /* StreamTouchControlsOverlay.swift */; };
@@ -147,6 +148,7 @@
 		B7000001 /* libmagic_sr.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libmagic_sr.a; sourceTree = "<group>"; };
 		B7000002 /* magic_sr_gpu_params.bin */ = {isa = PBXFileReference; lastKnownFileType = file; path = magic_sr_gpu_params.bin; sourceTree = "<group>"; };
 		C9100002 /* NISBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NISBridge.swift; sourceTree = "<group>"; };
+		F6398002 /* PiperSR_2x_video_720p.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = folder.mlpackage; path = PiperSR_2x_video_720p.mlpackage; sourceTree = "<group>"; }; // 6398
 		F6396002 /* VisionFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionFlow.swift; sourceTree = "<group>"; }; // 6396
 		C9000003 /* smaa-area.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "smaa-area.png"; sourceTree = "<group>"; };
 		C9000004 /* smaa-search.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "smaa-search.png"; sourceTree = "<group>"; };
@@ -243,6 +245,7 @@
 				A1000142 /* ChiakiAudioOutputIOS.m */,
 				C9100002 /* NISBridge.swift */,
 				F6396002 /* VisionFlow.swift */, // 6396
+				F6398002 /* PiperSR_2x_video_720p.mlpackage */, // 6398
 				A1000190 /* PyluxChiakiLog.h */,
 				A1000191 /* PyluxChiakiLog.m */,
 				A1000100 /* DiscoveryBridge.h */,
@@ -396,6 +399,7 @@
 				B7000012 /* magic_sr_gpu_params.bin in Resources */,
 				C9000001 /* smaa-area.png in Resources */,
 				C9000002 /* smaa-search.png in Resources */,
+				F6398001 /* PiperSR_2x_video_720p.mlpackage in Resources */, // 6398
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
