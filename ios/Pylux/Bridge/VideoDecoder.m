@@ -1315,6 +1315,14 @@ static NSString *PXFSRShaderSource(void) {
      "    depthOut.write(float4(d, 0.0, 0.0, 1.0), gid);\n"
      "}\n"
      "\n"
+     "// 6420: konstante Depth 1.0 (far) fuer Dummy-Textur (einmalig bei Erstellung).\n"
+     "kernel void px_fill_one(texture2d<float, access::write> dst [[texture(0)]],\n"
+     "                        constant uint2 &size [[buffer(0)]],\n"
+     "                        uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    dst.write(float4(1.0, 0.0, 0.0, 1.0), gid);\n"
+     "}\n"
+     "\n"
      "// 6358: MV-Raster -> volle Aufloesung (bilinear).\n"
      "kernel void px_mv_expand(texture2d<float, access::sample> grid [[texture(0)]],\n"
      "                         texture2d<float, access::write> dst [[texture(1)]],\n"
@@ -2323,7 +2331,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _maskBlurPipe; // 6381
     id<MTLComputePipelineState> _dbgOverlayPipe; // 6385
     id<MTLComputePipelineState> _detailWarpPipe; // 6401
-    id<MTLComputePipelineState> _visionConvPipe; id _visionBridge; CVPixelBufferRef _visionFlowBuf; uint64_t _visionFlowDiv; // 6396fix
+    id<MTLComputePipelineState> _visionConvPipe; id<MTLComputePipelineState> _fillOnePipe; // 6420 id _visionBridge; CVPixelBufferRef _visionFlowBuf; uint64_t _visionFlowDiv; // 6396fix
     BOOL _visionFresh, _visionConverted; uint64_t _visionSeenGen; // 6413 aus 6410: Conv/Depth nur bei frischem Flow
     BOOL _tInitDone, _tFailed; int _tResetCd; // 6360
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
@@ -2444,6 +2452,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _maskBlurPipe = [self pipeline:lib name:@"px_mask_blur"]; // 6381
     _dbgOverlayPipe = [self pipeline:lib name:@"px_debug_overlay"]; // 6385
     _visionConvPipe = [self pipeline:lib name:@"px_vision_convert"]; // 6396
+    _fillOnePipe = [self pipeline:lib name:@"px_fill_one"]; // 6420
     _depthParaPipe = [self pipeline:lib name:@"px_depth_para"]; // 6358
     _mvSmoothPipe = [self pipeline:lib name:@"px_mv_smooth"]; // 6361
     _mvRefinePipe = [self pipeline:lib name:@"px_mv_refine"]; // 6367
@@ -3522,6 +3531,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                     dd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
                                     dd.storageMode = MTLStorageModePrivate;
                                     _texDepthDummy = [_device newTextureWithDescriptor:dd];
+                                    if (_fillOnePipe && _texDepthDummy) { id<MTLComputeCommandEncoder> fenc = [cb computeCommandEncoder]; [fenc setTexture:_texDepthDummy atIndex:0]; uint32_t dsz[2] = { (uint32_t)sw, (uint32_t)sh }; [fenc setBytes:&dsz length:sizeof(dsz) atIndex:0]; [self dispatch:fenc pipe:_fillOnePipe w:sw h:sh]; [fenc endEncoding]; } // 6420 Dummy=1.0 (far) einmalig fuellen
                                     _texDepthFull = [_device newTextureWithDescriptor:dd];
                                     MTLTextureDescriptor *gd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:gridW height:gridH mipmapped:NO]; // 6388
                                     gd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
