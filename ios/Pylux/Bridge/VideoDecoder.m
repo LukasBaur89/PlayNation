@@ -6669,7 +6669,7 @@ static void PXPerfTickSample(void) {
         @"enqGapMs": @(g_enqGapEmaMs), // 6409
         @"enqGapMaxMs": @(g_enqGapMaxMs), // 6409
         @"gapB0": @(g_gapB0), @"gapB1": @(g_gapB1), @"gapB2": @(g_gapB2), @"gapB3": @(g_gapB3), @"fsDrop": @(g_fsDrop), // 6422
-        @"recState": @([[NSUserDefaults standardUserDefaults] stringForKey:@"px.recState"] ?: @""), // 6425
+        @"recState": ([[NSUserDefaults standardUserDefaults] stringForKey:@"px.recState"] ?: @""), // 6425
         @"avDrop":   @((double)(g_pAvDrop - g_pSecLastAvDrop) / dt),
         @"paceDepth": @(g_pPaceCount),
         // 6212: delivered and requested bitrate in the same file as the rest of
