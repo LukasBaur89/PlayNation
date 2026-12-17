@@ -167,6 +167,7 @@ public final class PiperSRBridge {
             break
         }
         model = m
+        UserDefaults.standard.set("in=\(inW)x\(inH) name=\(inName) out=\(outName)", forKey: "px.piperErr")
         return m
     }
 
@@ -182,9 +183,27 @@ public final class PiperSRBridge {
             }
             guard let m = self.loadModel() else { return }
             let t0 = Date()
-            guard let fv = try? MLFeatureValue(pixelBuffer: pixelBuffer) else { return }
-            let provider = try? MLDictionaryFeatureProvider(dictionary: [inName: fv])
-            guard let provider, let out = try? m.prediction(from: provider) else { return }
+            let fv: MLFeatureValue
+            do {
+                fv = try MLFeatureValue(pixelBuffer: pixelBuffer)
+            } catch {
+                UserDefaults.standard.set("fv:\(error.localizedDescription)", forKey: "px.piperErr")
+                return
+            }
+            let provider: MLDictionaryFeatureProvider
+            do {
+                provider = try MLDictionaryFeatureProvider(dictionary: [inName: fv])
+            } catch {
+                UserDefaults.standard.set("prov:\(error.localizedDescription)", forKey: "px.piperErr")
+                return
+            }
+            let out: MLFeatureProvider
+            do {
+                out = try m.prediction(from: provider)
+            } catch {
+                UserDefaults.standard.set("pred:\(error.localizedDescription)", forKey: "px.piperErr")
+                return
+            }
             let pb = out.featureValue(for: outName)?.imageBufferValue
             self.lastMs = Date().timeIntervalSince(t0) * 1000.0
             DispatchQueue.main.async {
