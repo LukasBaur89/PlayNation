@@ -2900,6 +2900,9 @@ extern uint64_t PXVisionGen(void); // 6413 aus 6410
     PXVisionSubmit(src, acc);
 }
 
+static double g_rendCpuMs, g_rendStage1Ms, g_rendStage2Ms; // 6413 aus 6412: GPU-Stufenzeiten (vor Renderpfad, CI-Fix)
+static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfad beschrieben)
+
 - (CVPixelBufferRef)render:(CVPixelBufferRef)src width:(int)outW height:(int)outH sharpness:(float)sharp {
     if (!_ready || !src || outW <= 0 || outH <= 0) return NULL;
     // 6308: Mess-Freeze. Bei px.freeze=1 wird immer derselbe Quellframe
@@ -6305,7 +6308,6 @@ static uint64_t g_pDupSkip, g_pSecLastDupSkip; // 6407
 static CVPixelBufferRef g_pLastOutPB; // 6407
 static uint8_t g_dupPrev[48*27]; static BOOL g_dupPrevValid; static int g_dupPrevW, g_dupPrevH; // 6407
 static float g_dupLastMean, g_dupLastFrac; // 6408 Diagnose
-static double g_rendCpuMs, g_rendStage1Ms, g_rendStage2Ms; // 6413 aus 6412: GPU-Stufenzeiten
 static __weak AVSampleBufferDisplayLayer *g_pAvLayer; // 6409 Pacer-Ziel
 static CVPixelBufferRef g_pPaceQPB[3]; static CMTime g_pPaceQPts[3]; static uint64_t g_pPaceQNum[3]; static int g_pPaceQCount; // 6413 Dejitter-FIFO (Tiefe 3)
 static void PX_PacePush(CVPixelBufferRef pb, CMTime pts, uint64_t num) { // 6413
@@ -6523,7 +6525,7 @@ static void PXCaptureFinalFrame(struct pl_frame *sf, struct pl_frame *tf, int w,
 static uint64_t g_pSecTicks, g_pSecPresents, g_pSecInterp;
 static uint64_t g_pSecLastBusy, g_pSecLastNoFrame;
 static CFAbsoluteTime g_pSecStart;
-static double g_pSecRenderMs;
+// g_pSecRenderMs: Deklaration steht oben vor dem Renderpfad (6413fix)
 
 
 // 6206: app memory footprint. The user's observation - fast right after a
