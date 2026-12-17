@@ -123,6 +123,7 @@ public final class PiperSRBridge {
     private var gen: UInt64 = 0
     private var lastGen: UInt64 = 0
     public var latestPixelBuffer: CVPixelBuffer?
+    public var latestArray: MLMultiArray?
     public var latestDivisor: UInt64 = 1
     public var ok: Bool = false
     public var lastMs: Double = 0
@@ -258,43 +259,15 @@ public final class PiperSRBridge {
             }
             UserDefaults.standard.set(Date().timeIntervalSince(tPred0) * 1000.0, forKey: "px.piperMsPred") // 6403
             let tOut0 = Date()
-            // Output: MultiArray CHW -> BGRA-CVPixelBuffer (6403: vImage)
+            // Output: Array direkt an ObjC (6404 GPU-Konvertierung dort)
             var pb: CVPixelBuffer? = nil
             if let ma = out.featureValue(for: outName)?.multiArrayValue {
-                let shape = ma.shape.map { $0.intValue }
-                if shape.count >= 4 {
-                    let oh = shape[2], ow = shape[3]
-                    var attrs: [String: Any] = [kCVPixelBufferMetalCompatibilityKey as String: true, kCVPixelBufferIOSurfacePropertiesKey as String: [:]]
-                    var obuf: CVPixelBuffer?
-                    if CVPixelBufferCreate(kCFAllocatorDefault, ow, oh, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &obuf) == kCVReturnSuccess, let obuf {
-                        CVPixelBufferLockBaseAddress(obuf, [])
-                        if let obase = CVPixelBufferGetBaseAddressOfPlane(obuf, 0) {
-                            let ostride = CVPixelBufferGetBytesPerRowOfPlane(obuf, 0)
-                            let srcPtr = ma.dataPointer.bindMemory(to: Float.self, capacity: ow * oh * 3)
-                            let oplane = ow * oh
-                            let convOK2 = false // 6403fix: s.o.
-                            if !convOK2 {
-                                for y in 0..<oh {
-                                    let orow = obase.advanced(by: y * ostride).assumingMemoryBound(to: UInt8.self)
-                                    for x in 0..<ow {
-                                        let o = y * ow + x
-                                        orow[x * 4 + 0] = UInt8(max(0, min(255, srcPtr[2 * oplane + o] * 255.0)))
-                                        orow[x * 4 + 1] = UInt8(max(0, min(255, srcPtr[oplane + o] * 255.0)))
-                                        orow[x * 4 + 2] = UInt8(max(0, min(255, srcPtr[o] * 255.0)))
-                                        orow[x * 4 + 3] = 255
-                                    }
-                                }
-                            }
-                        }
-                        CVPixelBufferUnlockBaseAddress(obuf, [])
-                        pb = obuf
-                    }
-                }
+                self.latestArray = ma // 6404
             }
             UserDefaults.standard.set(Date().timeIntervalSince(tOut0) * 1000.0, forKey: "px.piperMsOut") // 6403
             self.lastMs = Date().timeIntervalSince(t0) * 1000.0
             DispatchQueue.main.async {
-                if let pb {
+                if pb != nil || self.latestArray != nil { // 6404
                     self.latestPixelBuffer = pb
                     let div = self.lastGen == 0 ? 1 : max(1, myGen &- self.lastGen)
                     self.latestDivisor = div
@@ -316,6 +289,9 @@ public func PXPiperSubmit(_ src: CVPixelBuffer) {
 
 @_cdecl("PXPiperLatest")
 public func PXPiperLatest() -> CVPixelBuffer? { sharedPiperBridge?.latestPixelBuffer }
+
+@_cdecl("PXPiperLatestArray")
+public func PXPiperLatestArray() -> MLMultiArray? { sharedPiperBridge?.latestArray }
 
 @_cdecl("PXPiperDivisor")
 public func PXPiperDivisor() -> UInt64 { sharedPiperBridge?.latestDivisor ?? 1 }
