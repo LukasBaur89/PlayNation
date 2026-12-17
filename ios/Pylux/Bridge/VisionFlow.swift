@@ -227,16 +227,7 @@ public final class PiperSRBridge {
             let stride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
             let ptr = arr.dataPointer.bindMemory(to: Float.self, capacity: inW * inH * 3)
             let plane = inW * inH
-            var convOK = false
-            // 6403: vImage NEON statt Swift-Schleife (Stufen-Timing unten)
-            if srcW == inW && srcH == inH {
-                var srcBuf = vImage_Buffer(data: base, height: vImagePixelCount(inH), width: vImagePixelCount(inW), rowBytes: stride)
-                var rBuf = vImage_Buffer(data: ptr, height: vImagePixelCount(inH), width: vImagePixelCount(inW), rowBytes: inW * 4)
-                var gBuf = vImage_Buffer(data: ptr.advanced(by: plane), height: vImagePixelCount(inH), width: vImagePixelCount(inW), rowBytes: inW * 4)
-                var bBuf = vImage_Buffer(data: ptr.advanced(by: 2 * plane), height: vImagePixelCount(inH), width: vImagePixelCount(inW), rowBytes: inW * 4)
-                let st = vImageConvert_BGRA8888ToRGBF(&srcBuf, &rBuf, &gBuf, &bBuf, kvImageNoFlags)
-                convOK = (st == kvImageNoError)
-            }
+            let convOK = false // 6403fix: vImage-Namen existieren in dieser SDK nicht -> Schleife
             if !convOK {
                 for y in 0..<min(inH, srcH) {
                     let row = base.advanced(by: y * stride).assumingMemoryBound(to: UInt8.self)
@@ -281,13 +272,7 @@ public final class PiperSRBridge {
                             let ostride = CVPixelBufferGetBytesPerRowOfPlane(obuf, 0)
                             let srcPtr = ma.dataPointer.bindMemory(to: Float.self, capacity: ow * oh * 3)
                             let oplane = ow * oh
-                            var convOK2 = false
-                            var rS = vImage_Buffer(data: srcPtr, height: vImagePixelCount(oh), width: vImagePixelCount(ow), rowBytes: ow * 4)
-                            var gS = vImage_Buffer(data: srcPtr.advanced(by: oplane), height: vImagePixelCount(oh), width: vImagePixelCount(ow), rowBytes: ow * 4)
-                            var bS = vImage_Buffer(data: srcPtr.advanced(by: 2 * oplane), height: vImagePixelCount(oh), width: vImagePixelCount(ow), rowBytes: ow * 4)
-                            var dS = vImage_Buffer(data: obase, height: vImagePixelCount(oh), width: vImagePixelCount(ow), rowBytes: ostride)
-                            let st2 = vImageConvert_RGBFToBGRA8888(&rS, &gS, &bS, &dS, kvImageNoFlags)
-                            convOK2 = (st2 == kvImageNoError)
+                            let convOK2 = false // 6403fix: s.o.
                             if !convOK2 {
                                 for y in 0..<oh {
                                     let orow = obase.advanced(by: y * ostride).assumingMemoryBound(to: UInt8.self)
