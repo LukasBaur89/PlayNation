@@ -139,13 +139,13 @@ public final class PiperSRBridge {
         cfg.computeUnits = .cpuAndNeuralEngine
         guard let m = try? MLModel(contentsOf: url, configuration: cfg) else { return nil }
         let desc = m.modelDescription
-        for (name, fdesc) in desc.inputDescriptions where fdesc.type == .image {
+        for (name, fdesc) in desc.inputDescriptionsByName where fdesc.type == .image {
             inName = name
             inW = fdesc.imageConstraint?.pixelsWide ?? 1280
             inH = fdesc.imageConstraint?.pixelsHigh ?? 720
             break
         }
-        for (name, fdesc) in desc.outputDescriptions where fdesc.type == .image {
+        for (name, fdesc) in desc.outputDescriptionsByName where fdesc.type == .image {
             outName = name
             break
         }
@@ -167,7 +167,7 @@ public final class PiperSRBridge {
             let t0 = Date()
             guard let fv = try? MLFeatureValue(pixelBuffer: pixelBuffer) else { return }
             let provider = try? MLDictionaryFeatureProvider(dictionary: [inName: fv])
-            guard let provider, let out = try? m.prediction(featureProvider: provider) else { return }
+            guard let provider, let out = try? m.prediction(from: provider) else { return }
             let pb = out.featureValue(for: outName)?.imageBufferValue
             self.lastMs = Date().timeIntervalSince(t0) * 1000.0
             DispatchQueue.main.async {
