@@ -8326,6 +8326,7 @@ static void outputCallback(void *decompressionOutputRefCon,
                 if (dupOn && g_pLastOutPB) {
                     float dupMean = [udDup objectForKey:@"px.dupThresh"] ? [udDup floatForKey:@"px.dupThresh"] : 1.5f;
                     float dupFrac = [udDup objectForKey:@"px.dupFrac"] ? [udDup floatForKey:@"px.dupFrac"] : 0.01f;
+                    { float gmMag6430 = fabsf(g_gmX6410) + fabsf(g_gmY6410); float boost6430 = gmMag6430 * 0.4f; if (boost6430 > 8.0f) boost6430 = 8.0f; if (boost6430 < 0.0f) boost6430 = 0.0f; dupMean += boost6430; dupFrac += boost6430 * 0.008f; if (dupFrac > 0.25f) dupFrac = 0.25f; } // 6430 adaptiv nach Globalbewegung (EMA-geglaettet)
                     if (PXIsDuplicateDecodedFrame(imageBuffer, dupMean, dupFrac)) {
                         g_pDupSkip++;
                         CMTime ptsD = presentationTimeStamp;
