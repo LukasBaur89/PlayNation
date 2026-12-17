@@ -167,6 +167,20 @@ public final class PiperSRBridge {
             break
         }
         model = m
+        var specParts: [String] = []
+        for (name, fd) in desc.inputDescriptionsByName {
+            var s = "I:\(name):\(fd.type)"
+            if let ic = fd.imageConstraint { s += ":\(ic.pixelsWide)x\(ic.pixelsHigh) cs=\(ic.colorSpace.rawValue)" }
+            if let mc = fd.multiArrayConstraint { s += ":arr\(mc.shape) \(mc.dataType.rawValue)" }
+            specParts.append(s)
+        }
+        for (name, fd) in desc.outputDescriptionsByName {
+            var s = "O:\(name):\(fd.type)"
+            if let ic = fd.imageConstraint { s += ":\(ic.pixelsWide)x\(ic.pixelsHigh)" }
+            if let mc = fd.multiArrayConstraint { s += ":arr\(mc.shape) \(mc.dataType.rawValue)" }
+            specParts.append(s)
+        }
+        UserDefaults.standard.set(specParts.joined(separator: " | "), forKey: "px.piperSpec")
         UserDefaults.standard.set("in=\(inW)x\(inH) name=\(inName) out=\(outName)", forKey: "px.piperErr")
         return m
     }
