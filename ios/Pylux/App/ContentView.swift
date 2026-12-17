@@ -1112,7 +1112,7 @@ vec4 hook() {
                 PXLiveSlider("Jitter-Periode Frames (0=fortlaufend)", key: "px.tempJitterPeriod", range: 0.0...32.0, step: 8.0, format: "%.0f", fallback: 0.0) // 6379
                 PXLiveSlider("Tiefen-Mischung (0.5=alt, 1=voll)", key: "px.tempDepthMix", range: 0.0...1.0, step: 0.25, format: "%.2f", fallback: 0.5) // 6379
                 PXLiveToggle("Temporal-Reactive-Mask (UI/Textur frisch)", key: "px.tempReactive", fallback: false) // 6380
-                PXLiveSlider("Reactive-Diff-Gain", key: "px.tempReactiveAmt", range: 0.0...6.0, step: 0.5, format: "%.1f", fallback: 2.5) // 6380
+                PXLiveSlider("Reactive-Diff-Gain", key: "px.tempReactiveAmt", range: 0.0...10.0, step: 0.5, format: "%.1f", fallback: 2.5) // 6382
                 PXLiveSlider("Reactive-UI-Boost", key: "px.tempReactiveUI", range: 0.0...1.5, step: 0.1, format: "%.1f", fallback: 0.8) // 6380
                 PXLiveSlider("Tonkurve PXPlay-Stil (0=aus)", key: "px.tonemap", range: 0.0...1.0, step: 0.05, fallback: 0.0) // 6346
                 PXLiveToggle("16-Bit-Zwischenpuffer (mfx16; SDR im Code derzeit aus, HDR immer an)", key: "px.mfx16", fallback: false)

@@ -379,7 +379,7 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"tempReactiveAmt"] || [k isEqualToString:@"px.tempReactiveAmt"]) { // 6380
             float f = [v floatValue];
             if (f < 0.0f) f = 0.0f;
-            if (f > 6.0f) f = 6.0f;
+            if (f > 10.0f) f = 10.0f; // 6382
             [ud2 setFloat:f forKey:@"px.tempReactiveAmt"];
         } else if ([k isEqualToString:@"tempReactiveUI"] || [k isEqualToString:@"px.tempReactiveUI"]) { // 6380
             float f = [v floatValue];
@@ -1288,7 +1288,7 @@ static NSString *PXFSRShaderSource(void) {
      "    float d4 = abs(lc - dot(cur.sample(s, uv - float2(0.0, px.y)).rgb, w3));\n"
      "    float det = max(max(d1, d2), max(d3, d4)) / (lc + 0.05);\n"
      "    float uiMask = (length(m) < 1.5) ? clamp((det - 0.015) * 10.0, 0.0, 1.0) * uiGain : 0.0;\n"
-     "    float mask = clamp(max(diffMask, uiMask), 0.0, 1.0);\n"
+     "    float mask = clamp(max(diffMask, uiMask), 0.0, 0.9); // 6382\n"
      "    dst.write(float4(mask, 0.0, 0.0, 1.0), gid);\n"
      "}\n"
      "\n"
