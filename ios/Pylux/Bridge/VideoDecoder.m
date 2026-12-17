@@ -3450,8 +3450,8 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     }
                                     if (visionOn && _visionFlowBuf && _visionConvPipe) {
                                         CVMetalTextureRef flowRef = NULL;
-                                        OSType flowFmt = CVPixelBufferGetPixelFormatType(_visionFlowBuf);
-                                        MTLPixelFormat mf = (flowFmt == kCVPixelFormatType_64RGFloat) ? MTLPixelFormatRG32Float : (flowFmt == kCVPixelFormatType_128RGBAFloat) ? MTLPixelFormatRGBA32Float : MTLPixelFormatInvalid;
+                                        size_t bppF = CVPixelBufferGetWidth(_visionFlowBuf) ? (CVPixelBufferGetBytesPerRow(_visionFlowBuf) / CVPixelBufferGetWidth(_visionFlowBuf)) : 0; // 6396fix2
+                                        MTLPixelFormat mf = (bppF == 8) ? MTLPixelFormatRG32Float : (bppF == 16) ? MTLPixelFormatRGBA32Float : MTLPixelFormatInvalid;
                                         if (mf != MTLPixelFormatInvalid && CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _visionFlowBuf, NULL, mf, CVPixelBufferGetWidth(_visionFlowBuf), CVPixelBufferGetHeight(_visionFlowBuf), 0, &flowRef) == kCVReturnSuccess) {
                                             id<MTLTexture> flowTex = CVMetalTextureGetTexture(flowRef);
                                             float vSign = [udTS objectForKey:@"px.tempVisionSign"] ? [udTS floatForKey:@"px.tempVisionSign"] : -1.0f; // 6396
