@@ -444,6 +444,12 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.tileFlow"];
         } else if ([k isEqualToString:@"frameInterp"] || [k isEqualToString:@"px.frameInterp"]) { // 6338
             [ud2 setBool:([v intValue] != 0) forKey:@"px.frameInterp"];
+        } else if ([k isEqualToString:@"dupSkip"] || [k isEqualToString:@"px.dupSkip"]) { // 6408
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.dupSkip"];
+        } else if ([k isEqualToString:@"dupThresh"] || [k isEqualToString:@"px.dupThresh"]) { // 6408
+            [ud2 setFloat:[v floatValue] forKey:@"px.dupThresh"];
+        } else if ([k isEqualToString:@"dupFrac"] || [k isEqualToString:@"px.dupFrac"]) { // 6408
+            [ud2 setFloat:[v floatValue] forKey:@"px.dupFrac"];
         }
     }
     [[NSFileManager defaultManager] removeItemAtPath:pp error:nil];
@@ -6280,6 +6286,7 @@ static uint64_t g_pAvEnq, g_pAvDrop, g_pSecAvEnq, g_pSecAvDrop, g_pSecLastAvEnq,
 static uint64_t g_pDupSkip, g_pSecLastDupSkip; // 6407
 static CVPixelBufferRef g_pLastOutPB; // 6407
 static uint8_t g_dupPrev[48*27]; static BOOL g_dupPrevValid; static int g_dupPrevW, g_dupPrevH; // 6407
+static float g_dupLastMean, g_dupLastFrac; // 6408 Diagnose
 static uint64_t g_pPerfTicks, g_pPerfBusy, g_pPerfNoFrame, g_pPerfReplaced, g_pPerfLateTicks;
 // 6197: forward declaration - sampled from PXPlaceboTick below.
 static void PXPerfTickSample(void);
@@ -6504,6 +6511,8 @@ static void PXPerfTickSample(void) {
         @"memMB":    @(PXFootprintMB()),
         @"avEnq":    @((double)(g_pAvEnq - g_pSecLastAvEnq) / dt),
         @"dupSkip":  @((double)(g_pDupSkip - g_pSecLastDupSkip) / dt), // 6407
+        @"dupMean":  @(g_dupLastMean), // 6408
+        @"dupFrac":  @(g_dupLastFrac), // 6408
         @"avDrop":   @((double)(g_pAvDrop - g_pSecLastAvDrop) / dt),
         @"paceDepth": @(g_pPaceCount),
         // 6212: delivered and requested bitrate in the same file as the rest of
@@ -8093,6 +8102,7 @@ static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float
         for (int i = 0; i < GW*GH; i++) { int d = (int)cur[i] - (int)g_dupPrev[i]; if (d < 0) d = -d; sum += d; if (d > 6) changed++; }
         float mean = (float)sum / (float)(GW*GH);
         float frac = (float)changed / (float)(GW*GH);
+        g_dupLastMean = mean; g_dupLastFrac = frac; // 6408
         dup = (mean <= meanMax && frac <= fracMax);
     }
     memcpy(g_dupPrev, cur, sizeof(cur));
