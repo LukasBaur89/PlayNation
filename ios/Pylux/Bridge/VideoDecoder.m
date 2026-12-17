@@ -1474,6 +1474,24 @@ static NSString *PXFSRShaderSource(void) {
      "    dst.write(float4(d, 0.0, 0.0, 1.0), gid);\n"
      "}\n"
      "\n"
+     "// 6421: Vision-Conv + DepthPara fusioniert (MV-Write + Tiefe aus demselben Sample; identisch).\n"
+     "kernel void px_vision_conv_depth(texture2d<float, access::sample> flow [[texture(0)]],\n"
+     "                                 texture2d<float, access::write> mvOut [[texture(1)]],\n"
+     "                                 texture2d<float, access::write> depthOut [[texture(2)]],\n"
+     "                                 constant uint2 &isize [[buffer(0)]],\n"
+     "                                 constant float &mvscale [[buffer(1)]],\n"
+     "                                 constant float2 &gmv [[buffer(2)]],\n"
+     "                                 uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= isize.x || gid.y >= isize.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float2 uv = (float2(gid) + 0.5) / float2(isize);\n"
+     "    float2 mv = flow.sample(s, uv).rg * mvscale;\n"
+     "    mvOut.write(float4(mv.x, mv.y, 0.0, 1.0), gid);\n"
+     "    float rel = length(mv - gmv);\n"
+     "    float d = mix(1.0, clamp(0.8 / (rel * 2.0 + 0.8), 0.0, 1.0), 0.5);\n"
+     "    depthOut.write(float4(d, 0.0, 0.0, 1.0), gid);\n"
+     "}\n"
+     "\n"
      "// 6361: MV-Glattung (luma-gefuehrt, Grid->Grid2).\n"
      "kernel void px_mv_smooth(texture2d<float, access::sample> gridIn [[texture(0)]],\n"
      "                         texture2d<float, access::sample> cur [[texture(1)]],\n"
@@ -2284,7 +2302,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _aaPipe;
     id<MTLFXSpatialScaler> _scaler;
     CVMetalTextureCacheRef _texCache;
-    id<MTLTexture> _texYUV;
+    id<MTLTexture> _texYUV, _texYUV2; BOOL _yuvFlip; // 6421 Pingpong
     id<MTLTexture> _texEasu;
     id<MTLTexture> _texRcas;
     id<MTLTexture> _texFinal;
@@ -2452,7 +2470,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _mvMaskPipe = [self pipeline:lib name:@"px_reactive_mask"]; // 6380
     _maskBlurPipe = [self pipeline:lib name:@"px_mask_blur"]; // 6381
     _dbgOverlayPipe = [self pipeline:lib name:@"px_debug_overlay"]; // 6385
-    _visionConvPipe = [self pipeline:lib name:@"px_vision_convert"]; // 6396
+    _visionConvPipe = [self pipeline:lib name:@"px_vision_conv_depth"]; // 6421 fusioniert (vorher px_vision_convert + px_depth_para)
     _fillOnePipe = [self pipeline:lib name:@"px_fill_one"]; // 6420
     _depthParaPipe = [self pipeline:lib name:@"px_depth_para"]; // 6358
     _mvSmoothPipe = [self pipeline:lib name:@"px_mv_smooth"]; // 6361
@@ -2720,6 +2738,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
         d.storageMode = MTLStorageModePrivate;
         _texYUV = [_device newTextureWithDescriptor:d];
+        _texYUV2 = [_device newTextureWithDescriptor:d]; // 6421 Pingpong
         MTLTextureDescriptor *dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_intermediateFormat
                                                                                       width:sw height:sh mipmapped:NO];
         dd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
@@ -3018,7 +3037,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
 
         (void)sharp;
         [self ensureTexturesSrcW:sw srcH:sh outW:outW outH:outH tenBit:tenBit];
-        if (!_texYUV || !_texRcas || !_texFinal || (!magic && !_scaler)) return NULL;
+        if (!_texYUV || !_texYUV2 || !_texRcas || !_texFinal || (!magic && !_scaler)) return NULL; // 6421 +_texYUV2
 
         MTLPixelFormat yFmt = tenBit ? MTLPixelFormatR16Unorm : MTLPixelFormatR8Unorm;
         MTLPixelFormat cFmt = tenBit ? MTLPixelFormatRG16Unorm : MTLPixelFormatRG8Unorm;
@@ -3091,7 +3110,8 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         // 1. YCbCr -> RGB
         [enc setTexture:yTex atIndex:0];
         [enc setTexture:cTex atIndex:1];
-        [enc setTexture:_texYUV atIndex:2];
+        id<MTLTexture> yuvDst = _yuvFlip ? _texYUV2 : _texYUV; _yuvFlip = !_yuvFlip; // 6421 Pingpong: abwechselndes Ziel
+        [enc setTexture:yuvDst atIndex:2];
         uint32_t srcSize[2] = { (uint32_t)sw, (uint32_t)sh };
         int ten = tenBit ? 1 : 0;
         int use2020 = tenBit ? 1 : 0;
@@ -3107,7 +3127,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         [enc endEncoding];
 
         // 6233: optionale Entkoernung (ruhige Flaechen) vor der KI
-        id<MTLTexture> srcTex = _texYUV;
+        id<MTLTexture> srcTex = yuvDst; // 6421
         float dnAmt = 1.0f;
         NSNumber *dnNum = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.magicDenoise"];
         if (dnNum) dnAmt = [dnNum floatValue];
@@ -3122,7 +3142,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
             uint32_t dnSize[2] = { (uint32_t)sw, (uint32_t)sh };
             float a1 = dnAmt > 1.0f ? 1.0f : dnAmt;
             enc = [cb computeCommandEncoder];
-            [enc setTexture:_texYUV atIndex:0];
+            [enc setTexture:yuvDst atIndex:0]; // 6421
             [enc setTexture:_texDn atIndex:1];
             [enc setBytes:&dnSize length:sizeof(dnSize) atIndex:0];
             [enc setBytes:&a1 length:sizeof(a1) atIndex:1];
@@ -3614,19 +3634,15 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                             float vSign = [udTS objectForKey:@"px.tempVisionSign"] ? [udTS floatForKey:@"px.tempVisionSign"] : -1.0f; // 6396
                                             float vScale = [udTS objectForKey:@"px.tempVisionScale"] ? [udTS floatForKey:@"px.tempVisionScale"] : 1.0f; // 6396
                                             float mvS = vSign * vScale / (float)(_visionFlowDiv > 0 ? _visionFlowDiv : 1); // 6396
-                                            enc = [cb computeCommandEncoder];
+                                            float gmvNeg2[2] = { -_prevGmX, -_prevGmY }; // 6421 fused depthPara-gmv (MetalFX-Konvention)
+                                            enc = [cb computeCommandEncoder]; // 6421 fusioniert Conv+Depth
                                             [enc setTexture:flowTex atIndex:0];
                                             [enc setTexture:_texMV atIndex:1];
+                                            [enc setTexture:_texDepthFull atIndex:2];
                                             [enc setBytes:&isz length:sizeof(isz) atIndex:0];
                                             [enc setBytes:&mvS length:sizeof(mvS) atIndex:1];
+                                            [enc setBytes:&gmvNeg2 length:sizeof(gmvNeg2) atIndex:2];
                                             [self dispatch:enc pipe:_visionConvPipe w:sw h:sh];
-                                            [enc endEncoding];
-                                            enc = [cb computeCommandEncoder]; // 6396 Tiefe aus Vision-MV
-                                            [enc setTexture:_texMV atIndex:0];
-                                            [enc setTexture:_texDepthFull atIndex:1];
-                                            [enc setBytes:&isz length:sizeof(isz) atIndex:0];
-                                            { float gmvNeg[2] = { -_prevGmX, -_prevGmY }; [enc setBytes:&gmvNeg length:sizeof(gmvNeg) atIndex:1]; } // 6418: gmv in MetalFX-Konvention (prev-cur) wie _texMV
-                                            [self dispatch:enc pipe:_depthParaPipe w:sw h:sh];
                                             [enc endEncoding];
                                             visionMV = YES;
                                             _visionFresh = NO; _visionConverted = YES; // 6413 aus 6410
@@ -3766,9 +3782,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                     _tResetPending = NO;
                                     if (_tScaler.reset) _tResetCd = 120; // 6360
                                     [_tScaler encodeToCommandBuffer:cb];
-                                    id<MTLBlitCommandEncoder> blit1 = [cb blitCommandEncoder];
-                                    [blit1 copyFromTexture:srcTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(sw, sh, 1) toTexture:_texPrevIn destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
-                                    [blit1 endEncoding];
+                                    _texPrevIn = srcTex; // 6421 Pingpong statt Blit-Kopie (Vorframe-Textur direkt, gleiche Pixel)
                                     useTemp = YES;
                                     rendCb1 = cb; [cb commit]; cb = [_queue commandBuffer]; // 6413 aus 6412: Stufen-Split Temporal|Spatial
                                                                     }
@@ -8185,7 +8199,7 @@ static void PXFSRInitQueue(void) {
         gPXFSRQueue = dispatch_queue_create("com.playnation.fsr", DISPATCH_QUEUE_SERIAL);
         // At most two frames in flight: enough to keep the GPU busy without
         // building a latency queue when 4K is slower than real time.
-        gPXFSRSem = dispatch_semaphore_create(2);
+        gPXFSRSem = dispatch_semaphore_create(3); // 6421: weniger stille Verwuerfe (Queue statt Drop)
     });
 }
 
