@@ -406,6 +406,11 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 1.5f) f = 1.5f;
             [ud2 setFloat:f forKey:@"px.tempPiperAmt"];
+        } else if ([k isEqualToString:@"tempPiperWarp"] || [k isEqualToString:@"px.tempPiperWarp"]) { // 6401
+            float f = [v floatValue];
+            if (f < -2.0f) f = -2.0f;
+            if (f > 2.0f) f = 2.0f;
+            [ud2 setFloat:f forKey:@"px.tempPiperWarp"];
         } else if ([k isEqualToString:@"tempVisionFlow"] || [k isEqualToString:@"px.tempVisionFlow"]) { // 6396
             [ud2 setBool:([v intValue] != 0) forKey:@"px.tempVisionFlow"];
         } else if ([k isEqualToString:@"tempVisionAcc"] || [k isEqualToString:@"px.tempVisionAcc"]) { // 6396
@@ -1517,6 +1522,35 @@ static NSString *PXFSRShaderSource(void) {
      "    dst.write(float4(src.sample(s, uv).rgb, 1.0f), gid);\n"
      "}\n"
      "\n"
+          "// 6401: Detail-Transfer mit Warp-Offset fuer veraltete Piper-Details.\n"
+     "kernel void px_detail_transfer_warp(texture2d<float, access::sample> hdr [[texture(0)]],\n"
+     "                                    texture2d<float, access::sample> ai [[texture(1)]],\n"
+     "                                    texture2d<float, access::write> dst [[texture(2)]],\n"
+     "                                    constant uint2 &size [[buffer(0)]],\n"
+     "                                    constant float &strength [[buffer(1)]],\n"
+     "                                    constant float &floorAmt [[buffer(2)]],\n"
+     "                                    constant float2 &warp [[buffer(3)]],\n"
+     "                                    uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float2 uv = (float2(gid) + 0.5f) / float2(size);\n"
+     "    float2 pt = 1.0f / float2((float)ai.get_width(), (float)ai.get_height());\n"
+     "    float3 h = hdr.sample(s, uv).rgb;\n"
+     "    float3 w3 = float3(0.2126f, 0.7152f, 0.0722f);\n"
+     "    float2 auv = uv + warp;\n"
+     "    float al = dot(ai.sample(s, auv).rgb, w3);\n"
+     "    float blur = 0.0f;\n"
+     "    blur += dot(ai.sample(s, auv + float2(-pt.x, 0.0f)).rgb, w3);\n"
+     "    blur += dot(ai.sample(s, auv + float2( pt.x, 0.0f)).rgb, w3);\n"
+     "    blur += dot(ai.sample(s, auv + float2(0.0f, -pt.y)).rgb, w3);\n"
+     "    blur += dot(ai.sample(s, auv + float2(0.0f,  pt.y)).rgb, w3);\n"
+     "    blur *= 0.25f;\n"
+     "    float detail = (al - blur) * strength;\n"
+     "    float mag = fabs(detail);\n"
+     "    float kept = sign(detail) * fmax(mag - floorAmt, 0.0f);\n"
+     "    dst.write(float4(clamp(h + kept, 0.0f, 8.0f), 1.0f), gid);\n"
+     "}\n"
+     "\n"
      "// 6297: Luma-Detail-Transfer. HDR bleibt HDR; nur die AI-Hochfrequenz\n"
      "// (Kanten/Textur) wird addiert. Keine Helligkeits-/Farbverschiebung.\n"
      "kernel void px_detail_transfer(texture2d<float, access::sample> hdr [[texture(0)]],\n"
@@ -2267,13 +2301,14 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLTexture> _texMVRef; id<MTLComputePipelineState> _mvRefinePipe; // 6367
     id<MTLTexture> _texTempOut; BOOL _tOut1080; // 6370
     id<MTLTexture> _texSpatOut; // 6397
-    CVPixelBufferRef _piperInBuf; // 6398
+    CVPixelBufferRef _piperInBuf; float _piperAccX; float _piperAccY; // 6401
     id<MTLComputePipelineState> _mvExpDepthPipe; // 6371
     id<MTLComputePipelineState> _mvBlendPipe; // 6376
     id<MTLComputePipelineState> _jitCopyLinPipe; // 6378
     id<MTLComputePipelineState> _mvMaskPipe; // 6380
     id<MTLComputePipelineState> _maskBlurPipe; // 6381
     id<MTLComputePipelineState> _dbgOverlayPipe; // 6385
+    id<MTLComputePipelineState> _detailWarpPipe; // 6401
     id<MTLComputePipelineState> _visionConvPipe; id _visionBridge; CVPixelBufferRef _visionFlowBuf; uint64_t _visionFlowDiv; // 6396fix
     BOOL _tInitDone, _tFailed; int _tResetCd; // 6360
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
@@ -2402,6 +2437,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _yuvLinPipe = [self pipeline:lib name:@"px_yuv_to_rgba_lin"]; // 6326
     _p010LinPipe = [self pipeline:lib name:@"px_store_p010_lin"]; // 6326
     _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
+    _detailWarpPipe = [self pipeline:lib name:@"px_detail_transfer_warp"]; // 6401
     _easuPipe = [self pipeline:lib name:@"px_easu"];
     _dnPipe = [self pipeline:lib name:@"px_denoise"];
     _cleanPipe = [self pipeline:lib name:@"px_clean"];
@@ -3674,13 +3710,15 @@ extern uint32_t PXVisionFmt(void);
                                       [self dispatch:enc pipe:_copyHdrPipe w:pw h:ph];
                                       [enc endEncoding];
                                       PXPiperSubmit(_piperInBuf);
+                                      _piperAccX = 0.0f; _piperAccY = 0.0f; // 6401 Reset bei Submit
                                       CFRelease(inRef);
                                   }
                               }
                           }
+                          _piperAccX += _prevGmX; _piperAccY += _prevGmY; // 6401
                           CVPixelBufferRef pb = PXPiperLatest();
                           [[NSUserDefaults standardUserDefaults] setBool:(PXPiperOK() != 0) forKey:@"px.piperOK"];
-                          if (pb && PXPiperDivisor() <= 3) {
+                          if (pb && PXPiperDivisor() <= 14 && fabsf(_piperAccX) < 48.0f && fabsf(_piperAccY) < 48.0f) { // 6401
                               size_t bppP = CVPixelBufferGetWidth(pb) ? (CVPixelBufferGetBytesPerRow(pb) / CVPixelBufferGetWidth(pb)) : 0;
                               MTLPixelFormat pf = (bppP == 4) ? MTLPixelFormatBGRA8Unorm : (bppP == 8) ? MTLPixelFormatRG32Float : (bppP == 16) ? MTLPixelFormatRGBA32Float : MTLPixelFormatInvalid;
                               CVMetalTextureRef outRef = NULL;
@@ -3710,7 +3748,8 @@ extern uint32_t PXVisionFmt(void);
                               [enc setBytes:&csz length:sizeof(csz) atIndex:0];
                               [enc setBytes:&useAmt length:sizeof(useAmt) atIndex:1];
                               [enc setBytes:&detFloor2 length:sizeof(detFloor2) atIndex:2];
-                              [self dispatch:enc pipe:_detailPipe w:outW h:outH];
+                              if (aiTex == _texSpatOut || !_detailWarpPipe) { [self dispatch:enc pipe:_detailPipe w:outW h:outH]; } // 6401 Spatial ohne Warp
+                              else { float wMul = [udC objectForKey:@"px.tempPiperWarp"] ? [udC floatForKey:@"px.tempPiperWarp"] : -1.0f; float wv[2] = { _piperAccX * wMul / (float)outW, _piperAccY * wMul / (float)outH }; [enc setBytes:&wv length:sizeof(wv) atIndex:3]; [self dispatch:enc pipe:_detailWarpPipe w:outW h:outH]; } // 6401
                               [enc endEncoding];
                               id<MTLBlitCommandEncoder> blitS = [cb blitCommandEncoder];
                               [blitS copyFromTexture:_texDetail sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(outW, outH, 1) toTexture:_texRcas destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
