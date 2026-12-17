@@ -391,6 +391,11 @@ static void PXApplyLiveParams(void) {
             if (f < 0.05f) f = 0.05f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.tempMaskEMA"];
+        } else if ([k isEqualToString:@"tempMVErrMax"] || [k isEqualToString:@"px.tempMVErrMax"]) { // 6384
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 6.0f) f = 6.0f;
+            [ud2 setFloat:f forKey:@"px.tempMVErrMax"];
         } else if ([k isEqualToString:@"tempOut1080"] || [k isEqualToString:@"px.tempOut1080"]) { // 6370
             [ud2 setBool:([v intValue] != 0) forKey:@"px.tempOut1080"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
@@ -1128,6 +1133,7 @@ static NSString *PXFSRShaderSource(void) {
      "                      constant uint2 &gsize [[buffer(1)]],\n"
      "                      constant float &usePrev [[buffer(2)]],\n"
      "                      constant float &deadzone [[buffer(3)]],\n"
+     "                      constant float &errMax [[buffer(4)]],\n"
      "                      uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= gsize.x || gid.y >= gsize.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -1198,6 +1204,7 @@ static NSString *PXFSRShaderSource(void) {
      "        float oys = clamp(0.5 * (errs[3] - errs[2]) / denY, -1.0, 1.0);\n"
      "        best += float2(oxs, oys);\n"
      "    }\n"
+     "    if (bestErr > errMax && dot(best, best) < 36.0) { best = float2(0.0); } // 6384\n"
      "    if (dot(best, best) < deadzone * deadzone) { best = float2(0.0); }\n"
      "    dst.write(float4(best.x, best.y, 0.0, 1.0), gid);\n"
      "}\n"
@@ -3328,6 +3335,8 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     [enc setBytes:&usePrevF length:sizeof(usePrevF) atIndex:2];
                                     float dzF = [udTS objectForKey:@"px.tempMVDead"] ? [udTS floatForKey:@"px.tempMVDead"] : 1.0f; // 6379
                                     [enc setBytes:&dzF length:sizeof(dzF) atIndex:3];
+                                    float emF = [udTS objectForKey:@"px.tempMVErrMax"] ? [udTS floatForKey:@"px.tempMVErrMax"] : 1.2f; // 6384
+                                    [enc setBytes:&emF length:sizeof(emF) atIndex:4];
                                     [self dispatch:enc pipe:_mvEstPipe w:48 h:27]; // 6375
                                     [enc endEncoding];
                                     } // 6373 est zu
@@ -6235,6 +6244,7 @@ static void PXPerfTickSample(void) {
         @"tempReactiveAmt": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempReactiveAmt"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempReactiveAmt"] : 2.5), // 6380
         @"tempReactiveUI": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempReactiveUI"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempReactiveUI"] : 0.8), // 6380
         @"tempMaskEMA": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempMaskEMA"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempMaskEMA"] : 0.5), // 6383
+        @"tempMVErrMax": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempMVErrMax"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempMVErrMax"] : 1.2), // 6384
         @"reactiveFmt": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.reactiveFmt"]), // 6380
         @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
