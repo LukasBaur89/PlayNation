@@ -2904,7 +2904,7 @@ static double g_rendCpuMs, g_rendStage1Ms, g_rendStage2Ms; // 6413 aus 6412: GPU
 static float g_gmX6410, g_gmY6410, g_gmErr6410; // 6418: letzte GM-Schaetzung fuer perf.json
 static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfad beschrieben)
 
-- (void)estimateGlobalMotion6418 (Methode aus 6410):(CVPixelBufferRef)cur outW:(int)outW outH:(int)outH {
+- (void)estimateGlobalMotion6410:(CVPixelBufferRef)cur outW:(int)outW outH:(int)outH { // 6418: Methode aus 6410
     _prevGmX = 0.0f; _prevGmY = 0.0f; _prevGmErr = 0.0f;
     CVPixelBufferRef prev = _prevSrcPB;
     if (!cur || !prev || prev == cur) return;
