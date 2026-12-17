@@ -1271,9 +1271,30 @@ static NSString *PXFSRShaderSource(void) {
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
      "    float2 uv = (float2(gid) + 0.5) / float2(isize);\n"
      "    float3 c = img.sample(s, uv).rgb;\n"
-     "    float3 d = dbg.sample(s, uv).rgb;\n"
-     "    float a = clamp(max(max(d.r, d.g), d.b) * 1.4, 0.0, 0.65);\n"
-     "    dst.write(float4(mix(c, d, a), 1.0), gid);\n"
+     "    float4 d = dbg.sample(s, uv);\n"
+     "    float3 w3 = float3(0.2126, 0.7152, 0.0722);\n"
+     "    float lc = dot(c, w3);\n"
+     "    float2 px1 = float2(1.0) / float2(isize);\n"
+     "    float2 px8 = float2(8.0) / float2(isize);\n"
+     "    float det = 0.0;\n"
+     "    det = max(det, abs(lc - dot(img.sample(s, uv + float2(px1.x, 0.0)).rgb, w3)));\n"
+     "    det = max(det, abs(lc - dot(img.sample(s, uv - float2(px1.x, 0.0)).rgb, w3)));\n"
+     "    det = max(det, abs(lc - dot(img.sample(s, uv + float2(0.0, px1.y)).rgb, w3)));\n"
+     "    det = max(det, abs(lc - dot(img.sample(s, uv - float2(0.0, px1.y)).rgb, w3)));\n"
+     "    float detN = det / (lc + 0.05);\n"
+     "    float avg8 = (dot(img.sample(s, uv + float2(px8.x, 0.0)).rgb, w3) + dot(img.sample(s, uv - float2(px8.x, 0.0)).rgb, w3) + dot(img.sample(s, uv + float2(0.0, px8.y)).rgb, w3) + dot(img.sample(s, uv - float2(0.0, px8.y)).rgb, w3)) * 0.25;\n"
+     "    float patch = abs(lc - avg8) / (lc + avg8 + 0.05);\n"
+     "    float sDetail = clamp(1.0 - detN * 6.0, 0.0, 1.0) * smoothstep(0.02, 0.10, lc) * (1.0 - smoothstep(0.5, 0.9, lc));\n"
+     "    float sBlotch = clamp((patch - 0.08) * 6.0, 0.0, 1.0) * clamp(1.0 - detN * 8.0, 0.0, 1.0);\n"
+     "    float best = d.r;\n"
+     "    float3 col = float3(1.0, 0.1, 0.1);\n"
+     "    if (d.g > best) { best = d.g; col = float3(0.1, 1.0, 0.25); }\n"
+     "    if (d.b > best) { best = d.b; col = float3(0.2, 0.45, 1.0); }\n"
+     "    if (sDetail > best) { best = sDetail; col = float3(1.0, 0.85, 0.1); }\n"
+     "    if (sBlotch > best) { best = sBlotch; col = float3(1.0, 0.2, 1.0); }\n"
+     "    if (d.a > best) { best = d.a; col = float3(0.1, 0.9, 0.9); }\n"
+     "    float a = (best < 0.25) ? 0.0 : clamp(best * 1.4, 0.0, 0.7);\n"
+     "    dst.write(float4(mix(c, col, a), 1.0), gid);\n"
      "}\n"
      "\n"
      "// 6381: Masken-Weichzeichner (3x3 Box, weiche Uebergaenge).\n"
@@ -1326,7 +1347,8 @@ static NSString *PXFSRShaderSource(void) {
      "    float mask = clamp(mix(pm, max(diffMask, uiMask), ema), 0.0, 0.9);\n"
      "    dst.write(float4(mask, 0.0, 0.0, 1.0), gid);\n"
      "    float fastM = clamp((length(m) - 8.0) / 8.0, 0.0, 1.0);\n"
-     "    debugDst.write(float4(diffMask, uiMask, fastM, 1.0), gid);\n"
+     "    float flick = clamp(abs(mask - pm) * 3.0, 0.0, 1.0);\n"
+     "    debugDst.write(float4(diffMask, uiMask, fastM, flick), gid);\n"
      "}\n"
      "\n"
      "// 6378: Jitter-Kopie bilinear (echte Subpixel-Verschiebung).\n"
@@ -3313,7 +3335,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     _texReactiveMask = [_device newTextureWithDescriptor:md]; // 6380
                                     _texReactiveMask2 = [_device newTextureWithDescriptor:md]; // 6381
                                     _texReactiveMaskPrev = [_device newTextureWithDescriptor:md]; // 6383
-                                    MTLTextureDescriptor *dbgd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:sw height:sh mipmapped:NO]; // 6385
+                                    MTLTextureDescriptor *dbgd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:sw height:sh mipmapped:NO]; // 6390
                                     dbgd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
                                     dbgd.storageMode = MTLStorageModePrivate;
                                     _texDebugMask = [_device newTextureWithDescriptor:dbgd]; // 6385
