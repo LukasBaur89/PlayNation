@@ -1312,7 +1312,7 @@ static NSString *PXFSRShaderSource(void) {
      "    float lc = dot(cur.sample(s, uv).rgb, w3);\n"
      "    float lp = dot(prev.sample(s, uv + m / float2(isize)).rgb, w3);\n"
      "    float relDiff = abs(lc - lp) / (lc + lp + 0.05);\n"
-     "    float diffMask = clamp((relDiff - 0.08) * diffGain * 1.6, 0.0, 1.0); // 6386\n"
+     "    float diffMask = clamp((relDiff - 0.18) * diffGain * 2.2, 0.0, 1.0); // 6387\n"
      "    float2 px = float2(1.0) / float2(isize);\n"
      "    float d1 = abs(lc - dot(cur.sample(s, uv + float2(px.x, 0.0)).rgb, w3));\n"
      "    float d2 = abs(lc - dot(cur.sample(s, uv - float2(px.x, 0.0)).rgb, w3));\n"
