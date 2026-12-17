@@ -3535,7 +3535,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                         if (vf) [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)vf forKey:@"px.visionFmt"];
                                         [[NSUserDefaults standardUserDefaults] setBool:(PXVisionOK() != 0) forKey:@"px.visionOK"];
                                     }
-                                    if (visionOn && _visionFlowBuf && _visionConvPipe && (_visionFresh || !_visionConverted)) { // 6413 aus 6410
+                                    if (visionOn && _visionFlowBuf && _visionConvPipe) { // 6414: Gen-Skip ENTFERNT (Verdacht stale MVs -> Wisch); Conv wie 6409 jeden Frame
                                         CVMetalTextureRef flowRef = NULL;
                                         size_t bppF = CVPixelBufferGetWidth(_visionFlowBuf) ? (CVPixelBufferGetBytesPerRow(_visionFlowBuf) / CVPixelBufferGetWidth(_visionFlowBuf)) : 0; // 6396fix2
                                         MTLPixelFormat mf = (bppF == 8) ? MTLPixelFormatRG32Float : (bppF == 16) ? MTLPixelFormatRGBA32Float : MTLPixelFormatInvalid;
@@ -3562,8 +3562,6 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                             _visionFresh = NO; _visionConverted = YES; // 6413 aus 6410
                                             CFRelease(flowRef);
                                         }
-                                    } else if (visionOn && _visionConverted && _texMV && _texDepthFull) {
-                                        visionMV = YES; // 6413 aus 6410: kein frischer Flow -> Texturen wiederverwenden (identisch)
                                     }
                                     if (!visionMV) {
                                     if (tMask & 1) { // 6373 est
