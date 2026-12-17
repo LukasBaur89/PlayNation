@@ -31,8 +31,7 @@ public final class VisionFlowTracker {
         let sem = DispatchSemaphore(value: 0)
         Task {
             do {
-                let obs = try await req.perform(on: pixelBuffer)
-                if #available(iOS 27.0, *) {
+                if let obs = try await req.perform(on: pixelBuffer), #available(iOS 27.0, *) {
                     resultPb = obs.pixelBuffer
                 }
             } catch {
