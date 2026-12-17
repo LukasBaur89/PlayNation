@@ -1123,6 +1123,7 @@ vec4 hook() {
                 PXLiveSlider("Duplikat-Schwelle Mittel (0..4)", key: "px.dupThresh", range: 0.0...4.0, step: 0.5, format: "%.1f", fallback: 1.5) // 6407
                 PXLiveSlider("Duplikat-Anteil stark geändert (0..0.1)", key: "px.dupFrac", range: 0.0...0.10, step: 0.01, format: "%.2f", fallback: 0.01) // 6407
                 PXLiveToggle("Präsentations-Pacer (glättet Ruckeln)", key: "px.pacer", fallback: true) // 6409
+                PXLiveToggle("Bildschirm aufnehmen (Diagnose)", key: "px.screenRec", fallback: false) // 6423
                 PXLiveSlider("Piper-Submit-Gate Bewegung px/Frame", key: "px.tempPiperGate", range: 0.0...12.0, step: 1.0, format: "%.0f", fallback: 2.0) // 6406
                 PXLiveSlider("Piper-Mindestabstand ms", key: "px.tempPiperMinMs", range: 0.0...5000.0, step: 250.0, format: "%.0f", fallback: 1500.0) // 6406
                 PXLiveToggle("Vision-Flow (Apple, dichte MVs)", key: "px.tempVisionFlow", fallback: false) // 6396

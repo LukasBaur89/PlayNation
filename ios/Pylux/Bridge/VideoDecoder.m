@@ -18,6 +18,7 @@ extern void px_nis_destroy(void *handle);
 #import <UIKit/UIKit.h>
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
+#import <ReplayKit/ReplayKit.h> // 6423 Diagnose-Aufnahme
 #import <Vision/Vision.h> // 6328
 #import <CoreVideo/CVMetalTextureCache.h> // 6328
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
@@ -6442,6 +6443,27 @@ void PXPlaceboTick(void) {
     // libplacebo-Kontext (z. B. keine Skalierung) und ohne FSR-Durchlauf.
     PXApplyLiveParams();
     PXPerfTickSample();
+    { // 6423 ReplayKit-Aufnahme (Diagnose): px.screenRec -> Documents/rec.mov
+        static BOOL recOn6423 = NO;
+        BOOL wantRec = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.screenRec"];
+        if (wantRec && !recOn6423) {
+            recOn6423 = YES;
+            [[RPScreenRecorder sharedRecorder] startRecordingWithMicrophoneEnabled:NO handler:^(NSError *err) { if (err) recOn6423 = NO; }];
+        } else if (!wantRec && recOn6423) {
+            recOn6423 = NO;
+            [[RPScreenRecorder sharedRecorder] stopRecordingWithOutputURLHandler:^(NSURL *url, NSError *err) {
+                if (url && !err) {
+                    NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+                    if (docs.length) {
+                        NSURL *dstURL = [NSURL fileURLWithPath:[docs stringByAppendingPathComponent:@"rec.mov"]];
+                        [[NSFileManager defaultManager] removeItemAtURL:dstURL error:nil];
+                        NSError *mvErr = nil;
+                        if (![[NSFileManager defaultManager] moveItemAtURL:url toURL:dstURL error:&mvErr]) [[NSFileManager defaultManager] copyItemAtURL:url toURL:dstURL error:nil];
+                    }
+                }
+            }];
+        }
+    }
     { // 6409 Praesentations-Pacer + 6413 Dejitter-FIFO: aeltestes fertiges Frame taktet gleichmaessig (~60 Hz), Jitter wird gepuffert
         NSUserDefaults *udP = [NSUserDefaults standardUserDefaults];
         BOOL pacerOn = [udP objectForKey:@"px.pacer"] ? [udP boolForKey:@"px.pacer"] : YES;
