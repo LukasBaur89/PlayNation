@@ -357,6 +357,23 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:f forKey:@"px.tempMVAlpha"];
         } else if ([k isEqualToString:@"tempJitterLin"] || [k isEqualToString:@"px.tempJitterLin"]) { // 6378
             [ud2 setBool:([v intValue] != 0) forKey:@"px.tempJitterLin"];
+        } else if ([k isEqualToString:@"tempMVDead"] || [k isEqualToString:@"px.tempMVDead"]) { // 6379
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 3.0f) f = 3.0f;
+            [ud2 setFloat:f forKey:@"px.tempMVDead"];
+        } else if ([k isEqualToString:@"tempJitterScale"] || [k isEqualToString:@"px.tempJitterScale"]) { // 6379
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.5f) f = 1.5f;
+            [ud2 setFloat:f forKey:@"px.tempJitterScale"];
+        } else if ([k isEqualToString:@"tempJitterPeriod"] || [k isEqualToString:@"px.tempJitterPeriod"]) { // 6379
+            [ud2 setInteger:[v integerValue] forKey:@"px.tempJitterPeriod"];
+        } else if ([k isEqualToString:@"tempDepthMix"] || [k isEqualToString:@"px.tempDepthMix"]) { // 6379
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.tempDepthMix"];
         } else if ([k isEqualToString:@"tempOut1080"] || [k isEqualToString:@"px.tempOut1080"]) { // 6370
             [ud2 setBool:([v intValue] != 0) forKey:@"px.tempOut1080"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
@@ -1093,6 +1110,7 @@ static NSString *PXFSRShaderSource(void) {
      "                      constant uint2 &isize [[buffer(0)]],\n"
      "                      constant uint2 &gsize [[buffer(1)]],\n"
      "                      constant float &usePrev [[buffer(2)]],\n"
+     "                      constant float &deadzone [[buffer(3)]],\n"
      "                      uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= gsize.x || gid.y >= gsize.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -1163,6 +1181,7 @@ static NSString *PXFSRShaderSource(void) {
      "        float oys = clamp(0.5 * (errs[3] - errs[2]) / denY, -1.0, 1.0);\n"
      "        best += float2(oxs, oys);\n"
      "    }\n"
+     "    if (dot(best, best) < deadzone * deadzone) { best = float2(0.0); }\n"
      "    dst.write(float4(best.x, best.y, 0.0, 1.0), gid);\n"
      "}\n"
      "\n"
@@ -1188,6 +1207,7 @@ static NSString *PXFSRShaderSource(void) {
      "                               constant uint2 &isize [[buffer(0)]],\n"
      "                               constant float2 &gmv [[buffer(1)]],\n"
      "                               constant float &mvsign [[buffer(2)]],\n"
+     "                               constant float &depthMix [[buffer(3)]],\n"
      "                               uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= isize.x || gid.y >= isize.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -1196,7 +1216,7 @@ static NSString *PXFSRShaderSource(void) {
      "    float2 mv = v * mvsign;\n"
      "    mvOut.write(float4(mv.x, mv.y, 0.0, 1.0), gid);\n"
      "    float rel = length(mv - gmv);\n"
-     "    float d = mix(1.0, clamp(0.8 / (rel * 2.0 + 0.8), 0.0, 1.0), 0.5);\n"
+     "    float d = mix(1.0, clamp(0.8 / (rel * 2.0 + 0.8), 0.0, 1.0), depthMix);\n"
      "    depthOut.write(float4(d, 0.0, 0.0, 1.0), gid);\n"
      "}\n"
      "\n"
@@ -3199,8 +3219,9 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                 if (_texMV && _texMVGrid && _texMVGrid2 && _texMVRef && _texJit && _texDepthFull && _texPrevIn && _texTempOut && _texMVGridPrev && _texMVGrid3) { // 6361/6376
                                     _tFrame++;
                                     float jx = 0.0f, jy = 0.0f;
-                                    { float f = 0.5f; int idx = _tFrame + 1; float r = 0.0f; while (idx > 0) { r += f * (float)(idx % 2); idx /= 2; f *= 0.5f; } jx = r - 0.5f; }
-                                    { float f = 1.0f / 3.0f; int idx = _tFrame + 1; float r = 0.0f; while (idx > 0) { r += f * (float)(idx % 3); idx /= 3; f /= 3.0f; } jy = r - 0.5f; }
+                                    int _jitPeriod = [udTS objectForKey:@"px.tempJitterPeriod"] ? [udTS integerForKey:@"px.tempJitterPeriod"] : 0; // 6379
+                                    { float f = 0.5f; int idx = ((_jitPeriod > 0) ? ((_tFrame % _jitPeriod) + 1) : (_tFrame + 1)); float r = 0.0f; while (idx > 0) { r += f * (float)(idx % 2); idx /= 2; f *= 0.5f; } jx = r - 0.5f; }
+                                    { float f = 1.0f / 3.0f; int idx = ((_jitPeriod > 0) ? ((_tFrame % _jitPeriod) + 1) : (_tFrame + 1)); float r = 0.0f; while (idx > 0) { r += f * (float)(idx % 3); idx /= 3; f /= 3.0f; } jy = r - 0.5f; }
                                     uint32_t isz[2] = { (uint32_t)sw, (uint32_t)sh };
                                     uint32_t gsz[2] = { 48, 27 }; // 6375
                                     float jitV[2] = { jx, jy }; // 6359fix
@@ -3225,6 +3246,8 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     [enc setBytes:&isz length:sizeof(isz) atIndex:0];
                                     [enc setBytes:&gsz length:sizeof(gsz) atIndex:1];
                                     [enc setBytes:&usePrevF length:sizeof(usePrevF) atIndex:2];
+                                    float dzF = [udTS objectForKey:@"px.tempMVDead"] ? [udTS floatForKey:@"px.tempMVDead"] : 1.0f; // 6379
+                                    [enc setBytes:&dzF length:sizeof(dzF) atIndex:3];
                                     [self dispatch:enc pipe:_mvEstPipe w:48 h:27]; // 6375
                                     [enc endEncoding];
                                     } // 6373 est zu
@@ -3259,6 +3282,8 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                       [enc setBytes:&isz length:sizeof(isz) atIndex:0];
                                       [enc setBytes:&gmvF length:sizeof(gmvF) atIndex:1]; // 6371
                                       [enc setBytes:&mvSignF length:sizeof(mvSignF) atIndex:2];
+                                      float dmF = [udTS objectForKey:@"px.tempDepthMix"] ? [udTS floatForKey:@"px.tempDepthMix"] : 0.5f; // 6379
+                                      [enc setBytes:&dmF length:sizeof(dmF) atIndex:3];
                                       [self dispatch:enc pipe:_mvExpDepthPipe w:sw h:sh]; [enc endEncoding]; } // 6371
                                     } // 6373 fused zu
                                     { id<MTLBlitCommandEncoder> blitG = [cb blitCommandEncoder]; // 6376 Prev fortfuehren
@@ -3296,8 +3321,9 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     _tScaler.depthTexture = (tDepthMode == 1) ? _texDepthDummy : _texDepthFull; // 6369
                                     _tScaler.motionTexture = denseOn ? _texMVRef : _texMV; // 6367
                                     _tScaler.outputTexture = _tOut1080 ? _texTempOut : _texRcas; // 6370
-                                    _tScaler.jitterOffsetX = jitOn ? jx * jitSignF : 0.0f; // 6364
-                                    _tScaler.jitterOffsetY = jitOn ? jy * jitSignF : 0.0f; // 6364
+                                    float jitScaleF = [udTS objectForKey:@"px.tempJitterScale"] ? [udTS floatForKey:@"px.tempJitterScale"] : 1.0f; // 6379
+                                    _tScaler.jitterOffsetX = jitOn ? jx * jitSignF * jitScaleF : 0.0f; // 6379
+                                    _tScaler.jitterOffsetY = jitOn ? jy * jitSignF * jitScaleF : 0.0f; // 6379
                                     _tScaler.motionVectorScaleX = 1.0f;
                                     _tScaler.motionVectorScaleY = 1.0f;
                                     int tResetMode = [udTS objectForKey:@"px.tempResetMode"] ? [udTS integerForKey:@"px.tempResetMode"] : 0; // 6369
@@ -6089,6 +6115,10 @@ static void PXPerfTickSample(void) {
         @"tempKernelMask": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempKernelMask"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempKernelMask"] : 31), // 6373/6374
         @"tempMVAlpha": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempMVAlpha"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempMVAlpha"] : 0.45), // 6376
         @"tempJitterLin": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempJitterLin"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempJitterLin"] : YES), // 6378
+        @"tempMVDead": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempMVDead"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempMVDead"] : 1.0), // 6379
+        @"tempJitterScale": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempJitterScale"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempJitterScale"] : 1.0), // 6379
+        @"tempJitterPeriod": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempJitterPeriod"]), // 6379
+        @"tempDepthMix": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempDepthMix"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempDepthMix"] : 0.5), // 6379
         @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),

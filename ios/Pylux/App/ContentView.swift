@@ -1107,6 +1107,10 @@ vec4 hook() {
                 PXLiveSlider("Temporal-Kernelmaske 0-31 (16=Jitter 8=Refine 4=Expand 2=Smooth 1=Est)", key: "px.tempKernelMask", range: 0.0...31.0, step: 1.0, format: "%.0f", fallback: 31.0) // 6373
                 PXLiveSlider("Temporal-MV-Zeitglättung (1=aus, 0,3=stark)", key: "px.tempMVAlpha", range: 0.05...1.0, step: 0.05, format: "%.2f", fallback: 0.45) // 6376
                 PXLiveToggle("Temporal-Jitter bilinear (exakte Subpixel)", key: "px.tempJitterLin", fallback: true) // 6378
+                PXLiveSlider("MV-Deadzone px (statisch=0)", key: "px.tempMVDead", range: 0.0...3.0, step: 0.5, format: "%.1f", fallback: 1.0) // 6379
+                PXLiveSlider("Jitter-Skalierung", key: "px.tempJitterScale", range: 0.0...1.5, step: 0.25, format: "%.2f", fallback: 1.0) // 6379
+                PXLiveSlider("Jitter-Periode Frames (0=fortlaufend)", key: "px.tempJitterPeriod", range: 0.0...32.0, step: 8.0, format: "%.0f", fallback: 0.0) // 6379
+                PXLiveSlider("Tiefen-Mischung (0.5=alt, 1=voll)", key: "px.tempDepthMix", range: 0.0...1.0, step: 0.25, format: "%.2f", fallback: 0.5) // 6379
                 PXLiveSlider("Tonkurve PXPlay-Stil (0=aus)", key: "px.tonemap", range: 0.0...1.0, step: 0.05, fallback: 0.0) // 6346
                 PXLiveToggle("16-Bit-Zwischenpuffer (mfx16; SDR im Code derzeit aus, HDR immer an)", key: "px.mfx16", fallback: false)
                 PXLivePicker("Qualitätspreset (renderingPreset)", key: "px.renderingPreset", options: [
