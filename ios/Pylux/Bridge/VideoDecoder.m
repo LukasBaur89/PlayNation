@@ -6400,6 +6400,7 @@ static void PX_PacePush(CVPixelBufferRef pb, CMTime pts, uint64_t num) { // 6413
     }
 }
 static double g_enqGapEmaMs, g_enqGapMaxMs; static CFAbsoluteTime g_lastEnqT; // 6409 Diagnose
+static uint64_t g_gapB0, g_gapB1, g_gapB2, g_gapB3, g_fsDrop; // 6422 Zeit-Histogramm + Semaphore-Drops (kumulativ)
 static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer, CVImageBufferRef displayBuffer, CMTime pts, uint64_t frameNum); // 6409 fwd
 static uint64_t g_pPerfTicks, g_pPerfBusy, g_pPerfNoFrame, g_pPerfReplaced, g_pPerfLateTicks;
 // 6197: forward declaration - sampled from PXPlaceboTick below.
@@ -6650,6 +6651,7 @@ static void PXPerfTickSample(void) {
         @"dupFrac":  @(g_dupLastFrac), // 6408
         @"enqGapMs": @(g_enqGapEmaMs), // 6409
         @"enqGapMaxMs": @(g_enqGapMaxMs), // 6409
+        @"gapB0": @(g_gapB0), @"gapB1": @(g_gapB1), @"gapB2": @(g_gapB2), @"gapB3": @(g_gapB3), @"fsDrop": @(g_fsDrop), // 6422
         @"avDrop":   @((double)(g_pAvDrop - g_pSecLastAvDrop) / dt),
         @"paceDepth": @(g_pPaceCount),
         // 6212: delivered and requested bitrate in the same file as the rest of
@@ -8166,7 +8168,7 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
     }
     g_pAvEnq++;
     g_pSecAvEnq++;
-    { CFAbsoluteTime nowE = CFAbsoluteTimeGetCurrent(); if (g_lastEnqT > 0) { double gapMs = (nowE - g_lastEnqT) * 1000.0; g_enqGapEmaMs = g_enqGapEmaMs * 0.9 + gapMs * 0.1; if (gapMs > g_enqGapMaxMs) g_enqGapMaxMs = gapMs; } g_lastEnqT = nowE; } // 6409
+    { CFAbsoluteTime nowE = CFAbsoluteTimeGetCurrent(); if (g_lastEnqT > 0) { double gapMs = (nowE - g_lastEnqT) * 1000.0; g_enqGapEmaMs = g_enqGapEmaMs * 0.9 + gapMs * 0.1; if (gapMs > g_enqGapMaxMs) g_enqGapMaxMs = gapMs; if (gapMs <= 10.0) g_gapB0++; else if (gapMs <= 20.0) g_gapB1++; else if (gapMs <= 34.0) g_gapB2++; else g_gapB3++; } g_lastEnqT = nowE; } // 6409/6422
     CMVideoFormatDescriptionRef fmtDesc = NULL;
     if (CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, displayBuffer, &fmtDesc) != noErr || !fmtDesc) return;
     CMSampleBufferRef sbuf = NULL;
@@ -8341,7 +8343,8 @@ static void outputCallback(void *decompressionOutputRefCon,
                     }
                 }
             }
-            if (dispatch_semaphore_wait(gPXFSRSem, DISPATCH_TIME_NOW) == 0) {
+            BOOL semAcq6422 = (dispatch_semaphore_wait(gPXFSRSem, DISPATCH_TIME_NOW) == 0); if (!semAcq6422) g_fsDrop++; // 6422 Drop zaehlen (vorher stumm)
+            if (semAcq6422) {
                 CVPixelBufferRef input = (CVPixelBufferRef)imageBuffer;
                 CFRetain(input);
                 CMTime pts = presentationTimeStamp;
