@@ -157,6 +157,16 @@ public final class PiperSRBridge {
             inH = fdesc.imageConstraint?.pixelsHigh ?? 720
             break
         }
+        if inName.isEmpty {
+            for (name, fdesc) in desc.inputDescriptionsByName {
+                if let mc = fdesc.multiArrayConstraint, mc.shape.count >= 4 {
+                    inName = name
+                    inH = mc.shape[2].intValue
+                    inW = mc.shape[3].intValue
+                    break
+                }
+            }
+        }
         if inName.isEmpty, let firstIn = desc.inputDescriptionsByName.keys.first {
             inName = firstIn
             inW = 1280
@@ -165,6 +175,9 @@ public final class PiperSRBridge {
         for (name, fdesc) in desc.outputDescriptionsByName where fdesc.type == .image {
             outName = name
             break
+        }
+        if outName.isEmpty, let firstOut = desc.outputDescriptionsByName.keys.first {
+            outName = firstOut
         }
         model = m
         var specParts: [String] = []
@@ -197,13 +210,32 @@ public final class PiperSRBridge {
             }
             guard let m = self.loadModel() else { return }
             let t0 = Date()
-            let fv: MLFeatureValue
+            // 6398fix6: Tensor-Modell (NCHW Float32) - BGRA-Buffer -> MLMultiArray
+            let arr: MLMultiArray
             do {
-                fv = try MLFeatureValue(pixelBuffer: pixelBuffer)
+                arr = try MLMultiArray(shape: [1, 3, NSNumber(value: inH), NSNumber(value: inW)], dataType: .float32)
             } catch {
-                UserDefaults.standard.set("fv:\(error.localizedDescription)", forKey: "px.piperErr")
+                UserDefaults.standard.set("arr:\(error.localizedDescription)", forKey: "px.piperErr")
                 return
             }
+            CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+            guard let base = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return }
+            let srcW = CVPixelBufferGetWidth(pixelBuffer)
+            let srcH = CVPixelBufferGetHeight(pixelBuffer)
+            let stride = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
+            let ptr = arr.dataPointer.bindMemory(to: Float.self, capacity: inW * inH * 3)
+            let plane = inW * inH
+            for y in 0..<min(inH, srcH) {
+                let row = base.advanced(by: y * stride).assumingMemoryBound(to: UInt8.self)
+                for x in 0..<min(inW, srcW) {
+                    let o = y * inW + x
+                    ptr[o] = Float(row[x * 4 + 2]) / 255.0
+                    ptr[plane + o] = Float(row[x * 4 + 1]) / 255.0
+                    ptr[2 * plane + o] = Float(row[x * 4 + 0]) / 255.0
+                }
+            }
+            let fv = MLFeatureValue(multiArray: arr)
             let provider: MLDictionaryFeatureProvider
             do {
                 provider = try MLDictionaryFeatureProvider(dictionary: [inName: fv])
@@ -218,7 +250,36 @@ public final class PiperSRBridge {
                 UserDefaults.standard.set("pred:\(error.localizedDescription)", forKey: "px.piperErr")
                 return
             }
-            let pb = out.featureValue(for: outName)?.imageBufferValue
+            // Output: MultiArray CHW -> BGRA-CVPixelBuffer
+            var pb: CVPixelBuffer? = nil
+            if let ma = out.featureValue(for: outName)?.multiArrayValue {
+                let shape = ma.shape.map { $0.intValue }
+                if shape.count >= 4 {
+                    let oh = shape[2], ow = shape[3]
+                    var attrs: [String: Any] = [kCVPixelBufferMetalCompatibilityKey as String: true, kCVPixelBufferIOSurfacePropertiesKey as String: [:]]
+                    var obuf: CVPixelBuffer?
+                    if CVPixelBufferCreate(kCFAllocatorDefault, ow, oh, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &obuf) == kCVReturnSuccess, let obuf {
+                        CVPixelBufferLockBaseAddress(obuf, [])
+                        if let obase = CVPixelBufferGetBaseAddressOfPlane(obuf, 0) {
+                            let ostride = CVPixelBufferGetBytesPerRowOfPlane(obuf, 0)
+                            let srcPtr = ma.dataPointer.bindMemory(to: Float.self, capacity: ow * oh * 3)
+                            let oplane = ow * oh
+                            for y in 0..<oh {
+                                let orow = obase.advanced(by: y * ostride).assumingMemoryBound(to: UInt8.self)
+                                for x in 0..<ow {
+                                    let o = y * ow + x
+                                    orow[x * 4 + 0] = UInt8(max(0, min(255, srcPtr[2 * oplane + o] * 255.0)))
+                                    orow[x * 4 + 1] = UInt8(max(0, min(255, srcPtr[oplane + o] * 255.0)))
+                                    orow[x * 4 + 2] = UInt8(max(0, min(255, srcPtr[o] * 255.0)))
+                                    orow[x * 4 + 3] = 255
+                                }
+                            }
+                        }
+                        CVPixelBufferUnlockBaseAddress(obuf, [])
+                        pb = obuf
+                    }
+                }
+            }
             self.lastMs = Date().timeIntervalSince(t0) * 1000.0
             DispatchQueue.main.async {
                 if let pb {
