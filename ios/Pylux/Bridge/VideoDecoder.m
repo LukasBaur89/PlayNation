@@ -2324,6 +2324,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _dbgOverlayPipe; // 6385
     id<MTLComputePipelineState> _detailWarpPipe; // 6401
     id<MTLComputePipelineState> _visionConvPipe; id _visionBridge; CVPixelBufferRef _visionFlowBuf; uint64_t _visionFlowDiv; // 6396fix
+    BOOL _visionFresh, _visionConverted; uint64_t _visionSeenGen; // 6413 aus 6410: Conv/Depth nur bei frischem Flow
     BOOL _tInitDone, _tFailed; int _tResetCd; // 6360
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
     id<MTLTexture> _texLC; int _lcW, _lcH; MTLPixelFormat _lcFmt; // 6353
@@ -2887,6 +2888,7 @@ extern CVPixelBufferRef PXVisionLatest(void);
 extern uint64_t PXVisionDivisor(void);
 extern int32_t PXVisionOK(void);
 extern uint32_t PXVisionFmt(void);
+extern uint64_t PXVisionGen(void); // 6413 aus 6410
 
 - (void)submitVisionFlow:(CVPixelBufferRef)src { // 6396fix8: C-Bridge
     if (!src) return;
@@ -2913,6 +2915,7 @@ extern uint32_t PXVisionFmt(void);
     if (CVPixelBufferGetPlaneCount(src) < 2) return NULL;
     @autoreleasepool { // 6369: Pool pro Frame (Leck-Hypothese)
     @synchronized (self) {
+        CFAbsoluteTime rendT0 = CFAbsoluteTimeGetCurrent(); id<MTLCommandBuffer> rendCb1 = nil; // 6413 aus 6412: Encode-Zeit + Stufen-Split
         int sw = (int)CVPixelBufferGetWidth(src);
         int sh = (int)CVPixelBufferGetHeight(src);
         if (sw <= 0 || sh <= 0) return NULL;
@@ -3487,6 +3490,7 @@ extern uint32_t PXVisionFmt(void);
                                     _texTempOut = [_device newTextureWithDescriptor:jd]; // 6370
                                     { MTLTextureDescriptor *sd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_intermediateFormat width:outW height:outH mipmapped:NO]; sd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; sd.storageMode = MTLStorageModePrivate; _texSpatOut = [_device newTextureWithDescriptor:sd]; } // 6397
                                     _prevInValid = NO;
+                                    _visionConverted = NO; _visionFresh = NO; // 6413 aus 6410: neue Texturen -> Conv einmalig nachholen
                                     _tInitDone = YES; // 6360
                                     if (!_texMV || !_texMVGrid || !_texMVGrid2 || !_texJit || !_texDepthFull || !_texPrevIn || !_texMVRef || !_texTempOut || !_texMVGridPrev || !_texMVGrid3) _tFailed = YES; // 6360/6376
                                     _tResetPending = YES;
@@ -3523,11 +3527,12 @@ extern uint32_t PXVisionFmt(void);
                                             if (oldB) CVPixelBufferRelease(oldB);
                                             _visionFlowDiv = PXVisionDivisor();
                                         }
+                                        { uint64_t vg = PXVisionGen(); if (vg != _visionSeenGen) { _visionSeenGen = vg; _visionFresh = YES; } } // 6413 aus 6410
                                         OSType vf = (OSType)PXVisionFmt();
                                         if (vf) [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)vf forKey:@"px.visionFmt"];
                                         [[NSUserDefaults standardUserDefaults] setBool:(PXVisionOK() != 0) forKey:@"px.visionOK"];
                                     }
-                                    if (visionOn && _visionFlowBuf && _visionConvPipe) {
+                                    if (visionOn && _visionFlowBuf && _visionConvPipe && (_visionFresh || !_visionConverted)) { // 6413 aus 6410
                                         CVMetalTextureRef flowRef = NULL;
                                         size_t bppF = CVPixelBufferGetWidth(_visionFlowBuf) ? (CVPixelBufferGetBytesPerRow(_visionFlowBuf) / CVPixelBufferGetWidth(_visionFlowBuf)) : 0; // 6396fix2
                                         MTLPixelFormat mf = (bppF == 8) ? MTLPixelFormatRG32Float : (bppF == 16) ? MTLPixelFormatRGBA32Float : MTLPixelFormatInvalid;
@@ -3551,8 +3556,11 @@ extern uint32_t PXVisionFmt(void);
                                             [self dispatch:enc pipe:_depthParaPipe w:sw h:sh];
                                             [enc endEncoding];
                                             visionMV = YES;
+                                            _visionFresh = NO; _visionConverted = YES; // 6413 aus 6410
                                             CFRelease(flowRef);
                                         }
+                                    } else if (visionOn && _visionConverted && _texMV && _texDepthFull) {
+                                        visionMV = YES; // 6413 aus 6410: kein frischer Flow -> Texturen wiederverwenden (identisch)
                                     }
                                     if (!visionMV) {
                                     if (tMask & 1) { // 6373 est
@@ -3691,6 +3699,7 @@ extern uint32_t PXVisionFmt(void);
                                     [blit1 copyFromTexture:srcTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(sw, sh, 1) toTexture:_texPrevIn destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
                                     [blit1 endEncoding];
                                     useTemp = YES;
+                                    rendCb1 = cb; [cb commit]; cb = [_queue commandBuffer]; // 6413 aus 6412: Stufen-Split Temporal|Spatial
                                                                     }
                             }
                         }
@@ -4653,8 +4662,10 @@ extern uint32_t PXVisionFmt(void);
             }
         }
 
+        { double cpuMs = (CFAbsoluteTimeGetCurrent() - rendT0) * 1000.0; if (cpuMs > 0 && cpuMs < 1000) g_rendCpuMs = cpuMs; } // 6413 aus 6412
         [cb commit];
         [cb waitUntilCompleted];
+        { double g1 = rendCb1 ? (rendCb1.GPUEndTime - rendCb1.GPUStartTime) * 1000.0 : 0; double g2 = (cb.GPUEndTime - cb.GPUStartTime) * 1000.0; if (g1 > 0 && g1 < 1000) g_rendStage1Ms = g1; if (g2 > 0 && g2 < 1000) g_rendStage2Ms = g2; double gTot = rendCb1 ? g1 + g2 : g2; if (gTot > 0 && gTot < 1000) g_pSecRenderMs = gTot; } // 6413 aus 6412
 
         if (shotBuf) {
             NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
@@ -6294,8 +6305,16 @@ static uint64_t g_pDupSkip, g_pSecLastDupSkip; // 6407
 static CVPixelBufferRef g_pLastOutPB; // 6407
 static uint8_t g_dupPrev[48*27]; static BOOL g_dupPrevValid; static int g_dupPrevW, g_dupPrevH; // 6407
 static float g_dupLastMean, g_dupLastFrac; // 6408 Diagnose
+static double g_rendCpuMs, g_rendStage1Ms, g_rendStage2Ms; // 6413 aus 6412: GPU-Stufenzeiten
 static __weak AVSampleBufferDisplayLayer *g_pAvLayer; // 6409 Pacer-Ziel
-static CVPixelBufferRef g_pPaceLatestPB; static CMTime g_pPaceLatestPts; static uint64_t g_pPaceLatestNum, g_pPacePresentedNum; static BOOL g_pPaceHasLatest; // 6409
+static CVPixelBufferRef g_pPaceQPB[3]; static CMTime g_pPaceQPts[3]; static uint64_t g_pPaceQNum[3]; static int g_pPaceQCount; // 6413 Dejitter-FIFO (Tiefe 3)
+static void PX_PacePush(CVPixelBufferRef pb, CMTime pts, uint64_t num) { // 6413
+    @synchronized ([NSNull null]) {
+        if (g_pPaceQCount >= 3) { CFRelease(g_pPaceQPB[0]); for (int i = 1; i < 3; i++) { g_pPaceQPB[i-1] = g_pPaceQPB[i]; g_pPaceQPts[i-1] = g_pPaceQPts[i]; g_pPaceQNum[i-1] = g_pPaceQNum[i]; } g_pPaceQCount = 2; }
+        int ti = g_pPaceQCount++;
+        g_pPaceQPB[ti] = (CVPixelBufferRef)CFRetain(pb); g_pPaceQPts[ti] = pts; g_pPaceQNum[ti] = num;
+    }
+}
 static double g_enqGapEmaMs, g_enqGapMaxMs; static CFAbsoluteTime g_lastEnqT; // 6409 Diagnose
 static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer, CVImageBufferRef displayBuffer, CMTime pts, uint64_t frameNum); // 6409 fwd
 static uint64_t g_pPerfTicks, g_pPerfBusy, g_pPerfNoFrame, g_pPerfReplaced, g_pPerfLateTicks;
@@ -6338,7 +6357,7 @@ void PXPlaceboTick(void) {
     // libplacebo-Kontext (z. B. keine Skalierung) und ohne FSR-Durchlauf.
     PXApplyLiveParams();
     PXPerfTickSample();
-    { // 6409 Praesentations-Pacer: neuestes fertiges Frame gleichmaessig (~60 Hz) enqueuen
+    { // 6409 Praesentations-Pacer + 6413 Dejitter-FIFO: aeltestes fertiges Frame taktet gleichmaessig (~60 Hz), Jitter wird gepuffert
         NSUserDefaults *udP = [NSUserDefaults standardUserDefaults];
         BOOL pacerOn = [udP objectForKey:@"px.pacer"] ? [udP boolForKey:@"px.pacer"] : YES;
         if (pacerOn && g_pAvLayer) {
@@ -6347,10 +6366,10 @@ void PXPlaceboTick(void) {
             if (nowP - lastPaceT >= 0.014) {
                 CVPixelBufferRef holdP = NULL; CMTime ptsP = kCMTimeInvalid; uint64_t fnP = 0;
                 @synchronized ([NSNull null]) {
-                    if (g_pPaceHasLatest && g_pPaceLatestPB && g_pPaceLatestNum != g_pPacePresentedNum) {
-                        holdP = (CVPixelBufferRef)CFRetain(g_pPaceLatestPB);
-                        ptsP = g_pPaceLatestPts; fnP = g_pPaceLatestNum;
-                        g_pPacePresentedNum = g_pPaceLatestNum;
+                    if (g_pPaceQCount >= 2 || (g_pPaceQCount == 1 && nowP - lastPaceT >= 0.040)) {
+                        holdP = g_pPaceQPB[0]; ptsP = g_pPaceQPts[0]; fnP = g_pPaceQNum[0];
+                        for (int i = 1; i < g_pPaceQCount; i++) { g_pPaceQPB[i-1] = g_pPaceQPB[i]; g_pPaceQPts[i-1] = g_pPaceQPts[i]; g_pPaceQNum[i-1] = g_pPaceQNum[i]; }
+                        g_pPaceQCount--;
                     }
                 }
                 if (holdP) { lastPaceT = nowP; PXEnqueueFrame(g_pAvLayer, (CVImageBufferRef)holdP, ptsP, fnP); CFRelease(holdP); }
@@ -6530,6 +6549,7 @@ static void PXPerfTickSample(void) {
         @"presHz":   @(g_pSecPresents / dt),
         @"interpHz": @(g_pSecInterp / dt),
         @"renderMs": @(g_pSecRenderMs),
+        @"cpuMs":    @(g_rendCpuMs), @"stage1Ms": @(g_rendStage1Ms), @"stage2Ms": @(g_rendStage2Ms), // 6413 aus 6412
         @"linkDurMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.linkDurMs"]),
         @"upscaler": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.upscaler"]),
         @"fg":       @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.frameGeneration"]),
@@ -8215,13 +8235,13 @@ static void outputCallback(void *decompressionOutputRefCon,
                         g_pDupSkip++;
                         CMTime ptsD = presentationTimeStamp;
                         if (!CMTIME_IS_VALID(ptsD) || !CMTIME_IS_NUMERIC(ptsD)) ptsD = CMTimeMake((int64_t)dec.framesDecoded, 90000);
-                        BOOL pacerOnD = [udDup objectForKey:@"px.pacer"] ? [udDup boolForKey:@"px.pacer"] : YES; // 6409
-                        BOOL hasLatestD = NO;
-                        @synchronized ([NSNull null]) { hasLatestD = g_pPaceHasLatest; }
-                        if (pacerOnD && hasLatestD) {
-                            @synchronized ([NSNull null]) { g_pPaceLatestNum = dec.framesDecoded; g_pPaceLatestPts = ptsD; }
-                            if (filtered) CVPixelBufferRelease(filtered);
-                            return;
+                        BOOL pacerOnD = [udDup objectForKey:@"px.pacer"] ? [udDup boolForKey:@"px.pacer"] : YES; // 6409/6413
+                        if (pacerOnD) {
+                            CVPixelBufferRef holdD = NULL;
+                            [PXDupOutLock() lock];
+                            if (g_pLastOutPB) holdD = (CVPixelBufferRef)CFRetain(g_pLastOutPB);
+                            [PXDupOutLock() unlock];
+                            if (holdD) { PX_PacePush(holdD, ptsD, dec.framesDecoded); CFRelease(holdD); if (filtered) CVPixelBufferRelease(filtered); return; }
                         }
                         CVPixelBufferRef hold = NULL;
                         [PXDupOutLock() lock];
@@ -8263,11 +8283,7 @@ static void outputCallback(void *decompressionOutputRefCon,
                             NSUserDefaults *udP2 = [NSUserDefaults standardUserDefaults];
                             BOOL pacerOn2 = [udP2 objectForKey:@"px.pacer"] ? [udP2 boolForKey:@"px.pacer"] : YES;
                             if (pacerOn2) {
-                                @synchronized ([NSNull null]) {
-                                    if (g_pPaceLatestPB) CFRelease(g_pPaceLatestPB);
-                                    g_pPaceLatestPB = (CVPixelBufferRef)CFRetain(out);
-                                    g_pPaceLatestPts = pts; g_pPaceLatestNum = frameNum; g_pPaceHasLatest = YES;
-                                }
+                                PX_PacePush((CVPixelBufferRef)out, pts, frameNum); // 6413 FIFO statt Latest-only
                             } else {
                                 PXEnqueueFrame(layerStrong, (CVImageBufferRef)out, pts, frameNum);
                             }
