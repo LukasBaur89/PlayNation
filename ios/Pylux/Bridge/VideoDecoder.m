@@ -355,6 +355,8 @@ static void PXApplyLiveParams(void) {
             if (f < 0.05f) f = 0.05f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.tempMVAlpha"];
+        } else if ([k isEqualToString:@"tempJitterLin"] || [k isEqualToString:@"px.tempJitterLin"]) { // 6378
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.tempJitterLin"];
         } else if ([k isEqualToString:@"tempOut1080"] || [k isEqualToString:@"px.tempOut1080"]) { // 6370
             [ud2 setBool:([v intValue] != 0) forKey:@"px.tempOut1080"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
@@ -1211,6 +1213,18 @@ static NSString *PXFSRShaderSource(void) {
      "    dst.write(float4(v.x * mvsign, v.y * mvsign, 0.0, 1.0), gid); // 6364\n"
      "}\n"
      "\n"
+     "// 6378: Jitter-Kopie bilinear (echte Subpixel-Verschiebung).\n"
+     "kernel void px_jitter_copy_lin(texture2d<float, access::sample> src [[texture(0)]],\n"
+     "                           texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                           constant uint2 &isize [[buffer(0)]],\n"
+     "                           constant float2 &jit [[buffer(1)]],\n"
+     "                           uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= isize.x || gid.y >= isize.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float2 uv = (float2(gid) - jit + 0.5) / float2(isize);\n"
+     "    dst.write(float4(src.sample(s, uv).rgb, 1.0), gid);\n"
+     "}\n"
+     "\n"
      "// 6358: Jitter-Kopie (Farbtextur um Halton-Offset resampled).\n"
      "kernel void px_jitter_copy(texture2d<float, access::sample> src [[texture(0)]],\n"
      "                           texture2d<float, access::write> dst [[texture(1)]],\n"
@@ -2058,6 +2072,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLTexture> _texTempOut; BOOL _tOut1080; // 6370
     id<MTLComputePipelineState> _mvExpDepthPipe; // 6371
     id<MTLComputePipelineState> _mvBlendPipe; // 6376
+    id<MTLComputePipelineState> _jitCopyLinPipe; // 6378
     BOOL _tInitDone, _tFailed; int _tResetCd; // 6360
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
     id<MTLTexture> _texLC; int _lcW, _lcH; MTLPixelFormat _lcFmt; // 6353
@@ -2172,6 +2187,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _mvEstPipe = [self pipeline:lib name:@"px_mv_est"]; // 6358
     _mvExpandPipe = [self pipeline:lib name:@"px_mv_expand"]; // 6358
     _jitCopyPipe = [self pipeline:lib name:@"px_jitter_copy"]; // 6358
+    _jitCopyLinPipe = [self pipeline:lib name:@"px_jitter_copy_lin"]; // 6378
     _depthParaPipe = [self pipeline:lib name:@"px_depth_para"]; // 6358
     _mvSmoothPipe = [self pipeline:lib name:@"px_mv_smooth"]; // 6361
     _mvRefinePipe = [self pipeline:lib name:@"px_mv_refine"]; // 6367
@@ -3269,7 +3285,8 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                         [enc setTexture:_texJit atIndex:1];
                                         [enc setBytes:&isz length:sizeof(isz) atIndex:0];
                                         [enc setBytes:&jitV length:sizeof(jitV) atIndex:1];
-                                        [self dispatch:enc pipe:_jitCopyPipe w:sw h:sh];
+                                        BOOL jitLin = [udTS objectForKey:@"px.tempJitterLin"] ? [udTS boolForKey:@"px.tempJitterLin"] : YES; // 6378
+                                        [self dispatch:enc pipe:(jitLin && _jitCopyLinPipe) ? _jitCopyLinPipe : _jitCopyPipe w:sw h:sh]; // 6378
                                         [enc endEncoding];
                                     }
                                     // 6371: Depth aus fused Expand (kein eigener Depth-Encoder mehr)
@@ -6071,6 +6088,7 @@ static void PXPerfTickSample(void) {
         @"tempOut1080": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempOut1080"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempOut1080"] : YES), // 6370
         @"tempKernelMask": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempKernelMask"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempKernelMask"] : 31), // 6373/6374
         @"tempMVAlpha": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempMVAlpha"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempMVAlpha"] : 0.45), // 6376
+        @"tempJitterLin": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempJitterLin"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempJitterLin"] : YES), // 6378
         @"tileInterp": @(g_pInterpFrames), // 6338: Mid-Frames gesamt
         @"flowMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"]), // 6328
         @"reqBr":    @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bitrateValue"]),
