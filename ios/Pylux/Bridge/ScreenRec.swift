@@ -7,7 +7,7 @@ import ReplayKit
     @objc public static func startRecording() {
         Task {
             do {
-                try await RPScreenRecorder.shared.startRecording()
+                try await RPScreenRecorder.shared().startRecording()
                 UserDefaults.standard.set("recording", forKey: "px.recState")
             } catch {
                 UserDefaults.standard.set("startErr:\(error.localizedDescription)", forKey: "px.recState")
@@ -18,7 +18,7 @@ import ReplayKit
     @objc public static func stopRecording() {
         Task {
             do {
-                let url = try await RPScreenRecorder.shared.stopRecording()
+                let url = try await RPScreenRecorder.shared().stopRecording()
                 guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
                 let dst = docs.appendingPathComponent("rec.mov")
                 try? FileManager.default.removeItem(at: dst)
