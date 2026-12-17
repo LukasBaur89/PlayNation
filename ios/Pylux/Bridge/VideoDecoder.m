@@ -397,7 +397,7 @@ static void PXApplyLiveParams(void) {
             if (f > 6.0f) f = 6.0f;
             [ud2 setFloat:f forKey:@"px.tempMVErrMax"];
         } else if ([k isEqualToString:@"tempGrid"] || [k isEqualToString:@"px.tempGrid"]) { // 6388
-            [ud2 setInteger:([v integerValue] == 96 ? 96 : 48) forKey:@"px.tempGrid"];
+            { int gv = [v integerValue]; [ud2 setInteger:(gv >= 120 ? 128 : (gv >= 88 ? 96 : 48)) forKey:@"px.tempGrid"]; } // 6389
         } else if ([k isEqualToString:@"debugColors"] || [k isEqualToString:@"px.debugColors"]) { // 6385
             [ud2 setBool:([v intValue] != 0) forKey:@"px.debugColors"];
         } else if ([k isEqualToString:@"tempOut1080"] || [k isEqualToString:@"px.tempOut1080"]) { // 6370
@@ -1155,8 +1155,8 @@ static NSString *PXFSRShaderSource(void) {
      "    float2 pred = usePrev > 0.5 ? prevGrid.sample(s, (float2(gid) + 0.5) / float2(gsize)).rg : float2(0.0);\n"
      "    float2 best = pred;\n"
      "    float bestErr = 1e30;\n"
-     "    for (int dy = -12; dy <= 12; dy += 4) {\n"
-     "        for (int dx = -12; dx <= 12; dx += 4) {\n"
+     "    for (int dy = -16; dy <= 16; dy += 4) { // 6389: +-16\n"
+     "        for (int dx = -16; dx <= 16; dx += 4) { // 6389\n"
      "            float2 disp = pred + float2(float(dx), float(dy));\n"
      "            float err = 0.0;\n"
      "            for (int ty = 0; ty < 3; ty++) {\n"
@@ -3288,7 +3288,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                 _tResetPending = YES;
                             }
                             if (_tScaler) {
-                                int gridW = ([udTS integerForKey:@"px.tempGrid"] == 96) ? 96 : 48; int gridH = (gridW == 96) ? 54 : 27; // 6388
+                                int gridW = ([udTS integerForKey:@"px.tempGrid"] >= 120) ? 128 : (([udTS integerForKey:@"px.tempGrid"] >= 88) ? 96 : 48); int gridH = (gridW == 128) ? 72 : ((gridW == 96) ? 54 : 27); // 6389
                                 if (!_tInitDone || !_texMV || _texMV.width != (NSUInteger)sw || _texMV.height != (NSUInteger)sh || _texMVGrid.width != (NSUInteger)gridW || _texMVGrid.height != (NSUInteger)gridH) { // 6360/6388
                                     _texMV = nil;
                                     MTLTextureDescriptor *mvd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:sw height:sh mipmapped:NO];
