@@ -450,6 +450,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:[v floatValue] forKey:@"px.dupThresh"];
         } else if ([k isEqualToString:@"dupFrac"] || [k isEqualToString:@"px.dupFrac"]) { // 6408
             [ud2 setFloat:[v floatValue] forKey:@"px.dupFrac"];
+        } else if ([k isEqualToString:@"pacer"] || [k isEqualToString:@"px.pacer"]) { // 6409
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.pacer"];
         }
     }
     [[NSFileManager defaultManager] removeItemAtPath:pp error:nil];
@@ -678,28 +680,33 @@ static void PXWriteLiveSnapshot(CVPixelBufferRef src) {
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (now - sLast < 1.2) return;
     sLast = now;
-    CIImage *img = [CIImage imageWithCVPixelBuffer:src];
-    if (!img) return;
-    CGFloat sw = img.extent.size.width, sh = img.extent.size.height;
-    if (sw < 2 || sh < 2) return;
-    CGFloat tw = 480.0, th = 480.0 * sh / sw;
-    CIImage *small = [img imageByApplyingTransform:CGAffineTransformMakeScale(tw / sw, th / sh)];
-    CIContext *ctx = [CIContext contextWithOptions:nil];
-    CGImageRef cg = [ctx createCGImage:small fromRect:CGRectMake(0, 0, tw, th)];
-    if (!cg) return;
-    NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
-    if (docs.length) {
-        NSString *path = [docs stringByAppendingPathComponent:@"live.jpg"];
-        NSURL *url = [NSURL fileURLWithPath:path];
-        CGImageDestinationRef dest = CGImageDestinationCreateWithURL((__bridge CFURLRef)url,
-                                                                    CFSTR("public.jpeg"), 1, NULL);
-        if (dest) {
-            CGImageDestinationAddImage(dest, cg, NULL);
-            CGImageDestinationFinalize(dest);
-            CFRelease(dest);
+    if (!src) return;
+    CVPixelBufferRef holdSrc = (CVPixelBufferRef)CFRetain(src);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ // 6409: nicht synchron auf dem VT-Thread
+        CIImage *img = [CIImage imageWithCVPixelBuffer:holdSrc];
+        if (!img) { CFRelease(holdSrc); return; }
+        CGFloat sw = img.extent.size.width, sh = img.extent.size.height;
+        if (sw < 2 || sh < 2) { CFRelease(holdSrc); return; }
+        CGFloat tw = 480.0, th = 480.0 * sh / sw;
+        CIImage *small = [img imageByApplyingTransform:CGAffineTransformMakeScale(tw / sw, th / sh)];
+        CIContext *ctx = [CIContext contextWithOptions:nil];
+        CGImageRef cg = [ctx createCGImage:small fromRect:CGRectMake(0, 0, tw, th)];
+        if (!cg) { CFRelease(holdSrc); return; }
+        NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+        if (docs.length) {
+            NSString *path = [docs stringByAppendingPathComponent:@"live.jpg"];
+            NSURL *url = [NSURL fileURLWithPath:path];
+            CGImageDestinationRef dest = CGImageDestinationCreateWithURL((__bridge CFURLRef)url,
+                                                                         CFSTR("public.jpeg"), 1, NULL);
+            if (dest) {
+                CGImageDestinationAddImage(dest, cg, NULL);
+                CGImageDestinationFinalize(dest);
+                CFRelease(dest);
+            }
         }
-    }
-    CGImageRelease(cg);
+        CGImageRelease(cg);
+        CFRelease(holdSrc);
+    });
 }
 
 #pragma mark - AMD FidelityFX FSR 1.0 (EASU + RCAS) in Metal
@@ -6287,6 +6294,10 @@ static uint64_t g_pDupSkip, g_pSecLastDupSkip; // 6407
 static CVPixelBufferRef g_pLastOutPB; // 6407
 static uint8_t g_dupPrev[48*27]; static BOOL g_dupPrevValid; static int g_dupPrevW, g_dupPrevH; // 6407
 static float g_dupLastMean, g_dupLastFrac; // 6408 Diagnose
+static __weak AVSampleBufferDisplayLayer *g_pAvLayer; // 6409 Pacer-Ziel
+static CVPixelBufferRef g_pPaceLatestPB; static CMTime g_pPaceLatestPts; static uint64_t g_pPaceLatestNum, g_pPacePresentedNum; static BOOL g_pPaceHasLatest; // 6409
+static double g_enqGapEmaMs, g_enqGapMaxMs; static CFAbsoluteTime g_lastEnqT; // 6409 Diagnose
+static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer, CVImageBufferRef displayBuffer, CMTime pts, uint64_t frameNum); // 6409 fwd
 static uint64_t g_pPerfTicks, g_pPerfBusy, g_pPerfNoFrame, g_pPerfReplaced, g_pPerfLateTicks;
 // 6197: forward declaration - sampled from PXPlaceboTick below.
 static void PXPerfTickSample(void);
@@ -6327,6 +6338,25 @@ void PXPlaceboTick(void) {
     // libplacebo-Kontext (z. B. keine Skalierung) und ohne FSR-Durchlauf.
     PXApplyLiveParams();
     PXPerfTickSample();
+    { // 6409 Praesentations-Pacer: neuestes fertiges Frame gleichmaessig (~60 Hz) enqueuen
+        NSUserDefaults *udP = [NSUserDefaults standardUserDefaults];
+        BOOL pacerOn = [udP objectForKey:@"px.pacer"] ? [udP boolForKey:@"px.pacer"] : YES;
+        if (pacerOn && g_pAvLayer) {
+            static CFAbsoluteTime lastPaceT = 0;
+            CFAbsoluteTime nowP = CFAbsoluteTimeGetCurrent();
+            if (nowP - lastPaceT >= 0.014) {
+                CVPixelBufferRef holdP = NULL; CMTime ptsP = kCMTimeInvalid; uint64_t fnP = 0;
+                @synchronized ([NSNull null]) {
+                    if (g_pPaceHasLatest && g_pPaceLatestPB && g_pPaceLatestNum != g_pPacePresentedNum) {
+                        holdP = (CVPixelBufferRef)CFRetain(g_pPaceLatestPB);
+                        ptsP = g_pPaceLatestPts; fnP = g_pPaceLatestNum;
+                        g_pPacePresentedNum = g_pPaceLatestNum;
+                    }
+                }
+                if (holdP) { lastPaceT = nowP; PXEnqueueFrame(g_pAvLayer, (CVImageBufferRef)holdP, ptsP, fnP); CFRelease(holdP); }
+            }
+        }
+    }
     if (!g_pReady) return;
     // 6079 diagnostics: a tick >1.5 frame intervals after the previous one
     // means the display link itself was late (main-thread/system stall), not
@@ -6513,6 +6543,8 @@ static void PXPerfTickSample(void) {
         @"dupSkip":  @((double)(g_pDupSkip - g_pSecLastDupSkip) / dt), // 6407
         @"dupMean":  @(g_dupLastMean), // 6408
         @"dupFrac":  @(g_dupLastFrac), // 6408
+        @"enqGapMs": @(g_enqGapEmaMs), // 6409
+        @"enqGapMaxMs": @(g_enqGapMaxMs), // 6409
         @"avDrop":   @((double)(g_pAvDrop - g_pSecLastAvDrop) / dt),
         @"paceDepth": @(g_pPaceCount),
         // 6212: delivered and requested bitrate in the same file as the rest of
@@ -6605,6 +6637,7 @@ static void PXPerfTickSample(void) {
     g_pSecLastNoFrame = g_pPerfNoFrame;
     g_pSecLastAvEnq = g_pAvEnq;
     g_pSecLastDupSkip = g_pDupSkip; // 6407
+    g_enqGapMaxMs = 0; // 6409
     g_pSecLastAvDrop = g_pAvDrop;
     // 6202: write off the display-link thread. A synchronous disk write once per
     // second on the main run loop can stall input handling for tens of ms.
@@ -8028,6 +8061,7 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
     }
     g_pAvEnq++;
     g_pSecAvEnq++;
+    { CFAbsoluteTime nowE = CFAbsoluteTimeGetCurrent(); if (g_lastEnqT > 0) { double gapMs = (nowE - g_lastEnqT) * 1000.0; g_enqGapEmaMs = g_enqGapEmaMs * 0.9 + gapMs * 0.1; if (gapMs > g_enqGapMaxMs) g_enqGapMaxMs = gapMs; } g_lastEnqT = nowE; } // 6409
     CMVideoFormatDescriptionRef fmtDesc = NULL;
     if (CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, displayBuffer, &fmtDesc) != noErr || !fmtDesc) return;
     CMSampleBufferRef sbuf = NULL;
@@ -8147,6 +8181,7 @@ static void outputCallback(void *decompressionOutputRefCon,
         os_log_with_type(g_vdec_log, OS_LOG_TYPE_DEFAULT, "[outputCallback] No displayLayer attached, frame %llu", (unsigned long long)dec.framesDecoded);
     }
     if (layer) {
+        g_pAvLayer = layer; // 6409 Pacer-Ziel
         CVPixelBufferRef filtered = PXCreateFilteredBuffer((CVPixelBufferRef)imageBuffer);
         CVImageBufferRef displayBuffer = filtered ? (CVImageBufferRef)filtered : imageBuffer;
         CMVideoFormatDescriptionRef fmtDesc = NULL;
@@ -8177,14 +8212,22 @@ static void outputCallback(void *decompressionOutputRefCon,
                     float dupMean = [udDup objectForKey:@"px.dupThresh"] ? [udDup floatForKey:@"px.dupThresh"] : 1.5f;
                     float dupFrac = [udDup objectForKey:@"px.dupFrac"] ? [udDup floatForKey:@"px.dupFrac"] : 0.01f;
                     if (PXIsDuplicateDecodedFrame(imageBuffer, dupMean, dupFrac)) {
+                        g_pDupSkip++;
+                        CMTime ptsD = presentationTimeStamp;
+                        if (!CMTIME_IS_VALID(ptsD) || !CMTIME_IS_NUMERIC(ptsD)) ptsD = CMTimeMake((int64_t)dec.framesDecoded, 90000);
+                        BOOL pacerOnD = [udDup objectForKey:@"px.pacer"] ? [udDup boolForKey:@"px.pacer"] : YES; // 6409
+                        BOOL hasLatestD = NO;
+                        @synchronized ([NSNull null]) { hasLatestD = g_pPaceHasLatest; }
+                        if (pacerOnD && hasLatestD) {
+                            @synchronized ([NSNull null]) { g_pPaceLatestNum = dec.framesDecoded; g_pPaceLatestPts = ptsD; }
+                            if (filtered) CVPixelBufferRelease(filtered);
+                            return;
+                        }
                         CVPixelBufferRef hold = NULL;
                         [PXDupOutLock() lock];
                         if (g_pLastOutPB) hold = (CVPixelBufferRef)CFRetain(g_pLastOutPB);
                         [PXDupOutLock() unlock];
                         if (hold) {
-                            g_pDupSkip++;
-                            CMTime ptsD = presentationTimeStamp;
-                            if (!CMTIME_IS_VALID(ptsD) || !CMTIME_IS_NUMERIC(ptsD)) ptsD = CMTimeMake((int64_t)dec.framesDecoded, 90000);
                             PXEnqueueFrame(layer, (CVImageBufferRef)hold, ptsD, dec.framesDecoded);
                             CFRelease(hold);
                             if (filtered) CVPixelBufferRelease(filtered);
@@ -8216,7 +8259,19 @@ static void outputCallback(void *decompressionOutputRefCon,
                                 PXEnqueueFrame(layerStrong, (CVImageBufferRef)g_pMidPB, midPts, frameNum);
                         }
                         g_pMidReady = NO;
-                        if (!g_directPresented) PXEnqueueFrame(layerStrong, (CVImageBufferRef)out, pts, frameNum); // 6356
+                        if (!g_directPresented) { // 6409 Pacer: Latest speichern statt sofort enqueuen
+                            NSUserDefaults *udP2 = [NSUserDefaults standardUserDefaults];
+                            BOOL pacerOn2 = [udP2 objectForKey:@"px.pacer"] ? [udP2 boolForKey:@"px.pacer"] : YES;
+                            if (pacerOn2) {
+                                @synchronized ([NSNull null]) {
+                                    if (g_pPaceLatestPB) CFRelease(g_pPaceLatestPB);
+                                    g_pPaceLatestPB = (CVPixelBufferRef)CFRetain(out);
+                                    g_pPaceLatestPts = pts; g_pPaceLatestNum = frameNum; g_pPaceHasLatest = YES;
+                                }
+                            } else {
+                                PXEnqueueFrame(layerStrong, (CVImageBufferRef)out, pts, frameNum);
+                            }
+                        }
                         g_pPrevPts = pts; g_pPrevPtsValid = YES; // 6338
                         CVPixelBufferRelease(out);
                     } else {
