@@ -1116,6 +1116,7 @@ vec4 hook() {
                 PXLiveSlider("Reactive-UI-Boost", key: "px.tempReactiveUI", range: 0.0...1.5, step: 0.1, format: "%.1f", fallback: 0.8) // 6380
                 PXLiveSlider("Reactive-Mask-Zeitglättung (1=aus)", key: "px.tempMaskEMA", range: 0.05...1.0, step: 0.05, format: "%.2f", fallback: 0.5) // 6383
                 PXLiveSlider("MV-Fehler-Gate (0=streng, 6=aus)", key: "px.tempMVErrMax", range: 0.0...6.0, step: 0.2, format: "%.1f", fallback: 1.2) // 6384
+                PXLiveToggle("Debug-Farben (Problemkarte)", key: "px.debugColors", fallback: false) // 6385
                 PXLiveSlider("Tonkurve PXPlay-Stil (0=aus)", key: "px.tonemap", range: 0.0...1.0, step: 0.05, fallback: 0.0) // 6346
                 PXLiveToggle("16-Bit-Zwischenpuffer (mfx16; SDR im Code derzeit aus, HDR immer an)", key: "px.mfx16", fallback: false)
                 PXLivePicker("Qualitätspreset (renderingPreset)", key: "px.renderingPreset", options: [
