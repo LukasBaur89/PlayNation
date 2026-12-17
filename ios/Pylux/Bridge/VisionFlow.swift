@@ -170,7 +170,7 @@ public final class PiperSRBridge {
         var specParts: [String] = []
         for (name, fd) in desc.inputDescriptionsByName {
             var s = "I:\(name):\(fd.type)"
-            if let ic = fd.imageConstraint { s += ":\(ic.pixelsWide)x\(ic.pixelsHigh) cs=\(ic.colorSpace.rawValue)" }
+            if let ic = fd.imageConstraint { s += ":\(ic.pixelsWide)x\(ic.pixelsHigh)" }
             if let mc = fd.multiArrayConstraint { s += ":arr\(mc.shape) \(mc.dataType.rawValue)" }
             specParts.append(s)
         }
