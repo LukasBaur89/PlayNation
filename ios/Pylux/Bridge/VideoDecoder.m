@@ -2905,6 +2905,7 @@ static float g_gmX6410, g_gmY6410, g_gmErr6410; // 6418: letzte GM-Schaetzung fu
 static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfad beschrieben)
 
 - (void)estimateGlobalMotion6410:(CVPixelBufferRef)cur outW:(int)outW outH:(int)outH { // 6418: Methode aus 6410
+    float gmPx = _prevGmX, gmPy = _prevGmY; // 6419 EMA-Altwerte
     _prevGmX = 0.0f; _prevGmY = 0.0f; _prevGmErr = 0.0f;
     CVPixelBufferRef prev = _prevSrcPB;
     if (!cur || !prev || prev == cur) return;
@@ -2954,7 +2955,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
     for (int dy = bestDy - 2; dy <= bestDy + 2; dy++) for (int dx = bestDx - 2; dx <= bestDx + 2; dx++) evalSh(dx, dy);
     float meanErr = (float)bestErr / (float)nsamp;
     _prevGmErr = meanErr;
-    if (meanErr < 24.0f) { _prevGmX = (float)bestDx * ((float)w / (float)outW); _prevGmY = (float)bestDy * ((float)h / (float)outH); }
+    if (meanErr < 24.0f) { _prevGmX = 0.5f * gmPx + 0.5f * (float)bestDx * ((float)w / (float)outW); _prevGmY = 0.5f * gmPy + 0.5f * (float)bestDy * ((float)h / (float)outH); } else { _prevGmX = 0.5f * gmPx; _prevGmY = 0.5f * gmPy; } // 6419 geglaettet (Warp/Gate/Depth stabil; Err roh fuer Reset)
     g_gmX6410 = _prevGmX; g_gmY6410 = _prevGmY; g_gmErr6410 = _prevGmErr; // 6418 Telemetrie
     CVPixelBufferUnlockBaseAddress(prev, kCVPixelBufferLock_ReadOnly);
     CVPixelBufferUnlockBaseAddress(cur, kCVPixelBufferLock_ReadOnly);
