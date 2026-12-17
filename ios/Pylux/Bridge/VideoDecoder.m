@@ -2808,16 +2808,16 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
 }
 
 
-- (void)submitVisionFlow:(CVPixelBufferRef)src { // 6396fix: Swift-Bridge (Vision ist Swift-only in ObjC)
+extern void PXVisionSubmit(CVPixelBufferRef src, int32_t acc); // 6396fix8
+extern CVPixelBufferRef PXVisionLatest(void);
+extern uint64_t PXVisionDivisor(void);
+extern int32_t PXVisionOK(void);
+extern uint32_t PXVisionFmt(void);
+
+- (void)submitVisionFlow:(CVPixelBufferRef)src { // 6396fix8: C-Bridge
     if (!src) return;
-    if (!_visionBridge) {
-        Class cls = NSClassFromString(@"Pylux.VisionFlowBridge");
-        if (!cls) cls = NSClassFromString(@"VisionFlowBridge");
-        if (!cls) return;
-        _visionBridge = [[cls alloc] init];
-    }
     int acc = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempVisionAcc"];
-    [_visionBridge performSelector:@selector(submit:accuracy:) withObject:(__bridge id)src withObject:@(acc)];
+    PXVisionSubmit(src, acc);
 }
 
 - (CVPixelBufferRef)render:(CVPixelBufferRef)src width:(int)outW height:(int)outH sharpness:(float)sharp {
@@ -3435,18 +3435,18 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
                                     int tMask = [udTS objectForKey:@"px.tempKernelMask"] ? [udTS integerForKey:@"px.tempKernelMask"] : 31; // 6373
                                     if (kernelsOn) {
                                     BOOL visionMV = NO; // 6396
-                                    if (visionOn && _visionBridge) { // 6396fix: Ergebnis aus Bridge lesen
-                                        id pbObj = [_visionBridge valueForKey:@"latestPixelBuffer"];
-                                        if (pbObj && pbObj != [NSNull null]) {
+                                    if (visionOn) { // 6396fix8: Ergebnis aus C-Bridge
+                                        CVPixelBufferRef pb = PXVisionLatest();
+                                        if (pb) {
                                             CVPixelBufferRef oldB = _visionFlowBuf;
-                                            _visionFlowBuf = (__bridge CVPixelBufferRef)pbObj;
+                                            _visionFlowBuf = pb;
                                             CVPixelBufferRetain(_visionFlowBuf);
                                             if (oldB) CVPixelBufferRelease(oldB);
-                                            _visionFlowDiv = [[_visionBridge valueForKey:@"latestDivisor"] unsignedLongLongValue];
-                                            OSType vf = (OSType)[[_visionBridge valueForKey:@"chosenFormat"] unsignedIntValue];
-                                            if (vf) [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)vf forKey:@"px.visionFmt"];
-                                            [[NSUserDefaults standardUserDefaults] setBool:[[_visionBridge valueForKey:@"ok"] boolValue] forKey:@"px.visionOK"];
+                                            _visionFlowDiv = PXVisionDivisor();
                                         }
+                                        OSType vf = (OSType)PXVisionFmt();
+                                        if (vf) [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)vf forKey:@"px.visionFmt"];
+                                        [[NSUserDefaults standardUserDefaults] setBool:(PXVisionOK() != 0) forKey:@"px.visionOK"];
                                     }
                                     if (visionOn && _visionFlowBuf && _visionConvPipe) {
                                         CVMetalTextureRef flowRef = NULL;

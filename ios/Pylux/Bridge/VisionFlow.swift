@@ -79,6 +79,42 @@ public final class VisionFlowTracker {
     }
 }
 
+private var sharedVisionBridge: VisionFlowBridge?
+
+@_cdecl("PXVisionSubmit")
+public func PXVisionSubmit(_ src: CVPixelBuffer, _ acc: Int32) {
+    if #available(iOS 18.0, *) {
+        if sharedVisionBridge == nil { sharedVisionBridge = VisionFlowBridge() }
+        sharedVisionBridge?.submit(src, accuracy: Int(acc))
+    }
+}
+
+@_cdecl("PXVisionLatest")
+public func PXVisionLatest() -> CVPixelBuffer? {
+    if #available(iOS 18.0, *) { return sharedVisionBridge?.latestPixelBuffer }
+    return nil
+}
+
+@_cdecl("PXVisionDivisor")
+public func PXVisionDivisor() -> UInt64 {
+    if #available(iOS 18.0, *) { return sharedVisionBridge?.latestDivisor ?? 1 }
+    return 1
+}
+
+@_cdecl("PXVisionOK")
+public func PXVisionOK() -> Int32 {
+    if #available(iOS 18.0, *) { return (sharedVisionBridge?.ok ?? false) ? 1 : 0 }
+    return 0
+}
+
+@_cdecl("PXVisionFmt")
+public func PXVisionFmt() -> UInt32 {
+    if #available(iOS 18.0, *) { return sharedVisionBridge?.chosenFormat ?? 0 }
+    return 0
+}
+
+// 6396fix8: C-Bridge statt NSClassFromString-Raten
+
 @available(iOS 18.0, *)
 @objc public final class VisionFlowBridge: NSObject {
     private var tracker: VisionFlowTracker?
