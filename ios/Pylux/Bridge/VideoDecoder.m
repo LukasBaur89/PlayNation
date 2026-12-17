@@ -2322,7 +2322,6 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _maskBlurPipe; // 6381
     id<MTLComputePipelineState> _dbgOverlayPipe; // 6385
     id<MTLComputePipelineState> _detailWarpPipe; // 6401
-    id<MTLComputePipelineState> _chwConvPipe; // 6404 (vor visionConv, s.u. Pipe-Zuweisung)
     id<MTLComputePipelineState> _visionConvPipe; id _visionBridge; CVPixelBufferRef _visionFlowBuf; uint64_t _visionFlowDiv; // 6396fix
     BOOL _tInitDone, _tFailed; int _tResetCd; // 6360
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
