@@ -6495,6 +6495,7 @@ static void PXPerfTickSample(void) {
         @"tempSpatAmt": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempSpatAmt"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempSpatAmt"] : 0.6), // 6397
         @"piperOK": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.piperOK"]), // 6398
         @"piperMs": @(PXPiperMs()), // 6398
+        @"piperErr": @([[NSUserDefaults standardUserDefaults] stringForKey:@"px.piperErr"] ?: @""), // 6398fix
         @"visionOn": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempVisionFlow"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempVisionFlow"] : NO), // 6396
         @"visionOK": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.visionOK"]), // 6396
         @"visionFmt": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.visionFmt"]), // 6396

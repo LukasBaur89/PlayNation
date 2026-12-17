@@ -134,16 +134,33 @@ public final class PiperSRBridge {
 
     private func loadModel() -> MLModel? {
         if let model { return model }
-        guard let url = Bundle.main.url(forResource: "PiperSR_2x_video_720p", withExtension: "mlpackage") else { return nil }
+        // 6398fix: Xcode kompiliert .mlpackage zu .mlmodelc im Bundle -> zuerst mlmodelc suchen
+        var url = Bundle.main.url(forResource: "PiperSR_2x_video_720p", withExtension: "mlmodelc")
+        if url == nil { url = Bundle.main.url(forResource: "PiperSR_2x_video_720p", withExtension: "mlpackage") }
+        guard let url else {
+            UserDefaults.standard.set("url-nil", forKey: "px.piperErr")
+            return nil
+        }
         let cfg = MLModelConfiguration()
         cfg.computeUnits = .cpuAndNeuralEngine
-        guard let m = try? MLModel(contentsOf: url, configuration: cfg) else { return nil }
+        let m: MLModel
+        do {
+            m = try MLModel(contentsOf: url, configuration: cfg)
+        } catch {
+            UserDefaults.standard.set("\(error)", forKey: "px.piperErr")
+            return nil
+        }
         let desc = m.modelDescription
         for (name, fdesc) in desc.inputDescriptionsByName where fdesc.type == .image {
             inName = name
             inW = fdesc.imageConstraint?.pixelsWide ?? 1280
             inH = fdesc.imageConstraint?.pixelsHigh ?? 720
             break
+        }
+        if inName.isEmpty, let firstIn = desc.inputDescriptionsByName.keys.first {
+            inName = firstIn
+            inW = 1280
+            inH = 720
         }
         for (name, fdesc) in desc.outputDescriptionsByName where fdesc.type == .image {
             outName = name
