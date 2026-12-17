@@ -19,6 +19,7 @@ extern void px_nis_destroy(void *handle);
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
 #import <ReplayKit/ReplayKit.h> // 6423 Diagnose-Aufnahme
+#import <objc/message.h> // 6423fix objc_msgSend
 #import <Vision/Vision.h> // 6328
 #import <CoreVideo/CVMetalTextureCache.h> // 6328
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
@@ -6451,7 +6452,7 @@ void PXPlaceboTick(void) {
             [[RPScreenRecorder sharedRecorder] startRecordingWithMicrophoneEnabled:NO handler:^(NSError *err) { if (err) recOn6423 = NO; }];
         } else if (!wantRec && recOn6423) {
             recOn6423 = NO;
-            [[RPScreenRecorder sharedRecorder] stopRecordingWithOutputURLHandler:^(NSURL *url, NSError *err) {
+            void (^stopHandler6423)(NSURL *, NSError *) = ^(NSURL *url, NSError *err) {
                 if (url && !err) {
                     NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
                     if (docs.length) {
@@ -6461,7 +6462,12 @@ void PXPlaceboTick(void) {
                         if (![[NSFileManager defaultManager] moveItemAtURL:url toURL:dstURL error:&mvErr]) [[NSFileManager defaultManager] copyItemAtURL:url toURL:dstURL error:nil];
                     }
                 }
-            }];
+            };
+            id rec6423 = [RPScreenRecorder sharedRecorder];
+            SEL stopSel6423 = NSSelectorFromString(@"stopRecordingWithOutputURLHandler:");
+            if ([rec6423 respondsToSelector:stopSel6423]) {
+                ((void (*)(id, SEL, id))objc_msgSend)(rec6423, stopSel6423, stopHandler6423); // 6423fix: Header ohne Deklaration -> dynamisch
+            }
         }
     }
     { // 6409 Praesentations-Pacer + 6413 Dejitter-FIFO: aeltestes fertiges Frame taktet gleichmaessig (~60 Hz), Jitter wird gepuffert
