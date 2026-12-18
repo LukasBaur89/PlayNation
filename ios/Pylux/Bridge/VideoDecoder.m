@@ -1749,6 +1749,66 @@ static NSString *PXFSRShaderSource(void) {
      "    dst.write(float4(saturate(pix), 1.0), ip);\n"
      "}\n"
      "\n"
+      "// 6433: Detail-Addition je RCAS-Tap + unveraenderte RCAS-Loben (ein Panel-Pass statt drei).\n"
+      "kernel void px_rcas_detail(texture2d<float, access::read> base [[texture(0)]],\n"
+      "                          texture2d<float, access::sample> ai [[texture(1)]],\n"
+      "                          texture2d<float, access::write> dst [[texture(2)]],\n"
+      "                          constant float &sharp [[buffer(0)]],\n"
+      "                          constant uint2 &tsize [[buffer(1)]],\n"
+      "                          constant float &strength [[buffer(2)]],\n"
+      "                          constant float &floorAmt [[buffer(3)]],\n"
+      "                          constant float2 &warp [[buffer(4)]],\n"
+      "                          uint2 ip [[thread_position_in_grid]]) {\n"
+      "    if (ip.x >= tsize.x || ip.y >= tsize.y) return;\n"
+      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+      "    float3 w3 = float3(0.2126f, 0.7152f, 0.0722f);\n"
+      "    int2 p = int2(ip); int2 mx = int2(tsize) - 1;\n"
+      "    float2 aisz = float2((float)ai.get_width(), (float)ai.get_height());\n"
+      "    float2 pt = 1.0f / aisz;\n"
+      "    const int2 offs[5] = { int2(0,-1), int2(-1,0), int2(0,0), int2(1,0), int2(0,1) };\n"
+      "    float3 taps[5];\n"
+      "    for (int ti = 0; ti < 5; ti++) {\n"
+      "        int2 tp = clamp(p + offs[ti], int2(0), mx);\n"
+      "        float3 h = base.read(uint2(tp)).rgb;\n"
+      "        float2 tuv = (float2(tp) + 0.5f) / float2(tsize);\n"
+      "        float2 auv = clamp(tuv + warp, abs(warp) * 0.5, 1.0 - abs(warp) * 0.5); // wie 6429\n"
+      "        float al = dot(ai.sample(s, auv).rgb, w3);\n"
+      "        float blur = dot(ai.sample(s, auv + float2(-pt.x, 0.0f)).rgb, w3) + dot(ai.sample(s, auv + float2(pt.x, 0.0f)).rgb, w3) + dot(ai.sample(s, auv + float2(0.0f, -pt.y)).rgb, w3) + dot(ai.sample(s, auv + float2(0.0f, pt.y)).rgb, w3);\n"
+      "        blur *= 0.25f;\n"
+      "        float detail = (al - blur) * strength;\n"
+      "        float kept = sign(detail) * fmax(fabs(detail) - floorAmt, 0.0f);\n"
+      "        taps[ti] = clamp(h + kept, 0.0f, 8.0f);\n"
+      "    }\n"
+      "    float3 b = taps[0]; float3 d = taps[1]; float3 e = taps[2]; float3 f = taps[3]; float3 h = taps[4];\n"
+      "    float bL = b.b * 0.5 + (b.r * 0.5 + b.g);\n"
+      "    float dL = d.b * 0.5 + (d.r * 0.5 + d.g);\n"
+      "    float eL = e.b * 0.5 + (e.r * 0.5 + e.g);\n"
+      "    float fL = f.b * 0.5 + (f.r * 0.5 + f.g);\n"
+      "    float hL = h.b * 0.5 + (h.r * 0.5 + h.g);\n"
+      "    float mn4R = min(min(b.r, d.r), min(f.r, h.r));\n"
+      "    float mn4G = min(min(b.g, d.g), min(f.g, h.g));\n"
+      "    float mn4B = min(min(b.b, d.b), min(f.b, h.b));\n"
+      "    float mx4R = max(max(b.r, d.r), max(f.r, h.r));\n"
+      "    float mx4G = max(max(b.g, d.g), max(f.g, h.g));\n"
+      "    float mx4B = max(max(b.b, d.b), max(f.b, h.b));\n"
+      "    float hitMinR = min(mn4R, e.r) / max(4.0 * mx4R, 1e-6);\n"
+      "    float hitMinG = min(mn4G, e.g) / max(4.0 * mx4G, 1e-6);\n"
+      "    float hitMinB = min(mn4B, e.b) / max(4.0 * mx4B, 1e-6);\n"
+      "    float dMaxR = min(4.0 * mn4R - 4.0, -1e-6);\n"
+      "    float dMaxG = min(4.0 * mn4G - 4.0, -1e-6);\n"
+      "    float dMaxB = min(4.0 * mn4B - 4.0, -1e-6);\n"
+      "    float hitMaxR = (1.0 - max(mx4R, e.r)) / dMaxR;\n"
+      "    float hitMaxG = (1.0 - max(mx4G, e.g)) / dMaxG;\n"
+      "    float hitMaxB = (1.0 - max(mx4B, e.b)) / dMaxB;\n"
+      "    float lobeR = max(-hitMinR, hitMaxR);\n"
+      "    float lobeG = max(-hitMinG, hitMaxG);\n"
+      "    float lobeB = max(-hitMinB, hitMaxB);\n"
+      "    float lobe = max(-0.1875, min(max(max(lobeR, lobeG), lobeB), 0.0)) * sharp;\n"
+      "    float rcpL = 1.0 / (4.0 * lobe + 1.0);\n"
+      "    float3 res = (lobe * b + lobe * d + lobe * h + lobe * f + e) * rcpL;\n"
+      "    dst.write(float4(saturate(res), 1.0), ip);\n"
+      "}\n"
+      "\n"
      "kernel void px_rcas(texture2d<float, access::read> src [[texture(0)]],\n"
      "                    texture2d<float, access::write> dst [[texture(1)]],\n"
      "                    constant float &sharp [[buffer(0)]],\n"
@@ -2282,6 +2342,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     id<MTLComputePipelineState> _tonemapPipe;
     id<MTLComputePipelineState> _copyHdrPipe;
     id<MTLComputePipelineState> _detailPipe;
+    id<MTLComputePipelineState> _rcasDetailPipe; // 6433
     CVPixelBufferRef _frozen;
     void *_nisHandle;
     int _nisCfgInW, _nisCfgInH, _nisCfgOutW, _nisCfgOutH;
@@ -2454,7 +2515,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
     _yuvPipe = [self pipeline:lib name:@"px_yuv_to_rgba"];
     _bgraPipe = [self pipeline:lib name:@"px_store_bgra"];
     _p010Pipe = [self pipeline:lib name:@"px_store_p010"];
-    _rcasPipe = [self pipeline:lib name:@"px_rcas"];
+    _rcasPipe = [self pipeline:lib name:@"px_rcas"]; // 6433 Basis
+    _rcasDetailPipe = [self pipeline:lib name:@"px_rcas_detail"]; // 6433 Detail+RCAS fusioniert
     _copyHdrPipe = [self pipeline:lib name:@"px_copy_hdr16"];
     _tmpPipe = [self pipeline:lib name:@"px_temporal_accum"]; // 6324 (nur mit px.temporalAA genutzt)
     _flowPipe = [self pipeline:lib name:@"px_temporal_accum_flow"]; // 6328
@@ -3798,6 +3860,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                         _scaler.outputTexture = _texRcas;
                         [_scaler encodeToCommandBuffer:cb];
                     }
+                    BOOL fused6433 = NO; // 6433 Detail+RCAS fusioniert aktiv?
                     { NSUserDefaults *udC = [NSUserDefaults standardUserDefaults]; // 6400
                       float spatAmt = [udC objectForKey:@"px.tempSpatAmt"] ? [udC floatForKey:@"px.tempSpatAmt"] : 0.6f;
                       float pipAmt = [udC objectForKey:@"px.tempPiperAmt"] ? [udC floatForKey:@"px.tempPiperAmt"] : 0.0f;
@@ -3853,7 +3916,26 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                           aiTex = _texSpatOut;
                           useAmt = spatAmt;
                       }
-                      if (aiTex && useAmt > 0.001f && _detailPipe && _texRcas) {
+                      float rcasPrefF6433 = 0.2f; { NSNumber *rcasNumF = [udC objectForKey:@"px.fsr1Sharpness"]; if (rcasNumF) rcasPrefF6433 = [rcasNumF floatValue]; if (rcasPrefF6433 < -0.6f) rcasPrefF6433 = -0.6f; if (rcasPrefF6433 > 1.0f) rcasPrefF6433 = 1.0f; } // 6433
+                      if (aiTex && useAmt > 0.001f && _rcasDetailPipe && _texRcas && _texFinal && rcasPrefF6433 < 0.999f && ![[NSUserDefaults standardUserDefaults] boolForKey:@"px.debugColors"]) { // 6433 ein Pass: Detail+RCAS
+                          float sharpF6433 = exp2f(-rcasPrefF6433);
+                          float detFloorF6433 = [udC objectForKey:@"px.detailFloor"] ? [udC floatForKey:@"px.detailFloor"] : 0.002f;
+                          float wvF6433[2] = { 0.0f, 0.0f };
+                          if (aiTex != _texSpatOut && _detailWarpPipe) { float wMulF = [udC objectForKey:@"px.tempPiperWarp"] ? [udC floatForKey:@"px.tempPiperWarp"] : -1.0f; wvF6433[0] = _piperAccX * wMulF / (float)outW; wvF6433[1] = _piperAccY * wMulF / (float)outH; } // 6401 Piper-Warp wie bisher
+                          uint32_t oszF6433[2] = { (uint32_t)outW, (uint32_t)outH };
+                          enc = [cb computeCommandEncoder];
+                          [enc setTexture:_texRcas atIndex:0];
+                          [enc setTexture:aiTex atIndex:1];
+                          [enc setTexture:_texFinal atIndex:2];
+                          [enc setBytes:&sharpF6433 length:sizeof(sharpF6433) atIndex:0];
+                          [enc setBytes:&oszF6433 length:sizeof(oszF6433) atIndex:1];
+                          [enc setBytes:&useAmt length:sizeof(useAmt) atIndex:2];
+                          [enc setBytes:&detFloorF6433 length:sizeof(detFloorF6433) atIndex:3];
+                          [enc setBytes:&wvF6433 length:sizeof(wvF6433) atIndex:4];
+                          [self dispatch:enc pipe:_rcasDetailPipe w:outW h:outH]; // 6433
+                          [enc endEncoding];
+                          fused6433 = YES;
+                      } else if (aiTex && useAmt > 0.001f && _detailPipe && _texRcas) { // 6433 Fallback: bisheriger Pfad (Detail+Blit, dann RCAS unten)
                           if (!_texDetail || _detW != outW || _detH != outH || _detFmt != _texRcas.pixelFormat) { _texDetail = nil; MTLTextureDescriptor *td2 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_texRcas.pixelFormat width:outW height:outH mipmapped:NO]; td2.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; td2.storageMode = MTLStorageModePrivate; _texDetail = [_device newTextureWithDescriptor:td2]; _detW = outW; _detH = outH; _detFmt = _texRcas.pixelFormat; }
                           if (_texDetail) {
                               float detFloor2 = [udC objectForKey:@"px.detailFloor"] ? [udC floatForKey:@"px.detailFloor"] : 0.002f;
@@ -3893,7 +3975,8 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         if (rcasPref < -0.6f) rcasPref = -0.6f;
         if (rcasPref > 1.0f) rcasPref = 1.0f;
         id<MTLTexture> storeTex = preSharpTex;
-        if (rcasPref < 0.999f) {
+        if (fused6433) storeTex = _texFinal; // 6433
+        if (rcasPref < 0.999f && !fused6433) { // 6433
             float rcasSharp = exp2f(-rcasPref);
             enc = [cb computeCommandEncoder];
             [enc setTexture:preSharpTex atIndex:0];
@@ -8378,8 +8461,8 @@ static void outputCallback(void *decompressionOutputRefCon,
                 NSUserDefaults *udDup = [NSUserDefaults standardUserDefaults];
                 BOOL dupOn = [udDup objectForKey:@"px.dupSkip"] ? [udDup boolForKey:@"px.dupSkip"] : YES;
                 if (dupOn && g_pLastOutPB) {
-                    float dupMean = [udDup objectForKey:@"px.dupThresh"] ? [udDup floatForKey:@"px.dupThresh"] : 1.5f;
-                    float dupFrac = [udDup objectForKey:@"px.dupFrac"] ? [udDup floatForKey:@"px.dupFrac"] : 0.01f;
+                    float dupMean = [udDup objectForKey:@"px.dupThresh"] ? [udDup floatForKey:@"px.dupThresh"] : 24.0f; // 6433 Default = live-verifizierter Sweep (Funktion skaliert x0.35)
+                    float dupFrac = [udDup objectForKey:@"px.dupFrac"] ? [udDup floatForKey:@"px.dupFrac"] : 0.45f; // 6433 Default wie oben
                     { float gmMag6430 = fabsf(g_gmX6410) + fabsf(g_gmY6410); float boost6430 = gmMag6430 * 0.4f; if (boost6430 > 8.0f) boost6430 = 8.0f; if (boost6430 < 0.0f) boost6430 = 0.0f; dupMean += boost6430; dupFrac += boost6430 * 0.008f; if (dupFrac > 0.25f) dupFrac = 0.25f; } // 6430 adaptiv nach Globalbewegung (EMA-geglaettet)
                     if (PXIsDuplicateDecodedFrame(imageBuffer, dupMean, dupFrac)) {
                         g_pDupSkip++;
