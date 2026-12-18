@@ -134,6 +134,7 @@ public final class PiperSRBridge {
     public var lastMs: Double = 0
     public var inW = 0
     public var inH = 0
+    public var isBusy: Bool { busy } // 6482 Single-Flight-Abfrage
     private var inName = ""
     private var outName = ""
 
@@ -331,6 +332,9 @@ public func PXPiperOK() -> Int32 { (sharedPiperBridge?.ok ?? false) ? 1 : 0 }
 
 @_cdecl("PXPiperMs")
 public func PXPiperMs() -> Double { sharedPiperBridge?.lastMs ?? 0 }
+
+@_cdecl("PXPiperBusy") // 6482
+public func PXPiperBusy() -> Int32 { (sharedPiperBridge?.isBusy ?? false) ? 1 : 0 }
 
 @_cdecl("PXPiperInW")
 public func PXPiperInW() -> Int32 {
