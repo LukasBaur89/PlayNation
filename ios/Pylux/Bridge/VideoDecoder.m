@@ -307,6 +307,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:m forKey:@"px.hdrTestPattern"];
         } else if ([k isEqualToString:@"piperFreeze"] || [k isEqualToString:@"px.piperFreeze"]) { // 6483 A/B: Piper-Updates einfrieren (letztes gueltiges Ergebnis bleibt)
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.piperFreeze"];
+        } else if ([k isEqualToString:@"ptsGrid"] || [k isEqualToString:@"px.ptsGrid"]) { // 6485 A/B: Phase-Locked 60-Hz-Ausgabe-PTS-Gitter
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.ptsGrid"];
         } else if ([k isEqualToString:@"saturation"] || [k isEqualToString:@"px.saturation"]) { // 6344
             float f = [v floatValue];
             if (f < 0.65f) f = 0.65f;
@@ -3058,7 +3060,9 @@ static double g_lastRenderTotal6483 = 0, g_lastS1_6483 = 0, g_lastS2_6483 = 0;
 typedef struct { uint64_t uid; double ptsMs; double tEvt; float renderMs, s1, s2, flowMs; int flags; int cont; int pend; int pip; } PXEv6483;
 static PXEv6483 g_evRing6483[256]; static int g_evIdx6483 = 0, g_evCount6483 = 0;
 static BOOL g_piperSlowResume6484 = NO; // 6484 erster Piper-Submit nach Druckende erst nach >=1500 ms
-typedef struct { uint64_t seq; double ptsMs; double tArr; float mean8, frac; int maxCell8, cluster, tileCluster, hires; int cls; } PXIn6484;
+typedef struct { uint64_t seq; double ptsMs; double tArr; float mean8, frac; int maxCell8, cluster, tileCluster, hires; int cls; double rawPtsMs, gridPtsMs, phaseErrMs; long long slot; } PXIn6484;
+// 6485 Phase-Locked 60-Hz-PTS-Gitter (Host-Uhr, Timebase/Lead unveraendert)
+static double g_gridEpoch6485 = -1.0; static long long g_gridLastSlot6485 = -1; static uint64_t g_pSlotSkip6485 = 0, g_pSecLastSlotSkip6485 = 0, g_pMonotonicFix6485 = 0, g_pSecLastMonotonicFix6485 = 0; static double g_lastPhaseErrMs6485 = 0, g_lastRawPtsMs6485 = 0, g_lastGridPtsMs6485 = 0; static long long g_lastSlot6485 = -1;
 static PXIn6484 g_inRing6484[256]; static int g_inIdx6484 = 0, g_inCount6484 = 0;
 static uint64_t g_spike1_6441, g_spike1Reset_6441, g_spike2_6441, g_spike2Pip_6441; // 6441 Spitzen-Ursachen
 static uint64_t g_spikeSub0_6445, g_spikeSub1_6445, g_spikeSub2_6445, g_spikeSubFar_6445; // 6445 Sub-Buckets
@@ -6992,7 +6996,7 @@ static void PXPerfTickSample(void) {
     NSMutableArray *inOut6484 = [NSMutableArray arrayWithCapacity:192]; // 6484 Input-Ring-Export
     @synchronized ([NSNull null]) {
         int totI6484 = g_inCount6484; int cntI6484 = totI6484 < 192 ? totI6484 : 192;
-        for (int kI6484 = 0; kI6484 < cntI6484; kI6484++) { int ixI6484 = (g_inIdx6484 - cntI6484 + kI6484 + 256 * 16) % 256; PXIn6484 eI6484 = g_inRing6484[ixI6484]; [inOut6484 addObject:@{@"seq": @(eI6484.seq), @"ptsMs": @(eI6484.ptsMs), @"t": @(eI6484.tArr), @"cls": @(eI6484.cls), @"mean8": @(eI6484.mean8), @"frac": @(eI6484.frac), @"maxCell8": @(eI6484.maxCell8), @"cluster": @(eI6484.cluster), @"tile": @(eI6484.tileCluster), @"hires": @(eI6484.hires)}]; }
+        for (int kI6484 = 0; kI6484 < cntI6484; kI6484++) { int ixI6484 = (g_inIdx6484 - cntI6484 + kI6484 + 256 * 16) % 256; PXIn6484 eI6484 = g_inRing6484[ixI6484]; [inOut6484 addObject:@{@"seq": @(eI6484.seq), @"ptsMs": @(eI6484.ptsMs), @"t": @(eI6484.tArr), @"cls": @(eI6484.cls), @"mean8": @(eI6484.mean8), @"frac": @(eI6484.frac), @"maxCell8": @(eI6484.maxCell8), @"cluster": @(eI6484.cluster), @"tile": @(eI6484.tileCluster), @"hires": @(eI6484.hires), @"rawMs": @(eI6484.rawPtsMs), @"gridMs": @(eI6484.gridPtsMs), @"phaseErrMs": @(eI6484.phaseErrMs), @"slot": @(eI6484.slot)}]; }
     }
     NSMutableArray *evOut6483 = [NSMutableArray arrayWithCapacity:192]; // 6483 Event-Export
     @synchronized ([NSNull null]) {
@@ -7133,6 +7137,7 @@ static void PXPerfTickSample(void) {
         @"stage1P95": @(s1P95_6482), @"stage2P95": @(s2P95_6482), @"contHWM": @(g_contHWM6482), @"contOverflow": @((double)(g_pContOverflow6482 - g_pSecLastContOverflow6482) / dt), @"ptsMonotonicReject": @((double)(g_dbgDupPts6466 - g_pSecLastDupPts6478) / dt), // 6482 Queue/Rejects
         @"p95_1s": @(p951s6483), @"calmWins": @(g_calmWins6483), @"rOver33RunMax": @(g_over33RunMaxW6483), @"evN": @(g_evCount6483), @"winN": @(g_winRendN6483), // 6483 1s-Fenster + Burst
         @"inN": @(g_inCount6484), @"piperSlowResume": @(g_piperSlowResume6484 ? 1 : 0), // 6484
+        @"ptsGrid": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.ptsGrid"]), @"slotSkip": @((double)(g_pSlotSkip6485 - g_pSecLastSlotSkip6485) / dt), @"monotonicFix": @((double)(g_pMonotonicFix6485 - g_pSecLastMonotonicFix6485) / dt), @"phaseErrMs": @(g_lastPhaseErrMs6485), @"gridSlot": @(g_lastSlot6485), // 6485 PTS-Gitter
         @"vuiOK": @(g_vui6474OK), @"vuiSig": @(g_vuiSigType6474), @"vuiFull": @(g_vuiRange6474), @"vuiColDesc": @(g_vuiColDesc6474), @"vuiPrim": @(g_vuiPrim6474), @"vuiXfer": @(g_vuiXfer6474), @"vuiMat": @(g_vuiMat6474), @"spsW": @(g_spsW6474), @"spsH": @(g_spsH6474), @"spsBit": @(g_spsBit6474), @"spsId": @(g_spsId6474), @"spsChg": @(g_spsChg6474), @"spsHex": g_spsHex6474, @"codec265": @(g_codec2656474), // 6474 Bitstream-Wahrheit
         @"srcMeta0": g_srcMetaInit6473 ? [g_srcMetaInit6473 copy] : @"", @"outMeta": g_outMeta6474, // 6474 pristine f0-f2 + Output-FD
         @"scrPot": @(g_scrPot6474), @"scrCur": @(g_scrCur6474), @"refMode": @(g_refMode6474), @"layerReady": @(g_layerReady6474), @"layerTb": @(g_layerTb6474), @"layerGrav": g_layerGrav6474 ?: @"", // 6474 Fenster-Screen + Layer
@@ -7153,6 +7158,7 @@ static void PXPerfTickSample(void) {
     g_pSecLastContUniq6479 = g_pContUniq6479; g_pSecLastContDup6479 = g_pContDup6479; g_pSecLastAuditDeferred6479 = g_pAuditDeferred6479; g_contRunMax6479 = 0; // 6479 Fenster
     g_pSecLastPiperStarted6482 = g_pPiperStarted6482; g_pSecLastPiperDeferred6482 = g_pPiperDeferred6482; g_pSecLastContOverflow6482 = g_pContOverflow6482; g_contHWM6482 = 0; // 6482 Fenster
     g_winRendN6483 = 0; g_over33RunW6483 = 0; g_over33RunMaxW6483 = 0; // 6483 Fenster
+    g_pSecLastSlotSkip6485 = g_pSlotSkip6485; g_pSecLastMonotonicFix6485 = g_pMonotonicFix6485; // 6485 Fenster
     g_cmpCnt6478 = 0; g_globalOKCnt6478 = 0; g_localRejCnt6478 = 0; g_confCnt6478 = 0; g_uniqByGlobalCnt6478 = 0; g_sumMean8_6478 = 0; g_sumP95_6478 = 0; g_maxMean8_6478 = 0; g_maxP95_6478 = 0; g_maxCell8_6478 = 0; g_sumCluster6478 = 0; g_maxCluster6478 = 0; g_maxTileCluster6478 = 0; g_maxHires6478 = 0; g_maxHiresCnt6478 = 0; g_confMaxMean8_6478 = 0; g_confMaxCluster6478 = 0; g_confMaxTile6478 = 0; g_confMaxHires6478 = 0; g_confMaxCell6478 = 0; g_uniqMinCluster6478 = 1e9; g_uniqMinMean8_6478 = 1e9; g_uniqMinHires6478 = 1000000;
     for (int gi6478 = 0; gi6478 < 7; gi6478++) g_gapH6478[gi6478] = 0; g_gapMaxW6478 = 0; g_rendOver33W6478 = 0; g_rendOver40W6478 = 0; g_rendOver50W6478 = 0; // 6478 Fenster-Reset
     g_enqGapMaxMs = 0; // 6409
@@ -9036,6 +9042,24 @@ static void outputCallback(void *decompressionOutputRefCon,
             }
             CMTime ptsDup6475 = presentationTimeStamp;
             if (!CMTIME_IS_VALID(ptsDup6475) || !CMTIME_IS_NUMERIC(ptsDup6475)) ptsDup6475 = CMClockGetTime(CMClockGetHostTimeClock()); // 6469/6475 Fallback Host-Uhr
+            if (([[[NSUserDefaults standardUserDefaults] objectForKey:@"px.ptsGrid"] integerValue]) != 0) { // 6485 A/B Phase-Locked 60-Hz-Ausgabe-PTS-Gitter
+                double rawS6485 = CMTIME_IS_NUMERIC(ptsDup6475) ? CMTimeGetSeconds(ptsDup6475) : CFAbsoluteTimeGetCurrent();
+                const double T6485 = 1.0 / 60.0;
+                if (g_gridEpoch6485 < 0.0) g_gridEpoch6485 = rawS6485 - T6485;
+                long long slot6485 = (long long)llround((rawS6485 - g_gridEpoch6485) / T6485);
+                int skip6485 = 0;
+                if (g_gridLastSlot6485 >= 0) { if (slot6485 <= g_gridLastSlot6485) { g_pMonotonicFix6485++; slot6485 = g_gridLastSlot6485 + 1; } else if (slot6485 > g_gridLastSlot6485 + 1) skip6485 = (int)(slot6485 - g_gridLastSlot6485 - 1); }
+                double gridS6485 = g_gridEpoch6485 + (double)slot6485 * T6485;
+                double phErr6485 = rawS6485 - gridS6485;
+                g_gridEpoch6485 += phErr6485 * 0.002; // langsames PLL (ca. 500 Frames)
+                g_gridLastSlot6485 = slot6485;
+                if (skip6485 > 0) g_pSlotSkip6485 += (uint64_t)skip6485;
+                g_lastPhaseErrMs6485 = phErr6485 * 1000.0; g_lastRawPtsMs6485 = rawS6485 * 1000.0; g_lastGridPtsMs6485 = gridS6485 * 1000.0; g_lastSlot6485 = slot6485;
+                ptsDup6475 = CMTimeMake((int64_t)llround(gridS6485 * 60000.0), 60000); // exakt 1/60-Raster
+            } else {
+                double rawS6485 = CMTIME_IS_NUMERIC(ptsDup6475) ? CMTimeGetSeconds(ptsDup6475) : 0.0;
+                g_lastRawPtsMs6485 = rawS6485 * 1000.0; g_lastGridPtsMs6485 = g_lastRawPtsMs6485; g_lastPhaseErrMs6485 = 0.0; g_lastSlot6485 = -1;
+            }
             BOOL confirmedDup6475 = (dupEnable6475 && hadPrev6475 && globalOK6478 && localOK6478 && g_ownerValid6475);
             BOOL auditForced6484 = NO; // 6484 Input-Ring: Grund
             if (confirmedDup6475) { // 6478 Audit-Refresh: 100 ms ohne Unique (10 Hz) oder 8 Dups in Folge -> aktuelles Frame als Unique verarbeiten
@@ -9054,7 +9078,7 @@ static void outputCallback(void *decompressionOutputRefCon,
             { // 6484 Input-/Klassifikator-Ring pro decodiertem Frame (Quell-PTS, Ankunft, Entscheidung, Metriken)
                 PXIn6484 ir6484; ir6484.seq = dec.framesDecoded; ir6484.ptsMs = (CMTIME_IS_NUMERIC(ptsDup6475) ? CMTimeGetSeconds(ptsDup6475) : 0.0) * 1000.0; ir6484.tArr = CFAbsoluteTimeGetCurrent();
                 int cls6484 = 0; if (!dupEnable6475 || !hadPrev6475 || !globalOK6478) cls6484 = 0; else if (!localOK6478) cls6484 = 2; else if (auditForced6484) cls6484 = 3; else cls6484 = 1;
-                ir6484.cls = cls6484; ir6484.mean8 = (float)g_lastMean8_6478; ir6484.frac = (float)g_lastFrac8_6478; ir6484.maxCell8 = g_lastMaxCell8_6478; ir6484.cluster = g_lastCluster6478; ir6484.tileCluster = g_lastTileCluster6478; ir6484.hires = g_lastHiresMax8_6478;
+                ir6484.cls = cls6484; ir6484.mean8 = (float)g_lastMean8_6478; ir6484.frac = (float)g_lastFrac8_6478; ir6484.maxCell8 = g_lastMaxCell8_6478; ir6484.cluster = g_lastCluster6478; ir6484.tileCluster = g_lastTileCluster6478; ir6484.hires = g_lastHiresMax8_6478; ir6484.rawPtsMs = g_lastRawPtsMs6485; ir6484.gridPtsMs = g_lastGridPtsMs6485; ir6484.phaseErrMs = g_lastPhaseErrMs6485; ir6484.slot = g_lastSlot6485;
                 @synchronized ([NSNull null]) { g_inRing6484[g_inIdx6484] = ir6484; g_inIdx6484 = (g_inIdx6484 + 1) % 256; if (g_inCount6484 < 256) g_inCount6484++; }
             }
             if (!confirmedDup6475) {
