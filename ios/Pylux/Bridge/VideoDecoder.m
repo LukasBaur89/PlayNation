@@ -846,7 +846,7 @@ static NSString *PXFSRShaderSource(void) {
      "    return 10.0 * pow(num / den, 1.0 / 0.1593017578125);\n"
      "}\n"
      "float px_pq_oetf(float l) {\n"
-     "    float lm = pow(clamp(l, 0.0, 10.0), 0.1593017578125);\n"
+     "    float lm = pow(clamp(l * 0.1, 0.0, 1.0), 0.1593017578125);\n" // 6481 Einheiten-Fix: px_pq_eotf liefert 1000-nit-Einheiten (1000 nits = 1.0), px_pq_oetf erwartet dieselbe Einheit (l*0.1 = L/10000)
      "    return pow((0.8359375 + 18.8515625 * lm) / (1.0 + 18.6875 * lm), 78.84375);\n"
      "}\n"
       "// 6464: PQ-Domaenen-Hermite-Schulter (Quellpeak ps, Zielpeak pd) - tonemap=0 => Identitaet\n"
