@@ -3353,6 +3353,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         BOOL smaaPreDone = smaaPreOn;
 
         id<MTLTexture> preSharpTex = _texRcas;
+        BOOL fused6433 = NO; // 6433 Detail+RCAS fusioniert (Funktions-Scope bis RCAS-Abschnitt)
         if (magic) {
 #ifdef PX_HAVE_MAGICSR
             // 2a. MagicSR AI upscale. The YUV pass is committed first (the
@@ -3860,7 +3861,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                         _scaler.outputTexture = _texRcas;
                         [_scaler encodeToCommandBuffer:cb];
                     }
-                    BOOL fused6433 = NO; // 6433 Detail+RCAS fusioniert aktiv?
+                    // 6433: fused6433 ist Funktions-lokal deklariert (bei preSharpTex)
                     { NSUserDefaults *udC = [NSUserDefaults standardUserDefaults]; // 6400
                       float spatAmt = [udC objectForKey:@"px.tempSpatAmt"] ? [udC floatForKey:@"px.tempSpatAmt"] : 0.6f;
                       float pipAmt = [udC objectForKey:@"px.tempPiperAmt"] ? [udC floatForKey:@"px.tempPiperAmt"] : 0.0f;
