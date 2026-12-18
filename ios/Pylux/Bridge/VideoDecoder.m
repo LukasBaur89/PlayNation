@@ -6549,18 +6549,19 @@ void PXPlaceboTick(void) {
         NSUserDefaults *udP = [NSUserDefaults standardUserDefaults];
         BOOL pacerOn = [udP objectForKey:@"px.pacer"] ? [udP boolForKey:@"px.pacer"] : YES;
         if (pacerOn && g_pAvLayer) {
-            static CFAbsoluteTime lastPaceT = 0;
+            static CFAbsoluteTime nextPaceT6437 = 0; // 6437 festes 60-Hz-Freigabe-Raster (statt 14ms/40ms-Schwellen des 6409-Pacers)
             CFAbsoluteTime nowP = CFAbsoluteTimeGetCurrent();
-            if (nowP - lastPaceT >= 0.014) {
+            if (nowP >= nextPaceT6437) {
                 CVPixelBufferRef holdP = NULL; CMTime ptsP = kCMTimeInvalid; uint64_t fnP = 0;
                 @synchronized ([NSNull null]) {
-                    if (g_pPaceQCount >= 2 || (g_pPaceQCount == 1 && nowP - lastPaceT >= 0.040)) {
+                    if (g_pPaceQCount >= 1) {
                         holdP = g_pPaceQPB[0]; ptsP = g_pPaceQPts[0]; fnP = g_pPaceQNum[0];
                         for (int i = 1; i < g_pPaceQCount; i++) { g_pPaceQPB[i-1] = g_pPaceQPB[i]; g_pPaceQPts[i-1] = g_pPaceQPts[i]; g_pPaceQNum[i-1] = g_pPaceQNum[i]; }
                         g_pPaceQCount--;
                     }
                 }
-                if (holdP) { lastPaceT = nowP; PXEnqueueFrame(g_pAvLayer, (CVImageBufferRef)holdP, ptsP, fnP); CFRelease(holdP); }
+                if (holdP) { PXEnqueueFrame(g_pAvLayer, (CVImageBufferRef)holdP, ptsP, fnP); CFRelease(holdP); nextPaceT6437 += 1.0 / 60.0; if (nextPaceT6437 < nowP) nextPaceT6437 = nowP; } // 6437 Raster, keine Schuld-Bursts
+                else nextPaceT6437 = nowP; // 6437 Queue leer: naechstes fertiges Frame sofort (naechster Tick) freigeben statt 40ms halten
             }
         }
     }
