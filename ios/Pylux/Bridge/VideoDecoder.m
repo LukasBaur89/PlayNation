@@ -6576,7 +6576,7 @@ static void PXCaptureOutMeta6474(CMVideoFormatDescriptionRef fd, CVImageBufferRe
     if (!fd) return;
     @autoreleasepool {
         NSMutableString *out = [NSMutableString string];
-        if (buf) { OSType fmt = CVPixelBufferGetPixelFormatType(buf); [out appendFormat:@"pix=%c%c%c%c", (char)((fmt >> 24) & 0xff), (char)((fmt >> 16) & 0xff), (char)((fmt >> 8) & 0xff), (char)(fmt & 0xff)]; }
+        if (buf) { OSType fmt = CVPixelBufferGetPixelFormatType(buf); [out appendFormat:@"pix=%c%c%c%c %dx%d plan=%d", (char)((fmt >> 24) & 0xff), (char)((fmt >> 16) & 0xff), (char)((fmt >> 8) & 0xff), (char)(fmt & 0xff), (int)CVPixelBufferGetWidth(buf), (int)CVPixelBufferGetHeight(buf), (int)CVPixelBufferGetPlaneCount(buf)]; }
         NSDictionary *ext = (__bridge NSDictionary *)CMFormatDescriptionGetExtensions(fd);
         NSMutableArray *parts = [NSMutableArray array];
         NSArray *want = @[@"ColorPrimaries", @"TransferFunction", @"YCbCrMatrix", @"FullRangeVideo", @"MasteringDisplayColorVolume", @"ContentLightLevelInfo", @"AmbientViewingEnvironment"];
@@ -7008,6 +7008,8 @@ static void PXPerfTickSample(void) {
         @"vuiOK": @(g_vui6474OK), @"vuiSig": @(g_vuiSigType6474), @"vuiFull": @(g_vuiRange6474), @"vuiColDesc": @(g_vuiColDesc6474), @"vuiPrim": @(g_vuiPrim6474), @"vuiXfer": @(g_vuiXfer6474), @"vuiMat": @(g_vuiMat6474), @"spsW": @(g_spsW6474), @"spsH": @(g_spsH6474), @"spsBit": @(g_spsBit6474), @"spsId": @(g_spsId6474), @"spsChg": @(g_spsChg6474), @"spsHex": g_spsHex6474, @"codec265": @(g_codec2656474), // 6474 Bitstream-Wahrheit
         @"srcMeta0": g_srcMetaInit6473 ? [g_srcMetaInit6473 copy] : @"", @"outMeta": g_outMeta6474, // 6474 pristine f0-f2 + Output-FD
         @"scrPot": @(g_scrPot6474), @"scrCur": @(g_scrCur6474), @"refMode": @(g_refMode6474), @"layerReady": @(g_layerReady6474), @"layerTb": @(g_layerTb6474), @"layerGrav": g_layerGrav6474 ?: @"", // 6474 Fenster-Screen + Layer
+        @"dupReuse": @((double)(g_pDupReuse6475 - g_pSecLastDupReuse6475) / dt), @"dupQueued": @((double)(g_pDupQueued6475 - g_pSecLastDupQueued6475) / dt), @"dupDropped": @((double)(g_pDupDropped6475 - g_pSecLastDupDropped6475) / dt), @"dupOverflow": @((double)(g_pDupOverflow6475 - g_pSecLastDupOverflow6475) / dt), @"dupUnmatched": @((double)(g_pDupUnmatched6475 - g_pSecLastDupUnmatched6475) / dt), // 6475 Reuse-Buchhaltung
+        @"outMetaFirst": g_outMetaFirst6475, // 6475 erster Enqueue-Metadatensatz
     };
     g_pSecLastBusy = g_pPerfBusy;
     g_pSecLastNoFrame = g_pPerfNoFrame;
@@ -7016,6 +7018,7 @@ static void PXPerfTickSample(void) {
     g_pSecLastDec6473 = g_pDec6473; g_pSecLastFsDrop6473 = g_fsDrop; // 6473
     g_pSecLastUniqOffer6474 = g_pUniqOffer6474; g_pSecLastUniqProc6474 = g_pUniqProc6474; g_pSecLastUniqRepl6474 = g_pUniqRepl6474; g_pSecLastDupOffer6474 = g_pDupOffer6474; g_pSecLastDupRepl6474 = g_pDupRepl6474; g_pSecLastStrict6474 = g_strictCnt6474; // 6474
     g_dCnt6474 = 0; g_uCnt6474 = 0; g_strictCnt6474 = 0; g_dSumMean6474 = 0; g_dSumFrac6474 = 0; g_dSumShift6474 = 0; g_dMaxMean6474 = 0; g_dMaxFrac6474 = 0; g_uSumMean6474 = 0; g_uSumFrac6474 = 0; g_uSumShift6474 = 0; g_uMinMean6474 = 1e9; g_uMinFrac6474 = 1e9; // 6474 Fenster-Reset
+    g_pSecLastDupReuse6475 = g_pDupReuse6475; g_pSecLastDupQueued6475 = g_pDupQueued6475; g_pSecLastDupDropped6475 = g_pDupDropped6475; g_pSecLastDupOverflow6475 = g_pDupOverflow6475; g_pSecLastDupUnmatched6475 = g_pDupUnmatched6475; // 6475
     g_enqGapMaxMs = 0; // 6409
     g_pSecLastAvDrop = g_pAvDrop;
     // 6202: write off the display-link thread. A synchronous disk write once per
@@ -8449,7 +8452,8 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
     CMVideoFormatDescriptionRef fmtDesc = NULL;
     OSStatus fst = CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, displayBuffer, &fmtDesc);
     if (fst != noErr || !fmtDesc) { g_dbgFmtFail6467++; return; }
-    if (g_outMeta6474.length == 0) { PXCaptureOutMeta6474(fmtDesc, displayBuffer); } // 6474 was die Layer tatsaechlich bekommt
+    if (g_outMetaFirst6475.length == 0) { PXCaptureOutMeta6474(fmtDesc, displayBuffer); g_outMetaFirst6475 = g_outMeta6474; } // 6475 erster Enqueue
+    else if ((++g_outMetaCnt6475 % 30) == 0) { PXCaptureOutMeta6474(fmtDesc, displayBuffer); } // 6475 rollierend jeder 30. Enqueue
     CMSampleBufferRef sbuf = NULL;
     CMSampleTimingInfo timing = {
         .duration = CMTimeMake(1, 30),
@@ -8518,19 +8522,37 @@ static NSLock *PXDupOutLock(void) { // 6407 Lock fuer g_pLastOutPB (kein dispatc
     return lk;
 }
 
-// 6431 Latest-Wins-Mailbox: hoechstens 1 FSR-Frame in flight; ankommende Frames ersetzen
-// das aeltere Pending (statt das neueste zu verwerfen wie die Semaphore). Frischestes Bild gewinnt.
-static CVPixelBufferRef g_mboxPB = NULL; static CMTime g_mboxPts; static uint64_t g_mboxNum; static AVSampleBufferDisplayLayer *g_mboxLayer; static BOOL g_fsrBusy6431 = NO; static BOOL g_mboxUnique6474 = NO; // 6431/6474
-static void PXFSRSubmitOne(CVPixelBufferRef input, CMTime pts, uint64_t frameNum, AVSampleBufferDisplayLayer *layerIn, BOOL isUnique6474) { // 6431/6474 (uebernimmt Ownership von input)
-    if (isUnique6474) g_pUniqProc6474++; // 6474 Unique-Frame an GPU uebergeben
+// 6431/6475 Latest-Wins-Mailbox + geordnetes Duplikat-Output-Reuse (ChatGPT): ein Lock fuer Mailbox, Inflight/Pending-Records, LastOut+UID
+typedef struct { uint64_t uid; int n; CMTime pts[8]; } PXDupRec6475;
+static CVPixelBufferRef g_mboxPB = NULL; static CMTime g_mboxPts; static uint64_t g_mboxNum; static AVSampleBufferDisplayLayer *g_mboxLayer; static uint64_t g_mboxUid6475 = 0; static BOOL g_fsrBusy6431 = NO;
+static PXDupRec6475 g_recInflight6475; static PXDupRec6475 g_recPending6475;
+static uint64_t g_lastOutUid6475 = 0, g_nextUid6475 = 0, g_ownerUid6475 = 0; static BOOL g_ownerValid6475 = NO;
+static uint64_t g_pDupReuse6475 = 0, g_pDupQueued6475 = 0, g_pDupDropped6475 = 0, g_pDupOverflow6475 = 0, g_pDupUnmatched6475 = 0;
+static uint64_t g_pSecLastDupReuse6475 = 0, g_pSecLastDupQueued6475 = 0, g_pSecLastDupDropped6475 = 0, g_pSecLastDupOverflow6475 = 0, g_pSecLastDupUnmatched6475 = 0;
+static uint64_t g_outMetaCnt6475 = 0; static NSString *g_outMetaFirst6475 = @"";
+
+static void PXFSRSubmitOne(CVPixelBufferRef input, CMTime pts, uint64_t frameNum, AVSampleBufferDisplayLayer *layerIn, uint64_t uid6475) { // 6431/6475 (uebernimmt Ownership von input)
+    if (uid6475 != 0) g_pUniqProc6474++; // 6474/6475 Unique-Frame an GPU uebergeben
     __strong AVSampleBufferDisplayLayer *layerStrong = layerIn;
     dispatch_async(gPXFSRQueue, ^{
         PXCreateFSRBufferAsync(input, ^(CVPixelBufferRef out) { // 6428 async: Push erst bei GPU-Fertig
+            PXDupRec6475 drained; memset(&drained, 0, sizeof(drained)); // 6475 Dups dieses Unique-Frames
+            CVPixelBufferRef nPB = NULL; CMTime nPts = kCMTimeInvalid; uint64_t nNum = 0; AVSampleBufferDisplayLayer *nLayer = nil; uint64_t nUid = 0; BOOL hasNext = NO;
+            [PXDupOutLock() lock]; // 6475 atomar: LastOut + Record, naechstes Pending -> Inflight
+            drained = g_recInflight6475; g_recInflight6475.uid = 0; g_recInflight6475.n = 0;
             if (out) {
-                [PXDupOutLock() lock];
                 if (g_pLastOutPB) CFRelease(g_pLastOutPB);
-                g_pLastOutPB = (CVPixelBufferRef)CFRetain(out); // 6407 fuer Duplikat-Skip
-                [PXDupOutLock() unlock];
+                g_pLastOutPB = (CVPixelBufferRef)CFRetain(out); // 6407 fuer Duplikat-Reuse
+                g_lastOutUid6475 = uid6475;
+            }
+            if (g_mboxPB) {
+                nPB = g_mboxPB; nPts = g_mboxPts; nNum = g_mboxNum; nLayer = g_mboxLayer; nUid = g_mboxUid6475; hasNext = YES;
+                g_mboxPB = NULL; g_mboxLayer = nil; g_mboxUid6475 = 0;
+                g_recInflight6475 = g_recPending6475; g_recPending6475.uid = 0; g_recPending6475.n = 0;
+                if (g_recInflight6475.uid != nUid) { g_recInflight6475.uid = nUid; g_recInflight6475.n = 0; }
+            } else { g_fsrBusy6431 = NO; }
+            [PXDupOutLock() unlock];
+            if (out) {
                 if (g_pMidReady && g_pMidPB && g_pPrevPtsValid) { // 6338: Mid vor dem echten Frame
                     CMTime diffT = CMTimeSubtract(pts, g_pPrevPts);
                     CMTime midPts = CMTimeAdd(g_pPrevPts, CMTimeMultiplyByRatio(diffT, 1, 2));
@@ -8547,33 +8569,44 @@ static void PXFSRSubmitOne(CVPixelBufferRef input, CMTime pts, uint64_t frameNum
                         PXEnqueueFrame(layerStrong, (CVImageBufferRef)out, pts, frameNum);
                     }
                 }
+                for (int di6475 = 0; di6475 < drained.n; di6475++) { // 6475 Dups in Reihenfolge, gleicher Pixelbuffer, eigene PTS
+                    if (CMTimeCompare(drained.pts[di6475], pts) > 0) { PXEnqueueFrame(layerStrong, (CVImageBufferRef)out, drained.pts[di6475], frameNum); g_pDupReuse6475++; }
+                }
                 g_pPrevPts = pts; g_pPrevPtsValid = YES; // 6338
                 CVPixelBufferRelease(out);
             } else {
                 PXEnqueueFrame(layerStrong, (CVImageBufferRef)input, pts, frameNum);
+                for (int di6475 = 0; di6475 < drained.n; di6475++) { // 6475 Fallback-Buffer fuer Dups
+                    if (CMTimeCompare(drained.pts[di6475], pts) > 0) { PXEnqueueFrame(layerStrong, (CVImageBufferRef)input, drained.pts[di6475], frameNum); g_pDupReuse6475++; }
+                }
             }
             CFRelease(input);
-            CVPixelBufferRef nPB = NULL; CMTime nPts; uint64_t nNum = 0; AVSampleBufferDisplayLayer *nLayer = nil; BOOL hasNext = NO; BOOL nUniq = NO; // 6431/6474 juengstes Pending direkt uebernehmen
-            @synchronized ([NSNull null]) {
-                if (g_mboxPB) { nPB = g_mboxPB; nPts = g_mboxPts; nNum = g_mboxNum; nLayer = g_mboxLayer; nUniq = g_mboxUnique6474; g_mboxPB = NULL; g_mboxLayer = nil; hasNext = YES; } // Busy bleibt YES
-                else g_fsrBusy6431 = NO;
-            }
-            if (hasNext) PXFSRSubmitOne(nPB, nPts, nNum, nLayer, nUniq);
+            if (hasNext) PXFSRSubmitOne(nPB, nPts, nNum, nLayer, nUid);
         });
     });
 }
-static void PXFSRMailboxOffer(CVPixelBufferRef pb, CMTime pts, uint64_t num, AVSampleBufferDisplayLayer *layer, BOOL isUnique6474) { // 6431/6474 (uebernimmt Ownership des Retain-Refs)
-    BOOL submit = NO; CVPixelBufferRef runPB = NULL; CMTime runPts; uint64_t runNum = 0; AVSampleBufferDisplayLayer *runLayer = nil;
-    @synchronized ([NSNull null]) {
-        if (g_fsrBusy6431) {
-            if (g_mboxPB) { if (g_mboxUnique6474) g_pUniqRepl6474++; else g_pDupRepl6474++; CFRelease(g_mboxPB); g_fsDrop++; } // 6431/6474: aelteres Pending ersetzt, nach Klasse zaehlen
-            g_mboxPB = pb; g_mboxPts = pts; g_mboxNum = num; g_mboxLayer = layer; g_mboxUnique6474 = isUnique6474;
-        } else { g_fsrBusy6431 = YES; submit = YES; runPB = pb; runPts = pts; runNum = num; runLayer = layer; }
+static void PXFSRMailboxOffer(CVPixelBufferRef pb, CMTime pts, uint64_t num, AVSampleBufferDisplayLayer *layer, uint64_t uid6475) { // 6431/6475 (uebernimmt Ownership des Retain-Refs)
+    BOOL submit = NO; CVPixelBufferRef runPB = NULL; CMTime runPts = kCMTimeInvalid; uint64_t runNum = 0; AVSampleBufferDisplayLayer *runLayer = nil;
+    [PXDupOutLock() lock];
+    if (g_fsrBusy6431) {
+        if (g_mboxPB) {
+            if (g_mboxUid6475 != 0) g_pUniqRepl6474++;
+            g_pDupDropped6475 += (uint64_t)g_recPending6475.n; // 6475 Dups des verdraengten Unique verwerfen
+            CFRelease(g_mboxPB); g_fsDrop++;
+        }
+        g_mboxPB = pb; g_mboxPts = pts; g_mboxNum = num; g_mboxLayer = layer; g_mboxUid6475 = uid6475;
+        g_recPending6475.uid = uid6475; g_recPending6475.n = 0;
+    } else {
+        g_fsrBusy6431 = YES; submit = YES; runPB = pb; runPts = pts; runNum = num; runLayer = layer;
+        g_recInflight6475.uid = uid6475; g_recInflight6475.n = 0;
     }
-    if (submit) PXFSRSubmitOne(runPB, runPts, runNum, runLayer, isUnique6474);
+    [PXDupOutLock() unlock];
+    if (submit) PXFSRSubmitOne(runPB, runPts, runNum, runLayer, uid6475);
 }
 
-static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float fracMax) { // 6407
+static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float fracMax, BOOL *strictOut6475, BOOL *hadPrevOut6475) { // 6407/6475
+    if (strictOut6475) *strictOut6475 = NO;
+    if (hadPrevOut6475) *hadPrevOut6475 = NO;
     if (!buf) return NO;
     int w = (int)CVPixelBufferGetWidth(buf), h = (int)CVPixelBufferGetHeight(buf);
     if (w < 64 || h < 48) return NO;
@@ -8589,7 +8622,7 @@ static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float
         size_t stride = CVPixelBufferGetBytesPerRowOfPlane(buf, 0);
         int pw = (int)CVPixelBufferGetWidthOfPlane(buf, 0), ph = (int)CVPixelBufferGetHeightOfPlane(buf, 0);
         if (!base || stride == 0 || pw < 64 || ph < 48) { CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly); return NO; }
-        for (int y = 0; y < GH; y++) { for (int x = 0; x < GW; x++) { int acc6432 = 0; for (int sy4 = 0; sy4 < 4; sy4++) { const uint8_t *row = base + (size_t)(((y * 4 + sy4) * ph) / (GH * 4)) * stride; for (int sx4 = 0; sx4 < 4; sx4++) { acc6432 += row[(((x * 4 + sx4) * pw) / (GW * 4))]; } } cur[y*GW+x] = (uint8_t)(acc6432 >> 4); } } // 6432 4x4-Mittelung
+        { BOOL is10_6475 = (fmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange || fmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange); for (int y = 0; y < GH; y++) { for (int x = 0; x < GW; x++) { int acc6432 = 0; for (int sy4 = 0; sy4 < 4; sy4++) { const uint8_t *row = base + (size_t)(((y * 4 + sy4) * ph) / (GH * 4)) * stride; for (int sx4 = 0; sx4 < 4; sx4++) { int px6475 = (((x * 4 + sx4) * pw) / (GW * 4)); if (is10_6475) { const uint16_t *row16 = (const uint16_t *)row; acc6432 += (int)(row16[px6475] >> 8); } else { acc6432 += row[px6475]; } } } cur[y*GW+x] = (uint8_t)(acc6432 >> 4); } } } // 6475 P010: High-Byte des 16-Bit-Worts (8-Bit-Luma), 4x4-Mittelung
     } else {
         const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddress(buf);
         size_t stride = CVPixelBufferGetBytesPerRow(buf);
@@ -8608,14 +8641,16 @@ static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float
         dup = (mean <= meanMax * 0.35f && frac <= fracMax); // 6432
         { float bestMean6456 = mean; float bestFrac6456 = frac; int bestIx6456 = 3, bestIy6456 = 3; const float sh6456[7] = { -1.5f, -1.0f, -0.5f, 0.0f, 0.5f, 1.0f, 1.5f }; for (int ix = 0; ix < 7; ix++) { for (int iy = 0; iy < 7; iy++) { if (ix == 3 && iy == 3) continue; float dxf = sh6456[ix]; float dyf = sh6456[iy]; long ssum = 0; int chg = 0; int cnt = 0; for (int yy = 2; yy < GH - 2; yy++) { for (int xx = 2; xx < GW - 2; xx++) { float sx = (float)xx + dxf; float sy = (float)yy + dyf; int x0 = (int)floorf(sx); int y0 = (int)floorf(sy); float tx = sx - (float)x0; float ty = sy - (float)y0; float pv = (float)g_dupPrev[y0*GW+x0] * (1.0f - tx) * (1.0f - ty) + (float)g_dupPrev[y0*GW+x0+1] * tx * (1.0f - ty) + (float)g_dupPrev[(y0+1)*GW+x0] * (1.0f - tx) * ty + (float)g_dupPrev[(y0+1)*GW+x0+1] * tx * ty; float dd = fabsf((float)cur[yy*GW+xx] - pv); ssum += (long)(dd + 0.5f); if (dd > 4.0f) chg++; cnt++; } } if (cnt > 0) { float sm = (float)ssum / (float)cnt; float sf = (float)chg / (float)cnt; if (sm < bestMean6456) { bestMean6456 = sm; bestFrac6456 = sf; bestIx6456 = ix; bestIy6456 = iy; } } } } dup = (bestMean6456 <= meanMax * 0.35f && bestFrac6456 <= fracMax); g_dupShiftMean = bestMean6456; { float dxs = sh6456[bestIx6456] * (float)w / (float)GW; float dys = sh6456[bestIy6456] * (float)h / (float)GH; g_dupShiftPx6474 = sqrtf(dxs * dxs + dys * dys); } } // 6456/6474 bester Versatz + Versatz in Quell-px
         statMean6474 = mean; statFrac6474 = frac; statShift6474 = g_dupShiftMean; statValid6474 = YES;
+        if (hadPrevOut6475) *hadPrevOut6475 = YES;
     }
     if (statValid6474) { // 6474 Verteilungen: Dup-Klasse (alte Metrik) vs Non-Dup, plus Strict-Kandidat (mean<=2, frac<=0.02, shiftPx<=1)
         BOOL strict6474 = (statMean6474 <= 2.0f && statFrac6474 <= 0.02f && g_dupShiftPx6474 <= 1.0f);
+        if (strictOut6475) *strictOut6475 = strict6474;
         if (strict6474) g_strictCnt6474++;
         if (dup) { g_dCnt6474++; g_dSumMean6474 += statMean6474; g_dSumFrac6474 += statFrac6474; g_dSumShift6474 += statShift6474; if (statMean6474 > g_dMaxMean6474) g_dMaxMean6474 = statMean6474; if (statFrac6474 > g_dMaxFrac6474) g_dMaxFrac6474 = statFrac6474; }
         else { g_uCnt6474++; g_uSumMean6474 += statMean6474; g_uSumFrac6474 += statFrac6474; g_uSumShift6474 += statShift6474; if (statMean6474 < g_uMinMean6474) g_uMinMean6474 = statMean6474; if (statFrac6474 < g_uMinFrac6474) g_uMinFrac6474 = statFrac6474; }
     }
-    if (!dup) { memcpy(g_dupPrev, cur, sizeof(cur)); g_dupPrevW = w; g_dupPrevH = h; g_dupPrevValid = YES; } // 6439 Referenz = letztes akzeptiertes Frame (sonst friert langsame Bewegung ein)
+    memcpy(g_dupPrev, cur, sizeof(cur)); g_dupPrevW = w; g_dupPrevH = h; g_dupPrevValid = YES; // 6475 Referenz = unmittelbar vorheriges decodiertes Frame (jedes Frame)
     return dup;
 }
 
@@ -8682,26 +8717,50 @@ static void outputCallback(void *decompressionOutputRefCon,
         // building latency.
         if (pxfUpscaleMode > 0) {
             PXFSRInitQueue();
-            BOOL isDup6474 = NO; // 6474 (nur Buchhaltung; Verhalten unveraendert: jedes Frame geht in die Mailbox)
-            { // 6407/6472/6474 Duplikat-Erkennung nur als Metrik (jedes Frame mit eigener PTS wird angeboten, kein Bild-Skip)
+            BOOL strictDup6475 = NO, hadPrev6475 = NO, candidate6475 = NO, dupEnable6475 = YES; // 6475 Klassifikation vs unmittelbar vorheriges Frame
+            {
                 NSUserDefaults *udDup = [NSUserDefaults standardUserDefaults];
-                BOOL dupMetricOn = [udDup objectForKey:@"px.dupSkip"] ? [udDup boolForKey:@"px.dupSkip"] : YES;
-                if (dupMetricOn && g_pLastOutPB) {
-                    float dupMean = [udDup objectForKey:@"px.dupThresh"] ? [udDup floatForKey:@"px.dupThresh"] : 38.0f;
-                    float dupFrac = [udDup objectForKey:@"px.dupFrac"] ? [udDup floatForKey:@"px.dupFrac"] : 0.55f;
-                    { float gmMag6430 = fabsf(g_gmX6410) + fabsf(g_gmY6410); float boost6430 = gmMag6430 * 0.4f; if (boost6430 > 8.0f) boost6430 = 8.0f; if (boost6430 < 0.0f) boost6430 = 0.0f; dupMean += boost6430; dupFrac += boost6430 * 0.008f; if (dupFrac > 0.25f) dupFrac = 0.25f; } // 6430 adaptiv nach Globalbewegung
-                    if (PXIsDuplicateDecodedFrame(imageBuffer, dupMean, dupFrac)) { g_pDupSkip++; isDup6474 = YES; } // 6472/6474 nur zaehlen
-                }
+                dupEnable6475 = [udDup objectForKey:@"px.dupSkip"] ? [udDup boolForKey:@"px.dupSkip"] : YES;
+                if (dupEnable6475) { candidate6475 = PXIsDuplicateDecodedFrame(imageBuffer, 38.0f, 0.55f, &strictDup6475, &hadPrev6475); if (candidate6475) g_pDupSkip++; } // 6475 Kandidat nur Metrik
             }
-            { // 6431 Latest-Wins-Mailbox (statt Semaphore-Verwurf des neuesten Frames)
+            CMTime ptsDup6475 = presentationTimeStamp;
+            if (!CMTIME_IS_VALID(ptsDup6475) || !CMTIME_IS_NUMERIC(ptsDup6475)) ptsDup6475 = CMClockGetTime(CMClockGetHostTimeClock()); // 6469/6475 Fallback Host-Uhr
+            BOOL confirmedDup6475 = (dupEnable6475 && hadPrev6475 && strictDup6475 && g_ownerValid6475);
+            if (!confirmedDup6475) {
+                g_ownerUid6475 = ++g_nextUid6475; g_ownerValid6475 = YES; // 6475 neue Unique-Identitaet
                 CVPixelBufferRef input = (CVPixelBufferRef)imageBuffer;
                 CFRetain(input); // Ownership geht an die Mailbox
-                CMTime pts = presentationTimeStamp;
-                if (!CMTIME_IS_VALID(pts) || !CMTIME_IS_NUMERIC(pts)) {
-                    pts = CMClockGetTime(CMClockGetHostTimeClock()); // 6469 Fallback: Host-Uhr
+                g_pUniqOffer6474++;
+                PXFSRMailboxOffer(input, ptsDup6475, dec.framesDecoded, layer, g_ownerUid6475);
+            } else { // 6475 bestaetigtes Duplikat: kein GPU-Durchlauf, Output des Owner-Unique mit eigener PTS
+                g_pDupOffer6474++;
+                uint64_t ownerUid = g_ownerUid6475;
+                BOOL appended = NO, immediate = NO, unmatched = NO, overflow = NO;
+                CVPixelBufferRef reusePB = NULL;
+                [PXDupOutLock() lock];
+                if (g_mboxPB && g_recPending6475.uid == ownerUid) {
+                    if (g_recPending6475.n < 8) { g_recPending6475.pts[g_recPending6475.n++] = ptsDup6475; appended = YES; } else overflow = YES;
+                } else if (g_recInflight6475.uid == ownerUid) {
+                    if (g_recInflight6475.n < 8) { g_recInflight6475.pts[g_recInflight6475.n++] = ptsDup6475; appended = YES; } else overflow = YES;
+                } else if (g_pLastOutPB && g_lastOutUid6475 == ownerUid) {
+                    reusePB = (CVPixelBufferRef)CFRetain(g_pLastOutPB); immediate = YES;
+                } else { unmatched = YES; }
+                [PXDupOutLock() unlock];
+                if (appended) { g_pDupQueued6475++; }
+                else if (immediate && reusePB) {
+                    PXEnqueueFrame(layer, (CVImageBufferRef)reusePB, ptsDup6475, dec.framesDecoded);
+                    CFRelease(reusePB);
+                    g_pDupReuse6475++;
+                } else if (overflow) {
+                    g_pDupOverflow6475++; // Cap erreicht: verwerfen (Timeline haelt letztes Sample)
+                } else if (unmatched) {
+                    g_pDupUnmatched6475++;
+                    g_ownerUid6475 = ++g_nextUid6475; g_ownerValid6475 = YES; // 6475 Fallback: als Unique behandeln
+                    CVPixelBufferRef input = (CVPixelBufferRef)imageBuffer;
+                    CFRetain(input);
+                    g_pUniqOffer6474++;
+                    PXFSRMailboxOffer(input, ptsDup6475, dec.framesDecoded, layer, g_ownerUid6475);
                 }
-                if (isDup6474) g_pDupOffer6474++; else g_pUniqOffer6474++; // 6474 Buchhaltung
-                PXFSRMailboxOffer(input, pts, dec.framesDecoded, layer, !isDup6474);
             }
             if (filtered) CVPixelBufferRelease(filtered);
             return;
