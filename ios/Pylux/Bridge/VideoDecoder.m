@@ -904,7 +904,7 @@ static NSString *PXFSRShaderSource(void) {
      "                          constant float &autoFactor [[buffer(5)]], // 6354\n"
      "                          uint2 ip [[thread_position_in_grid]]) {\n"
      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
-     "    float3 rgb = src.read(uint2(clamp((int)ip.x, 12, (int)size.x - 13), (int)ip.y)).rgb; // 6444 Y eigene Texel // 6443 Y-Blend-Rampe // 6442 Y-Spiegelung // 6436 Rand-Replikation\n"
+     "    int cx6449 = clamp((int)ip.x, 12, (int)size.x - 13); float xw6449 = 1.0; if (ip.x < 12u) xw6449 = (float)ip.x / 12.0; else if (ip.x > size.x - 13u) xw6449 = (float)(size.x - 1u - ip.x) / 12.0; float3 rgb = mix(src.read(uint2(cx6449, ip.y)).rgb, src.read(ip).rgb, xw6449); // 6449 X-Blend-Rampe // 6444 Y eigene Texel // 6443 Y-Blend-Rampe // 6442 Y-Spiegelung // 6436 Rand-Replikation\n"
      "    float tmMx = max(rgb.r, max(rgb.g, rgb.b)) * 1000.0; // 6350: cd/m2 post-gain\n"
      "    float tmF = 1.0 / (1.0 + tonemap * 1.1 * sqrt(max(tmMx * 0.01, 0.0))); // 6350: linear Reinhard, hue-erhaltend\n"
      "    rgb *= tmF * autoFactor; // 6350/6354\n"
@@ -1868,7 +1868,7 @@ static NSString *PXFSRShaderSource(void) {
      "                          constant uint2 &size [[buffer(0)]],\n"
      "                          uint2 ip [[thread_position_in_grid]]) {\n"
      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
-     "    float4 c = src.read(uint2(clamp((int)ip.x, 12, (int)size.x - 13), (int)ip.y)); // 6444 Y eigene Texel, X-Replikation bleibt // 6443 Y-Blend-Rampe // 6442 Y-Spiegelung // 6436 Rand-Replikation\n"
+     "    int cx6449 = clamp((int)ip.x, 12, (int)size.x - 13); float xw6449 = 1.0; if (ip.x < 12u) xw6449 = (float)ip.x / 12.0; else if (ip.x > size.x - 13u) xw6449 = (float)(size.x - 1u - ip.x) / 12.0; float4 c = mix(src.read(uint2(cx6449, ip.y)), src.read(ip), xw6449); // 6449 X-Blend-Rampe // 6444 Y eigene Texel, X-Replikation bleibt // 6443 Y-Blend-Rampe // 6442 Y-Spiegelung // 6436 Rand-Replikation\n"
      // 6319: kein synthetisches Korn mehr im Store.
      "    dst.write(float4(saturate(c.rgb), 1.0), ip);\n"
      "}\n"
@@ -1879,7 +1879,7 @@ static NSString *PXFSRShaderSource(void) {
      "                          constant uint2 &size [[buffer(0)]],\n"
      "                          uint2 ip [[thread_position_in_grid]]) {\n"
      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
-     "    float3 rgb = src.read(uint2(clamp((int)ip.x, 12, (int)size.x - 13), (int)ip.y)).rgb; // 6444 Y eigene Texel // 6443 Y-Blend-Rampe // 6442 Y-Spiegelung // 6436 Rand-Replikation\n"
+     "    int cx6449 = clamp((int)ip.x, 12, (int)size.x - 13); float xw6449 = 1.0; if (ip.x < 12u) xw6449 = (float)ip.x / 12.0; else if (ip.x > size.x - 13u) xw6449 = (float)(size.x - 1u - ip.x) / 12.0; float3 rgb = mix(src.read(uint2(cx6449, ip.y)).rgb, src.read(ip).rgb, xw6449); // 6449 X-Blend-Rampe // 6444 Y eigene Texel // 6443 Y-Blend-Rampe // 6442 Y-Spiegelung // 6436 Rand-Replikation\n"
      "    float y = 0.2627 * rgb.r + 0.6780 * rgb.g + 0.0593 * rgb.b;\n"
      // 6319: kein Dither-Rauschen mehr im 10-Bit-Store.
      "    float y10 = clamp(64.0 + 876.0 * y, 64.0, 940.0);\n"
