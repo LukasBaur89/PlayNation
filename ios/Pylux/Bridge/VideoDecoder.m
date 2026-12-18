@@ -8563,37 +8563,14 @@ static void outputCallback(void *decompressionOutputRefCon,
         // building latency.
         if (pxfUpscaleMode > 0) {
             PXFSRInitQueue();
-            { // 6407 Duplikat-Skip: identisches Bild -> letztes Ergebnis erneut zeigen, GPU-Kette auslassen
+            { // 6407/6472 Duplikat-Erkennung nur noch als Metrik (jedes Frame mit eigener PTS wird verarbeitet und eingereiht, kein Bild-Skip mehr)
                 NSUserDefaults *udDup = [NSUserDefaults standardUserDefaults];
-                BOOL dupOn = [udDup objectForKey:@"px.dupSkip"] ? [udDup boolForKey:@"px.dupSkip"] : YES;
-                if (dupOn && g_pLastOutPB) {
-                    float dupMean = [udDup objectForKey:@"px.dupThresh"] ? [udDup floatForKey:@"px.dupThresh"] : 38.0f; // 6434 // 6433 Default = live-verifizierter Sweep (Funktion skaliert x0.35)
-                    float dupFrac = [udDup objectForKey:@"px.dupFrac"] ? [udDup floatForKey:@"px.dupFrac"] : 0.55f; // 6434 // 6433 Default wie oben
-                    { float gmMag6430 = fabsf(g_gmX6410) + fabsf(g_gmY6410); float boost6430 = gmMag6430 * 0.4f; if (boost6430 > 8.0f) boost6430 = 8.0f; if (boost6430 < 0.0f) boost6430 = 0.0f; dupMean += boost6430; dupFrac += boost6430 * 0.008f; if (dupFrac > 0.25f) dupFrac = 0.25f; } // 6430 adaptiv nach Globalbewegung (EMA-geglaettet)
-                    if (PXIsDuplicateDecodedFrame(imageBuffer, dupMean, dupFrac)) {
-                        g_pDupSkip++;
-                        if (g_pTb6465) { if (filtered) CVPixelBufferRelease(filtered); return; } // 6465 Dup: Layer haelt Bild (Dauer 1/30)
-                        CMTime ptsD = presentationTimeStamp;
-                        if (!CMTIME_IS_VALID(ptsD) || !CMTIME_IS_NUMERIC(ptsD)) ptsD = CMClockGetTime(CMClockGetHostTimeClock()); // 6469 Fallback: Host-Uhr
-                        BOOL pacerOnD = [udDup objectForKey:@"px.pacer"] ? [udDup boolForKey:@"px.pacer"] : YES; // 6409/6413
-                        if (pacerOnD) {
-                            CVPixelBufferRef holdD = NULL;
-                            [PXDupOutLock() lock];
-                            if (g_pLastOutPB) holdD = (CVPixelBufferRef)CFRetain(g_pLastOutPB);
-                            [PXDupOutLock() unlock];
-                            if (holdD) { PX_PacePush(holdD, ptsD, dec.framesDecoded); CFRelease(holdD); if (filtered) CVPixelBufferRelease(filtered); return; }
-                        }
-                        CVPixelBufferRef hold = NULL;
-                        [PXDupOutLock() lock];
-                        if (g_pLastOutPB) hold = (CVPixelBufferRef)CFRetain(g_pLastOutPB);
-                        [PXDupOutLock() unlock];
-                        if (hold) {
-                            PXEnqueueFrame(layer, (CVImageBufferRef)hold, ptsD, dec.framesDecoded);
-                            CFRelease(hold);
-                            if (filtered) CVPixelBufferRelease(filtered);
-                            return;
-                        }
-                    }
+                BOOL dupMetricOn = [udDup objectForKey:@"px.dupSkip"] ? [udDup boolForKey:@"px.dupSkip"] : YES;
+                if (dupMetricOn && g_pLastOutPB) {
+                    float dupMean = [udDup objectForKey:@"px.dupThresh"] ? [udDup floatForKey:@"px.dupThresh"] : 38.0f;
+                    float dupFrac = [udDup objectForKey:@"px.dupFrac"] ? [udDup floatForKey:@"px.dupFrac"] : 0.55f;
+                    { float gmMag6430 = fabsf(g_gmX6410) + fabsf(g_gmY6410); float boost6430 = gmMag6430 * 0.4f; if (boost6430 > 8.0f) boost6430 = 8.0f; if (boost6430 < 0.0f) boost6430 = 0.0f; dupMean += boost6430; dupFrac += boost6430 * 0.008f; if (dupFrac > 0.25f) dupFrac = 0.25f; } // 6430 adaptiv nach Globalbewegung
+                    if (PXIsDuplicateDecodedFrame(imageBuffer, dupMean, dupFrac)) { g_pDupSkip++; } // 6472 nur zaehlen (visuelles Duplikat), nie ueberspringen
                 }
             }
             { // 6431 Latest-Wins-Mailbox (statt Semaphore-Verwurf des neuesten Frames)
