@@ -2993,6 +2993,7 @@ extern int32_t PXVisionOK(void);
 extern uint32_t PXVisionFmt(void);
 extern uint64_t PXVisionGen(void); // 6413 aus 6410
 
+static int64_t g_lastFlowSubmitFrame_6445 = -1000; // 6445 (vor submitVisionFlow deklariert)
 - (void)submitVisionFlow:(CVPixelBufferRef)src { // 6396fix8: C-Bridge
     if (!src) return;
     static uint64_t submitN = 0; // 6399
@@ -3000,11 +3001,13 @@ extern uint64_t PXVisionGen(void); // 6413 aus 6410
     if (every < 1) every = 1;
     if (every > 1 && (++submitN % (uint64_t)every) != 0) return; // 6399 Drossel gegen Mikroruckler
     int acc = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempVisionAcc"];
+    g_lastFlowSubmitFrame_6445 = (int64_t)_tFrame; // 6445
     PXVisionSubmit(src, acc);
 }
 
 static double g_rendCpuMs, g_rendStage1Ms, g_rendStage2Ms; // 6413 aus 6412: GPU-Stufenzeiten (vor Renderpfad, CI-Fix)
 static uint64_t g_spike1_6441, g_spike1Reset_6441, g_spike2_6441, g_spike2Pip_6441; // 6441 Spitzen-Ursachen
+static uint64_t g_spikeSub0_6445, g_spikeSub1_6445, g_spikeSub2_6445, g_spikeSubFar_6445; // 6445 Sub-Buckets
 static float g_gmX6410, g_gmY6410, g_gmErr6410; // 6418: letzte GM-Schaetzung fuer perf.json
 static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfad beschrieben)
 
@@ -4846,7 +4849,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
 
         { double cpuMs = (CFAbsoluteTimeGetCurrent() - rendT0) * 1000.0; if (cpuMs > 0 && cpuMs < 1000) g_rendCpuMs = cpuMs; } // 6413 aus 6412
         [cb addCompletedHandler:^(id<MTLCommandBuffer> doneCb) { // 6428 async statt waitUntilCompleted (serielle Queue = Reihenfolge sicher)
-            { double g1 = rendCb1 ? (rendCb1.GPUEndTime - rendCb1.GPUStartTime) * 1000.0 : 0; double g2 = (doneCb.GPUEndTime - doneCb.GPUStartTime) * 1000.0; if (g1 > 0 && g1 < 1000) g_rendStage1Ms = g1; if (g2 > 0 && g2 < 1000) g_rendStage2Ms = g2; double gTot = rendCb1 ? g1 + g2 : g2; if (gTot > 0 && gTot < 1000) g_pSecRenderMs = gTot; if (g1 > 25.0) { g_spike1_6441++; if (_tScaler && _tScaler.reset) g_spike1Reset_6441++; } if (g2 > 35.0) { g_spike2_6441++; if (CFAbsoluteTimeGetCurrent() - _piperLastSubmitT < 0.05) g_spike2Pip_6441++; } } // 6413 aus 6412 + 6441 Spitzen
+            { double g1 = rendCb1 ? (rendCb1.GPUEndTime - rendCb1.GPUStartTime) * 1000.0 : 0; double g2 = (doneCb.GPUEndTime - doneCb.GPUStartTime) * 1000.0; if (g1 > 0 && g1 < 1000) g_rendStage1Ms = g1; if (g2 > 0 && g2 < 1000) g_rendStage2Ms = g2; double gTot = rendCb1 ? g1 + g2 : g2; if (gTot > 0 && gTot < 1000) g_pSecRenderMs = gTot; if (g1 > 25.0) { g_spike1_6441++; if (_tScaler && _tScaler.reset) g_spike1Reset_6441++; int64_t dFr6445 = (int64_t)_tFrame - g_lastFlowSubmitFrame_6445; if (dFr6445 == 0) g_spikeSub0_6445++; else if (dFr6445 == 1) g_spikeSub1_6445++; else if (dFr6445 == 2) g_spikeSub2_6445++; else g_spikeSubFar_6445++; } // 6445 if (g2 > 35.0) { g_spike2_6441++; if (CFAbsoluteTimeGetCurrent() - _piperLastSubmitT < 0.05) g_spike2Pip_6441++; } } // 6413 aus 6412 + 6441 Spitzen
             if (shotBuf) {
                 NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
                 if (docs.length) {
@@ -6739,7 +6742,7 @@ static void PXPerfTickSample(void) {
         @"presHz":   @(g_pSecPresents / dt),
         @"interpHz": @(g_pSecInterp / dt),
         @"renderMs": @(g_pSecRenderMs),
-        @"cpuMs":    @(g_rendCpuMs), @"stage1Ms": @(g_rendStage1Ms), @"stage2Ms": @(g_rendStage2Ms), @"spike1": @(g_spike1_6441), @"spike1Reset": @(g_spike1Reset_6441), @"spike2": @(g_spike2_6441), @"spike2Pip": @(g_spike2Pip_6441), // 6413 aus 6412 + 6441
+        @"cpuMs":    @(g_rendCpuMs), @"stage1Ms": @(g_rendStage1Ms), @"stage2Ms": @(g_rendStage2Ms), @"spike1": @(g_spike1_6441), @"spike1Reset": @(g_spike1Reset_6441), @"spike2": @(g_spike2_6441), @"spike2Pip": @(g_spike2Pip_6441), @"spikeSub0": @(g_spikeSub0_6445), @"spikeSub1": @(g_spikeSub1_6445), @"spikeSub2": @(g_spikeSub2_6445), @"spikeSubFar": @(g_spikeSubFar_6445), // 6413 aus 6412 + 6441/6445
         @"gmX":      @(g_gmX6410), @"gmY": @(g_gmY6410), @"gmErr": @(g_gmErr6410), // 6418
         @"linkDurMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.linkDurMs"]),
         @"upscaler": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.upscaler"]),
