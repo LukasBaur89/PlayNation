@@ -3039,6 +3039,8 @@ static double g_lastStage1Ms6458 = 0; // 6458 Mirror fuer Submit-Gate
 }
 
 static double g_rendCpuMs, g_rendStage1Ms, g_rendStage2Ms; // 6413 aus 6412: GPU-Stufenzeiten (vor Renderpfad, CI-Fix)
+static double g_rendRing6478[240]; static int g_rendRingIdx6478 = 0, g_rendRingN6478 = 0; static uint64_t g_rendOver33W6478 = 0, g_rendOver40W6478 = 0, g_rendOver50W6478 = 0;
+static int PXCmpD6478(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return (x < y) ? -1 : ((x > y) ? 1 : 0); } // 6478
 static uint64_t g_spike1_6441, g_spike1Reset_6441, g_spike2_6441, g_spike2Pip_6441; // 6441 Spitzen-Ursachen
 static uint64_t g_spikeSub0_6445, g_spikeSub1_6445, g_spikeSub2_6445, g_spikeSubFar_6445; // 6445 Sub-Buckets
 static float g_gmX6410, g_gmY6410, g_gmErr6410; // 6418: letzte GM-Schaetzung fuer perf.json
@@ -4896,7 +4898,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
 
         { double cpuMs = (CFAbsoluteTimeGetCurrent() - rendT0) * 1000.0; if (cpuMs > 0 && cpuMs < 1000) g_rendCpuMs = cpuMs; } // 6413 aus 6412
         [cb addCompletedHandler:^(id<MTLCommandBuffer> doneCb) { // 6428 async statt waitUntilCompleted (serielle Queue = Reihenfolge sicher)
-            { double g1 = rendCb1 ? (rendCb1.GPUEndTime - rendCb1.GPUStartTime) * 1000.0 : 0; double g2 = (doneCb.GPUEndTime - doneCb.GPUStartTime) * 1000.0; if (g1 > 0 && g1 < 1000) { g_rendStage1Ms = g1; g_lastStage1Ms6458 = g1; } if (g2 > 0 && g2 < 1000) g_rendStage2Ms = g2; double gTot = rendCb1 ? g1 + g2 : g2; if (gTot > 0 && gTot < 1000) g_pSecRenderMs = gTot; if (g1 > 25.0) { g_spike1_6441++; if (_tScaler && _tScaler.reset) g_spike1Reset_6441++; int64_t dFr6445 = (int64_t)_tFrame - g_lastFlowSubmitFrame_6445; if (dFr6445 == 0) g_spikeSub0_6445++; else if (dFr6445 == 1) g_spikeSub1_6445++; else if (dFr6445 == 2) g_spikeSub2_6445++; else g_spikeSubFar_6445++; } if (g2 > 35.0) { g_spike2_6441++; if (CFAbsoluteTimeGetCurrent() - _piperLastSubmitT < 0.05) g_spike2Pip_6441++; } } // 6413 aus 6412 + 6441 Spitzen
+            { double g1 = rendCb1 ? (rendCb1.GPUEndTime - rendCb1.GPUStartTime) * 1000.0 : 0; double g2 = (doneCb.GPUEndTime - doneCb.GPUStartTime) * 1000.0; if (g1 > 0 && g1 < 1000) { g_rendStage1Ms = g1; g_lastStage1Ms6458 = g1; } if (g2 > 0 && g2 < 1000) g_rendStage2Ms = g2; double gTot = rendCb1 ? g1 + g2 : g2; if (gTot > 0 && gTot < 1000) { g_pSecRenderMs = gTot; g_rendRing6478[g_rendRingIdx6478] = gTot; g_rendRingIdx6478 = (g_rendRingIdx6478 + 1) % 240; if (g_rendRingN6478 < 240) g_rendRingN6478++; if (gTot > 33.3) g_rendOver33W6478++; if (gTot > 40.0) g_rendOver40W6478++; if (gTot > 50.0) g_rendOver50W6478++; } // 6478 GPU-Zeiten-Ring if (g1 > 25.0) { g_spike1_6441++; if (_tScaler && _tScaler.reset) g_spike1Reset_6441++; int64_t dFr6445 = (int64_t)_tFrame - g_lastFlowSubmitFrame_6445; if (dFr6445 == 0) g_spikeSub0_6445++; else if (dFr6445 == 1) g_spikeSub1_6445++; else if (dFr6445 == 2) g_spikeSub2_6445++; else g_spikeSubFar_6445++; } if (g2 > 35.0) { g_spike2_6441++; if (CFAbsoluteTimeGetCurrent() - _piperLastSubmitT < 0.05) g_spike2Pip_6441++; } } // 6413 aus 6412 + 6441 Spitzen
             if (shotBuf) {
                 NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
                 if (docs.length) {
@@ -6584,6 +6586,18 @@ static uint64_t g_lastOutUid6475 = 0, g_nextUid6475 = 0, g_ownerUid6475 = 0; sta
 static uint64_t g_pDupReuse6475 = 0, g_pDupQueued6475 = 0, g_pDupDropped6475 = 0, g_pDupOverflow6475 = 0, g_pDupUnmatched6475 = 0;
 static uint64_t g_pSecLastDupReuse6475 = 0, g_pSecLastDupQueued6475 = 0, g_pSecLastDupDropped6475 = 0, g_pSecLastDupOverflow6475 = 0, g_pSecLastDupUnmatched6475 = 0;
 static uint64_t g_pDupReuseImm6475 = 0, g_pSecLastDupReuseImm6475 = 0; static int g_dupListMax6475w = 0; // 6476
+// 6478 Klassifikation v2 + Dropout-Diagnose
+static uint16_t g_prev10_6478[48*27]; static uint16_t g_prevHi10_6478[96*54]; static BOOL g_prev10Valid6478 = NO; static int g_prev10W6478 = 0, g_prev10H6478 = 0;
+static double g_lastMean8_6478 = 0, g_lastFrac8_6478 = 0, g_lastP95Cell8_6478 = 0;
+static int g_lastMaxCell8_6478 = 0, g_lastChangedCells6478 = 0, g_lastCluster6478 = 0, g_lastTileCluster6478 = 0, g_lastHiresMax8_6478 = 0, g_lastHiresCnt6478 = 0, g_lastShiftPxInt6478 = 0;
+static uint64_t g_cmpCnt6478 = 0, g_globalOKCnt6478 = 0, g_localRejCnt6478 = 0, g_confCnt6478 = 0, g_uniqByGlobalCnt6478 = 0;
+static double g_sumMean8_6478 = 0, g_sumP95_6478 = 0, g_maxMean8_6478 = 0, g_maxP95_6478 = 0, g_maxCell8_6478 = 0, g_sumCluster6478 = 0, g_maxCluster6478 = 0, g_maxTileCluster6478 = 0, g_maxHires6478 = 0, g_maxHiresCnt6478 = 0;
+static double g_confMaxMean8_6478 = 0, g_confMaxCluster6478 = 0, g_confMaxTile6478 = 0, g_confMaxHires6478 = 0; static int g_confMaxCell6478 = 0;
+static double g_uniqMinCluster6478 = 1e9, g_uniqMinMean8_6478 = 1e9; static int g_uniqMinHires6478 = 1000000;
+static int g_dupRun6478 = 0; static double g_lastNonDupT6478 = 0; static uint64_t g_pAuditForced6478 = 0, g_pSecLastAuditForced6478 = 0;
+static uint64_t g_gapH6478[7]; static double g_gapMaxW6478 = 0;
+static uint64_t g_pSecLastLate6478 = 0, g_pSecLastNotReady6478 = 0, g_pSecLastDupPts6478 = 0;
+
 static uint64_t g_outMetaCnt6475 = 0; static NSString *g_outMetaFirst6475 = @"";
 
 static NSString *PXValDesc6473(CFTypeRef v); // 6474 Vorwaertsdeklaration (Definition im 6473-Block darunter)
@@ -6936,7 +6950,8 @@ static void PXPerfTickSample(void) {
     if (g_pSecStart <= 0) { g_pSecStart = now; return; }
     double dt = now - g_pSecStart;
     if (dt < 1.0) return;
-
+    double rP50_6478 = 0, rP95_6478 = 0, rP99_6478 = 0, rMax_6478 = 0; // 6478 Render-Perzentile (Ring)
+    { int n6478 = g_rendRingN6478; if (n6478 > 0) { double tmp6478[240]; memcpy(tmp6478, g_rendRing6478, sizeof(double) * (size_t)n6478); qsort(tmp6478, (size_t)n6478, sizeof(double), PXCmpD6478); rP50_6478 = tmp6478[(int)(0.50 * (n6478 - 1))]; rP95_6478 = tmp6478[(int)(0.95 * (n6478 - 1))]; rP99_6478 = tmp6478[(int)(0.99 * (n6478 - 1))]; rMax_6478 = tmp6478[n6478 - 1]; } }
     NSDictionary *d = @{
         @"tickHz":   @(g_pSecTicks / dt),
         @"presHz":   @(g_pSecPresents / dt),
@@ -7056,10 +7071,14 @@ static void PXPerfTickSample(void) {
         @"srcMeta": g_srcMeta6473.length ? g_srcMeta6473 : @"", // 6473 HDR-Quellmetadaten
         @"edrPot": @(g_edrPot6473), @"edrCur": @(g_edrCur6473), @"bright": @(g_bright6473), // 6473 UIScreen EDR
         @"decFps": @((double)(g_pDec6473 - g_pSecLastDec6473) / dt), @"mailboxReplace": @((double)(g_fsDrop - g_pSecLastFsDrop6473) / dt), // 6473 Transport + Mailbox-Ersetzungen
-        @"uniqOffer": @((double)(g_pUniqOffer6474 - g_pSecLastUniqOffer6474) / dt), @"uniqProc": @((double)(g_pUniqProc6474 - g_pSecLastUniqProc6474) / dt), @"uniqRepl": @((double)(g_pUniqRepl6474 - g_pSecLastUniqRepl6474) / dt), @"dupOffer": @((double)(g_pDupOffer6474 - g_pSecLastDupOffer6474) / dt), @"dupRepl": @((double)(g_pDupRepl6474 - g_pSecLastDupRepl6474) / dt), @"strictFps": @((double)g_strictCnt6474 / dt), // 6476 Fensterzaehler/dt
+        @"uniqOffer": @((double)(g_pUniqOffer6474 - g_pSecLastUniqOffer6474) / dt), @"uniqProc": @((double)(g_pUniqProc6474 - g_pSecLastUniqProc6474) / dt), @"uniqRepl": @((double)(g_pUniqRepl6474 - g_pSecLastUniqRepl6474) / dt), @"dupOffer": @((double)(g_pDupOffer6474 - g_pSecLastDupOffer6474) / dt), @"dupRepl": @((double)(g_pDupRepl6474 - g_pSecLastDupRepl6474) / dt), @"strictFps": @((double)g_confCnt6478 / dt), // 6478 bestaetigte Duplikate/s (global+lokal)
         @"tpMode": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.hdrTestPattern"]), // 6477 Testmuster-Modus
-        @"dCnt": @((double)g_dCnt6474), @"dMean": @(g_dCnt6474 ? g_dSumMean6474 / (double)g_dCnt6474 : 0.0), @"dFrac": @(g_dCnt6474 ? g_dSumFrac6474 / (double)g_dCnt6474 : 0.0), @"dShift": @(g_dCnt6474 ? g_dSumShift6474 / (double)g_dCnt6474 : 0.0), @"dMaxMean": @(g_dMaxMean6474), @"dMaxFrac": @(g_dMaxFrac6474), // 6474 Dup-Klasse
-        @"uCnt": @((double)g_uCnt6474), @"uMean": @(g_uCnt6474 ? g_uSumMean6474 / (double)g_uCnt6474 : 0.0), @"uFrac": @(g_uCnt6474 ? g_uSumFrac6474 / (double)g_uCnt6474 : 0.0), @"uShift": @(g_uCnt6474 ? g_uSumShift6474 / (double)g_uCnt6474 : 0.0), @"uMinMean": @(g_uCnt6474 ? g_uMinMean6474 : 0.0), @"uMinFrac": @(g_uCnt6474 ? g_uMinFrac6474 : 0.0), // 6474 Non-Dup-Klasse
+        @"dupMean8": @(g_cmpCnt6478 ? g_sumMean8_6478 / (double)g_cmpCnt6478 : 0.0), @"dupP95": @(g_cmpCnt6478 ? g_sumP95_6478 / (double)g_cmpCnt6478 : 0.0), @"dupMaxCell8": @(g_maxCell8_6478), @"dupClusterAvg": @(g_cmpCnt6478 ? g_sumCluster6478 / (double)g_cmpCnt6478 : 0.0), @"dupClusterMax": @(g_maxCluster6478), @"dupTileMax": @(g_maxTileCluster6478), @"dupHiresMax": @(g_maxHires6478), @"dupHiresCnt": @(g_maxHiresCnt6478), // 6478 Klassifikation v2
+        @"dupGlobalOK": @((double)g_globalOKCnt6478 / dt), @"dupLocalRej": @((double)g_localRejCnt6478 / dt), @"dupConf": @((double)g_confCnt6478 / dt), @"dupUniqGlobal": @((double)g_uniqByGlobalCnt6478 / dt), @"auditForced": @((double)(g_pAuditForced6478 - g_pSecLastAuditForced6478) / dt), // 6478 Raten
+        @"confMaxMean8": @(g_confMaxMean8_6478), @"confMaxCluster": @(g_confMaxCluster6478), @"confMaxTile": @(g_confMaxTile6478), @"confMaxHires": @(g_confMaxHires6478), @"confMaxCell8": @(g_confMaxCell6478), @"uniqMinCluster": @(g_uniqByGlobalCnt6478 ? g_uniqMinCluster6478 : 0.0), @"uniqMinHires": @(g_uniqByGlobalCnt6478 ? g_uniqMinHires6478 : 0), @"uniqMinMean8": @(g_uniqByGlobalCnt6478 ? g_uniqMinMean8_6478 : 0.0), // 6478 Trennscharfe
+        @"gapH0": @((double)g_gapH6478[0]), @"gapH1": @((double)g_gapH6478[1]), @"gapH2": @((double)g_gapH6478[2]), @"gapH3": @((double)g_gapH6478[3]), @"gapH4": @((double)g_gapH6478[4]), @"gapH5": @((double)g_gapH6478[5]), @"gapH6": @((double)g_gapH6478[6]), @"gapMaxW": @(g_gapMaxW6478), // 6478 Output-PTS-Luecken (Histogramm je Fenster)
+        @"lateFps": @((double)(g_dbgLate6465 - g_pSecLastLate6478) / dt), @"notReadyFps": @((double)(g_dbgNotReady6465 - g_pSecLastNotReady6478) / dt), @"dupPtsRejFps": @((double)(g_dbgDupPts6466 - g_pSecLastDupPts6478) / dt), // 6478 Drops
+        @"rP50": @(rP50_6478), @"rP95": @(rP95_6478), @"rP99": @(rP99_6478), @"rMax": @(rMax_6478), @"rOver33": @((double)g_rendOver33W6478), @"rOver40": @((double)g_rendOver40W6478), @"rOver50": @((double)g_rendOver50W6478), // 6478 Render-Perzentile
         @"vuiOK": @(g_vui6474OK), @"vuiSig": @(g_vuiSigType6474), @"vuiFull": @(g_vuiRange6474), @"vuiColDesc": @(g_vuiColDesc6474), @"vuiPrim": @(g_vuiPrim6474), @"vuiXfer": @(g_vuiXfer6474), @"vuiMat": @(g_vuiMat6474), @"spsW": @(g_spsW6474), @"spsH": @(g_spsH6474), @"spsBit": @(g_spsBit6474), @"spsId": @(g_spsId6474), @"spsChg": @(g_spsChg6474), @"spsHex": g_spsHex6474, @"codec265": @(g_codec2656474), // 6474 Bitstream-Wahrheit
         @"srcMeta0": g_srcMetaInit6473 ? [g_srcMetaInit6473 copy] : @"", @"outMeta": g_outMeta6474, // 6474 pristine f0-f2 + Output-FD
         @"scrPot": @(g_scrPot6474), @"scrCur": @(g_scrCur6474), @"refMode": @(g_refMode6474), @"layerReady": @(g_layerReady6474), @"layerTb": @(g_layerTb6474), @"layerGrav": g_layerGrav6474 ?: @"", // 6474 Fenster-Screen + Layer
@@ -7075,6 +7094,9 @@ static void PXPerfTickSample(void) {
     g_dCnt6474 = 0; g_uCnt6474 = 0; g_strictCnt6474 = 0; g_dSumMean6474 = 0; g_dSumFrac6474 = 0; g_dSumShift6474 = 0; g_dMaxMean6474 = 0; g_dMaxFrac6474 = 0; g_uSumMean6474 = 0; g_uSumFrac6474 = 0; g_uSumShift6474 = 0; g_uMinMean6474 = 1e9; g_uMinFrac6474 = 1e9; // 6474 Fenster-Reset
     g_pSecLastDupReuse6475 = g_pDupReuse6475; g_pSecLastDupQueued6475 = g_pDupQueued6475; g_pSecLastDupDropped6475 = g_pDupDropped6475; g_pSecLastDupOverflow6475 = g_pDupOverflow6475; g_pSecLastDupUnmatched6475 = g_pDupUnmatched6475; // 6475
     g_pSecLastDupReuseImm6475 = g_pDupReuseImm6475; g_dupListMax6475w = 0; // 6476
+    g_pSecLastAuditForced6478 = g_pAuditForced6478; g_pSecLastLate6478 = g_dbgLate6465; g_pSecLastNotReady6478 = g_dbgNotReady6465; g_pSecLastDupPts6478 = g_dbgDupPts6466; // 6478 Deltas
+    g_cmpCnt6478 = 0; g_globalOKCnt6478 = 0; g_localRejCnt6478 = 0; g_confCnt6478 = 0; g_uniqByGlobalCnt6478 = 0; g_sumMean8_6478 = 0; g_sumP95_6478 = 0; g_maxMean8_6478 = 0; g_maxP95_6478 = 0; g_maxCell8_6478 = 0; g_sumCluster6478 = 0; g_maxCluster6478 = 0; g_maxTileCluster6478 = 0; g_maxHires6478 = 0; g_maxHiresCnt6478 = 0; g_confMaxMean8_6478 = 0; g_confMaxCluster6478 = 0; g_confMaxTile6478 = 0; g_confMaxHires6478 = 0; g_confMaxCell6478 = 0; g_uniqMinCluster6478 = 1e9; g_uniqMinMean8_6478 = 1e9; g_uniqMinHires6478 = 1000000;
+    for (int gi6478 = 0; gi6478 < 7; gi6478++) g_gapH6478[gi6478] = 0; g_gapMaxW6478 = 0; g_rendOver33W6478 = 0; g_rendOver40W6478 = 0; g_rendOver50W6478 = 0; // 6478 Fenster-Reset
     g_enqGapMaxMs = 0; // 6409
     g_pSecLastAvDrop = g_pAvDrop;
     // 6202: write off the display-link thread. A synchronous disk write once per
@@ -8559,6 +8581,7 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
         g_pAvEnq++;
         g_pSecAvEnq++;
         { CFAbsoluteTime nowE = CFAbsoluteTimeGetCurrent(); if (g_lastEnqT > 0) { double gapMs = (nowE - g_lastEnqT) * 1000.0; g_enqGapEmaMs = g_enqGapEmaMs * 0.9 + gapMs * 0.1; if (gapMs > g_enqGapMaxMs) g_enqGapMaxMs = gapMs; if (gapMs <= 10.0) g_gapB0++; else if (gapMs <= 20.0) g_gapB1++; else if (gapMs <= 34.0) g_gapB2++; else g_gapB3++; } g_lastEnqT = nowE; } // 6409/6422
+        if (g_lastEnqPts6466Valid) { double gapMs6478 = (CMTimeGetSeconds(pts) - CMTimeGetSeconds(g_lastEnqPts6466)) * 1000.0; if (gapMs6478 > 0.0 && gapMs6478 < 100000.0) { int b6478 = gapMs6478 < 18.0 ? 0 : gapMs6478 < 25.0 ? 1 : gapMs6478 < 35.0 ? 2 : gapMs6478 < 50.0 ? 3 : gapMs6478 < 70.0 ? 4 : gapMs6478 < 100.0 ? 5 : 6; g_gapH6478[b6478]++; if (gapMs6478 > g_gapMaxW6478) g_gapMaxW6478 = gapMs6478; } } // 6478 Output-PTS-Luecken-Histogramm
         g_lastEnqPts6466 = pts; g_lastEnqPts6466Valid = YES;
     }
 }
@@ -8657,9 +8680,11 @@ static void PXFSRMailboxOffer(CVPixelBufferRef pb, CMTime pts, uint64_t num, AVS
     if (submit) PXFSRSubmitOne(runPB, runPts, runNum, runLayer, uid6475);
 }
 
-static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float fracMax, BOOL *strictOut6475, BOOL *hadPrevOut6475) { // 6407/6475
-    if (strictOut6475) *strictOut6475 = NO;
-    if (hadPrevOut6475) *hadPrevOut6475 = NO;
+// 6478 Klassifikation v2: 10-Bit-Luma; global (mean/frac/shift) + lokale Aenderung (Zell-Cluster, 3x3-Tiles) + 96x54-Diagnose
+static BOOL PXClassifyFrame6478(CVImageBufferRef buf, BOOL *globalOKOut, BOOL *localOKOut, BOOL *hadPrevOut) {
+    if (globalOKOut) *globalOKOut = NO;
+    if (localOKOut) *localOKOut = NO;
+    if (hadPrevOut) *hadPrevOut = NO;
     if (!buf) return NO;
     int w = (int)CVPixelBufferGetWidth(buf), h = (int)CVPixelBufferGetHeight(buf);
     if (w < 64 || h < 48) return NO;
@@ -8669,42 +8694,65 @@ static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float
     if (!biplanar && !bgra) return NO;
     if (CVPixelBufferLockBaseAddress(buf, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return NO;
     const int GW = 48, GH = 27;
-    uint8_t cur[48*27];
+    static uint16_t cur10[48*27], curHi10[96*54];
+    BOOL okSamp = NO;
     if (biplanar) {
         const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(buf, 0);
         size_t stride = CVPixelBufferGetBytesPerRowOfPlane(buf, 0);
         int pw = (int)CVPixelBufferGetWidthOfPlane(buf, 0), ph = (int)CVPixelBufferGetHeightOfPlane(buf, 0);
-        if (!base || stride == 0 || pw < 64 || ph < 48) { CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly); return NO; }
-        { BOOL is10_6475 = (fmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange || fmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange); for (int y = 0; y < GH; y++) { for (int x = 0; x < GW; x++) { int acc6432 = 0; for (int sy4 = 0; sy4 < 4; sy4++) { const uint8_t *row = base + (size_t)(((y * 4 + sy4) * ph) / (GH * 4)) * stride; for (int sx4 = 0; sx4 < 4; sx4++) { int px6475 = (((x * 4 + sx4) * pw) / (GW * 4)); if (is10_6475) { const uint16_t *row16 = (const uint16_t *)row; acc6432 += (int)(row16[px6475] >> 8); } else { acc6432 += row[px6475]; } } } cur[y*GW+x] = (uint8_t)(acc6432 >> 4); } } } // 6475 P010: High-Byte des 16-Bit-Worts (8-Bit-Luma), 4x4-Mittelung
+        if (base && stride > 0 && pw >= 64 && ph >= 48) {
+            okSamp = YES;
+            BOOL is10 = (fmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange || fmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange);
+            for (int y = 0; y < GH; y++) { for (int x = 0; x < GW; x++) { int acc = 0; for (int sy4 = 0; sy4 < 4; sy4++) { const uint8_t *row = base + (size_t)(((y * 4 + sy4) * ph) / (GH * 4)) * stride; for (int sx4 = 0; sx4 < 4; sx4++) { int px = (((x * 4 + sx4) * pw) / (GW * 4)); int v; if (is10) { const uint16_t *r16 = (const uint16_t *)row; v = (int)(r16[px] >> 6); } else { v = ((int)row[px]) << 2; } acc += v; } } cur10[y * GW + x] = (uint16_t)(acc >> 4); } }
+            for (int y = 0; y < 54; y++) { for (int x = 0; x < 96; x++) { int acc = 0; for (int sy2 = 0; sy2 < 2; sy2++) { const uint8_t *row = base + (size_t)(((y * 2 + sy2) * ph) / (54 * 2)) * stride; for (int sx2 = 0; sx2 < 2; sx2++) { int px = (((x * 2 + sx2) * pw) / (96 * 2)); int v; if (is10) { const uint16_t *r16 = (const uint16_t *)row; v = (int)(r16[px] >> 6); } else { v = ((int)row[px]) << 2; } acc += v; } } curHi10[y * 96 + x] = (uint16_t)(acc >> 2); } }
+        }
     } else {
         const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddress(buf);
         size_t stride = CVPixelBufferGetBytesPerRow(buf);
         int comp = (fmt == kCVPixelFormatType_32BGRA) ? 1 : 2;
-        if (!base || stride == 0) { CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly); return NO; }
-        for (int y = 0; y < GH; y++) { for (int x = 0; x < GW; x++) { int acc6432 = 0; for (int sy4 = 0; sy4 < 4; sy4++) { const uint8_t *row = base + (size_t)(((y * 4 + sy4) * h) / (GH * 4)) * stride; for (int sx4 = 0; sx4 < 4; sx4++) { acc6432 += row[(((x * 4 + sx4) * w) / (GW * 4)) * 4 + comp]; } } cur[y*GW+x] = (uint8_t)(acc6432 >> 4); } } // 6432 4x4-Mittelung
+        if (base && stride > 0) {
+            okSamp = YES;
+            for (int y = 0; y < GH; y++) { for (int x = 0; x < GW; x++) { int acc = 0; for (int sy4 = 0; sy4 < 4; sy4++) { const uint8_t *row = base + (size_t)(((y * 4 + sy4) * h) / (GH * 4)) * stride; for (int sx4 = 0; sx4 < 4; sx4++) { acc += ((int)row[(((x * 4 + sx4) * w) / (GW * 4)) * 4 + comp]) << 2; } } cur10[y * GW + x] = (uint16_t)(acc >> 4); } }
+            for (int y = 0; y < 54; y++) { for (int x = 0; x < 96; x++) { int acc = 0; for (int sy2 = 0; sy2 < 2; sy2++) { const uint8_t *row = base + (size_t)(((y * 2 + sy2) * h) / (54 * 2)) * stride; for (int sx2 = 0; sx2 < 2; sx2++) { acc += ((int)row[(((x * 2 + sx2) * w) / (96 * 2)) * 4 + comp]) << 2; } } curHi10[y * 96 + x] = (uint16_t)(acc >> 2); } }
+        }
     }
     CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly);
-    BOOL dup = NO; g_dupShiftPx6474 = 0; float statMean6474 = 0, statFrac6474 = 0, statShift6474 = 0; BOOL statValid6474 = NO;
-    if (g_dupPrevValid && g_dupPrevW == w && g_dupPrevH == h) {
-        long sum = 0; int changed = 0;
-        for (int i = 0; i < GW*GH; i++) { int d = (int)cur[i] - (int)g_dupPrev[i]; if (d < 0) d = -d; sum += d; if (d > 4) changed++; } // 6432 gemittelte Skala
-        float mean = (float)sum / (float)(GW*GH);
-        float frac = (float)changed / (float)(GW*GH);
-        g_dupLastMean = mean; g_dupLastFrac = frac; // 6408 (6432: gemittelte Skala, Schwellen x0.35)
-        dup = (mean <= meanMax * 0.35f && frac <= fracMax); // 6432
-        { float bestMean6456 = mean; float bestFrac6456 = frac; int bestIx6456 = 3, bestIy6456 = 3; const float sh6456[7] = { -1.5f, -1.0f, -0.5f, 0.0f, 0.5f, 1.0f, 1.5f }; for (int ix = 0; ix < 7; ix++) { for (int iy = 0; iy < 7; iy++) { if (ix == 3 && iy == 3) continue; float dxf = sh6456[ix]; float dyf = sh6456[iy]; long ssum = 0; int chg = 0; int cnt = 0; for (int yy = 2; yy < GH - 2; yy++) { for (int xx = 2; xx < GW - 2; xx++) { float sx = (float)xx + dxf; float sy = (float)yy + dyf; int x0 = (int)floorf(sx); int y0 = (int)floorf(sy); float tx = sx - (float)x0; float ty = sy - (float)y0; float pv = (float)g_dupPrev[y0*GW+x0] * (1.0f - tx) * (1.0f - ty) + (float)g_dupPrev[y0*GW+x0+1] * tx * (1.0f - ty) + (float)g_dupPrev[(y0+1)*GW+x0] * (1.0f - tx) * ty + (float)g_dupPrev[(y0+1)*GW+x0+1] * tx * ty; float dd = fabsf((float)cur[yy*GW+xx] - pv); ssum += (long)(dd + 0.5f); if (dd > 4.0f) chg++; cnt++; } } if (cnt > 0) { float sm = (float)ssum / (float)cnt; float sf = (float)chg / (float)cnt; if (sm < bestMean6456) { bestMean6456 = sm; bestFrac6456 = sf; bestIx6456 = ix; bestIy6456 = iy; } } } } dup = (bestMean6456 <= meanMax * 0.35f && bestFrac6456 <= fracMax); g_dupShiftMean = bestMean6456; { float dxs = sh6456[bestIx6456] * (float)w / (float)GW; float dys = sh6456[bestIy6456] * (float)h / (float)GH; g_dupShiftPx6474 = sqrtf(dxs * dxs + dys * dys); } } // 6456/6474 bester Versatz + Versatz in Quell-px
-        statMean6474 = mean; statFrac6474 = frac; statShift6474 = g_dupShiftMean; statValid6474 = YES;
-        if (hadPrevOut6475) *hadPrevOut6475 = YES;
+    if (!okSamp) return NO;
+    BOOL globalOK = NO, localOK = NO, hadPrev = NO;
+    if (g_prev10Valid6478 && g_prev10W6478 == w && g_prev10H6478 == h) {
+        hadPrev = YES;
+        int d10[48*27]; long sum10 = 0; int changed = 0; int hist[1024]; memset(hist, 0, sizeof(hist)); int maxd = 0;
+        for (int i = 0; i < 1296; i++) { int d = (int)cur10[i] - (int)g_prev10_6478[i]; if (d < 0) d = -d; d10[i] = d; sum10 += d; if (d > 16) changed++; hist[d]++; if (d > maxd) maxd = d; }
+        double mean10 = (double)sum10 / 1296.0, mean8 = mean10 / 4.0, frac = (double)changed / 1296.0;
+        int want = (int)(1296 * 0.95), acc = 0, p95 = 0; for (int bb = 0; bb < 1024; bb++) { acc += hist[bb]; if (acc >= want) { p95 = bb; break; } }
+        // groesster Cluster geaenderter Zellen (4-Nachbarschaft)
+        uint8_t vis[48*27]; memset(vis, 0, sizeof(vis)); int largest = 0; int st[48*27];
+        for (int i = 0; i < 1296; i++) { if (d10[i] <= 16 || vis[i]) continue; int sp = 0, cnt = 0; st[sp++] = i; vis[i] = 1; while (sp > 0) { int c = st[--sp]; cnt++; int cx = c % GW, cy = c / GW; int nb[4] = { cx > 0 ? c - 1 : -1, cx < GW - 1 ? c + 1 : -1, cy > 0 ? c - GW : -1, cy < GH - 1 ? c + GW : -1 }; for (int k = 0; k < 4; k++) { int n = nb[k]; if (n >= 0 && !vis[n] && d10[n] > 16) { vis[n] = 1; st[sp++] = n; } } } if (cnt > largest) largest = cnt; }
+        // geaenderte 3x3-Tiles (16x9), Mittel > 16 (10-Bit) und deren groesster Cluster
+        BOOL tch[16*9]; for (int ty = 0; ty < 9; ty++) for (int tx = 0; tx < 16; tx++) { int sm = 0; for (int dy = 0; dy < 3; dy++) for (int dx = 0; dx < 3; dx++) sm += d10[(ty * 3 + dy) * GW + tx * 3 + dx]; tch[ty * 16 + tx] = ((sm / 9) > 16); }
+        uint8_t visT[16*9]; memset(visT, 0, sizeof(visT)); int largestT = 0; int stT[16*9];
+        for (int i = 0; i < 144; i++) { if (!tch[i] || visT[i]) continue; int sp = 0, cnt = 0; stT[sp++] = i; visT[i] = 1; while (sp > 0) { int c = stT[--sp]; cnt++; int cx = c % 16, cy = c / 16; int nb[4] = { cx > 0 ? c - 1 : -1, cx < 15 ? c + 1 : -1, cy > 0 ? c - 16 : -1, cy < 8 ? c + 16 : -1 }; for (int k = 0; k < 4; k++) { int n = nb[k]; if (n >= 0 && !visT[n] && tch[n]) { visT[n] = 1; stT[sp++] = n; } } } if (cnt > largestT) largestT = cnt; }
+        // 96x54-Diagnose
+        int hiMax = 0, hiCnt = 0; for (int i = 0; i < 96*54; i++) { int d = (int)curHi10[i] - (int)g_prevHi10_6478[i]; if (d < 0) d = -d; if (d > hiMax) hiMax = d; if (d > 16) hiCnt++; }
+        // Versatzsuche (10-Bit) fuer globale Repeat-Aehnlichkeit
+        double bestMean10 = mean10; int bestIx = 3, bestIy = 3; const float sh[7] = { -1.5f, -1.0f, -0.5f, 0.0f, 0.5f, 1.0f, 1.5f };
+        for (int ix = 0; ix < 7; ix++) for (int iy = 0; iy < 7; iy++) { if (ix == 3 && iy == 3) continue; float dxf = sh[ix], dyf = sh[iy]; long ssum = 0; int cnt = 0; for (int yy = 2; yy < GH - 2; yy++) for (int xx = 2; xx < GW - 2; xx++) { float sx = (float)xx + dxf, sy = (float)yy + dyf; int x0 = (int)floorf(sx), y0 = (int)floorf(sy); float tx = sx - (float)x0, ty = sy - (float)y0; float pv = (float)g_prev10_6478[y0*GW+x0] * (1.0f - tx) * (1.0f - ty) + (float)g_prev10_6478[y0*GW+x0+1] * tx * (1.0f - ty) + (float)g_prev10_6478[(y0+1)*GW+x0] * (1.0f - tx) * ty + (float)g_prev10_6478[(y0+1)*GW+x0+1] * tx * ty; ssum += (long)(fabsf((float)cur10[yy*GW+xx] - pv) + 0.5f); cnt++; } float sm = (float)ssum / (float)cnt; if (sm < bestMean10) { bestMean10 = sm; bestIx = ix; bestIy = iy; } }
+        float dxs = sh[bestIx] * (float)w / (float)GW, dys = sh[bestIy] * (float)h / (float)GH; float shiftPx = sqrtf(dxs * dxs + dys * dys);
+        globalOK = (mean8 <= 2.0 && frac <= 0.02 && shiftPx <= 1.0f);
+        int singleStrong = 0, pairStrong = 0; // 6478 abgestuftes lokales Veto: Einzelzelle >=8 (8-Bit), 2 benachbarte Zellen je >=3 (8-Bit)
+        for (int i = 0; i < 1296; i++) { if (d10[i] > 32) singleStrong++; int cx = i % GW; if (cx < GW - 1 && d10[i] > 12 && d10[i + 1] > 12) pairStrong++; if (i + GW < 1296 && d10[i] > 12 && d10[i + GW] > 12) pairStrong++; }
+        localOK = (largest < 3 && largestT < 2 && singleStrong == 0 && pairStrong == 0);
+        g_lastMean8_6478 = mean8; g_lastFrac8_6478 = frac; g_lastP95Cell8_6478 = (double)p95 / 4.0; g_lastMaxCell8_6478 = maxd / 4; g_lastChangedCells6478 = changed; g_lastCluster6478 = largest; g_lastTileCluster6478 = largestT; g_lastHiresMax8_6478 = hiMax / 4; g_lastHiresCnt6478 = hiCnt; g_lastShiftPxInt6478 = (int)(shiftPx + 0.5f);
+        g_cmpCnt6478++;
+        double p958 = (double)p95 / 4.0, hi8 = (double)hiMax / 4.0, max8 = (double)(maxd / 4);
+        g_sumMean8_6478 += mean8; g_sumP95_6478 += p958; g_sumCluster6478 += largest;
+        if (mean8 > g_maxMean8_6478) g_maxMean8_6478 = mean8; if (p958 > g_maxP95_6478) g_maxP95_6478 = p958; if (max8 > g_maxCell8_6478) g_maxCell8_6478 = max8; if (largest > g_maxCluster6478) g_maxCluster6478 = largest; if (largestT > g_maxTileCluster6478) g_maxTileCluster6478 = largestT; if (hi8 > g_maxHires6478) g_maxHires6478 = hi8; if (hiCnt > g_maxHiresCnt6478) g_maxHiresCnt6478 = hiCnt;
+        if (globalOK) { g_globalOKCnt6478++; if (!localOK) g_localRejCnt6478++; else { g_confCnt6478++; if (mean8 > g_confMaxMean8_6478) g_confMaxMean8_6478 = mean8; if (largest > g_confMaxCluster6478) g_confMaxCluster6478 = largest; if (largestT > g_confMaxTile6478) g_confMaxTile6478 = largestT; if (hi8 > g_confMaxHires6478) g_confMaxHires6478 = hi8; if (maxd / 4 > g_confMaxCell6478) g_confMaxCell6478 = maxd / 4; } }
+        else { g_uniqByGlobalCnt6478++; if (largest < g_uniqMinCluster6478) g_uniqMinCluster6478 = largest; if (mean8 < g_uniqMinMean8_6478) g_uniqMinMean8_6478 = mean8; if (hiMax < g_uniqMinHires6478) g_uniqMinHires6478 = hiMax; }
     }
-    if (statValid6474) { // 6474 Verteilungen: Dup-Klasse (alte Metrik) vs Non-Dup, plus Strict-Kandidat (mean<=2, frac<=0.02, shiftPx<=1)
-        BOOL strict6474 = (statMean6474 <= 2.0f && statFrac6474 <= 0.02f && g_dupShiftPx6474 <= 1.0f);
-        if (strictOut6475) *strictOut6475 = strict6474;
-        if (strict6474) g_strictCnt6474++;
-        if (dup) { g_dCnt6474++; g_dSumMean6474 += statMean6474; g_dSumFrac6474 += statFrac6474; g_dSumShift6474 += statShift6474; if (statMean6474 > g_dMaxMean6474) g_dMaxMean6474 = statMean6474; if (statFrac6474 > g_dMaxFrac6474) g_dMaxFrac6474 = statFrac6474; }
-        else { g_uCnt6474++; g_uSumMean6474 += statMean6474; g_uSumFrac6474 += statFrac6474; g_uSumShift6474 += statShift6474; if (statMean6474 < g_uMinMean6474) g_uMinMean6474 = statMean6474; if (statFrac6474 < g_uMinFrac6474) g_uMinFrac6474 = statFrac6474; }
-    }
-    memcpy(g_dupPrev, cur, sizeof(cur)); g_dupPrevW = w; g_dupPrevH = h; g_dupPrevValid = YES; // 6475 Referenz = unmittelbar vorheriges decodiertes Frame (jedes Frame)
-    return dup;
+    memcpy(g_prev10_6478, cur10, sizeof(cur10)); memcpy(g_prevHi10_6478, curHi10, sizeof(curHi10)); g_prev10Valid6478 = YES; g_prev10W6478 = w; g_prev10H6478 = h;
+    if (globalOKOut) *globalOKOut = globalOK; if (localOKOut) *localOKOut = localOK; if (hadPrevOut) *hadPrevOut = hadPrev;
+    return (hadPrev && globalOK && localOK);
 }
 
 // 6477 PQ-Testmuster: absolute Nits -> ST2084 inverse EOTF -> lineare RGB -> BT.2020 NCL YCbCr -> limited 10-bit P010 (x420)
@@ -8847,15 +8895,23 @@ static void outputCallback(void *decompressionOutputRefCon,
         // building latency.
         if (pxfUpscaleMode > 0) {
             PXFSRInitQueue();
-            BOOL strictDup6475 = NO, hadPrev6475 = NO, candidate6475 = NO, dupEnable6475 = YES; // 6475 Klassifikation vs unmittelbar vorheriges Frame
+            BOOL globalOK6478 = NO, localOK6478 = NO, hadPrev6475 = NO, dupEnable6475 = YES; // 6478 Klassifikation v2 (10-Bit + lokale Aenderung)
             {
                 NSUserDefaults *udDup = [NSUserDefaults standardUserDefaults];
                 dupEnable6475 = [udDup objectForKey:@"px.dupSkip"] ? [udDup boolForKey:@"px.dupSkip"] : YES;
-                if (dupEnable6475) { candidate6475 = PXIsDuplicateDecodedFrame(imageBuffer, 38.0f, 0.55f, &strictDup6475, &hadPrev6475); if (candidate6475) g_pDupSkip++; } // 6475 Kandidat nur Metrik
+                if (dupEnable6475) { (void)PXClassifyFrame6478(imageBuffer, &globalOK6478, &localOK6478, &hadPrev6475); if (globalOK6478) g_pDupSkip++; } // dupSkip = globalOK-Metrik
             }
             CMTime ptsDup6475 = presentationTimeStamp;
             if (!CMTIME_IS_VALID(ptsDup6475) || !CMTIME_IS_NUMERIC(ptsDup6475)) ptsDup6475 = CMClockGetTime(CMClockGetHostTimeClock()); // 6469/6475 Fallback Host-Uhr
-            BOOL confirmedDup6475 = (dupEnable6475 && hadPrev6475 && strictDup6475 && g_ownerValid6475);
+            BOOL confirmedDup6475 = (dupEnable6475 && hadPrev6475 && globalOK6478 && localOK6478 && g_ownerValid6475);
+            if (confirmedDup6475) { // 6478 Audit-Refresh: 100 ms ohne Unique (10 Hz) oder 8 Dups in Folge -> aktuelles Frame als Unique verarbeiten
+                NSUserDefaults *udA = [NSUserDefaults standardUserDefaults];
+                int auditOn = [udA objectForKey:@"px.dupAudit"] ? (int)[udA integerForKey:@"px.dupAudit"] : 1;
+                CFAbsoluteTime nowA = CFAbsoluteTimeGetCurrent();
+                g_dupRun6478++;
+                if (auditOn && (g_dupRun6478 >= 8 || (g_lastNonDupT6478 > 0 && nowA - g_lastNonDupT6478 >= 0.100))) { confirmedDup6475 = NO; g_dupRun6478 = 0; g_pAuditForced6478++; }
+            }
+            if (!confirmedDup6475) { g_dupRun6478 = 0; g_lastNonDupT6478 = CFAbsoluteTimeGetCurrent(); }
             if (!confirmedDup6475) {
                 g_ownerUid6475 = ++g_nextUid6475; g_ownerValid6475 = YES; // 6475 neue Unique-Identitaet
                 CVPixelBufferRef input = (CVPixelBufferRef)imageBuffer;
