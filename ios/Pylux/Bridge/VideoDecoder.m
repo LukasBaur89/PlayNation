@@ -8569,7 +8569,7 @@ static void outputCallback(void *decompressionOutputRefCon,
                         g_pDupSkip++;
                         if (g_pTb6465) { if (filtered) CVPixelBufferRelease(filtered); return; } // 6465 Dup: Layer haelt Bild (Dauer 1/30)
                         CMTime ptsD = presentationTimeStamp;
-                        if (!CMTIME_IS_VALID(ptsD) || !CMTIME_IS_NUMERIC(ptsD)) ptsD = CMTimeMake((int64_t)dec.framesDecoded, 90000);
+                        if (!CMTIME_IS_VALID(ptsD) || !CMTIME_IS_NUMERIC(ptsD)) ptsD = CMTimeMake((int64_t)(CFAbsoluteTimeGetCurrent() * 90000.0), 90000) // 6468 Echtzeit-Fallback;
                         BOOL pacerOnD = [udDup objectForKey:@"px.pacer"] ? [udDup boolForKey:@"px.pacer"] : YES; // 6409/6413
                         if (pacerOnD) {
                             CVPixelBufferRef holdD = NULL;
@@ -8596,7 +8596,7 @@ static void outputCallback(void *decompressionOutputRefCon,
                 CFRetain(input); // Ownership geht an die Mailbox
                 CMTime pts = presentationTimeStamp;
                 if (!CMTIME_IS_VALID(pts) || !CMTIME_IS_NUMERIC(pts)) {
-                    pts = CMTimeMake((int64_t)dec.framesDecoded, 90000);
+                    pts = CMTimeMake((int64_t)(CFAbsoluteTimeGetCurrent() * 90000.0), 90000) // 6468 Echtzeit-Fallback;
                 }
                 PXFSRMailboxOffer(input, pts, dec.framesDecoded, layer);
             }
@@ -8610,7 +8610,7 @@ static void outputCallback(void *decompressionOutputRefCon,
             // Order: duration, presentationTimeStamp, decodeTimeStamp (not PTS first).
             CMTime pts = presentationTimeStamp;
             if (!CMTIME_IS_VALID(pts) || !CMTIME_IS_NUMERIC(pts)) {
-                pts = CMTimeMake((int64_t)dec.framesDecoded, 90000);
+                pts = CMTimeMake((int64_t)(CFAbsoluteTimeGetCurrent() * 90000.0), 90000) // 6468 Echtzeit-Fallback;
             }
             CMSampleTimingInfo timing = {
                 .duration = kCMTimeInvalid, // 6457fix2 zurueck (Raster-PTS fror Layer ein)
@@ -8932,7 +8932,7 @@ static uint8_t h265NALType(const uint8_t *nal, size_t len) {
     CMSampleBufferRef sampleBuf = NULL;
     CMSampleTimingInfo timing = {
         .duration = kCMTimeInvalid, // 6457fix2 zurueck (Raster-PTS fror Layer ein)
-        .presentationTimeStamp = CMTimeMake(self.presentationTimeStamp, 90000),
+        .presentationTimeStamp = CMTimeMake((int64_t)(CFAbsoluteTimeGetCurrent() * 90000.0), 90000), // 6468 echte Host-Zeit als Decoder-PTS (vorher Frame-Zaehler/90000)
         .decodeTimeStamp = kCMTimeInvalid
     };
     err = CMSampleBufferCreate(kCFAllocatorDefault, blockBuf, TRUE, NULL, NULL, self.formatDesc, 1, 1, &timing, 0, NULL, &sampleBuf);
