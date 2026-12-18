@@ -311,6 +311,12 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.ptsGrid"];
         } else if ([k isEqualToString:@"stage2Shed"] || [k isEqualToString:@"px.stage2Shed"]) { // 6487 A/B: unter Druck optionale Stage-2-Paesse (Piper-Fusion, Spatial-Detail, RCAS) ueberspringen
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.stage2Shed"];
+        } else if ([k isEqualToString:@"spatFallback"] || [k isEqualToString:@"px.spatFallback"]) { // 6488 A/B: Extra-Spatial-Detail-Scaler wenn Piper fehlt (Default aus)
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.spatFallback"];
+        } else if ([k isEqualToString:@"liveSnapshot"] || [k isEqualToString:@"px.liveSnapshot"]) { // 6488 Monitoring live.jpg (Default aus, opt-in)
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.liveSnapshot"];
+        } else if ([k isEqualToString:@"perfRings"] || [k isEqualToString:@"px.perfRings"]) { // 6488 Ring-Exporte events/inputs/outputs.json (Default aus, opt-in)
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.perfRings"];
         } else if ([k isEqualToString:@"saturation"] || [k isEqualToString:@"px.saturation"]) { // 6344
             float f = [v floatValue];
             if (f < 0.65f) f = 0.65f;
@@ -701,6 +707,7 @@ static CVPixelBufferRef PXCreateFilteredBuffer(CVPixelBufferRef src) {
 // (pymobiledevice3 apps pull --mobdev2-host ... Documents/live.jpg) and follow
 // the picture without a cable.
 static void PXWriteLiveSnapshot(CVPixelBufferRef src) {
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"px.liveSnapshot"]) return; // 6488 Monitoring standardmaessig aus (opt-in)
     static CFAbsoluteTime sLast = 0;
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (now - sLast < 1.2) return;
@@ -3941,7 +3948,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                         }
                     }
                     BOOL shed6487 = NO; // 6487 unter Druck optionale Stage-2-Paesse ueberspringen (Kernrekonstruktion bleibt)
-                    { NSUserDefaults *udS6487 = [NSUserDefaults standardUserDefaults]; int shedOn6487 = [udS6487 objectForKey:@"px.stage2Shed"] ? (int)[udS6487 integerForKey:@"px.stage2Shed"] : 1; if (shedOn6487 != 0) { if (!g_piperPressure6482 && (g_hasPendingUnique6482 || g_p95_1s6483 > 33.0 || g_rendOver50W6478 > 0)) g_piperPressure6482 = YES; shed6487 = g_piperPressure6482; } if (shed6487) g_pShed6487++; g_shedLast6487 = shed6487 ? 1 : 0; }
+                    { NSUserDefaults *udS6487 = [NSUserDefaults standardUserDefaults]; int shedOn6487 = [udS6487 objectForKey:@"px.stage2Shed"] ? (int)[udS6487 integerForKey:@"px.stage2Shed"] : 0; if (shedOn6487 != 0) { if (!g_piperPressure6482 && (g_hasPendingUnique6482 || g_p95_1s6483 > 33.0 || g_rendOver50W6478 > 0)) g_piperPressure6482 = YES; shed6487 = g_piperPressure6482; } if (shed6487) g_pShed6487++; g_shedLast6487 = shed6487 ? 1 : 0; }
                     if (!useTemp || _tOut1080) { // 6370: 1080p-Zwischenstufe -> Spatial aufs Panel
                         _scaler.colorTexture = (useTemp && _tOut1080) ? _texTempOut : srcTex; // 6370
                         _scaler.outputTexture = _texRcas;
@@ -4008,7 +4015,8 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                               }
                           }
                       }
-                      if (!aiTex && useTemp && spatAmt > 0.001f && !shed6487 && _texSpatOut && _scaler && _detailPipe) { // 6400 Spatial-Detail (beide Modi); 6487 unter Druck aus
+                      BOOL spatFb6488 = [udC objectForKey:@"px.spatFallback"] ? ([udC integerForKey:@"px.spatFallback"] != 0) : NO; // 6488 Extra-Scaler-Fallback standardmaessig aus
+                      if (!aiTex && useTemp && spatAmt > 0.001f && !shed6487 && spatFb6488 && _texSpatOut && _scaler && _detailPipe) { // 6400 Spatial-Detail (opt-in)
                           _scaler.colorTexture = srcTex;
                           _scaler.outputTexture = _texSpatOut;
                           [_scaler encodeToCommandBuffer:cb];
@@ -7003,21 +7011,25 @@ static void PXPerfTickSample(void) {
     g_lastP95Render6482 = rP95_6478; // 6482 Druck-Entscheidung
     double p951s6483 = 0; { int nw6483 = g_winRendN6483; if (nw6483 > 0) { double tw6483[128]; memcpy(tw6483, g_winRend6483, sizeof(double) * (size_t)nw6483); qsort(tw6483, (size_t)nw6483, sizeof(double), PXCmpD6478); p951s6483 = tw6483[(int)(0.95 * (nw6483 - 1))]; } } g_p95_1s6483 = p951s6483; // 6483 1s-Fenster-p95
     { int calmOk6483 = (!g_hasPendingUnique6482 && p951s6483 > 0.0 && p951s6483 < 30.0 && g_rendOver40W6478 == 0 && (g_pContUniq6479 - g_pSecLastContUniq6479) == 0); if (calmOk6483) { g_calmWins6483++; if (g_calmWins6483 >= 2 && g_piperPressure6482) { g_piperPressure6482 = NO; g_calmWins6483 = 0; g_piperSlowResume6484 = YES; } } else g_calmWins6483 = 0; } // 6483 Hysterese 2 ruhige 1s-Fenster
-    NSMutableArray *inOut6484 = [NSMutableArray arrayWithCapacity:192]; // 6484 Input-Ring-Export
+    BOOL ringsOn6488 = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.perfRings"]; // 6488 Ring-Exporte nur opt-in
+    NSMutableArray *inOut6484 = nil;
+    if (ringsOn6488) { inOut6484 = [NSMutableArray arrayWithCapacity:192];
     @synchronized ([NSNull null]) {
         int totI6484 = g_inCount6484; int cntI6484 = totI6484 < 192 ? totI6484 : 192;
         for (int kI6484 = 0; kI6484 < cntI6484; kI6484++) { int ixI6484 = (g_inIdx6484 - cntI6484 + kI6484 + 256 * 16) % 256; PXIn6484 eI6484 = g_inRing6484[ixI6484]; [inOut6484 addObject:@{@"seq": @(eI6484.seq), @"ptsMs": @(eI6484.ptsMs), @"t": @(eI6484.tArr), @"cls": @(eI6484.cls), @"mean8": @(eI6484.mean8), @"frac": @(eI6484.frac), @"maxCell8": @(eI6484.maxCell8), @"cluster": @(eI6484.cluster), @"tile": @(eI6484.tileCluster), @"hires": @(eI6484.hires), @"rawMs": @(eI6484.rawPtsMs), @"gridMs": @(eI6484.gridPtsMs), @"phaseErrMs": @(eI6484.phaseErrMs), @"slot": @(eI6484.slot), @"rawSlot": @(eI6484.rawSlot), @"monoFix": @(eI6484.monoFix), @"flowMag": @(eI6484.flowMag)}]; }
-    }
-    NSMutableArray *outOut6486 = [NSMutableArray arrayWithCapacity:192]; // 6486 Output-Ring-Export
+    } }
+    NSMutableArray *outOut6486 = nil;
+    if (ringsOn6488) { outOut6486 = [NSMutableArray arrayWithCapacity:192];
     @synchronized ([NSNull null]) {
         int totO6486 = g_outCount6486; int cntO6486 = totO6486 < 192 ? totO6486 : 192;
         for (int kO6486 = 0; kO6486 < cntO6486; kO6486++) { int ixO6486 = (g_outIdx6486 - cntO6486 + kO6486 + 256 * 16) % 256; PXOut6486 eO6486 = g_outRing6486[ixO6486]; [outOut6486 addObject:@{@"ptsMs": @(eO6486.ptsMs), @"slot": @(eO6486.slot), @"tag": @(eO6486.tag), @"srcUid": @(eO6486.srcUid), @"srcSlot": @(eO6486.srcSlot), @"t": @(eO6486.t)}]; }
-    }
-    NSMutableArray *evOut6483 = [NSMutableArray arrayWithCapacity:192]; // 6483 Event-Export
+    } }
+    NSMutableArray *evOut6483 = nil;
+    if (ringsOn6488) { evOut6483 = [NSMutableArray arrayWithCapacity:192];
     @synchronized ([NSNull null]) {
         int tot6483 = g_evCount6483; int cnt6483 = tot6483 < 192 ? tot6483 : 192;
         for (int k6483 = 0; k6483 < cnt6483; k6483++) { int ix6483 = (g_evIdx6483 - cnt6483 + k6483 + 256 * 16) % 256; PXEv6483 e6483 = g_evRing6483[ix6483]; [evOut6483 addObject:@{@"uid": @(e6483.uid), @"ptsMs": @(e6483.ptsMs), @"t": @(e6483.tEvt), @"rMs": @(e6483.renderMs), @"s1": @(e6483.s1), @"s2": @(e6483.s2), @"flow": @(e6483.flowMs), @"fl": @(e6483.flags), @"cont": @(e6483.cont), @"pend": @(e6483.pend), @"pip": @(e6483.pip)}]; }
-    }
+    } }
     double s1P95_6482 = 0, s2P95_6482 = 0; // 6482 Stage-P95 aus Ringen
     { int n1 = g_s1N6482; if (n1 > 0) { double t1[240]; memcpy(t1, g_s1Ring6482, sizeof(double) * (size_t)n1); qsort(t1, (size_t)n1, sizeof(double), PXCmpD6478); s1P95_6482 = t1[(int)(0.95 * (n1 - 1))]; } int n2 = g_s2N6482; if (n2 > 0) { double t2[240]; memcpy(t2, g_s2Ring6482, sizeof(double) * (size_t)n2); qsort(t2, (size_t)n2, sizeof(double), PXCmpD6478); s2P95_6482 = t2[(int)(0.95 * (n2 - 1))]; } }
     NSDictionary *d = @{
@@ -7154,7 +7166,8 @@ static void PXPerfTickSample(void) {
         @"inN": @(g_inCount6484), @"piperSlowResume": @(g_piperSlowResume6484 ? 1 : 0), // 6484
         @"ptsGrid": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.ptsGrid"]), @"slotSkip": @((double)(g_pSlotSkip6485 - g_pSecLastSlotSkip6485) / dt), @"monotonicFix": @((double)(g_pMonotonicFix6485 - g_pSecLastMonotonicFix6485) / dt), @"phaseErrMs": @(g_lastPhaseErrMs6485), @"gridSlot": @(g_lastSlot6485), // 6485 PTS-Gitter
         @"outN": @(g_outCount6486), @"rawSlot": @(g_lastRawSlot6485), @"monoFixLast": @(g_lastMonotonicFixed6485), // 6486
-        @"shed6487": @(g_shedLast6487), @"shedFps": @((double)(g_pShed6487 - g_pSecLastShed6487) / dt), @"stage2Shed": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.stage2Shed"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.stage2Shed"] : 1), // 6487
+        @"shed6487": @(g_shedLast6487), @"shedFps": @((double)(g_pShed6487 - g_pSecLastShed6487) / dt), @"stage2Shed": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.stage2Shed"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.stage2Shed"] : 0), // 6487/6488 Default aus
+        @"spatFallback": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.spatFallback"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.spatFallback"] : 0), @"liveSnapshot": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.liveSnapshot"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.liveSnapshot"] : 0), @"perfRings": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.perfRings"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.perfRings"] : 0), // 6488
         @"vuiOK": @(g_vui6474OK), @"vuiSig": @(g_vuiSigType6474), @"vuiFull": @(g_vuiRange6474), @"vuiColDesc": @(g_vuiColDesc6474), @"vuiPrim": @(g_vuiPrim6474), @"vuiXfer": @(g_vuiXfer6474), @"vuiMat": @(g_vuiMat6474), @"spsW": @(g_spsW6474), @"spsH": @(g_spsH6474), @"spsBit": @(g_spsBit6474), @"spsId": @(g_spsId6474), @"spsChg": @(g_spsChg6474), @"spsHex": g_spsHex6474, @"codec265": @(g_codec2656474), // 6474 Bitstream-Wahrheit
         @"srcMeta0": g_srcMetaInit6473 ? [g_srcMetaInit6473 copy] : @"", @"outMeta": g_outMeta6474, // 6474 pristine f0-f2 + Output-FD
         @"scrPot": @(g_scrPot6474), @"scrCur": @(g_scrCur6474), @"refMode": @(g_refMode6474), @"layerReady": @(g_layerReady6474), @"layerTb": @(g_layerTb6474), @"layerGrav": g_layerGrav6474 ?: @"", // 6474 Fenster-Screen + Layer
@@ -7206,12 +7219,9 @@ static void PXPerfTickSample(void) {
         if (!docs.length) return;
         NSData *json = [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
         if (json) [json writeToFile:[docs stringByAppendingPathComponent:@"perf.json"] atomically:YES];
-        NSData *evj6483 = [NSJSONSerialization dataWithJSONObject:evOut6483 options:0 error:nil];
-        if (evj6483) [evj6483 writeToFile:[docs stringByAppendingPathComponent:@"events.json"] atomically:YES];
-        NSData *inj6484 = [NSJSONSerialization dataWithJSONObject:inOut6484 options:0 error:nil];
-        if (inj6484) [inj6484 writeToFile:[docs stringByAppendingPathComponent:@"inputs.json"] atomically:YES];
-        NSData *outj6486 = [NSJSONSerialization dataWithJSONObject:outOut6486 options:0 error:nil];
-        if (outj6486) [outj6486 writeToFile:[docs stringByAppendingPathComponent:@"outputs.json"] atomically:YES];
+        if (evOut6483) { NSData *evj6483 = [NSJSONSerialization dataWithJSONObject:evOut6483 options:0 error:nil]; if (evj6483) [evj6483 writeToFile:[docs stringByAppendingPathComponent:@"events.json"] atomically:YES]; }
+        if (inOut6484) { NSData *inj6484 = [NSJSONSerialization dataWithJSONObject:inOut6484 options:0 error:nil]; if (inj6484) [inj6484 writeToFile:[docs stringByAppendingPathComponent:@"inputs.json"] atomically:YES]; }
+        if (outOut6486) { NSData *outj6486 = [NSJSONSerialization dataWithJSONObject:outOut6486 options:0 error:nil]; if (outj6486) [outj6486 writeToFile:[docs stringByAppendingPathComponent:@"outputs.json"] atomically:YES]; }
     });
     g_pSecTicks = 0; g_pSecPresents = 0; g_pSecInterp = 0; g_pSecRenderMs = 0;
     g_pSecStart = now;
