@@ -6551,6 +6551,7 @@ static float g_dupShiftMean; // 6434 Diagnose GM-versetzt
 static __weak AVSampleBufferDisplayLayer *g_pAvLayer; // 6409 Pacer-Ziel
 static CMTimebaseRef g_pTb6465 = NULL; static __weak AVSampleBufferDisplayLayer *g_pTbLayer6465 = nil; // 6465 Zeitbasis (Host-Clock), ein Sample je Unique-Frame
 static double g_dbgPts6465 = 0, g_dbgTb6465 = 0, g_dbgDiff6465 = 0; static uint64_t g_dbgLate6465 = 0, g_dbgNotReady6465 = 0; // 6465 Debug
+static CMTime g_lastEnqPts6466 = kCMTimeInvalid; static uint64_t g_dbgDupPts6466 = 0; // 6466 idempotenter Enqueue + Zaehler
 static CVPixelBufferRef g_pPaceQPB[5]; static CMTime g_pPaceQPts[5]; static uint64_t g_pPaceQNum[5]; static int g_pPaceQCount; // 6413 Dejitter-FIFO (6459 Tiefe 5)
 static void PX_PacePush(CVPixelBufferRef pb, CMTime pts, uint64_t num) { // 6413
     @synchronized ([NSNull null]) {
@@ -6843,7 +6844,7 @@ static void PXPerfTickSample(void) {
         @"adaptResize": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveResize"] == nil || [[NSUserDefaults standardUserDefaults] boolForKey:@"px.adaptiveResize"]),
         @"tmpAA": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.temporalAA"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.temporalAAStrength"] : 0.0), // 6324
         @"hdrLin": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.hdrLinear"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 0.0), // 6327: Gain-Wert
-        @"dbgPts": @(g_dbgPts6465), @"dbgTb": @(g_dbgTb6465), @"dbgDiff": @(g_dbgDiff6465), @"dbgLate": @(g_dbgLate6465), @"dbgNotReady": @(g_dbgNotReady6465), // 6465 Debug
+        @"dbgPts": @(g_dbgPts6465), @"dbgTb": @(g_dbgTb6465), @"dbgDiff": @(g_dbgDiff6465), @"dbgLate": @(g_dbgLate6465), @"dbgNotReady": @(g_dbgNotReady6465), @"dbgDupPts": @(g_dbgDupPts6466), // 6465/6466 Debug
         @"linActive": @(g_linActive6455), // 6455
         @"shadowLift": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0), // 6331
         @"paperWhite": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0), // 6333
@@ -8344,14 +8345,16 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
             if (CMTimebaseCreateWithSourceClock(kCFAllocatorDefault, CMClockGetHostTimeClock(), &tb) == noErr && tb) {
                 g_pTb6465 = tb; g_pTbLayer6465 = layer;
                 layer.controlTimebase = tb;
-                CMTime init = CMTimeSubtract(pts, CMTimeMake(2, 30)); // 6465 66.7 ms Anfangs-Puffer
+                g_lastEnqPts6466 = kCMTimeInvalid; // 6466 neuer Stream/Timeline
+                CMTime init = CMTimeSubtract(pts, CMTimeMake(10, 100)); // 6466 100 ms Lead (3 Frames)
                 CMTimebaseSetRateAndAnchorTime(tb, 1.0, init, CMClockGetTime(CMClockGetHostTimeClock()));
             }
         }
     }
     if (g_pTb6465) { // 6465 spaete/abgelaufene Samples verwerfen statt nachreichen
         CMTime nowM = CMTimebaseGetTime(g_pTb6465);
-        g_dbgPts6465 = CMTimeGetSeconds(pts); g_dbgTb6465 = CMTimeGetSeconds(nowM); g_dbgDiff6465 = g_dbgPts6465 - g_dbgTb6465; if (CMTimeCompare(CMTimeAdd(pts, CMTimeMake(1, 30)), nowM) <= 0 || CMTimeCompare(pts, CMTimeSubtract(nowM, CMTimeMake(1, 120))) < 0) { g_dbgLate6465++; g_pAvDrop++; g_pSecAvDrop++; return; }
+        if (CMTIME_IS_VALID(g_lastEnqPts6466) && CMTimeCompare(pts, g_lastEnqPts6466) <= 0) { g_dbgDupPts6466++; return; } // 6466 Doppel-Submit derselben PTS verwerfen
+        g_dbgPts6465 = CMTimeGetSeconds(pts); g_dbgTb6465 = CMTimeGetSeconds(nowM); g_dbgDiff6465 = g_dbgPts6465 - g_dbgTb6465; if (CMTimeCompare(CMTimeAdd(pts, CMTimeMake(1, 30)), nowM) <= 0) { g_dbgLate6465++; g_pAvDrop++; g_pSecAvDrop++; return; } // 6466 nur abgelaufene Intervalle verwerfen
     }
     if (!layer.readyForMoreMediaData) {
         g_dbgNotReady6465++;
@@ -8384,6 +8387,7 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
             CFRelease(sbuf);
         });
     }
+    if (g_pTb6465) g_lastEnqPts6466 = pts; // 6466 letzte erfolgreich eingereichte PTS
 }
 
 static dispatch_queue_t gPXFSRQueue;
