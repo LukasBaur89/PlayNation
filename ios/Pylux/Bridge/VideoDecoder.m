@@ -1884,6 +1884,7 @@ static NSString *PXFSRShaderSource(void) {
      "                          uint2 ip [[thread_position_in_grid]]) {\n"
      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
      "    int cx6449 = clamp((int)ip.x, 12, (int)size.x - 13); float xw6449 = 1.0; if (ip.x < 12u) xw6449 = (float)ip.x / 12.0; else if (ip.x > size.x - 13u) xw6449 = (float)(size.x - 1u - ip.x) / 12.0; float3 rgb = mix(src.read(uint2(cx6449, ip.y)).rgb, src.read(ip).rgb, xw6449); // 6449 X-Blend-Rampe // 6444 Y eigene Texel // 6443 Y-Blend-Rampe // 6442 Y-Spiegelung // 6436 Rand-Replikation\n"
+     "    rgb *= float3(0.97, 1.0, 1.04); // 6455 Weissabgleich (Nicht-Lin)\n"
      "    float y = 0.2627 * rgb.r + 0.6780 * rgb.g + 0.0593 * rgb.b;\n"
      // 6319: kein Dither-Rauschen mehr im 10-Bit-Store.
      "    float y10 = clamp(64.0 + 876.0 * y, 64.0, 940.0);\n"
@@ -2334,6 +2335,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
              CF_RETURNS_RETAINED;
 @end
 
+static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
 @implementation PXFSRRenderer {
     id<MTLDevice> _device;
     id<MTLCommandQueue> _queue;
@@ -2783,7 +2785,8 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                      && [udF boolForKey:@"px.floatMidOK"];
     // 6326: HDR-Linear-Sonde (Scaler muss RGBA16F im HDR-Modus erstellen koennen)
     BOOL hdrLinWanted = tenBit && !magic && [udF boolForKey:@"px.hdrLinear"];
-    if (hdrLinWanted && [udF objectForKey:@"px.hdrLinearOK"] == nil && @available(iOS 16.0, *)) {
+    static BOOL probedLin6455 = NO;
+    if (hdrLinWanted && !probedLin6455 && @available(iOS 16.0, *)) { probedLin6455 = YES; // 6455 Selbstheilung: auch bei gespeichertem NO einmal pro Start proben
         MTLFXSpatialScalerDescriptor *probeL = [[MTLFXSpatialScalerDescriptor alloc] init];
         probeL.inputWidth = sw; probeL.inputHeight = sh;
         probeL.outputWidth = ow; probeL.outputHeight = oh;
@@ -2810,6 +2813,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
         _intermediateFormat = want;
     }
     _useLinYuv = wantLin && (_intermediateFormat == MTLPixelFormatRGBA16Float); // 6326
+    g_linActive6455 = _useLinYuv ? 1 : 0; // 6455
     if (!_texYUV || _texW != sw || _texH != sh) {
         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_intermediateFormat
                                                                                       width:sw height:sh mipmapped:NO];
@@ -6812,6 +6816,7 @@ static void PXPerfTickSample(void) {
         @"adaptResize": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveResize"] == nil || [[NSUserDefaults standardUserDefaults] boolForKey:@"px.adaptiveResize"]),
         @"tmpAA": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.temporalAA"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.temporalAAStrength"] : 0.0), // 6324
         @"hdrLin": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.hdrLinear"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 0.0), // 6327: Gain-Wert
+        @"linActive": @(g_linActive6455), // 6455
         @"shadowLift": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0), // 6331
         @"paperWhite": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0), // 6333
         @"detailAmt": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.detailAmt"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.detailAmt"] : 0.0), // 6337
