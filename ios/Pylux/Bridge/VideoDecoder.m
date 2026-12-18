@@ -8220,6 +8220,60 @@ static NSLock *PXDupOutLock(void) { // 6407 Lock fuer g_pLastOutPB (kein dispatc
     return lk;
 }
 
+// 6431 Latest-Wins-Mailbox: hoechstens 1 FSR-Frame in flight; ankommende Frames ersetzen
+// das aeltere Pending (statt das neueste zu verwerfen wie die Semaphore). Frischestes Bild gewinnt.
+static CVPixelBufferRef g_mboxPB = NULL; static CMTime g_mboxPts; static uint64_t g_mboxNum; static AVSampleBufferDisplayLayer *g_mboxLayer; static BOOL g_fsrBusy6431 = NO; // 6431
+static void PXFSRSubmitOne(CVPixelBufferRef input, CMTime pts, uint64_t frameNum, AVSampleBufferDisplayLayer *layerIn) { // 6431 (uebernimmt Ownership von input)
+    __strong AVSampleBufferDisplayLayer *layerStrong = layerIn;
+    dispatch_async(gPXFSRQueue, ^{
+        PXCreateFSRBufferAsync(input, ^(CVPixelBufferRef out) { // 6428 async: Push erst bei GPU-Fertig
+            if (out) {
+                [PXDupOutLock() lock];
+                if (g_pLastOutPB) CFRelease(g_pLastOutPB);
+                g_pLastOutPB = (CVPixelBufferRef)CFRetain(out); // 6407 fuer Duplikat-Skip
+                [PXDupOutLock() unlock];
+                if (g_pMidReady && g_pMidPB && g_pPrevPtsValid) { // 6338: Mid vor dem echten Frame
+                    CMTime diffT = CMTimeSubtract(pts, g_pPrevPts);
+                    CMTime midPts = CMTimeAdd(g_pPrevPts, CMTimeMultiplyByRatio(diffT, 1, 2));
+                    if (CMTimeCompare(midPts, g_pPrevPts) > 0 && CMTimeCompare(midPts, pts) < 0)
+                        PXEnqueueFrame(layerStrong, (CVImageBufferRef)g_pMidPB, midPts, frameNum);
+                }
+                g_pMidReady = NO;
+                if (!g_directPresented) { // 6409 Pacer: Latest speichern statt sofort enqueuen
+                    NSUserDefaults *udP2 = [NSUserDefaults standardUserDefaults];
+                    BOOL pacerOn2 = [udP2 objectForKey:@"px.pacer"] ? [udP2 boolForKey:@"px.pacer"] : YES;
+                    if (pacerOn2) {
+                        PX_PacePush((CVPixelBufferRef)out, pts, frameNum); // 6413 FIFO statt Latest-only
+                    } else {
+                        PXEnqueueFrame(layerStrong, (CVImageBufferRef)out, pts, frameNum);
+                    }
+                }
+                g_pPrevPts = pts; g_pPrevPtsValid = YES; // 6338
+                CVPixelBufferRelease(out);
+            } else {
+                PXEnqueueFrame(layerStrong, (CVImageBufferRef)input, pts, frameNum);
+            }
+            CFRelease(input);
+            CVPixelBufferRef nPB = NULL; CMTime nPts; uint64_t nNum = 0; AVSampleBufferDisplayLayer *nLayer = nil; BOOL hasNext = NO; // 6431 juengstes Pending direkt uebernehmen
+            @synchronized ([NSNull null]) {
+                if (g_mboxPB) { nPB = g_mboxPB; nPts = g_mboxPts; nNum = g_mboxNum; nLayer = g_mboxLayer; g_mboxPB = NULL; g_mboxLayer = nil; hasNext = YES; } // Busy bleibt YES
+                else g_fsrBusy6431 = NO;
+            }
+            if (hasNext) PXFSRSubmitOne(nPB, nPts, nNum, nLayer);
+        });
+    });
+}
+static void PXFSRMailboxOffer(CVPixelBufferRef pb, CMTime pts, uint64_t num, AVSampleBufferDisplayLayer *layer) { // 6431 (uebernimmt Ownership des Retain-Refs)
+    BOOL submit = NO; CVPixelBufferRef runPB = NULL; CMTime runPts; uint64_t runNum = 0; AVSampleBufferDisplayLayer *runLayer = nil;
+    @synchronized ([NSNull null]) {
+        if (g_fsrBusy6431) {
+            if (g_mboxPB) { CFRelease(g_mboxPB); g_fsDrop++; } // 6431: aelteres Pending durch frisches ersetzt
+            g_mboxPB = pb; g_mboxPts = pts; g_mboxNum = num; g_mboxLayer = layer;
+        } else { g_fsrBusy6431 = YES; submit = YES; runPB = pb; runPts = pts; runNum = num; runLayer = layer; }
+    }
+    if (submit) PXFSRSubmitOne(runPB, runPts, runNum, runLayer);
+}
+
 static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float fracMax) { // 6407
     if (!buf) return NO;
     int w = (int)CVPixelBufferGetWidth(buf), h = (int)CVPixelBufferGetHeight(buf);
@@ -8352,48 +8406,14 @@ static void outputCallback(void *decompressionOutputRefCon,
                     }
                 }
             }
-            BOOL semAcq6422 = (dispatch_semaphore_wait(gPXFSRSem, DISPATCH_TIME_NOW) == 0); if (!semAcq6422) g_fsDrop++; // 6422 Drop zaehlen (vorher stumm)
-            if (semAcq6422) {
+            { // 6431 Latest-Wins-Mailbox (statt Semaphore-Verwurf des neuesten Frames)
                 CVPixelBufferRef input = (CVPixelBufferRef)imageBuffer;
-                CFRetain(input);
+                CFRetain(input); // Ownership geht an die Mailbox
                 CMTime pts = presentationTimeStamp;
                 if (!CMTIME_IS_VALID(pts) || !CMTIME_IS_NUMERIC(pts)) {
                     pts = CMTimeMake((int64_t)dec.framesDecoded, 90000);
                 }
-                __strong AVSampleBufferDisplayLayer *layerStrong = layer;
-                uint64_t frameNum = dec.framesDecoded;
-                dispatch_async(gPXFSRQueue, ^{
-                    PXCreateFSRBufferAsync(input, ^(CVPixelBufferRef out) { // 6428 async: Push + Signal erst bei GPU-Fertig
-                        if (out) {
-                            [PXDupOutLock() lock];
-                            if (g_pLastOutPB) CFRelease(g_pLastOutPB);
-                            g_pLastOutPB = (CVPixelBufferRef)CFRetain(out); // 6407 fuer Duplikat-Skip
-                            [PXDupOutLock() unlock];
-                            if (g_pMidReady && g_pMidPB && g_pPrevPtsValid) { // 6338: Mid vor dem echten Frame
-                                CMTime diffT = CMTimeSubtract(pts, g_pPrevPts);
-                                CMTime midPts = CMTimeAdd(g_pPrevPts, CMTimeMultiplyByRatio(diffT, 1, 2));
-                                if (CMTimeCompare(midPts, g_pPrevPts) > 0 && CMTimeCompare(midPts, pts) < 0)
-                                    PXEnqueueFrame(layerStrong, (CVImageBufferRef)g_pMidPB, midPts, frameNum);
-                            }
-                            g_pMidReady = NO;
-                            if (!g_directPresented) { // 6409 Pacer: Latest speichern statt sofort enqueuen
-                                NSUserDefaults *udP2 = [NSUserDefaults standardUserDefaults];
-                                BOOL pacerOn2 = [udP2 objectForKey:@"px.pacer"] ? [udP2 boolForKey:@"px.pacer"] : YES;
-                                if (pacerOn2) {
-                                    PX_PacePush((CVPixelBufferRef)out, pts, frameNum); // 6413 FIFO statt Latest-only
-                                } else {
-                                    PXEnqueueFrame(layerStrong, (CVImageBufferRef)out, pts, frameNum);
-                                }
-                            }
-                            g_pPrevPts = pts; g_pPrevPtsValid = YES; // 6338
-                            CVPixelBufferRelease(out);
-                        } else {
-                            PXEnqueueFrame(layerStrong, (CVImageBufferRef)input, pts, frameNum);
-                        }
-                        CFRelease(input);
-                        dispatch_semaphore_signal(gPXFSRSem); // 6428: erst nach GPU-Fertig (gosync war hier der Engpass)
-                    });
-                });
+                PXFSRMailboxOffer(input, pts, dec.framesDecoded, layer);
             }
             if (filtered) CVPixelBufferRelease(filtered);
             return;
