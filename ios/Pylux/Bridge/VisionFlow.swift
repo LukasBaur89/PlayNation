@@ -84,10 +84,10 @@ public final class VisionFlowTracker {
 private var sharedVisionBridge: VisionFlowBridge?
 
 @_cdecl("PXVisionSubmit")
-public func PXVisionSubmit(_ src: CVPixelBuffer, _ acc: Int32) {
+public func PXVisionSubmit(_ src: CVPixelBuffer, _ acc: Int32, _ frameNo: Int32) { // 6451
     if #available(iOS 18.0, *) {
         if sharedVisionBridge == nil { sharedVisionBridge = VisionFlowBridge() }
-        sharedVisionBridge?.submit(src, accuracy: Int(acc))
+        sharedVisionBridge?.submit(src, accuracy: Int(acc), frameNo: Int(frameNo)) // 6451
     }
 }
 
@@ -354,6 +354,7 @@ public func PXPiperInH() -> Int32 {
     private var queue = DispatchQueue(label: "px.visionflow", qos: .userInitiated)
     private var busy = false
     private var lastGen: UInt64 = 0
+    private var lastCompletedFrameNo: Int? = nil // 6451
     private var gen: UInt64 = 0
 
     @objc public var latestPixelBuffer: CVPixelBuffer?
@@ -362,7 +363,7 @@ public func PXPiperInH() -> Int32 {
     @objc public var chosenFormat: OSType = 0
     @objc public var ok: Bool = false
 
-    @objc public func submit(_ pixelBuffer: CVPixelBuffer, accuracy: Int) {
+    @objc public func submit(_ pixelBuffer: CVPixelBuffer, accuracy: Int, frameNo: Int) { // 6451
         guard !busy else { return }
         busy = true
         gen &+= 1
@@ -375,9 +376,10 @@ public func PXPiperInH() -> Int32 {
                 if let pb {
                     if self.latestPixelBuffer != nil { self.latestPixelBuffer = nil }
                     self.latestPixelBuffer = pb
-                    let div = self.lastGen == 0 ? 1 : max(1, myGen &- self.lastGen)
+                    let div: UInt64 = self.lastCompletedFrameNo.map { UInt64(max(1, frameNo - $0)) } ?? 1 // 6451 Frame-Abstand statt Gen-Abstand
                     self.latestDivisor = div
                     self.lastGen = myGen
+                    self.lastCompletedFrameNo = frameNo // 6451
                     self.latestGen = myGen // 6413 aus 6410
                     self.chosenFormat = self.tracker?.chosenFormat ?? 0
                     self.ok = true
