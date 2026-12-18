@@ -3074,6 +3074,7 @@ typedef struct { double ptsMs; long long slot; int tag; uint64_t srcUid; long lo
 static PXOut6486 g_outRing6486[256]; static int g_outIdx6486 = 0, g_outCount6486 = 0; static int g_gridActive6485 = 0;
 static long long g_lastRawSlot6485 = -1; static int g_lastMonotonicFixed6485 = 0; static long long g_uidSlotMap6486[64]; // 6486 Slot-Map UID->Unique-Slot
 static uint64_t g_pShed6487 = 0, g_pSecLastShed6487 = 0; static int g_shedLast6487 = 0; // 6487 Stage-2-Shedding unter Druck
+static int g_shedFrame6487 = 0; // 6487 Frame-Flag fuer RCAS-Pass ausserhalb des inneren Blocks
 // 6485 Phase-Locked 60-Hz-PTS-Gitter (Host-Uhr, Timebase/Lead unveraendert)
 static double g_gridEpoch6485 = -1.0; static long long g_gridLastSlot6485 = -1; static uint64_t g_pSlotSkip6485 = 0, g_pSecLastSlotSkip6485 = 0, g_pMonotonicFix6485 = 0, g_pSecLastMonotonicFix6485 = 0; static double g_lastPhaseErrMs6485 = 0, g_lastRawPtsMs6485 = 0, g_lastGridPtsMs6485 = 0; static long long g_lastSlot6485 = -1;
 static PXIn6484 g_inRing6484[256]; static int g_inIdx6484 = 0, g_inCount6484 = 0;
@@ -3948,7 +3949,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                         }
                     }
                     BOOL shed6487 = NO; // 6487 unter Druck optionale Stage-2-Paesse ueberspringen (Kernrekonstruktion bleibt)
-                    { NSUserDefaults *udS6487 = [NSUserDefaults standardUserDefaults]; int shedOn6487 = [udS6487 objectForKey:@"px.stage2Shed"] ? (int)[udS6487 integerForKey:@"px.stage2Shed"] : 0; if (shedOn6487 != 0) { if (!g_piperPressure6482 && (g_hasPendingUnique6482 || g_p95_1s6483 > 33.0 || g_rendOver50W6478 > 0)) g_piperPressure6482 = YES; shed6487 = g_piperPressure6482; } if (shed6487) g_pShed6487++; g_shedLast6487 = shed6487 ? 1 : 0; }
+                    { NSUserDefaults *udS6487 = [NSUserDefaults standardUserDefaults]; int shedOn6487 = [udS6487 objectForKey:@"px.stage2Shed"] ? (int)[udS6487 integerForKey:@"px.stage2Shed"] : 0; if (shedOn6487 != 0) { if (!g_piperPressure6482 && (g_hasPendingUnique6482 || g_p95_1s6483 > 33.0 || g_rendOver50W6478 > 0)) g_piperPressure6482 = YES; shed6487 = g_piperPressure6482; } if (shed6487) g_pShed6487++; g_shedLast6487 = shed6487 ? 1 : 0; g_shedFrame6487 = shed6487 ? 1 : 0; }
                     if (!useTemp || _tOut1080) { // 6370: 1080p-Zwischenstufe -> Spatial aufs Panel
                         _scaler.colorTexture = (useTemp && _tOut1080) ? _texTempOut : srcTex; // 6370
                         _scaler.outputTexture = _texRcas;
@@ -4081,7 +4082,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         // 6236: Bereich nach oben geoeffnet (negativ = staerker als RCAS-Maximum)
         if (rcasPref < -0.6f) rcasPref = -0.6f;
         if (rcasPref > 1.0f) rcasPref = 1.0f;
-        if (shed6487) rcasPref = 1.0f; // 6487 RCAS unter Druck aus
+        if (g_shedFrame6487 != 0) rcasPref = 1.0f; // 6487 RCAS unter Druck aus
         id<MTLTexture> storeTex = preSharpTex;
         if (fused6433) storeTex = _texFinal; // 6433
         if (rcasPref < 0.999f && !fused6433) { // 6433
