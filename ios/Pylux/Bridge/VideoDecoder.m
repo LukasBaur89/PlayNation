@@ -6549,6 +6549,7 @@ static uint8_t g_dupPrev[48*27]; static BOOL g_dupPrevValid; static int g_dupPre
 static float g_dupLastMean, g_dupLastFrac; // 6408 Diagnose
 static float g_dupShiftMean; // 6434 Diagnose GM-versetzt
 static __weak AVSampleBufferDisplayLayer *g_pAvLayer; // 6409 Pacer-Ziel
+static CMTimebaseRef g_pTb6465 = NULL; static __weak AVSampleBufferDisplayLayer *g_pTbLayer6465 = nil; // 6465 Zeitbasis (Host-Clock), ein Sample je Unique-Frame
 static CVPixelBufferRef g_pPaceQPB[5]; static CMTime g_pPaceQPts[5]; static uint64_t g_pPaceQNum[5]; static int g_pPaceQCount; // 6413 Dejitter-FIFO (6459 Tiefe 5)
 static void PX_PacePush(CVPixelBufferRef pb, CMTime pts, uint64_t num) { // 6413
     @synchronized ([NSNull null]) {
@@ -6615,7 +6616,7 @@ void PXPlaceboTick(void) {
     { // 6409 Praesentations-Pacer + 6413 Dejitter-FIFO: aeltestes fertiges Frame taktet gleichmaessig (~60 Hz), Jitter wird gepuffert
         NSUserDefaults *udP = [NSUserDefaults standardUserDefaults];
         BOOL pacerOn = [udP objectForKey:@"px.pacer"] ? [udP boolForKey:@"px.pacer"] : YES;
-        if (pacerOn && g_pAvLayer) {
+        if (pacerOn && g_pAvLayer && !g_pTb6465) { // 6465 FIFO nur Fallback
             static CFAbsoluteTime lastRel6456 = 0; // 6456 letzte Freigabe (Puffer-Haltezeit)
             static CFAbsoluteTime nextPaceT6437 = 0; // 6437 festes 60-Hz-Freigabe-Raster (statt 14ms/40ms-Schwellen des 6409-Pacers)
             CFAbsoluteTime nowP = CFAbsoluteTimeGetCurrent();
@@ -8334,6 +8335,22 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
     // 6207: never enqueue into a layer that cannot take it. Those blocks piled up
     // on the main queue, each holding a full frame buffer - that is the memory
     // growth, and the queue was also the reason the picture lagged behind.
+    if (@available(iOS 17.0, *)) {
+        if (g_pTb6465 == NULL || g_pTbLayer6465 != layer) {
+            if (g_pTb6465) { CFRelease(g_pTb6465); g_pTb6465 = NULL; }
+            CMTimebaseRef tb = NULL;
+            if (CMTimebaseCreateWithSourceClock(kCFAllocatorDefault, CMClockGetHostTimeClock(), &tb) == noErr && tb) {
+                g_pTb6465 = tb; g_pTbLayer6465 = layer;
+                layer.controlTimebase = tb;
+                CMTime init = CMTimeSubtract(pts, CMTimeMake(2, 30)); // 6465 66.7 ms Anfangs-Puffer
+                CMTimebaseSetRateAndAnchorTime(tb, 1.0, init, CMClockGetTime(CMClockGetHostTimeClock()));
+            }
+        }
+    }
+    if (g_pTb6465) { // 6465 spaete/abgelaufene Samples verwerfen statt nachreichen
+        CMTime nowM = CMTimebaseGetTime(g_pTb6465);
+        if (CMTimeCompare(CMTimeAdd(pts, CMTimeMake(1, 30)), nowM) <= 0 || CMTimeCompare(pts, CMTimeSubtract(nowM, CMTimeMake(1, 120))) < 0) { g_pAvDrop++; g_pSecAvDrop++; return; }
+    }
     if (!layer.readyForMoreMediaData) {
         g_pAvDrop++;
         g_pSecAvDrop++;
@@ -8346,7 +8363,7 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
     if (CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, displayBuffer, &fmtDesc) != noErr || !fmtDesc) return;
     CMSampleBufferRef sbuf = NULL;
     CMSampleTimingInfo timing = {
-        .duration = kCMTimeInvalid, // 6457fix2 zurueck (Raster-PTS fror Layer ein)
+        .duration = g_pTb6465 ? CMTimeMake(1, 30) : kCMTimeInvalid, // 6465 Dauer 1/30 in Zeitbasis; Fallback kCMTimeInvalid
         .presentationTimeStamp = pts,
         .decodeTimeStamp = kCMTimeInvalid
     };
@@ -8354,7 +8371,7 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
                                                       NULL, NULL, fmtDesc, &timing, &sbuf);
     CFRelease(fmtDesc);
     if (err != noErr || !sbuf) return;
-    CMSetAttachment(sbuf, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue, kCMAttachmentMode_ShouldNotPropagate);
+    if (!g_pTb6465) CMSetAttachment(sbuf, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue, kCMAttachmentMode_ShouldNotPropagate); // 6465 mit Zeitbasis kein DisplayImmediately
     if (@available(iOS 17.0, *)) {
         [layer.sampleBufferRenderer enqueueSampleBuffer:sbuf]; // 6460 thread-safe (kein Main-Hop)
         CFRelease(sbuf);
@@ -8408,7 +8425,7 @@ static void PXFSRSubmitOne(CVPixelBufferRef input, CMTime pts, uint64_t frameNum
                 if (!g_directPresented) { // 6409 Pacer: Latest speichern statt sofort enqueuen
                     NSUserDefaults *udP2 = [NSUserDefaults standardUserDefaults];
                     BOOL pacerOn2 = [udP2 objectForKey:@"px.pacer"] ? [udP2 boolForKey:@"px.pacer"] : YES;
-                    if (pacerOn2) {
+                    if (pacerOn2 && !g_pTb6465) {
                         PX_PacePush((CVPixelBufferRef)out, pts, frameNum); // 6413 FIFO statt Latest-only
                     } else {
                         PXEnqueueFrame(layerStrong, (CVImageBufferRef)out, pts, frameNum);
@@ -8549,6 +8566,7 @@ static void outputCallback(void *decompressionOutputRefCon,
                     { float gmMag6430 = fabsf(g_gmX6410) + fabsf(g_gmY6410); float boost6430 = gmMag6430 * 0.4f; if (boost6430 > 8.0f) boost6430 = 8.0f; if (boost6430 < 0.0f) boost6430 = 0.0f; dupMean += boost6430; dupFrac += boost6430 * 0.008f; if (dupFrac > 0.25f) dupFrac = 0.25f; } // 6430 adaptiv nach Globalbewegung (EMA-geglaettet)
                     if (PXIsDuplicateDecodedFrame(imageBuffer, dupMean, dupFrac)) {
                         g_pDupSkip++;
+                        if (g_pTb6465) { if (filtered) CVPixelBufferRelease(filtered); return; } // 6465 Dup: Layer haelt Bild (Dauer 1/30)
                         CMTime ptsD = presentationTimeStamp;
                         if (!CMTIME_IS_VALID(ptsD) || !CMTIME_IS_NUMERIC(ptsD)) ptsD = CMTimeMake((int64_t)dec.framesDecoded, 90000);
                         BOOL pacerOnD = [udDup objectForKey:@"px.pacer"] ? [udDup boolForKey:@"px.pacer"] : YES; // 6409/6413
@@ -8820,6 +8838,7 @@ static uint8_t h265NALType(const uint8_t *nal, size_t len) {
 
 - (void)setDisplayLayer:(AVSampleBufferDisplayLayer *)layer {
     _displayLayer = layer;
+    if (g_pTb6465 && g_pTbLayer6465 != layer) { CFRelease(g_pTb6465); g_pTb6465 = NULL; g_pTbLayer6465 = nil; } // 6465 neue Zeitbasis beim Layerwechsel
     if (layer) {
         CGRect b = layer.bounds;
         os_log(g_vdec_log, "[setDisplayLayer] bounds=%.0fx%.0f superlayer=%d", b.size.width, b.size.height, layer.superlayer ? 1 : 0);
