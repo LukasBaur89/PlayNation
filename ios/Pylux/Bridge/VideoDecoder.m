@@ -6842,6 +6842,7 @@ static void PXPerfTickSample(void) {
         @"adaptResize": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveResize"] == nil || [[NSUserDefaults standardUserDefaults] boolForKey:@"px.adaptiveResize"]),
         @"tmpAA": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.temporalAA"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.temporalAAStrength"] : 0.0), // 6324
         @"hdrLin": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.hdrLinear"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 0.0), // 6327: Gain-Wert
+        @"dbgPts": @(g_dbgPts6465), @"dbgTb": @(g_dbgTb6465), @"dbgDiff": @(g_dbgDiff6465), @"dbgLate": @(g_dbgLate6465), @"dbgNotReady": @(g_dbgNotReady6465), // 6465 Debug
         @"linActive": @(g_linActive6455), // 6455
         @"shadowLift": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0), // 6331
         @"paperWhite": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0), // 6333
@@ -8327,6 +8328,7 @@ static void PXCreateFSRBufferAsync(CVPixelBufferRef src, void (^completion)(CVPi
 
 // MARK: - Async display enqueue (keeps the decoder thread free)
 
+static double g_dbgPts6465 = 0, g_dbgTb6465 = 0, g_dbgDiff6465 = 0; static uint64_t g_dbgLate6465 = 0, g_dbgNotReady6465 = 0; // 6465 Debug
 static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
                            CVImageBufferRef displayBuffer,
                            CMTime pts,
@@ -8349,9 +8351,10 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
     }
     if (g_pTb6465) { // 6465 spaete/abgelaufene Samples verwerfen statt nachreichen
         CMTime nowM = CMTimebaseGetTime(g_pTb6465);
-        if (CMTimeCompare(CMTimeAdd(pts, CMTimeMake(1, 30)), nowM) <= 0 || CMTimeCompare(pts, CMTimeSubtract(nowM, CMTimeMake(1, 120))) < 0) { g_pAvDrop++; g_pSecAvDrop++; return; }
+        g_dbgPts6465 = CMTimeGetSeconds(pts); g_dbgTb6465 = CMTimeGetSeconds(nowM); g_dbgDiff6465 = g_dbgPts6465 - g_dbgTb6465; if (CMTimeCompare(CMTimeAdd(pts, CMTimeMake(1, 30)), nowM) <= 0 || CMTimeCompare(pts, CMTimeSubtract(nowM, CMTimeMake(1, 120))) < 0) { g_dbgLate6465++; g_pAvDrop++; g_pSecAvDrop++; return; }
     }
     if (!layer.readyForMoreMediaData) {
+        g_dbgNotReady6465++;
         g_pAvDrop++;
         g_pSecAvDrop++;
         return;
