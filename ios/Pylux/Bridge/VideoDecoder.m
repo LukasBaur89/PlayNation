@@ -6608,9 +6608,9 @@ static void PXCaptureOutMeta6476(CMVideoFormatDescriptionRef fd, CVImageBufferRe
         [out appendFormat:@" | fdExtAll: %@", eks];
         CFTypeRef fp = NULL, ft = NULL, fm = NULL;
         if (ext) {
-            id vp = ext[kCMFormatDescriptionExtension_ColorPrimaries]; if (!vp) vp = ext[@"ColorPrimaries"]; if (!vp) vp = ext[@"CVImageBufferColorPrimaries"];
-            id vt = ext[kCMFormatDescriptionExtension_TransferFunction]; if (!vt) vt = ext[@"TransferFunction"]; if (!vt) vt = ext[@"CVImageBufferTransferFunction"];
-            id vm = ext[kCMFormatDescriptionExtension_YCbCrMatrix]; if (!vm) vm = ext[@"YCbCrMatrix"]; if (!vm) vm = ext[@"CVImageBufferYCbCrMatrix"];
+            id vp = ext[(__bridge NSString *)kCMFormatDescriptionExtension_ColorPrimaries]; if (!vp) vp = ext[@"ColorPrimaries"]; if (!vp) vp = ext[@"CVImageBufferColorPrimaries"];
+            id vt = ext[(__bridge NSString *)kCMFormatDescriptionExtension_TransferFunction]; if (!vt) vt = ext[@"TransferFunction"]; if (!vt) vt = ext[@"CVImageBufferTransferFunction"];
+            id vm = ext[(__bridge NSString *)kCMFormatDescriptionExtension_YCbCrMatrix]; if (!vm) vm = ext[@"YCbCrMatrix"]; if (!vm) vm = ext[@"CVImageBufferYCbCrMatrix"];
             fp = (__bridge CFTypeRef)vp; ft = (__bridge CFTypeRef)vt; fm = (__bridge CFTypeRef)vm;
         }
         NSMutableArray *cmp = [NSMutableArray array];
@@ -6622,9 +6622,9 @@ static void PXCaptureOutMeta6476(CMVideoFormatDescriptionRef fd, CVImageBufferRe
             NSDictionary *sext = sfd ? (__bridge NSDictionary *)CMFormatDescriptionGetExtensions(sfd) : nil;
             CFTypeRef sp = NULL, st = NULL, sm = NULL;
             if (sext) {
-                id vp = sext[kCMFormatDescriptionExtension_ColorPrimaries]; if (!vp) vp = sext[@"ColorPrimaries"]; if (!vp) vp = sext[@"CVImageBufferColorPrimaries"];
-                id vt = sext[kCMFormatDescriptionExtension_TransferFunction]; if (!vt) vt = sext[@"TransferFunction"]; if (!vt) vt = sext[@"CVImageBufferTransferFunction"];
-                id vm = sext[kCMFormatDescriptionExtension_YCbCrMatrix]; if (!vm) vm = sext[@"YCbCrMatrix"]; if (!vm) vm = sext[@"CVImageBufferYCbCrMatrix"];
+                id vp = sext[(__bridge NSString *)kCMFormatDescriptionExtension_ColorPrimaries]; if (!vp) vp = sext[@"ColorPrimaries"]; if (!vp) vp = sext[@"CVImageBufferColorPrimaries"];
+                id vt = sext[(__bridge NSString *)kCMFormatDescriptionExtension_TransferFunction]; if (!vt) vt = sext[@"TransferFunction"]; if (!vt) vt = sext[@"CVImageBufferTransferFunction"];
+                id vm = sext[(__bridge NSString *)kCMFormatDescriptionExtension_YCbCrMatrix]; if (!vm) vm = sext[@"YCbCrMatrix"]; if (!vm) vm = sext[@"CVImageBufferYCbCrMatrix"];
                 sp = (__bridge CFTypeRef)vp; st = (__bridge CFTypeRef)vt; sm = (__bridge CFTypeRef)vm;
                 NSMutableArray *sk = [NSMutableArray array];
                 for (id k in sext.allKeys) [sk addObject:[NSString stringWithFormat:@"%@=%@", k, PXValDesc6473((__bridge CFTypeRef)sext[k])]];
