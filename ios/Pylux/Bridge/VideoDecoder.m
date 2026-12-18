@@ -6557,6 +6557,39 @@ static uint64_t g_dbgFmtFail6467 = 0, g_dbgSbufFail6467 = 0, g_dbgTbFail6467 = 0
 static NSString *g_srcMeta6473 = @"";
 static double g_edrPot6473 = -1, g_edrCur6473 = -1, g_bright6473 = -1;
 static uint64_t g_pDec6473 = 0, g_pSecLastDec6473 = 0, g_pSecLastFsDrop6473 = 0;
+// 6474 Diagnose: pristine f0-f2, Output-Metadaten, Dup-/Non-Dup-Verteilung, Unique-Mailbox-Buchhaltung, Fenster-Screen
+static NSMutableString *g_srcMetaInit6473 = nil;
+static NSString *g_outMeta6474 = @"";
+static uint64_t g_dCnt6474 = 0, g_uCnt6474 = 0, g_strictCnt6474 = 0;
+static double g_dSumMean6474 = 0, g_dSumFrac6474 = 0, g_dSumShift6474 = 0, g_dMaxMean6474 = 0, g_dMaxFrac6474 = 0;
+static double g_uSumMean6474 = 0, g_uSumFrac6474 = 0, g_uSumShift6474 = 0, g_uMinMean6474 = 1e9, g_uMinFrac6474 = 1e9;
+static float g_dupShiftPx6474 = 0;
+static uint64_t g_pUniqOffer6474 = 0, g_pUniqProc6474 = 0, g_pUniqRepl6474 = 0, g_pDupOffer6474 = 0, g_pDupRepl6474 = 0;
+static uint64_t g_pSecLastUniqOffer6474 = 0, g_pSecLastUniqProc6474 = 0, g_pSecLastUniqRepl6474 = 0, g_pSecLastDupOffer6474 = 0, g_pSecLastDupRepl6474 = 0, g_pSecLastStrict6474 = 0;
+static double g_scrPot6474 = -1, g_scrCur6474 = -1; static int g_refMode6474 = -1, g_layerReady6474 = -1, g_layerTb6474 = -1; static NSString *g_layerGrav6474 = @"";
+// 6474 HEVC SPS VUI (Bitstream-Wahrheit)
+static int g_vui6474OK = 0, g_vuiSigType6474 = -1, g_vuiRange6474 = -1, g_vuiColDesc6474 = -1, g_vuiPrim6474 = -1, g_vuiXfer6474 = -1, g_vuiMat6474 = -1;
+static int g_spsW6474 = 0, g_spsH6474 = 0, g_spsBit6474 = 0, g_spsId6474 = -1, g_spsChg6474 = 0, g_codec2656474 = 0;
+static NSString *g_spsHex6474 = @"", *g_spsPrevHex6474 = @"";
+static NSString *PXValDesc6473(CFTypeRef v); // 6474 Vorwaertsdeklaration (Definition im 6473-Block darunter)
+static void PXCaptureOutMeta6474(CMVideoFormatDescriptionRef fd, CVImageBufferRef buf) {
+    if (!fd) return;
+    @autoreleasepool {
+        NSMutableString *out = [NSMutableString string];
+        if (buf) { OSType fmt = CVPixelBufferGetPixelFormatType(buf); [out appendFormat:@"pix=%c%c%c%c", (char)((fmt >> 24) & 0xff), (char)((fmt >> 16) & 0xff), (char)((fmt >> 8) & 0xff), (char)(fmt & 0xff)]; }
+        NSDictionary *ext = (__bridge NSDictionary *)CMFormatDescriptionGetExtensions(fd);
+        NSMutableArray *parts = [NSMutableArray array];
+        NSArray *want = @[@"ColorPrimaries", @"TransferFunction", @"YCbCrMatrix", @"FullRangeVideo", @"MasteringDisplayColorVolume", @"ContentLightLevelInfo", @"AmbientViewingEnvironment"];
+        for (NSString *k in want) { id v = ext[k]; if (v) [parts addObject:[NSString stringWithFormat:@"%@=%@", k, PXValDesc6473((__bridge CFTypeRef)v)]]; }
+        if (ext) { for (id k in ext.allKeys) { if (![k isKindOfClass:[NSString class]]) continue; if ([want containsObject:k]) continue; NSString *kl = [(NSString *)k lowercaseString]; if ([kl containsString:@"color"] || [kl containsString:@"ambient"] || [kl containsString:@"master"] || [kl containsString:@"light"]) [parts addObject:[NSString stringWithFormat:@"%@=%@", k, PXValDesc6473((__bridge CFTypeRef)ext[k])]]; } }
+        [out appendFormat:@" | fdExt: %@", parts.count ? [parts componentsJoinedByString:@" "] : @"none"];
+        if (buf) {
+            NSDictionary *at = (__bridge_transfer NSDictionary *)CVBufferCopyAttachments(buf, kCVAttachmentMode_ShouldPropagate);
+            if (at) { NSMutableArray *ap = [NSMutableArray array]; for (id k in at.allKeys) { if ([want containsObject:k] || ([k isKindOfClass:[NSString class]] && ([(NSString *)k.lowercaseString containsString:@"color"] || [(NSString *)k.lowercaseString containsString:@"ambient"]))) [ap addObject:[NSString stringWithFormat:@"%@=%@", k, PXValDesc6473((__bridge CFTypeRef)at[k])]]; } [out appendFormat:@" | buf: %@", ap.count ? [ap componentsJoinedByString:@" "] : @"none"]; }
+        }
+        g_outMeta6474 = [out copy];
+    }
+}
 static NSString *PXValDesc6473(CFTypeRef v) {
     if (!v) return @"-";
     CFTypeID tid = CFGetTypeID(v);
@@ -6969,17 +7002,42 @@ static void PXPerfTickSample(void) {
         @"srcMeta": g_srcMeta6473.length ? g_srcMeta6473 : @"", // 6473 HDR-Quellmetadaten
         @"edrPot": @(g_edrPot6473), @"edrCur": @(g_edrCur6473), @"bright": @(g_bright6473), // 6473 UIScreen EDR
         @"decFps": @((double)(g_pDec6473 - g_pSecLastDec6473) / dt), @"mailboxReplace": @((double)(g_fsDrop - g_pSecLastFsDrop6473) / dt), // 6473 Transport + Mailbox-Ersetzungen
+        @"uniqOffer": @((double)(g_pUniqOffer6474 - g_pSecLastUniqOffer6474) / dt), @"uniqProc": @((double)(g_pUniqProc6474 - g_pSecLastUniqProc6474) / dt), @"uniqRepl": @((double)(g_pUniqRepl6474 - g_pSecLastUniqRepl6474) / dt), @"dupOffer": @((double)(g_pDupOffer6474 - g_pSecLastDupOffer6474) / dt), @"dupRepl": @((double)(g_pDupRepl6474 - g_pSecLastDupRepl6474) / dt), @"strictFps": @((double)(g_strictCnt6474 - g_pSecLastStrict6474) / dt), // 6474 Buchhaltung
+        @"dCnt": @((double)g_dCnt6474), @"dMean": @(g_dCnt6474 ? g_dSumMean6474 / (double)g_dCnt6474 : 0.0), @"dFrac": @(g_dCnt6474 ? g_dSumFrac6474 / (double)g_dCnt6474 : 0.0), @"dShift": @(g_dCnt6474 ? g_dSumShift6474 / (double)g_dCnt6474 : 0.0), @"dMaxMean": @(g_dMaxMean6474), @"dMaxFrac": @(g_dMaxFrac6474), // 6474 Dup-Klasse
+        @"uCnt": @((double)g_uCnt6474), @"uMean": @(g_uCnt6474 ? g_uSumMean6474 / (double)g_uCnt6474 : 0.0), @"uFrac": @(g_uCnt6474 ? g_uSumFrac6474 / (double)g_uCnt6474 : 0.0), @"uShift": @(g_uCnt6474 ? g_uSumShift6474 / (double)g_uCnt6474 : 0.0), @"uMinMean": @(g_uCnt6474 ? g_uMinMean6474 : 0.0), @"uMinFrac": @(g_uCnt6474 ? g_uMinFrac6474 : 0.0), // 6474 Non-Dup-Klasse
+        @"vuiOK": @(g_vui6474OK), @"vuiSig": @(g_vuiSigType6474), @"vuiFull": @(g_vuiRange6474), @"vuiColDesc": @(g_vuiColDesc6474), @"vuiPrim": @(g_vuiPrim6474), @"vuiXfer": @(g_vuiXfer6474), @"vuiMat": @(g_vuiMat6474), @"spsW": @(g_spsW6474), @"spsH": @(g_spsH6474), @"spsBit": @(g_spsBit6474), @"spsId": @(g_spsId6474), @"spsChg": @(g_spsChg6474), @"spsHex": g_spsHex6474, @"codec265": @(g_codec2656474), // 6474 Bitstream-Wahrheit
+        @"srcMeta0": g_srcMetaInit6473 ? [g_srcMetaInit6473 copy] : @"", @"outMeta": g_outMeta6474, // 6474 pristine f0-f2 + Output-FD
+        @"scrPot": @(g_scrPot6474), @"scrCur": @(g_scrCur6474), @"refMode": @(g_refMode6474), @"layerReady": @(g_layerReady6474), @"layerTb": @(g_layerTb6474), @"layerGrav": g_layerGrav6474 ?: @"", // 6474 Fenster-Screen + Layer
     };
     g_pSecLastBusy = g_pPerfBusy;
     g_pSecLastNoFrame = g_pPerfNoFrame;
     g_pSecLastAvEnq = g_pAvEnq;
     g_pSecLastDupSkip = g_pDupSkip; // 6407
     g_pSecLastDec6473 = g_pDec6473; g_pSecLastFsDrop6473 = g_fsDrop; // 6473
+    g_pSecLastUniqOffer6474 = g_pUniqOffer6474; g_pSecLastUniqProc6474 = g_pUniqProc6474; g_pSecLastUniqRepl6474 = g_pUniqRepl6474; g_pSecLastDupOffer6474 = g_pDupOffer6474; g_pSecLastDupRepl6474 = g_pDupRepl6474; g_pSecLastStrict6474 = g_strictCnt6474; // 6474
+    g_dCnt6474 = 0; g_uCnt6474 = 0; g_strictCnt6474 = 0; g_dSumMean6474 = 0; g_dSumFrac6474 = 0; g_dSumShift6474 = 0; g_dMaxMean6474 = 0; g_dMaxFrac6474 = 0; g_uSumMean6474 = 0; g_uSumFrac6474 = 0; g_uSumShift6474 = 0; g_uMinMean6474 = 1e9; g_uMinFrac6474 = 1e9; // 6474 Fenster-Reset
     g_enqGapMaxMs = 0; // 6409
     g_pSecLastAvDrop = g_pAvDrop;
     // 6202: write off the display-link thread. A synchronous disk write once per
     // second on the main run loop can stall input handling for tens of ms.
-    dispatch_async(dispatch_get_main_queue(), ^{ UIScreen *scr6473 = UIScreen.mainScreen; if (scr6473) { g_edrPot6473 = scr6473.potentialEDRHeadroom; g_edrCur6473 = scr6473.currentEDRHeadroom; g_bright6473 = scr6473.brightness; } }); // 6473 EDR-Headroom auf Main-Thread
+    dispatch_async(dispatch_get_main_queue(), ^{ // 6473/6474 EDR-Headroom, Fenster-Screen, Layer-Status auf Main-Thread
+        UIScreen *scr6473 = UIScreen.mainScreen;
+        @try {
+            for (UIScene *scn in UIApplication.sharedApplication.connectedScenes) {
+                if (![scn isKindOfClass:[UIWindowScene class]]) continue;
+                UIWindowScene *ws = (UIWindowScene *)scn;
+                UIWindow *kw = ws.keyWindow ?: ws.windows.firstObject;
+                if (kw.screen) { scr6473 = kw.screen; break; }
+            }
+        } @catch (NSException *e6474) {}
+        if (scr6473) {
+            g_edrPot6473 = scr6473.potentialEDRHeadroom; g_edrCur6473 = scr6473.currentEDRHeadroom; g_bright6473 = scr6473.brightness;
+            g_scrPot6474 = g_edrPot6473; g_scrCur6474 = g_edrCur6473;
+            if ([scr6473 respondsToSelector:NSSelectorFromString(@"referenceDisplayModeStatus")]) { @try { g_refMode6474 = [[scr6473 valueForKey:@"referenceDisplayModeStatus"] intValue]; } @catch (NSException *e6474b) {} }
+        }
+        AVSampleBufferDisplayLayer *lay6474 = g_pAvLayer;
+        if (lay6474) { g_layerReady6474 = lay6474.isReadyForDisplay ? 1 : 0; g_layerGrav6474 = [lay6474.videoGravity copy] ?: @""; g_layerTb6474 = (lay6474.controlTimebase != NULL) ? 1 : 0; }
+    });
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
         if (!docs.length) return;
@@ -8391,6 +8449,7 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
     CMVideoFormatDescriptionRef fmtDesc = NULL;
     OSStatus fst = CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, displayBuffer, &fmtDesc);
     if (fst != noErr || !fmtDesc) { g_dbgFmtFail6467++; return; }
+    if (g_outMeta6474.length == 0) { PXCaptureOutMeta6474(fmtDesc, displayBuffer); } // 6474 was die Layer tatsaechlich bekommt
     CMSampleBufferRef sbuf = NULL;
     CMSampleTimingInfo timing = {
         .duration = CMTimeMake(1, 30),
@@ -8461,8 +8520,9 @@ static NSLock *PXDupOutLock(void) { // 6407 Lock fuer g_pLastOutPB (kein dispatc
 
 // 6431 Latest-Wins-Mailbox: hoechstens 1 FSR-Frame in flight; ankommende Frames ersetzen
 // das aeltere Pending (statt das neueste zu verwerfen wie die Semaphore). Frischestes Bild gewinnt.
-static CVPixelBufferRef g_mboxPB = NULL; static CMTime g_mboxPts; static uint64_t g_mboxNum; static AVSampleBufferDisplayLayer *g_mboxLayer; static BOOL g_fsrBusy6431 = NO; // 6431
-static void PXFSRSubmitOne(CVPixelBufferRef input, CMTime pts, uint64_t frameNum, AVSampleBufferDisplayLayer *layerIn) { // 6431 (uebernimmt Ownership von input)
+static CVPixelBufferRef g_mboxPB = NULL; static CMTime g_mboxPts; static uint64_t g_mboxNum; static AVSampleBufferDisplayLayer *g_mboxLayer; static BOOL g_fsrBusy6431 = NO; static BOOL g_mboxUnique6474 = NO; // 6431/6474
+static void PXFSRSubmitOne(CVPixelBufferRef input, CMTime pts, uint64_t frameNum, AVSampleBufferDisplayLayer *layerIn, BOOL isUnique6474) { // 6431/6474 (uebernimmt Ownership von input)
+    if (isUnique6474) g_pUniqProc6474++; // 6474 Unique-Frame an GPU uebergeben
     __strong AVSampleBufferDisplayLayer *layerStrong = layerIn;
     dispatch_async(gPXFSRQueue, ^{
         PXCreateFSRBufferAsync(input, ^(CVPixelBufferRef out) { // 6428 async: Push erst bei GPU-Fertig
@@ -8493,24 +8553,24 @@ static void PXFSRSubmitOne(CVPixelBufferRef input, CMTime pts, uint64_t frameNum
                 PXEnqueueFrame(layerStrong, (CVImageBufferRef)input, pts, frameNum);
             }
             CFRelease(input);
-            CVPixelBufferRef nPB = NULL; CMTime nPts; uint64_t nNum = 0; AVSampleBufferDisplayLayer *nLayer = nil; BOOL hasNext = NO; // 6431 juengstes Pending direkt uebernehmen
+            CVPixelBufferRef nPB = NULL; CMTime nPts; uint64_t nNum = 0; AVSampleBufferDisplayLayer *nLayer = nil; BOOL hasNext = NO; BOOL nUniq = NO; // 6431/6474 juengstes Pending direkt uebernehmen
             @synchronized ([NSNull null]) {
-                if (g_mboxPB) { nPB = g_mboxPB; nPts = g_mboxPts; nNum = g_mboxNum; nLayer = g_mboxLayer; g_mboxPB = NULL; g_mboxLayer = nil; hasNext = YES; } // Busy bleibt YES
+                if (g_mboxPB) { nPB = g_mboxPB; nPts = g_mboxPts; nNum = g_mboxNum; nLayer = g_mboxLayer; nUniq = g_mboxUnique6474; g_mboxPB = NULL; g_mboxLayer = nil; hasNext = YES; } // Busy bleibt YES
                 else g_fsrBusy6431 = NO;
             }
-            if (hasNext) PXFSRSubmitOne(nPB, nPts, nNum, nLayer);
+            if (hasNext) PXFSRSubmitOne(nPB, nPts, nNum, nLayer, nUniq);
         });
     });
 }
-static void PXFSRMailboxOffer(CVPixelBufferRef pb, CMTime pts, uint64_t num, AVSampleBufferDisplayLayer *layer) { // 6431 (uebernimmt Ownership des Retain-Refs)
+static void PXFSRMailboxOffer(CVPixelBufferRef pb, CMTime pts, uint64_t num, AVSampleBufferDisplayLayer *layer, BOOL isUnique6474) { // 6431/6474 (uebernimmt Ownership des Retain-Refs)
     BOOL submit = NO; CVPixelBufferRef runPB = NULL; CMTime runPts; uint64_t runNum = 0; AVSampleBufferDisplayLayer *runLayer = nil;
     @synchronized ([NSNull null]) {
         if (g_fsrBusy6431) {
-            if (g_mboxPB) { CFRelease(g_mboxPB); g_fsDrop++; } // 6431: aelteres Pending durch frisches ersetzt
-            g_mboxPB = pb; g_mboxPts = pts; g_mboxNum = num; g_mboxLayer = layer;
+            if (g_mboxPB) { if (g_mboxUnique6474) g_pUniqRepl6474++; else g_pDupRepl6474++; CFRelease(g_mboxPB); g_fsDrop++; } // 6431/6474: aelteres Pending ersetzt, nach Klasse zaehlen
+            g_mboxPB = pb; g_mboxPts = pts; g_mboxNum = num; g_mboxLayer = layer; g_mboxUnique6474 = isUnique6474;
         } else { g_fsrBusy6431 = YES; submit = YES; runPB = pb; runPts = pts; runNum = num; runLayer = layer; }
     }
-    if (submit) PXFSRSubmitOne(runPB, runPts, runNum, runLayer);
+    if (submit) PXFSRSubmitOne(runPB, runPts, runNum, runLayer, isUnique6474);
 }
 
 static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float fracMax) { // 6407
@@ -8538,7 +8598,7 @@ static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float
         for (int y = 0; y < GH; y++) { for (int x = 0; x < GW; x++) { int acc6432 = 0; for (int sy4 = 0; sy4 < 4; sy4++) { const uint8_t *row = base + (size_t)(((y * 4 + sy4) * h) / (GH * 4)) * stride; for (int sx4 = 0; sx4 < 4; sx4++) { acc6432 += row[(((x * 4 + sx4) * w) / (GW * 4)) * 4 + comp]; } } cur[y*GW+x] = (uint8_t)(acc6432 >> 4); } } // 6432 4x4-Mittelung
     }
     CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly);
-    BOOL dup = NO;
+    BOOL dup = NO; g_dupShiftPx6474 = 0;
     if (g_dupPrevValid && g_dupPrevW == w && g_dupPrevH == h) {
         long sum = 0; int changed = 0;
         for (int i = 0; i < GW*GH; i++) { int d = (int)cur[i] - (int)g_dupPrev[i]; if (d < 0) d = -d; sum += d; if (d > 4) changed++; } // 6432 gemittelte Skala
@@ -8546,7 +8606,13 @@ static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float
         float frac = (float)changed / (float)(GW*GH);
         g_dupLastMean = mean; g_dupLastFrac = frac; // 6408 (6432: gemittelte Skala, Schwellen x0.35)
         dup = (mean <= meanMax * 0.35f && frac <= fracMax); // 6432
-        { float bestMean6456 = mean; float bestFrac6456 = frac; const float sh6456[7] = { -1.5f, -1.0f, -0.5f, 0.0f, 0.5f, 1.0f, 1.5f }; for (int ix = 0; ix < 7; ix++) { for (int iy = 0; iy < 7; iy++) { if (ix == 3 && iy == 3) continue; float dxf = sh6456[ix]; float dyf = sh6456[iy]; long ssum = 0; int chg = 0; int cnt = 0; for (int yy = 2; yy < GH - 2; yy++) { for (int xx = 2; xx < GW - 2; xx++) { float sx = (float)xx + dxf; float sy = (float)yy + dyf; int x0 = (int)floorf(sx); int y0 = (int)floorf(sy); float tx = sx - (float)x0; float ty = sy - (float)y0; float pv = (float)g_dupPrev[y0*GW+x0] * (1.0f - tx) * (1.0f - ty) + (float)g_dupPrev[y0*GW+x0+1] * tx * (1.0f - ty) + (float)g_dupPrev[(y0+1)*GW+x0] * (1.0f - tx) * ty + (float)g_dupPrev[(y0+1)*GW+x0+1] * tx * ty; float dd = fabsf((float)cur[yy*GW+xx] - pv); ssum += (long)(dd + 0.5f); if (dd > 4.0f) chg++; cnt++; } } if (cnt > 0) { float sm = (float)ssum / (float)cnt; float sf = (float)chg / (float)cnt; if (sm < bestMean6456) { bestMean6456 = sm; bestFrac6456 = sf; } } } } dup = (bestMean6456 <= meanMax * 0.35f && bestFrac6456 <= fracMax); g_dupShiftMean = bestMean6456; } // 6456 bester Versatz entscheidet (vorher nur Diagnose)
+        { float bestMean6456 = mean; float bestFrac6456 = frac; int bestIx6456 = 3, bestIy6456 = 3; const float sh6456[7] = { -1.5f, -1.0f, -0.5f, 0.0f, 0.5f, 1.0f, 1.5f }; for (int ix = 0; ix < 7; ix++) { for (int iy = 0; iy < 7; iy++) { if (ix == 3 && iy == 3) continue; float dxf = sh6456[ix]; float dyf = sh6456[iy]; long ssum = 0; int chg = 0; int cnt = 0; for (int yy = 2; yy < GH - 2; yy++) { for (int xx = 2; xx < GW - 2; xx++) { float sx = (float)xx + dxf; float sy = (float)yy + dyf; int x0 = (int)floorf(sx); int y0 = (int)floorf(sy); float tx = sx - (float)x0; float ty = sy - (float)y0; float pv = (float)g_dupPrev[y0*GW+x0] * (1.0f - tx) * (1.0f - ty) + (float)g_dupPrev[y0*GW+x0+1] * tx * (1.0f - ty) + (float)g_dupPrev[(y0+1)*GW+x0] * (1.0f - tx) * ty + (float)g_dupPrev[(y0+1)*GW+x0+1] * tx * ty; float dd = fabsf((float)cur[yy*GW+xx] - pv); ssum += (long)(dd + 0.5f); if (dd > 4.0f) chg++; cnt++; } } if (cnt > 0) { float sm = (float)ssum / (float)cnt; float sf = (float)chg / (float)cnt; if (sm < bestMean6456) { bestMean6456 = sm; bestFrac6456 = sf; bestIx6456 = ix; bestIy6456 = iy; } } } } dup = (bestMean6456 <= meanMax * 0.35f && bestFrac6456 <= fracMax); g_dupShiftMean = bestMean6456; { float dxs = sh6456[bestIx6456] * (float)w / (float)GW; float dys = sh6456[bestIy6456] * (float)h / (float)GH; g_dupShiftPx6474 = sqrtf(dxs * dxs + dys * dys); } } // 6456/6474 bester Versatz + Versatz in Quell-px
+    }
+    { // 6474 Verteilungen: Dup-Klasse (alte Metrik) vs Non-Dup, plus Strict-Kandidat (mean<=2, frac<=0.02, shiftPx<=1)
+        BOOL strict6474 = (mean <= 2.0f && frac <= 0.02f && g_dupShiftPx6474 <= 1.0f);
+        if (strict6474) g_strictCnt6474++;
+        if (dup) { g_dCnt6474++; g_dSumMean6474 += mean; g_dSumFrac6474 += frac; g_dSumShift6474 += g_dupShiftMean; if (mean > g_dMaxMean6474) g_dMaxMean6474 = mean; if (frac > g_dMaxFrac6474) g_dMaxFrac6474 = frac; }
+        else { g_uCnt6474++; g_uSumMean6474 += mean; g_uSumFrac6474 += frac; g_uSumShift6474 += g_dupShiftMean; if (mean < g_uMinMean6474) g_uMinMean6474 = mean; if (frac < g_uMinFrac6474) g_uMinFrac6474 = frac; }
     }
     if (!dup) { memcpy(g_dupPrev, cur, sizeof(cur)); g_dupPrevW = w; g_dupPrevH = h; g_dupPrevValid = YES; } // 6439 Referenz = letztes akzeptiertes Frame (sonst friert langsame Bewegung ein)
     return dup;
@@ -8573,7 +8639,7 @@ static void outputCallback(void *decompressionOutputRefCon,
 #endif
         return;
     }
-    if (dec.framesDecoded < 2 || (dec.framesDecoded % 120) == 1) { PXCaptureSrcMeta6473((CVPixelBufferRef)imageBuffer, dec.formatDesc); } // 6473 Quell-Metadaten VOR unseren erzwungenen Tags
+    if (dec.framesDecoded < 3) { PXCaptureSrcMeta6473((CVPixelBufferRef)imageBuffer, dec.formatDesc); if (!g_srcMetaInit6473) g_srcMetaInit6473 = [NSMutableString string]; [g_srcMetaInit6473 appendFormat:@"f%llu{%@} ", (unsigned long long)dec.framesDecoded, g_srcMeta6473]; } else if ((dec.framesDecoded % 120) == 1) { PXCaptureSrcMeta6473((CVPixelBufferRef)imageBuffer, dec.formatDesc); } // 6474 f0-f2 pristine + periodisch
     g_pDec6473 += 1; // 6473 Transport-Frames/s
     dec.framesDecoded++;
     PXWriteLiveSnapshot((CVPixelBufferRef)imageBuffer);
@@ -8615,14 +8681,15 @@ static void outputCallback(void *decompressionOutputRefCon,
         // building latency.
         if (pxfUpscaleMode > 0) {
             PXFSRInitQueue();
-            { // 6407/6472 Duplikat-Erkennung nur noch als Metrik (jedes Frame mit eigener PTS wird verarbeitet und eingereiht, kein Bild-Skip mehr)
+            BOOL isDup6474 = NO; // 6474 (nur Buchhaltung; Verhalten unveraendert: jedes Frame geht in die Mailbox)
+            { // 6407/6472/6474 Duplikat-Erkennung nur als Metrik (jedes Frame mit eigener PTS wird angeboten, kein Bild-Skip)
                 NSUserDefaults *udDup = [NSUserDefaults standardUserDefaults];
                 BOOL dupMetricOn = [udDup objectForKey:@"px.dupSkip"] ? [udDup boolForKey:@"px.dupSkip"] : YES;
                 if (dupMetricOn && g_pLastOutPB) {
                     float dupMean = [udDup objectForKey:@"px.dupThresh"] ? [udDup floatForKey:@"px.dupThresh"] : 38.0f;
                     float dupFrac = [udDup objectForKey:@"px.dupFrac"] ? [udDup floatForKey:@"px.dupFrac"] : 0.55f;
                     { float gmMag6430 = fabsf(g_gmX6410) + fabsf(g_gmY6410); float boost6430 = gmMag6430 * 0.4f; if (boost6430 > 8.0f) boost6430 = 8.0f; if (boost6430 < 0.0f) boost6430 = 0.0f; dupMean += boost6430; dupFrac += boost6430 * 0.008f; if (dupFrac > 0.25f) dupFrac = 0.25f; } // 6430 adaptiv nach Globalbewegung
-                    if (PXIsDuplicateDecodedFrame(imageBuffer, dupMean, dupFrac)) { g_pDupSkip++; } // 6472 nur zaehlen (visuelles Duplikat), nie ueberspringen
+                    if (PXIsDuplicateDecodedFrame(imageBuffer, dupMean, dupFrac)) { g_pDupSkip++; isDup6474 = YES; } // 6472/6474 nur zaehlen
                 }
             }
             { // 6431 Latest-Wins-Mailbox (statt Semaphore-Verwurf des neuesten Frames)
@@ -8632,7 +8699,8 @@ static void outputCallback(void *decompressionOutputRefCon,
                 if (!CMTIME_IS_VALID(pts) || !CMTIME_IS_NUMERIC(pts)) {
                     pts = CMClockGetTime(CMClockGetHostTimeClock()); // 6469 Fallback: Host-Uhr
                 }
-                PXFSRMailboxOffer(input, pts, dec.framesDecoded, layer);
+                if (isDup6474) g_pDupOffer6474++; else g_pUniqOffer6474++; // 6474 Buchhaltung
+                PXFSRMailboxOffer(input, pts, dec.framesDecoded, layer, !isDup6474);
             }
             if (filtered) CVPixelBufferRelease(filtered);
             return;
@@ -8783,6 +8851,57 @@ static uint8_t h265NALType(const uint8_t *nal, size_t len) {
     return (nal[0] >> 1) & 0x3f;
 }
 
+// 6474 HEVC SPS VUI-Parser (Bitstream-Wahrheit, unabhaengig von Pixelbuffer-Attachments)
+typedef struct { const uint8_t *p; size_t bits; size_t pos; } PXBR6474;
+static uint32_t pxbr6474_bits(PXBR6474 *b, int n) { uint32_t v = 0; for (int i = 0; i < n; i++) { v <<= 1; if (b->pos < b->bits) { v |= (uint32_t)((b->p[b->pos >> 3] >> (7 - (b->pos & 7))) & 1); } b->pos++; } return v; }
+static uint32_t pxbr6474_ue(PXBR6474 *b) { int z = 0; while (z < 31 && b->pos < b->bits && pxbr6474_bits(b, 1) == 0) z++; uint32_t suffix = z ? pxbr6474_bits(b, z) : 0; return (uint32_t)(((1ull << z) - 1ull) + (uint64_t)suffix); }
+static int pxparse_hevc_sps6474(const uint8_t *nal, size_t len) {
+    if (!nal || len < 20 || len > 4096) return 0;
+    uint8_t rbsp[4096]; size_t rn = 0; int zeros = 0;
+    for (size_t i = 2; i < len; i++) { uint8_t c = nal[i]; if (zeros >= 2 && c == 3) { zeros = 0; continue; } if (rn < sizeof(rbsp)) rbsp[rn++] = c; if (c == 0) zeros++; else zeros = 0; }
+    PXBR6474 b = { rbsp, rn * 8, 0 };
+    (void)pxbr6474_bits(&b, 4); // sps_video_parameter_set_id
+    int maxSub = (int)pxbr6474_bits(&b, 3); (void)pxbr6474_bits(&b, 1);
+    if (maxSub > 6) return 0;
+    (void)pxbr6474_bits(&b, 8); (void)pxbr6474_bits(&b, 32); (void)pxbr6474_bits(&b, 4); (void)pxbr6474_bits(&b, 44); (void)pxbr6474_bits(&b, 8); // profile_tier_level general
+    int subProf[8] = {0}, subLev[8] = {0};
+    for (int i = 0; i < maxSub; i++) { subProf[i] = (int)pxbr6474_bits(&b, 1); subLev[i] = (int)pxbr6474_bits(&b, 1); }
+    if (maxSub > 0) { for (int i = maxSub; i < 8; i++) (void)pxbr6474_bits(&b, 2); }
+    for (int i = 0; i < maxSub; i++) { if (subProf[i]) (void)pxbr6474_bits(&b, 2 + 1 + 5 + 32 + 4 + 44); if (subLev[i]) (void)pxbr6474_bits(&b, 8); }
+    int spsId = (int)pxbr6474_ue(&b);
+    int chroma = (int)pxbr6474_ue(&b); if (chroma == 3) (void)pxbr6474_bits(&b, 1);
+    int spsW = (int)pxbr6474_ue(&b), spsH = (int)pxbr6474_ue(&b);
+    if (pxbr6474_bits(&b, 1)) { (void)pxbr6474_ue(&b); (void)pxbr6474_ue(&b); (void)pxbr6474_ue(&b); (void)pxbr6474_ue(&b); }
+    int bitL = (int)pxbr6474_ue(&b) + 8; (void)pxbr6474_ue(&b);
+    int log2Poc = (int)pxbr6474_ue(&b) + 4;
+    int subOrder = (int)pxbr6474_bits(&b, 1);
+    for (int i = (subOrder ? 0 : maxSub); i <= maxSub; i++) { (void)pxbr6474_ue(&b); (void)pxbr6474_ue(&b); (void)pxbr6474_ue(&b); }
+    (void)pxbr6474_ue(&b); (void)pxbr6474_ue(&b); (void)pxbr6474_ue(&b); (void)pxbr6474_ue(&b); (void)pxbr6474_ue(&b); (void)pxbr6474_ue(&b);
+    if (pxbr6474_bits(&b, 1)) { if (pxbr6474_bits(&b, 1)) { for (int size = 0; size < 4; size++) { for (int mid = 0; mid < 6; mid += (size == 3 ? 3 : 1)) { if (!pxbr6474_bits(&b, 1)) { (void)pxbr6474_ue(&b); } else { int coefNum = 1 << (4 + (size << 1)); if (coefNum > 64) coefNum = 64; if (size > 1) (void)pxbr6474_ue(&b); for (int i = 0; i < coefNum; i++) (void)pxbr6474_ue(&b); } } } } }
+    (void)pxbr6474_bits(&b, 1); (void)pxbr6474_bits(&b, 1); // amp, sao
+    if (pxbr6474_bits(&b, 1)) { (void)pxbr6474_bits(&b, 4); (void)pxbr6474_bits(&b, 4); (void)pxbr6474_ue(&b); (void)pxbr6474_ue(&b); (void)pxbr6474_bits(&b, 1); }
+    int numSt = (int)pxbr6474_ue(&b); if (numSt > 64) numSt = 64;
+    int ndp[64]; memset(ndp, 0, sizeof(ndp));
+    for (int i = 0; i < numSt; i++) {
+        int inter = (i != 0) ? (int)pxbr6474_bits(&b, 1) : 0;
+        if (inter) { (void)pxbr6474_bits(&b, 1); (void)pxbr6474_ue(&b); int n = ndp[i - 1] + 1; if (n > 33) n = 33; int used = 0; for (int j = 0; j < n; j++) { int u = (int)pxbr6474_bits(&b, 1); int us = 1; if (!u) us = (int)pxbr6474_bits(&b, 1); if (u || us) used++; } ndp[i] = used; }
+        else { int neg = (int)pxbr6474_ue(&b), pos = (int)pxbr6474_ue(&b); if (neg > 32) neg = 32; if (pos > 32) pos = 32; ndp[i] = neg + pos; for (int j = 0; j < neg; j++) { (void)pxbr6474_ue(&b); (void)pxbr6474_bits(&b, 1); } for (int j = 0; j < pos; j++) { (void)pxbr6474_ue(&b); (void)pxbr6474_bits(&b, 1); } }
+    }
+    if (pxbr6474_bits(&b, 1)) { int nlt = (int)pxbr6474_ue(&b); if (nlt > 64) nlt = 64; for (int i = 0; i < nlt; i++) { (void)pxbr6474_bits(&b, log2Poc); (void)pxbr6474_bits(&b, 1); } }
+    (void)pxbr6474_bits(&b, 1); (void)pxbr6474_bits(&b, 1); // temporal mvp, strong intra smoothing
+    int hasVui = (int)pxbr6474_bits(&b, 1);
+    int sigType = 0, full = -1, colDesc = -1, prim = -1, xfer = -1, mat = -1;
+    if (hasVui) {
+        if (pxbr6474_bits(&b, 1)) { int ar = (int)pxbr6474_bits(&b, 8); if (ar == 255) { (void)pxbr6474_bits(&b, 16); (void)pxbr6474_bits(&b, 16); } }
+        if (pxbr6474_bits(&b, 1)) (void)pxbr6474_bits(&b, 1);
+        sigType = (int)pxbr6474_bits(&b, 1);
+        if (sigType) { (void)pxbr6474_bits(&b, 3); full = (int)pxbr6474_bits(&b, 1); colDesc = (int)pxbr6474_bits(&b, 1); if (colDesc) { prim = (int)pxbr6474_bits(&b, 8); xfer = (int)pxbr6474_bits(&b, 8); mat = (int)pxbr6474_bits(&b, 8); } }
+    }
+    g_vui6474OK = hasVui ? 1 : 0; g_vuiSigType6474 = sigType; g_vuiRange6474 = full; g_vuiColDesc6474 = colDesc; g_vuiPrim6474 = prim; g_vuiXfer6474 = xfer; g_vuiMat6474 = mat;
+    g_spsW6474 = spsW; g_spsH6474 = spsH; g_spsBit6474 = bitL; g_spsId6474 = spsId;
+    return 1;
+}
+
 - (BOOL)updateFormatFromAnnexB:(const uint8_t *)buf size:(size_t)bufSize {
     const uint8_t *params[3] = { NULL, NULL, NULL }; // H265: VPS/SPS/PPS, H264: SPS/PPS
     size_t paramSizes[3] = { 0, 0, 0 };
@@ -8818,6 +8937,16 @@ static uint8_t h265NALType(const uint8_t *nal, size_t len) {
     CMVideoFormatDescriptionRef newFmt = NULL;
     if (isH265) {
         if (paramCount < 2) return NO;
+        g_codec2656474 = 1;
+        if (params[1]) { // 6474 SPS VUI parsen + Hexdump
+            size_t n = paramSizes[1] < 128 ? paramSizes[1] : 128;
+            NSMutableString *hx = [NSMutableString stringWithCapacity:n * 2];
+            for (size_t i = 0; i < n; i++) [hx appendFormat:@"%02x", params[1][i]];
+            g_spsHex6474 = [hx copy];
+            if (![g_spsPrevHex6474 isEqualToString:g_spsHex6474]) { g_spsChg6474++; g_spsPrevHex6474 = g_spsHex6474; }
+            int ok = pxparse_hevc_sps6474(params[1], paramSizes[1]);
+            os_log(g_vdec_log, "[6474] HEVC SPS parse=%d len=%zu vui=%d sig=%d full=%d colDesc=%d prim=%d xfer=%d mat=%d %dx%d bit=%d id=%d chg=%d", ok, paramSizes[1], g_vui6474OK, g_vuiSigType6474, g_vuiRange6474, g_vuiColDesc6474, g_vuiPrim6474, g_vuiXfer6474, g_vuiMat6474, g_spsW6474, g_spsH6474, g_spsBit6474, g_spsId6474, g_spsChg6474);
+        }
         const uint8_t *paramSetPointers[3] = { 0 };
         size_t paramSetSizes[3] = { 0 };
         if (paramCount == 3) {
