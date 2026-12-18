@@ -60,6 +60,7 @@ final class PyluxAppDelegate: NSObject, UIApplicationDelegate {
     /// Arms a one-shot `didBecomeActive` observer for the App Store review prompt. Fires once
     /// per cold launch after the foreground scene is attached; resumes are a no-op.
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        application.isIdleTimerDisabled = true // 6450 Streaming: keine Auto-Sperre waehrend der Session
         #if DEBUG
         // Debug-only helpers for App Store review prompt testing. No-ops in release.
         //   -PyluxSeedStreamTimeMs <ms>       seeds totalStreamTimeMs (iOS keychain persists across uninstall)
