@@ -6595,6 +6595,7 @@ static double g_sumMean8_6478 = 0, g_sumP95_6478 = 0, g_maxMean8_6478 = 0, g_max
 static double g_confMaxMean8_6478 = 0, g_confMaxCluster6478 = 0, g_confMaxTile6478 = 0, g_confMaxHires6478 = 0; static int g_confMaxCell6478 = 0;
 static double g_uniqMinCluster6478 = 1e9, g_uniqMinMean8_6478 = 1e9; static int g_uniqMinHires6478 = 1000000;
 static uint64_t g_pContUniq6479 = 0, g_pContDup6479 = 0, g_pAuditDeferred6479 = 0, g_pSecLastContUniq6479 = 0, g_pSecLastContDup6479 = 0, g_pSecLastAuditDeferred6479 = 0; static int g_contRunMax6479 = 0; // 6479 Continuity + Audit-Schutz
+static CMTime g_contPts6479[16]; static uint8_t g_contKind6479[16]; static int g_contN6479 = 0; // 6479b geordnete Continuity-PTS (werden beim Completion des Inflight-Vorgaengers gedraint)
 static int g_dupRun6478 = 0; static double g_lastNonDupT6478 = 0; static uint64_t g_pAuditForced6478 = 0, g_pSecLastAuditForced6478 = 0;
 static uint64_t g_gapH6478[7]; static double g_gapMaxW6478 = 0;
 static uint64_t g_pSecLastLate6478 = 0, g_pSecLastNotReady6478 = 0, g_pSecLastDupPts6478 = 0;
@@ -8617,8 +8618,10 @@ static void PXFSRSubmitOne(CVPixelBufferRef input, CMTime pts, uint64_t frameNum
         PXCreateFSRBufferAsync(input, ^(CVPixelBufferRef out) { // 6428 async: Push erst bei GPU-Fertig
             PXDupRec6475 drained; memset(&drained, 0, sizeof(drained)); // 6475 Dups dieses Unique-Frames
             CVPixelBufferRef nPB = NULL; CMTime nPts = kCMTimeInvalid; uint64_t nNum = 0; AVSampleBufferDisplayLayer *nLayer = nil; uint64_t nUid = 0; BOOL hasNext = NO;
+            CMTime contDrain6479[16]; uint8_t contKindDrain6479[16]; int contDrainN6479 = 0;
             [PXDupOutLock() lock]; // 6475 atomar: LastOut + Record, naechstes Pending -> Inflight
             drained = g_recInflight6475; g_recInflight6475.uid = 0; g_recInflight6475.n = 0;
+            if (g_contN6479 > 0) { contDrainN6479 = g_contN6479; if (contDrainN6479 > 16) contDrainN6479 = 16; memcpy(contDrain6479, g_contPts6479, sizeof(CMTime) * (size_t)contDrainN6479); memcpy(contKindDrain6479, g_contKind6479, (size_t)contDrainN6479); g_contN6479 = 0; } // 6479b
             if (out) {
                 if (g_pLastOutPB) CFRelease(g_pLastOutPB);
                 g_pLastOutPB = (CVPixelBufferRef)CFRetain(out); // 6407 fuer Duplikat-Reuse
@@ -8651,6 +8654,10 @@ static void PXFSRSubmitOne(CVPixelBufferRef input, CMTime pts, uint64_t frameNum
                 for (int di6475 = 0; di6475 < drained.n; di6475++) { // 6475 Dups in Reihenfolge, gleicher Pixelbuffer, eigene PTS
                     if (CMTimeCompare(drained.pts[di6475], pts) > 0) { PXEnqueueFrame(layerStrong, (CVImageBufferRef)out, drained.pts[di6475], frameNum); g_pDupReuse6475++; }
                 }
+                for (int ci6479 = 0; ci6479 < contDrainN6479; ci6479++) { // 6479b Continuity fuer verdraengte Pending-Owner: NACH Inflight-PTS, VOR dem naechsten Unique
+                    if (CMTimeCompare(contDrain6479[ci6479], pts) > 0) { PXEnqueueFrame(layerStrong, (CVImageBufferRef)out, contDrain6479[ci6479], 0); if (contKindDrain6479[ci6479]) g_pContUniq6479++; else g_pContDup6479++; }
+                }
+                if (contDrainN6479 > g_contRunMax6479) g_contRunMax6479 = contDrainN6479;
                 g_pPrevPts = pts; g_pPrevPtsValid = YES; // 6338
                 CVPixelBufferRelease(out);
             } else {
@@ -8658,27 +8665,30 @@ static void PXFSRSubmitOne(CVPixelBufferRef input, CMTime pts, uint64_t frameNum
                 for (int di6475 = 0; di6475 < drained.n; di6475++) { // 6475 Fallback-Buffer fuer Dups
                     if (CMTimeCompare(drained.pts[di6475], pts) > 0) { PXEnqueueFrame(layerStrong, (CVImageBufferRef)input, drained.pts[di6475], frameNum); g_pDupReuse6475++; }
                 }
+                for (int ci6479 = 0; ci6479 < contDrainN6479; ci6479++) { // 6479b Continuity-Buffer-Fallback
+                    if (CMTimeCompare(contDrain6479[ci6479], pts) > 0) { PXEnqueueFrame(layerStrong, (CVImageBufferRef)input, contDrain6479[ci6479], 0); if (contKindDrain6479[ci6479]) g_pContUniq6479++; else g_pContDup6479++; }
+                }
+                if (contDrainN6479 > g_contRunMax6479) g_contRunMax6479 = contDrainN6479;
             }
             CFRelease(input);
             if (hasNext) PXFSRSubmitOne(nPB, nPts, nNum, nLayer, nUid);
         });
     });
 }
-static void PXFSRMailboxOffer(CVPixelBufferRef pb, CMTime pts, uint64_t num, AVSampleBufferDisplayLayer *layer, uint64_t uid6475) { // 6431/6475/6479 (uebernimmt Ownership des Retain-Refs)
+static void PXFSRMailboxOffer(CVPixelBufferRef pb, CMTime pts, uint64_t num, AVSampleBufferDisplayLayer *layer, uint64_t uid6475) { // 6431/6475/6479b (uebernimmt Ownership des Retain-Refs)
     BOOL submit = NO; CVPixelBufferRef runPB = NULL; CMTime runPts = kCMTimeInvalid; uint64_t runNum = 0; AVSampleBufferDisplayLayer *runLayer = nil;
-    CVPixelBufferRef contPB = NULL; CMTime contPts[9]; int contN = 0;
     [PXDupOutLock() lock];
     if (g_fsrBusy6431) {
         if (g_mboxPB) {
             if (g_mboxUid6475 != 0) g_pUniqRepl6474++;
             uint64_t oldUid = g_mboxUid6475; int oldN = g_recPending6475.n;
-            if (g_pLastOutPB && oldUid != 0) { // 6479 Continuity: PTS des verdraengten Owners + seiner Dups bleiben in der Timeline
-                contPts[contN++] = g_mboxPts;
-                for (int ci = 0; ci < oldN && contN < 9; ci++) contPts[contN++] = g_recPending6475.pts[ci];
-                contPB = (CVPixelBufferRef)CFRetain(g_pLastOutPB);
-                if (oldN > contN - 1) g_pDupDropped6475 += (uint64_t)(oldN - (contN - 1)); // 6479 nicht abgedeckte Dups
+            if (g_pLastOutPB && oldUid != 0) { // 6479b Continuity: PTS des verdraengten Owners + Dups geordnet vormerken (Drain beim Completion des Inflight)
+                int added = 0;
+                if (g_contN6479 < 16) { g_contPts6479[g_contN6479] = g_mboxPts; g_contKind6479[g_contN6479] = 1; g_contN6479++; added++; }
+                for (int ci = 0; ci < oldN && g_contN6479 < 16; ci++) { if (CMTimeCompare(g_recPending6475.pts[ci], g_mboxPts) > 0) { g_contPts6479[g_contN6479] = g_recPending6475.pts[ci]; g_contKind6479[g_contN6479] = 0; g_contN6479++; added++; } }
+                int uncovered = oldN - (added > 0 ? added - 1 : 0); if (uncovered > 0) g_pDupDropped6475 += (uint64_t)uncovered;
             } else {
-                g_pDupDropped6475 += (uint64_t)oldN; // 6475/6479 kein Fallback-Output vorhanden
+                g_pDupDropped6475 += (uint64_t)oldN; // 6475/6479b kein Fallback-Output vorhanden
             }
             CFRelease(g_mboxPB); g_fsDrop++;
         }
@@ -8689,14 +8699,8 @@ static void PXFSRMailboxOffer(CVPixelBufferRef pb, CMTime pts, uint64_t num, AVS
         g_recInflight6475.uid = uid6475; g_recInflight6475.n = 0;
     }
     [PXDupOutLock() unlock];
-    if (contPB) { // 6479 letzter fertiger Output mit den Original-PTS (streng steigend, VOR dem neuen Unique eingereiht)
-        for (int ci = 0; ci < contN; ci++) PXEnqueueFrame(layer, (CVImageBufferRef)contPB, contPts[ci], 0);
-        if (contN > 0) { g_pContUniq6479++; if (contN > 1) g_pContDup6479 += (uint64_t)(contN - 1); if (contN > g_contRunMax6479) g_contRunMax6479 = contN; }
-        CFRelease(contPB);
-    }
     if (submit) PXFSRSubmitOne(runPB, runPts, runNum, runLayer, uid6475);
 }
-
 // 6478 Klassifikation v2: 10-Bit-Luma; global (mean/frac/shift) + lokale Aenderung (Zell-Cluster, 3x3-Tiles) + 96x54-Diagnose
 static BOOL PXClassifyFrame6478(CVImageBufferRef buf, BOOL *globalOKOut, BOOL *localOKOut, BOOL *hadPrevOut) {
     if (globalOKOut) *globalOKOut = NO;
