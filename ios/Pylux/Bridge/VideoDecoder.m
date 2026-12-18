@@ -1433,6 +1433,7 @@ static NSString *PXFSRShaderSource(void) {
      "    float uiMask = (length(m) < 1.5) ? clamp((det - 0.015) * 10.0, 0.0, 1.0) * uiGain : 0.0;\n"
      "    float pm = prevMask.sample(s, uv).r;\n"
      "    float mask = clamp(mix(pm, max(diffMask, uiMask), ema), 0.0, 0.9);\n"
+"    if (gid.x < 3u || gid.y < 3u || gid.x + 3u >= isize.x || gid.y + 3u >= isize.y) mask = 0.9f; // 6434 Rand: keine Historie\n"
      "    dst.write(float4(mask, 0.0, 0.0, 1.0), gid);\n"
      "    float fastM = clamp((length(m) - 16.0) / 24.0, 0.0, 1.0); // 6397\n"
      "    float flick = clamp(abs(mask - pm) * 3.0, 0.0, 1.0);\n"
@@ -1490,6 +1491,7 @@ static NSString *PXFSRShaderSource(void) {
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
      "    float2 uv = (float2(gid) + 0.5) / float2(isize);\n"
      "    float2 mv = flow.sample(s, uv).rg * mvscale;\n"
+"    if (gid.x < 2u || gid.y < 2u || gid.x + 2u >= isize.x || gid.y + 2u >= isize.y) mv = gmv; // 6434 Rand-MV global\n"
      "    mvOut.write(float4(mv.x, mv.y, 0.0, 1.0), gid);\n"
      "    float rel = length(mv - gmv);\n"
      "    float d = mix(1.0, clamp(0.8 / (rel * 2.0 + 0.8), 0.0, 1.0), 0.5);\n"
@@ -1591,6 +1593,8 @@ static NSString *PXFSRShaderSource(void) {
      "    float detail = (al - blur) * strength;\n"
      "    float mag = fabs(detail);\n"
      "    float kept = sign(detail) * fmax(mag - floorAmt, 0.0f);\n"
+"    float bd6434 = min(min((float)gid.x, (float)gid.y), min((float)(size.x - 1u - gid.x), (float)(size.y - 1u - gid.y)));\n"
+"    kept *= clamp(bd6434 / 4.0, 0.0, 1.0); // 6434 Detail-Rand-Fade\n"
      "    dst.write(float4(clamp(h + kept, 0.0f, 8.0f), 1.0f), gid);\n"
      "}\n"
      "\n"
@@ -1622,6 +1626,8 @@ static NSString *PXFSRShaderSource(void) {
      "    // Rauschen (8-Bit); echtes Struktur-Detail bleibt erhalten.\n"
      "    float mag = fabs(detail);\n"
      "    float kept = sign(detail) * fmax(mag - floorAmt, 0.0f);\n"
+"    float bd6434 = min(min((float)gid.x, (float)gid.y), min((float)(size.x - 1u - gid.x), (float)(size.y - 1u - gid.y)));\n"
+"    kept *= clamp(bd6434 / 4.0, 0.0, 1.0); // 6434 Detail-Rand-Fade\n"
      "    dst.write(float4(clamp(h + kept, 0.0f, 8.0f), 1.0f), gid); // 6337: HDR-safe statt 1.0-Clamp\n"
      "}\n"
      "\n"
@@ -1777,6 +1783,8 @@ static NSString *PXFSRShaderSource(void) {
       "        blur *= 0.25f;\n"
       "        float detail = (al - blur) * strength;\n"
       "        float kept = sign(detail) * fmax(fabs(detail) - floorAmt, 0.0f);\n"
+"        float bd6434 = min(min((float)tp.x, (float)tp.y), min((float)(mx.x - tp.x), (float)(mx.y - tp.y)));\n"
+"        kept *= clamp(bd6434 / 4.0, 0.0, 1.0); // 6434 Detail-Rand-Fade\n"
       "        taps[ti] = clamp(h + kept, 0.0f, 8.0f);\n"
       "    }\n"
       "    float3 b = taps[0]; float3 d = taps[1]; float3 e = taps[2]; float3 f = taps[3]; float3 h = taps[4];\n"
@@ -6472,6 +6480,7 @@ static uint64_t g_pDupSkip, g_pSecLastDupSkip; // 6407
 static CVPixelBufferRef g_pLastOutPB; // 6407
 static uint8_t g_dupPrev[48*27]; static BOOL g_dupPrevValid; static int g_dupPrevW, g_dupPrevH; // 6407
 static float g_dupLastMean, g_dupLastFrac; // 6408 Diagnose
+static float g_dupShiftMean; // 6434 Diagnose GM-versetzt
 static __weak AVSampleBufferDisplayLayer *g_pAvLayer; // 6409 Pacer-Ziel
 static CVPixelBufferRef g_pPaceQPB[3]; static CMTime g_pPaceQPts[3]; static uint64_t g_pPaceQNum[3]; static int g_pPaceQCount; // 6413 Dejitter-FIFO (Tiefe 3)
 static void PX_PacePush(CVPixelBufferRef pb, CMTime pts, uint64_t num) { // 6413
@@ -6743,6 +6752,7 @@ static void PXPerfTickSample(void) {
         @"dupSkip":  @((double)(g_pDupSkip - g_pSecLastDupSkip) / dt), // 6407
         @"dupMean":  @(g_dupLastMean), // 6408
         @"dupFrac":  @(g_dupLastFrac), // 6408
+        @"dupShiftMean": @(g_dupShiftMean), // 6434
         @"enqGapMs": @(g_enqGapEmaMs), // 6409
         @"enqGapMaxMs": @(g_enqGapMaxMs), // 6409
         @"gapB0": @(g_gapB0), @"gapB1": @(g_gapB1), @"gapB2": @(g_gapB2), @"gapB3": @(g_gapB3), @"fsDrop": @(g_fsDrop), // 6422
@@ -8391,6 +8401,7 @@ static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float
         float frac = (float)changed / (float)(GW*GH);
         g_dupLastMean = mean; g_dupLastFrac = frac; // 6408 (6432: gemittelte Skala, Schwellen x0.35)
         dup = (mean <= meanMax * 0.35f && frac <= fracMax); // 6432
+        { float cellW6434 = (float)w / (float)GW; float cellH6434 = (float)h / (float)GH; int dxs = (int)lroundf(g_gmX6410 / cellW6434); int dys = (int)lroundf(g_gmY6410 / cellH6434); if (dxs > 6) dxs = 6; if (dxs < -6) dxs = -6; if (dys > 6) dys = 6; if (dys < -6) dys = -6; float bestShift = 1e9f; for (int sgn = -1; sgn <= 1; sgn += 2) { long ssum = 0; int scnt = 0; for (int yy = 0; yy < GH; yy++) { int py = yy + dys * sgn; if (py < 0 || py >= GH) continue; for (int xx = 0; xx < GW; xx++) { int px2 = xx + dxs * sgn; if (px2 < 0 || px2 >= GW) continue; int dd = (int)cur[yy*GW+xx] - (int)g_dupPrev[py*GW+px2]; if (dd < 0) dd = -dd; ssum += dd; scnt++; } } if (scnt > 0) { float sm = (float)ssum / (float)scnt; if (sm < bestShift) bestShift = sm; } } g_dupShiftMean = bestShift; } // 6434
     }
     memcpy(g_dupPrev, cur, sizeof(cur));
     g_dupPrevW = w; g_dupPrevH = h; g_dupPrevValid = YES;
@@ -8462,8 +8473,8 @@ static void outputCallback(void *decompressionOutputRefCon,
                 NSUserDefaults *udDup = [NSUserDefaults standardUserDefaults];
                 BOOL dupOn = [udDup objectForKey:@"px.dupSkip"] ? [udDup boolForKey:@"px.dupSkip"] : YES;
                 if (dupOn && g_pLastOutPB) {
-                    float dupMean = [udDup objectForKey:@"px.dupThresh"] ? [udDup floatForKey:@"px.dupThresh"] : 24.0f; // 6433 Default = live-verifizierter Sweep (Funktion skaliert x0.35)
-                    float dupFrac = [udDup objectForKey:@"px.dupFrac"] ? [udDup floatForKey:@"px.dupFrac"] : 0.45f; // 6433 Default wie oben
+                    float dupMean = [udDup objectForKey:@"px.dupThresh"] ? [udDup floatForKey:@"px.dupThresh"] : 38.0f; // 6434 // 6433 Default = live-verifizierter Sweep (Funktion skaliert x0.35)
+                    float dupFrac = [udDup objectForKey:@"px.dupFrac"] ? [udDup floatForKey:@"px.dupFrac"] : 0.55f; // 6434 // 6433 Default wie oben
                     { float gmMag6430 = fabsf(g_gmX6410) + fabsf(g_gmY6410); float boost6430 = gmMag6430 * 0.4f; if (boost6430 > 8.0f) boost6430 = 8.0f; if (boost6430 < 0.0f) boost6430 = 0.0f; dupMean += boost6430; dupFrac += boost6430 * 0.008f; if (dupFrac > 0.25f) dupFrac = 0.25f; } // 6430 adaptiv nach Globalbewegung (EMA-geglaettet)
                     if (PXIsDuplicateDecodedFrame(imageBuffer, dupMean, dupFrac)) {
                         g_pDupSkip++;
