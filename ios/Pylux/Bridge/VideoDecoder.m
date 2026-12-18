@@ -8569,7 +8569,7 @@ static void outputCallback(void *decompressionOutputRefCon,
                         g_pDupSkip++;
                         if (g_pTb6465) { if (filtered) CVPixelBufferRelease(filtered); return; } // 6465 Dup: Layer haelt Bild (Dauer 1/30)
                         CMTime ptsD = presentationTimeStamp;
-                        if (!CMTIME_IS_VALID(ptsD) || !CMTIME_IS_NUMERIC(ptsD)) ptsD = CMClockGetTime(CMClockGetHostTimeClock()) // 6469 Fallback: Host-Uhr;
+                        if (!CMTIME_IS_VALID(ptsD) || !CMTIME_IS_NUMERIC(ptsD)) ptsD = CMClockGetTime(CMClockGetHostTimeClock()); // 6469 Fallback: Host-Uhr
                         BOOL pacerOnD = [udDup objectForKey:@"px.pacer"] ? [udDup boolForKey:@"px.pacer"] : YES; // 6409/6413
                         if (pacerOnD) {
                             CVPixelBufferRef holdD = NULL;
@@ -8596,7 +8596,7 @@ static void outputCallback(void *decompressionOutputRefCon,
                 CFRetain(input); // Ownership geht an die Mailbox
                 CMTime pts = presentationTimeStamp;
                 if (!CMTIME_IS_VALID(pts) || !CMTIME_IS_NUMERIC(pts)) {
-                    pts = CMClockGetTime(CMClockGetHostTimeClock()) // 6469 Fallback: Host-Uhr;
+                    pts = CMClockGetTime(CMClockGetHostTimeClock()); // 6469 Fallback: Host-Uhr
                 }
                 PXFSRMailboxOffer(input, pts, dec.framesDecoded, layer);
             }
@@ -8610,7 +8610,7 @@ static void outputCallback(void *decompressionOutputRefCon,
             // Order: duration, presentationTimeStamp, decodeTimeStamp (not PTS first).
             CMTime pts = presentationTimeStamp;
             if (!CMTIME_IS_VALID(pts) || !CMTIME_IS_NUMERIC(pts)) {
-                pts = CMClockGetTime(CMClockGetHostTimeClock()) // 6469 Fallback: Host-Uhr;
+                pts = CMClockGetTime(CMClockGetHostTimeClock()); // 6469 Fallback: Host-Uhr
             }
             CMSampleTimingInfo timing = {
                 .duration = kCMTimeInvalid, // 6457fix2 zurueck (Raster-PTS fror Layer ein)
