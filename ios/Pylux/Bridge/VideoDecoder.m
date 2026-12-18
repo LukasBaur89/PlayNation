@@ -6578,24 +6578,64 @@ static PXDupRec6475 g_recInflight6475; static PXDupRec6475 g_recPending6475;
 static uint64_t g_lastOutUid6475 = 0, g_nextUid6475 = 0, g_ownerUid6475 = 0; static BOOL g_ownerValid6475 = NO;
 static uint64_t g_pDupReuse6475 = 0, g_pDupQueued6475 = 0, g_pDupDropped6475 = 0, g_pDupOverflow6475 = 0, g_pDupUnmatched6475 = 0;
 static uint64_t g_pSecLastDupReuse6475 = 0, g_pSecLastDupQueued6475 = 0, g_pSecLastDupDropped6475 = 0, g_pSecLastDupOverflow6475 = 0, g_pSecLastDupUnmatched6475 = 0;
+static uint64_t g_pDupReuseImm6475 = 0, g_pSecLastDupReuseImm6475 = 0; static int g_dupListMax6475w = 0; // 6476
 static uint64_t g_outMetaCnt6475 = 0; static NSString *g_outMetaFirst6475 = @"";
 
 static NSString *PXValDesc6473(CFTypeRef v); // 6474 Vorwaertsdeklaration (Definition im 6473-Block darunter)
-static void PXCaptureOutMeta6474(CMVideoFormatDescriptionRef fd, CVImageBufferRef buf) {
+static void PXCaptureOutMeta6476(CMVideoFormatDescriptionRef fd, CVImageBufferRef buf, CMSampleBufferRef sbuf) {
     if (!fd) return;
     @autoreleasepool {
         NSMutableString *out = [NSMutableString string];
-        if (buf) { OSType fmt = CVPixelBufferGetPixelFormatType(buf); [out appendFormat:@"pix=%c%c%c%c %dx%d plan=%d", (char)((fmt >> 24) & 0xff), (char)((fmt >> 16) & 0xff), (char)((fmt >> 8) & 0xff), (char)(fmt & 0xff), (int)CVPixelBufferGetWidth(buf), (int)CVPixelBufferGetHeight(buf), (int)CVPixelBufferGetPlaneCount(buf)]; }
-        NSDictionary *ext = (__bridge NSDictionary *)CMFormatDescriptionGetExtensions(fd);
-        NSMutableArray *parts = [NSMutableArray array];
-        NSArray *want = @[@"ColorPrimaries", @"TransferFunction", @"YCbCrMatrix", @"FullRangeVideo", @"MasteringDisplayColorVolume", @"ContentLightLevelInfo", @"AmbientViewingEnvironment"];
-        for (NSString *k in want) { id v = ext[k]; if (v) [parts addObject:[NSString stringWithFormat:@"%@=%@", k, PXValDesc6473((__bridge CFTypeRef)v)]]; }
-        if (ext) { for (id k in ext.allKeys) { if (![k isKindOfClass:[NSString class]]) continue; if ([want containsObject:k]) continue; NSString *kl = [(NSString *)k lowercaseString]; if ([kl containsString:@"color"] || [kl containsString:@"ambient"] || [kl containsString:@"master"] || [kl containsString:@"light"]) [parts addObject:[NSString stringWithFormat:@"%@=%@", k, PXValDesc6473((__bridge CFTypeRef)ext[k])]]; } }
-        [out appendFormat:@" | fdExt: %@", parts.count ? [parts componentsJoinedByString:@" "] : @"none"];
+        CFTypeRef bp = NULL, bt = NULL, bm = NULL;
         if (buf) {
+            OSType fmt = CVPixelBufferGetPixelFormatType(buf);
+            [out appendFormat:@"pix=%c%c%c%c %dx%d plan=%d", (char)((fmt >> 24) & 0xff), (char)((fmt >> 16) & 0xff), (char)((fmt >> 8) & 0xff), (char)(fmt & 0xff), (int)CVPixelBufferGetWidth(buf), (int)CVPixelBufferGetHeight(buf), (int)CVPixelBufferGetPlaneCount(buf)];
+            bp = CVBufferGetAttachment(buf, kCVImageBufferColorPrimariesKey, NULL);
+            bt = CVBufferGetAttachment(buf, kCVImageBufferTransferFunctionKey, NULL);
+            bm = CVBufferGetAttachment(buf, kCVImageBufferYCbCrMatrixKey, NULL);
             NSDictionary *at = (__bridge_transfer NSDictionary *)CVBufferCopyAttachments(buf, kCVAttachmentMode_ShouldPropagate);
-            if (at) { NSMutableArray *ap = [NSMutableArray array]; for (id k in at.allKeys) { BOOL relevant6474 = [want containsObject:k]; if (!relevant6474 && [k isKindOfClass:[NSString class]]) { NSString *kl6474 = [((NSString *)k) lowercaseString]; relevant6474 = ([kl6474 rangeOfString:@"color"].location != NSNotFound) || ([kl6474 rangeOfString:@"ambient"].location != NSNotFound); } if (relevant6474) [ap addObject:[NSString stringWithFormat:@"%@=%@", k, PXValDesc6473((__bridge CFTypeRef)at[k])]]; } [out appendFormat:@" | buf: %@", ap.count ? [ap componentsJoinedByString:@" "] : @"none"]; }
+            NSMutableArray *ak = [NSMutableArray array];
+            if (at) { for (id k in at.allKeys) [ak addObject:[NSString stringWithFormat:@"%@=%@", k, PXValDesc6473((__bridge CFTypeRef)at[k])]]; }
+            NSString *aks = ak.count ? [ak componentsJoinedByString:@" "] : @"none";
+            if (aks.length > 420) aks = [[aks substringToIndex:420] stringByAppendingString:@"..."];
+            [out appendFormat:@" | bufAtts: %@", aks];
         }
+        NSDictionary *ext = (__bridge NSDictionary *)CMFormatDescriptionGetExtensions(fd);
+        NSMutableArray *ek = [NSMutableArray array];
+        if (ext) { for (id k in ext.allKeys) [ek addObject:[NSString stringWithFormat:@"%@=%@", k, PXValDesc6473((__bridge CFTypeRef)ext[k])]]; }
+        NSString *eks = ek.count ? [ek componentsJoinedByString:@" "] : @"none";
+        if (eks.length > 420) eks = [[eks substringToIndex:420] stringByAppendingString:@"..."];
+        [out appendFormat:@" | fdExtAll: %@", eks];
+        CFTypeRef fp = NULL, ft = NULL, fm = NULL;
+        if (ext) {
+            id vp = ext[kCMFormatDescriptionExtension_ColorPrimaries]; if (!vp) vp = ext[@"ColorPrimaries"]; if (!vp) vp = ext[@"CVImageBufferColorPrimaries"];
+            id vt = ext[kCMFormatDescriptionExtension_TransferFunction]; if (!vt) vt = ext[@"TransferFunction"]; if (!vt) vt = ext[@"CVImageBufferTransferFunction"];
+            id vm = ext[kCMFormatDescriptionExtension_YCbCrMatrix]; if (!vm) vm = ext[@"YCbCrMatrix"]; if (!vm) vm = ext[@"CVImageBufferYCbCrMatrix"];
+            fp = (__bridge CFTypeRef)vp; ft = (__bridge CFTypeRef)vt; fm = (__bridge CFTypeRef)vm;
+        }
+        NSMutableArray *cmp = [NSMutableArray array];
+        [cmp addObject:(bp && fp) ? (CFEqual(bp, fp) ? @"P=MATCH" : @"P=MISMATCH") : ((!bp && !fp) ? @"P=NONE" : (bp ? @"P=MISSING_FD" : @"P=MISSING_BUF"))];
+        [cmp addObject:(bt && ft) ? (CFEqual(bt, ft) ? @"TF=MATCH" : @"TF=MISMATCH") : ((!bt && !ft) ? @"TF=NONE" : (bt ? @"TF=MISSING_FD" : @"TF=MISSING_BUF"))];
+        [cmp addObject:(bm && fm) ? (CFEqual(bm, fm) ? @"MX=MATCH" : @"MX=MISMATCH") : ((!bm && !fm) ? @"MX=NONE" : (bm ? @"MX=MISSING_FD" : @"MX=MISSING_BUF"))];
+        if (sbuf) {
+            CMVideoFormatDescriptionRef sfd = CMSampleBufferGetFormatDescription(sbuf);
+            NSDictionary *sext = sfd ? (__bridge NSDictionary *)CMFormatDescriptionGetExtensions(sfd) : nil;
+            CFTypeRef sp = NULL, st = NULL, sm = NULL;
+            if (sext) {
+                id vp = sext[kCMFormatDescriptionExtension_ColorPrimaries]; if (!vp) vp = sext[@"ColorPrimaries"]; if (!vp) vp = sext[@"CVImageBufferColorPrimaries"];
+                id vt = sext[kCMFormatDescriptionExtension_TransferFunction]; if (!vt) vt = sext[@"TransferFunction"]; if (!vt) vt = sext[@"CVImageBufferTransferFunction"];
+                id vm = sext[kCMFormatDescriptionExtension_YCbCrMatrix]; if (!vm) vm = sext[@"YCbCrMatrix"]; if (!vm) vm = sext[@"CVImageBufferYCbCrMatrix"];
+                sp = (__bridge CFTypeRef)vp; st = (__bridge CFTypeRef)vt; sm = (__bridge CFTypeRef)vm;
+                NSMutableArray *sk = [NSMutableArray array];
+                for (id k in sext.allKeys) [sk addObject:[NSString stringWithFormat:@"%@=%@", k, PXValDesc6473((__bridge CFTypeRef)sext[k])]];
+                NSString *sks = [sk componentsJoinedByString:@" "];
+                if (sks.length > 260) sks = [[sks substringToIndex:260] stringByAppendingString:@"..."];
+                [out appendFormat:@" | sbFdExt: %@", sks];
+            }
+            [cmp addObject:(sp && fp && CFEqual(sp, fp) && st && ft && CFEqual(st, ft) && sm && fm && CFEqual(sm, fm)) ? @"SBFD=MATCH" : @"SBFD=DIFF"];
+        }
+        [out appendFormat:@" | cmp: %@", [cmp componentsJoinedByString:@" "]];
+        if (out.length > 1900) out = (NSMutableString *)[[out substringToIndex:1900] stringByAppendingString:@"..."];
         g_outMeta6474 = [out copy];
     }
 }
@@ -7011,13 +7051,13 @@ static void PXPerfTickSample(void) {
         @"srcMeta": g_srcMeta6473.length ? g_srcMeta6473 : @"", // 6473 HDR-Quellmetadaten
         @"edrPot": @(g_edrPot6473), @"edrCur": @(g_edrCur6473), @"bright": @(g_bright6473), // 6473 UIScreen EDR
         @"decFps": @((double)(g_pDec6473 - g_pSecLastDec6473) / dt), @"mailboxReplace": @((double)(g_fsDrop - g_pSecLastFsDrop6473) / dt), // 6473 Transport + Mailbox-Ersetzungen
-        @"uniqOffer": @((double)(g_pUniqOffer6474 - g_pSecLastUniqOffer6474) / dt), @"uniqProc": @((double)(g_pUniqProc6474 - g_pSecLastUniqProc6474) / dt), @"uniqRepl": @((double)(g_pUniqRepl6474 - g_pSecLastUniqRepl6474) / dt), @"dupOffer": @((double)(g_pDupOffer6474 - g_pSecLastDupOffer6474) / dt), @"dupRepl": @((double)(g_pDupRepl6474 - g_pSecLastDupRepl6474) / dt), @"strictFps": @((double)(g_strictCnt6474 - g_pSecLastStrict6474) / dt), // 6474 Buchhaltung
+        @"uniqOffer": @((double)(g_pUniqOffer6474 - g_pSecLastUniqOffer6474) / dt), @"uniqProc": @((double)(g_pUniqProc6474 - g_pSecLastUniqProc6474) / dt), @"uniqRepl": @((double)(g_pUniqRepl6474 - g_pSecLastUniqRepl6474) / dt), @"dupOffer": @((double)(g_pDupOffer6474 - g_pSecLastDupOffer6474) / dt), @"dupRepl": @((double)(g_pDupRepl6474 - g_pSecLastDupRepl6474) / dt), @"strictFps": @((double)g_strictCnt6474 / dt), // 6476 Fensterzaehler/dt
         @"dCnt": @((double)g_dCnt6474), @"dMean": @(g_dCnt6474 ? g_dSumMean6474 / (double)g_dCnt6474 : 0.0), @"dFrac": @(g_dCnt6474 ? g_dSumFrac6474 / (double)g_dCnt6474 : 0.0), @"dShift": @(g_dCnt6474 ? g_dSumShift6474 / (double)g_dCnt6474 : 0.0), @"dMaxMean": @(g_dMaxMean6474), @"dMaxFrac": @(g_dMaxFrac6474), // 6474 Dup-Klasse
         @"uCnt": @((double)g_uCnt6474), @"uMean": @(g_uCnt6474 ? g_uSumMean6474 / (double)g_uCnt6474 : 0.0), @"uFrac": @(g_uCnt6474 ? g_uSumFrac6474 / (double)g_uCnt6474 : 0.0), @"uShift": @(g_uCnt6474 ? g_uSumShift6474 / (double)g_uCnt6474 : 0.0), @"uMinMean": @(g_uCnt6474 ? g_uMinMean6474 : 0.0), @"uMinFrac": @(g_uCnt6474 ? g_uMinFrac6474 : 0.0), // 6474 Non-Dup-Klasse
         @"vuiOK": @(g_vui6474OK), @"vuiSig": @(g_vuiSigType6474), @"vuiFull": @(g_vuiRange6474), @"vuiColDesc": @(g_vuiColDesc6474), @"vuiPrim": @(g_vuiPrim6474), @"vuiXfer": @(g_vuiXfer6474), @"vuiMat": @(g_vuiMat6474), @"spsW": @(g_spsW6474), @"spsH": @(g_spsH6474), @"spsBit": @(g_spsBit6474), @"spsId": @(g_spsId6474), @"spsChg": @(g_spsChg6474), @"spsHex": g_spsHex6474, @"codec265": @(g_codec2656474), // 6474 Bitstream-Wahrheit
         @"srcMeta0": g_srcMetaInit6473 ? [g_srcMetaInit6473 copy] : @"", @"outMeta": g_outMeta6474, // 6474 pristine f0-f2 + Output-FD
         @"scrPot": @(g_scrPot6474), @"scrCur": @(g_scrCur6474), @"refMode": @(g_refMode6474), @"layerReady": @(g_layerReady6474), @"layerTb": @(g_layerTb6474), @"layerGrav": g_layerGrav6474 ?: @"", // 6474 Fenster-Screen + Layer
-        @"dupReuse": @((double)(g_pDupReuse6475 - g_pSecLastDupReuse6475) / dt), @"dupQueued": @((double)(g_pDupQueued6475 - g_pSecLastDupQueued6475) / dt), @"dupDropped": @((double)(g_pDupDropped6475 - g_pSecLastDupDropped6475) / dt), @"dupOverflow": @((double)(g_pDupOverflow6475 - g_pSecLastDupOverflow6475) / dt), @"dupUnmatched": @((double)(g_pDupUnmatched6475 - g_pSecLastDupUnmatched6475) / dt), // 6475 Reuse-Buchhaltung
+        @"dupReuse": @((double)(g_pDupReuse6475 - g_pSecLastDupReuse6475) / dt), @"dupReuseImm": @((double)(g_pDupReuseImm6475 - g_pSecLastDupReuseImm6475) / dt), @"dupListMax": @(g_dupListMax6475w), @"dupQueued": @((double)(g_pDupQueued6475 - g_pSecLastDupQueued6475) / dt), @"dupDropped": @((double)(g_pDupDropped6475 - g_pSecLastDupDropped6475) / dt), @"dupOverflow": @((double)(g_pDupOverflow6475 - g_pSecLastDupOverflow6475) / dt), @"dupUnmatched": @((double)(g_pDupUnmatched6475 - g_pSecLastDupUnmatched6475) / dt), // 6475 Reuse-Buchhaltung
         @"outMetaFirst": g_outMetaFirst6475, // 6475 erster Enqueue-Metadatensatz
     };
     g_pSecLastBusy = g_pPerfBusy;
@@ -7028,6 +7068,7 @@ static void PXPerfTickSample(void) {
     g_pSecLastUniqOffer6474 = g_pUniqOffer6474; g_pSecLastUniqProc6474 = g_pUniqProc6474; g_pSecLastUniqRepl6474 = g_pUniqRepl6474; g_pSecLastDupOffer6474 = g_pDupOffer6474; g_pSecLastDupRepl6474 = g_pDupRepl6474; g_pSecLastStrict6474 = g_strictCnt6474; // 6474
     g_dCnt6474 = 0; g_uCnt6474 = 0; g_strictCnt6474 = 0; g_dSumMean6474 = 0; g_dSumFrac6474 = 0; g_dSumShift6474 = 0; g_dMaxMean6474 = 0; g_dMaxFrac6474 = 0; g_uSumMean6474 = 0; g_uSumFrac6474 = 0; g_uSumShift6474 = 0; g_uMinMean6474 = 1e9; g_uMinFrac6474 = 1e9; // 6474 Fenster-Reset
     g_pSecLastDupReuse6475 = g_pDupReuse6475; g_pSecLastDupQueued6475 = g_pDupQueued6475; g_pSecLastDupDropped6475 = g_pDupDropped6475; g_pSecLastDupOverflow6475 = g_pDupOverflow6475; g_pSecLastDupUnmatched6475 = g_pDupUnmatched6475; // 6475
+    g_pSecLastDupReuseImm6475 = g_pDupReuseImm6475; g_dupListMax6475w = 0; // 6476
     g_enqGapMaxMs = 0; // 6409
     g_pSecLastAvDrop = g_pAvDrop;
     // 6202: write off the display-link thread. A synchronous disk write once per
@@ -8461,8 +8502,6 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
     CMVideoFormatDescriptionRef fmtDesc = NULL;
     OSStatus fst = CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, displayBuffer, &fmtDesc);
     if (fst != noErr || !fmtDesc) { g_dbgFmtFail6467++; return; }
-    if (g_outMetaFirst6475.length == 0) { PXCaptureOutMeta6474(fmtDesc, displayBuffer); g_outMetaFirst6475 = g_outMeta6474; } // 6475 erster Enqueue
-    else if ((++g_outMetaCnt6475 % 30) == 0) { PXCaptureOutMeta6474(fmtDesc, displayBuffer); } // 6475 rollierend jeder 30. Enqueue
     CMSampleBufferRef sbuf = NULL;
     CMSampleTimingInfo timing = {
         .duration = CMTimeMake(1, 30),
@@ -8471,6 +8510,12 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
     };
     OSStatus err = CMSampleBufferCreateForImageBuffer(kCFAllocatorDefault, displayBuffer, true,
                                                       NULL, NULL, fmtDesc, &timing, &sbuf);
+    if (err == noErr && sbuf) { // 6476 Metadaten aller drei Schichten am selben Enqueue (erste 3 + jeder 30.)
+        BOOL cap6476 = NO;
+        if (g_outMetaFirst6475.length == 0) cap6476 = YES;
+        else { g_outMetaCnt6475++; if ((g_outMetaCnt6475 % 30) == 1) cap6476 = YES; }
+        if (cap6476) { PXCaptureOutMeta6476(fmtDesc, displayBuffer, sbuf); if (g_outMetaFirst6475.length == 0) g_outMetaFirst6475 = g_outMeta6474; }
+    }
     CFRelease(fmtDesc);
     if (err != noErr || !sbuf) { g_dbgSbufFail6467++; return; }
 
@@ -8741,9 +8786,9 @@ static void outputCallback(void *decompressionOutputRefCon,
                 CVPixelBufferRef reusePB = NULL;
                 [PXDupOutLock() lock];
                 if (g_mboxPB && g_recPending6475.uid == ownerUid) {
-                    if (g_recPending6475.n < 8) { g_recPending6475.pts[g_recPending6475.n++] = ptsDup6475; appended = YES; } else overflow = YES;
+                    if (g_recPending6475.n < 8) { g_recPending6475.pts[g_recPending6475.n++] = ptsDup6475; appended = YES; if (g_recPending6475.n > g_dupListMax6475w) g_dupListMax6475w = g_recPending6475.n; } else overflow = YES;
                 } else if (g_recInflight6475.uid == ownerUid) {
-                    if (g_recInflight6475.n < 8) { g_recInflight6475.pts[g_recInflight6475.n++] = ptsDup6475; appended = YES; } else overflow = YES;
+                    if (g_recInflight6475.n < 8) { g_recInflight6475.pts[g_recInflight6475.n++] = ptsDup6475; appended = YES; if (g_recInflight6475.n > g_dupListMax6475w) g_dupListMax6475w = g_recInflight6475.n; } else overflow = YES;
                 } else if (g_pLastOutPB && g_lastOutUid6475 == ownerUid) {
                     reusePB = (CVPixelBufferRef)CFRetain(g_pLastOutPB); immediate = YES;
                 } else { unmatched = YES; }
@@ -8752,7 +8797,7 @@ static void outputCallback(void *decompressionOutputRefCon,
                 else if (immediate && reusePB) {
                     PXEnqueueFrame(layer, (CVImageBufferRef)reusePB, ptsDup6475, dec.framesDecoded);
                     CFRelease(reusePB);
-                    g_pDupReuse6475++;
+                    g_pDupReuse6475++; g_pDupReuseImm6475++; // 6476 sofortige Wiederverwendung
                 } else if (overflow) {
                     g_pDupOverflow6475++; // Cap erreicht: verwerfen (Timeline haelt letztes Sample)
                 } else if (unmatched) {
