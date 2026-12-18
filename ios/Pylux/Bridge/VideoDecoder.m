@@ -8331,14 +8331,15 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
     CFRelease(fmtDesc);
     if (err != noErr || !sbuf) return;
     CMSetAttachment(sbuf, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue, kCMAttachmentMode_ShouldNotPropagate);
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (frameNum <= 2) {
-            os_log(g_vdec_log, "[outputCallback] enqueue frame %llu bounds=%.0fx%.0f",
-                   (unsigned long long)frameNum, layer.bounds.size.width, layer.bounds.size.height);
-        }
-        [layer enqueueSampleBuffer:sbuf];
+    if (@available(iOS 17.0, *)) {
+        [layer.sampleBufferRenderer enqueueSampleBuffer:sbuf]; // 6460 thread-safe (kein Main-Hop)
         CFRelease(sbuf);
-    });
+    } else {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [layer enqueueSampleBuffer:sbuf];
+            CFRelease(sbuf);
+        });
+    }
 }
 
 static dispatch_queue_t gPXFSRQueue;
