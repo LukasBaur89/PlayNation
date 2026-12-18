@@ -6552,6 +6552,7 @@ static __weak AVSampleBufferDisplayLayer *g_pAvLayer; // 6409 Pacer-Ziel
 static CMTimebaseRef g_pTb6465 = NULL; static __weak AVSampleBufferDisplayLayer *g_pTbLayer6465 = nil; // 6465 Zeitbasis (Host-Clock), ein Sample je Unique-Frame
 static double g_dbgPts6465 = 0, g_dbgTb6465 = 0, g_dbgDiff6465 = 0; static uint64_t g_dbgLate6465 = 0, g_dbgNotReady6465 = 0; // 6465 Debug
 static CMTime g_lastEnqPts6466; static BOOL g_lastEnqPts6466Valid = NO; static uint64_t g_dbgDupPts6466 = 0; // 6466 idempotenter Enqueue + Zaehler
+static uint64_t g_dbgFmtFail6467 = 0, g_dbgSbufFail6467 = 0, g_dbgTbFail6467 = 0, g_dbgAncFail6467 = 0; // 6467 Exit-Zaehler
 static CVPixelBufferRef g_pPaceQPB[5]; static CMTime g_pPaceQPts[5]; static uint64_t g_pPaceQNum[5]; static int g_pPaceQCount; // 6413 Dejitter-FIFO (6459 Tiefe 5)
 static void PX_PacePush(CVPixelBufferRef pb, CMTime pts, uint64_t num) { // 6413
     @synchronized ([NSNull null]) {
@@ -6845,6 +6846,7 @@ static void PXPerfTickSample(void) {
         @"tmpAA": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.temporalAA"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.temporalAAStrength"] : 0.0), // 6324
         @"hdrLin": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.hdrLinear"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 0.0), // 6327: Gain-Wert
         @"dbgPts": @(g_dbgPts6465), @"dbgTb": @(g_dbgTb6465), @"dbgDiff": @(g_dbgDiff6465), @"dbgLate": @(g_dbgLate6465), @"dbgNotReady": @(g_dbgNotReady6465), @"dbgDupPts": @(g_dbgDupPts6466), // 6465/6466 Debug
+        @"dbgFmt": @(g_dbgFmtFail6467), @"dbgSbuf": @(g_dbgSbufFail6467), @"dbgTbFail": @(g_dbgTbFail6467), @"dbgAnc": @(g_dbgAncFail6467), // 6467 Exit-Zaehler
         @"linActive": @(g_linActive6455), // 6455
         @"shadowLift": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0), // 6331
         @"paperWhite": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0), // 6333
@@ -8335,61 +8337,53 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
                            CMTime pts,
                            uint64_t frameNum) {
     if (!layer || !displayBuffer) return;
-    // 6207: never enqueue into a layer that cannot take it. Those blocks piled up
-    // on the main queue, each holding a full frame buffer - that is the memory
-    // growth, and the queue was also the reason the picture lagged behind.
-    if (@available(iOS 17.0, *)) {
-        if (g_pTb6465 == NULL || g_pTbLayer6465 != layer) {
-            if (g_pTb6465) { CFRelease(g_pTb6465); g_pTb6465 = NULL; }
-            CMTimebaseRef tb = NULL;
-            if (CMTimebaseCreateWithSourceClock(kCFAllocatorDefault, CMClockGetHostTimeClock(), &tb) == noErr && tb) {
-                g_pTb6465 = tb; g_pTbLayer6465 = layer;
-                layer.controlTimebase = tb;
-                g_lastEnqPts6466Valid = NO; // 6466 neuer Stream/Timeline
-                CMTime init = CMTimeSubtract(pts, CMTimeMake(10, 100)); // 6466 100 ms Lead (3 Frames)
-                CMTimebaseSetRateAndAnchorTime(tb, 1.0, init, CMClockGetTime(CMClockGetHostTimeClock()));
-            }
-        }
-    }
-    if (g_pTb6465) { // 6465 spaete/abgelaufene Samples verwerfen statt nachreichen
-        CMTime nowM = CMTimebaseGetTime(g_pTb6465);
-        if (g_lastEnqPts6466Valid && CMTimeCompare(pts, g_lastEnqPts6466) <= 0) { g_dbgDupPts6466++; return; } // 6466 Doppel-Submit derselben PTS verwerfen
-        g_dbgPts6465 = CMTimeGetSeconds(pts); g_dbgTb6465 = CMTimeGetSeconds(nowM); g_dbgDiff6465 = g_dbgPts6465 - g_dbgTb6465; if (CMTimeCompare(CMTimeAdd(pts, CMTimeMake(1, 30)), nowM) <= 0) { g_dbgLate6465++; g_pAvDrop++; g_pSecAvDrop++; return; } // 6466 nur abgelaufene Intervalle verwerfen
-    }
-    if (!layer.readyForMoreMediaData) {
-        g_dbgNotReady6465++;
-        g_pAvDrop++;
-        g_pSecAvDrop++;
-        return;
-    }
-    g_pAvEnq++;
-    g_pSecAvEnq++;
-    { CFAbsoluteTime nowE = CFAbsoluteTimeGetCurrent(); if (g_lastEnqT > 0) { double gapMs = (nowE - g_lastEnqT) * 1000.0; g_enqGapEmaMs = g_enqGapEmaMs * 0.9 + gapMs * 0.1; if (gapMs > g_enqGapMaxMs) g_enqGapMaxMs = gapMs; if (gapMs <= 10.0) g_gapB0++; else if (gapMs <= 20.0) g_gapB1++; else if (gapMs <= 34.0) g_gapB2++; else g_gapB3++; } g_lastEnqT = nowE; } // 6409/6422
+    // 6467 (ChatGPT): erst Sample bauen, dann Zeitbasis ankern (nah am Enqueue), jeden Ausgang zaehlen, serialisiert
     CMVideoFormatDescriptionRef fmtDesc = NULL;
-    if (CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, displayBuffer, &fmtDesc) != noErr || !fmtDesc) return;
+    OSStatus fst = CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, displayBuffer, &fmtDesc);
+    if (fst != noErr || !fmtDesc) { g_dbgFmtFail6467++; return; }
     CMSampleBufferRef sbuf = NULL;
     CMSampleTimingInfo timing = {
-        .duration = g_pTb6465 ? CMTimeMake(1, 30) : kCMTimeInvalid, // 6465 Dauer 1/30 in Zeitbasis; Fallback kCMTimeInvalid
+        .duration = CMTimeMake(1, 30),
         .presentationTimeStamp = pts,
         .decodeTimeStamp = kCMTimeInvalid
     };
     OSStatus err = CMSampleBufferCreateForImageBuffer(kCFAllocatorDefault, displayBuffer, true,
                                                       NULL, NULL, fmtDesc, &timing, &sbuf);
     CFRelease(fmtDesc);
-    if (err != noErr || !sbuf) return;
-    if (!g_pTb6465) CMSetAttachment(sbuf, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue, kCMAttachmentMode_ShouldNotPropagate); // 6465 mit Zeitbasis kein DisplayImmediately
-    if (@available(iOS 17.0, *)) {
-        [layer.sampleBufferRenderer enqueueSampleBuffer:sbuf]; // 6460 thread-safe (kein Main-Hop)
-        CFRelease(sbuf);
-    } else {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [layer enqueueSampleBuffer:sbuf];
-            CFRelease(sbuf);
-        });
-    }
-    if (g_pTb6465) { g_lastEnqPts6466 = pts; g_lastEnqPts6466Valid = YES; } // 6466 letzte erfolgreich eingereichte PTS
-}
+    if (err != noErr || !sbuf) { g_dbgSbufFail6467++; return; }
 
+    @synchronized ([NSNull null]) { // 6467 serialisiert: Zeitbasis + PTS-Wache + Enqueue + lastEnq
+        if (g_pTb6465 == NULL || g_pTbLayer6465 != layer) {
+            if (g_pTb6465) { CFRelease(g_pTb6465); g_pTb6465 = NULL; }
+            CMTimebaseRef tb = NULL;
+            if (CMTimebaseCreateWithSourceClock(kCFAllocatorDefault, CMClockGetHostTimeClock(), &tb) != noErr || !tb) { g_dbgTbFail6467++; CFRelease(sbuf); return; }
+            g_lastEnqPts6466Valid = NO;
+            CMTime init = CMTimeSubtract(pts, CMTimeMake(10, 100)); // 100 ms Lead (3 Frames)
+            OSStatus ast = CMTimebaseSetRateAndAnchorTime(tb, 1.0, init, CMClockGetTime(CMClockGetHostTimeClock()));
+            if (ast != noErr) { g_dbgAncFail6467++; CFRelease(tb); CFRelease(sbuf); return; }
+            g_pTb6465 = tb; g_pTbLayer6465 = layer;
+            layer.controlTimebase = tb;
+        }
+        CMTime nowM = CMTimebaseGetTime(g_pTb6465);
+        if (g_lastEnqPts6466Valid && CMTimeCompare(pts, g_lastEnqPts6466) <= 0) { g_dbgDupPts6466++; CFRelease(sbuf); return; }
+        g_dbgPts6465 = CMTimeGetSeconds(pts); g_dbgTb6465 = CMTimeGetSeconds(nowM); g_dbgDiff6465 = g_dbgPts6465 - g_dbgTb6465;
+        if (CMTimeCompare(CMTimeAdd(pts, CMTimeMake(1, 30)), nowM) <= 0) { g_dbgLate6465++; g_pAvDrop++; g_pSecAvDrop++; CFRelease(sbuf); return; }
+        if (!layer.readyForMoreMediaData) { g_dbgNotReady6465++; g_pAvDrop++; g_pSecAvDrop++; CFRelease(sbuf); return; }
+        if (@available(iOS 17.0, *)) {
+            [layer.sampleBufferRenderer enqueueSampleBuffer:sbuf]; // 6460 thread-safe
+            CFRelease(sbuf);
+        } else {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [layer enqueueSampleBuffer:sbuf];
+                CFRelease(sbuf);
+            });
+        }
+        g_pAvEnq++;
+        g_pSecAvEnq++;
+        { CFAbsoluteTime nowE = CFAbsoluteTimeGetCurrent(); if (g_lastEnqT > 0) { double gapMs = (nowE - g_lastEnqT) * 1000.0; g_enqGapEmaMs = g_enqGapEmaMs * 0.9 + gapMs * 0.1; if (gapMs > g_enqGapMaxMs) g_enqGapMaxMs = gapMs; if (gapMs <= 10.0) g_gapB0++; else if (gapMs <= 20.0) g_gapB1++; else if (gapMs <= 34.0) g_gapB2++; else g_gapB3++; } g_lastEnqT = nowE; } // 6409/6422
+        g_lastEnqPts6466 = pts; g_lastEnqPts6466Valid = YES;
+    }
+}
 static dispatch_queue_t gPXFSRQueue;
 static dispatch_semaphore_t gPXFSRSem;
 static dispatch_once_t gPXFSROnce;
