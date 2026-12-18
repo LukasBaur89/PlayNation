@@ -1413,7 +1413,7 @@ static NSString *PXFSRShaderSource(void) {
      "                             constant uint2 &isize [[buffer(0)]],\n"
      "                             constant float &diffGain [[buffer(1)]],\n"
      "                             constant float &uiGain [[buffer(2)]],\n"
-     "                             constant float &ema [[buffer(3)]],\n"
+     "                             constant float &ema [[buffer(3)]], constant float &bandPx [[buffer(4)]], // 6446\n"
      "                             uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= isize.x || gid.y >= isize.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -1433,7 +1433,7 @@ static NSString *PXFSRShaderSource(void) {
      "    float uiMask = (length(m) < 1.5) ? clamp((det - 0.015) * 10.0, 0.0, 1.0) * uiGain : 0.0;\n"
      "    float pm = prevMask.sample(s, uv).r;\n"
      "    float mask = clamp(mix(pm, max(diffMask, uiMask), ema), 0.0, 0.9);\n"
-"    if (gid.x < 28u || gid.y < 28u || gid.x + 28u >= isize.x || gid.y + 28u >= isize.y) mask = 0.9f; // 6444 Randband 28px (erste MV-Zeile abgedeckt) // 6440 Randband 16px // 6434 Rand: keine Historie\n"
+"    if ((float)gid.x < bandPx || (float)gid.y < bandPx || (float)gid.x + bandPx >= (float)isize.x || (float)gid.y + bandPx >= (float)isize.y) mask = 0.9f; // 6446 // 6444 Randband 28px (erste MV-Zeile abgedeckt) // 6440 Randband 16px // 6434 Rand: keine Historie\n"
      "    dst.write(float4(mask, 0.0, 0.0, 1.0), gid);\n"
      "    float fastM = clamp((length(m) - 16.0) / 24.0, 0.0, 1.0); // 6397\n"
      "    float flick = clamp(abs(mask - pm) * 3.0, 0.0, 1.0);\n"
@@ -1485,13 +1485,13 @@ static NSString *PXFSRShaderSource(void) {
      "                                 texture2d<float, access::write> depthOut [[texture(2)]],\n"
      "                                 constant uint2 &isize [[buffer(0)]],\n"
      "                                 constant float &mvscale [[buffer(1)]],\n"
-     "                                 constant float2 &gmv [[buffer(2)]],\n"
+     "                                 constant float2 &gmv [[buffer(2)]], constant float &bandW [[buffer(3)]], // 6446\n"
      "                                 uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= isize.x || gid.y >= isize.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
      "    float2 uv = (float2(gid) + 0.5) / float2(isize);\n"
      "    float2 mv = flow.sample(s, uv).rg * mvscale;\n"
-"    float bd6440 = (float)min(min(gid.x, gid.y), min(isize.x - 1u - gid.x, isize.y - 1u - gid.y)); mv = mix(gmv, mv, smoothstep(0.0, 32.0, bd6440)); // 6440 MV-Band-Fade (Flow-Randzellen unzuverlaessig) // 6434 Rand-MV global\n"
+"    float bd6440 = (float)min(min(gid.x, gid.y), min(isize.x - 1u - gid.x, isize.y - 1u - gid.y)); mv = mix(gmv, mv, smoothstep(0.0, bandW, bd6440)); // 6446 // 6440 MV-Band-Fade (Flow-Randzellen unzuverlaessig) // 6434 Rand-MV global\n"
      "    mvOut.write(float4(mv.x, mv.y, 0.0, 1.0), gid);\n"
      "    float rel = length(mv - gmv);\n"
      "    float d = mix(1.0, clamp(0.8 / (rel * 2.0 + 0.8), 0.0, 1.0), 0.5);\n"
@@ -3721,6 +3721,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                             [enc setBytes:&isz length:sizeof(isz) atIndex:0];
                                             [enc setBytes:&mvS length:sizeof(mvS) atIndex:1];
                                             [enc setBytes:&gmvNeg2 length:sizeof(gmvNeg2) atIndex:2];
+                                             float bandW6446 = [udTS objectForKey:@"px.edgeMvBand"] ? [udTS floatForKey:@"px.edgeMvBand"] : 32.0f; if (bandW6446 < 1.0f) bandW6446 = 1.0f; [enc setBytes:&bandW6446 length:sizeof(bandW6446) atIndex:3]; // 6446 px.edgeMvBand
                                             [self dispatch:enc pipe:_visionConvPipe w:sw h:sh];
                                             [enc endEncoding];
                                             visionMV = YES;
@@ -3827,6 +3828,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                         [enc setBytes:&uiF length:sizeof(uiF) atIndex:2];
                                         float emaF = _tResetPending ? 1.0f : ([udTS objectForKey:@"px.tempMaskEMA"] ? [udTS floatForKey:@"px.tempMaskEMA"] : 0.5f); // 6383
                                         [enc setBytes:&emaF length:sizeof(emaF) atIndex:3];
+                                         float bandPx6446 = [udTS objectForKey:@"px.edgeMaskBand"] ? [udTS floatForKey:@"px.edgeMaskBand"] : 28.0f; if (bandPx6446 < 0.0f) bandPx6446 = 0.0f; [enc setBytes:&bandPx6446 length:sizeof(bandPx6446) atIndex:4]; // 6446 px.edgeMaskBand
                                         [self dispatch:enc pipe:_mvMaskPipe w:sw h:sh];
                                         [enc endEncoding];
                                         if (_texReactiveMask2 && _maskBlurPipe) { // 6381 Blur
