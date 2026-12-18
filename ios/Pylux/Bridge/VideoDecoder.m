@@ -3002,12 +3002,14 @@ extern uint32_t PXVisionFmt(void);
 extern uint64_t PXVisionGen(void); // 6413 aus 6410
 
 static int64_t g_lastFlowSubmitFrame_6445 = -1000; // 6445 (vor submitVisionFlow deklariert)
+static double g_lastStage1Ms6458 = 0; // 6458 Mirror fuer Submit-Gate
 - (void)submitVisionFlow:(CVPixelBufferRef)src { // 6396fix8: C-Bridge
     if (!src) return;
     static uint64_t submitN = 0; // 6399
     int every = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempVisionEvery"]; // 6399
     if (every < 1) every = 1;
     if (every > 1 && (++submitN % (uint64_t)every) != 0) return; // 6399 Drossel gegen Mikroruckler
+    if (g_lastStage1Ms6458 > 20.0) return; // 6458 GPU-Druck: Submit aussetzen (Divisor frame-genau seit 6451)
     int acc = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempVisionAcc"];
     g_lastFlowSubmitFrame_6445 = (int64_t)_tFrame; // 6445
     PXVisionSubmit(src, acc, (int32_t)_tFrame); // 6451 frame-genauer Divisor
@@ -4867,7 +4869,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
 
         { double cpuMs = (CFAbsoluteTimeGetCurrent() - rendT0) * 1000.0; if (cpuMs > 0 && cpuMs < 1000) g_rendCpuMs = cpuMs; } // 6413 aus 6412
         [cb addCompletedHandler:^(id<MTLCommandBuffer> doneCb) { // 6428 async statt waitUntilCompleted (serielle Queue = Reihenfolge sicher)
-            { double g1 = rendCb1 ? (rendCb1.GPUEndTime - rendCb1.GPUStartTime) * 1000.0 : 0; double g2 = (doneCb.GPUEndTime - doneCb.GPUStartTime) * 1000.0; if (g1 > 0 && g1 < 1000) g_rendStage1Ms = g1; if (g2 > 0 && g2 < 1000) g_rendStage2Ms = g2; double gTot = rendCb1 ? g1 + g2 : g2; if (gTot > 0 && gTot < 1000) g_pSecRenderMs = gTot; if (g1 > 25.0) { g_spike1_6441++; if (_tScaler && _tScaler.reset) g_spike1Reset_6441++; int64_t dFr6445 = (int64_t)_tFrame - g_lastFlowSubmitFrame_6445; if (dFr6445 == 0) g_spikeSub0_6445++; else if (dFr6445 == 1) g_spikeSub1_6445++; else if (dFr6445 == 2) g_spikeSub2_6445++; else g_spikeSubFar_6445++; } if (g2 > 35.0) { g_spike2_6441++; if (CFAbsoluteTimeGetCurrent() - _piperLastSubmitT < 0.05) g_spike2Pip_6441++; } } // 6413 aus 6412 + 6441 Spitzen
+            { double g1 = rendCb1 ? (rendCb1.GPUEndTime - rendCb1.GPUStartTime) * 1000.0 : 0; double g2 = (doneCb.GPUEndTime - doneCb.GPUStartTime) * 1000.0; if (g1 > 0 && g1 < 1000) { g_rendStage1Ms = g1; g_lastStage1Ms6458 = g1; } if (g2 > 0 && g2 < 1000) g_rendStage2Ms = g2; double gTot = rendCb1 ? g1 + g2 : g2; if (gTot > 0 && gTot < 1000) g_pSecRenderMs = gTot; if (g1 > 25.0) { g_spike1_6441++; if (_tScaler && _tScaler.reset) g_spike1Reset_6441++; int64_t dFr6445 = (int64_t)_tFrame - g_lastFlowSubmitFrame_6445; if (dFr6445 == 0) g_spikeSub0_6445++; else if (dFr6445 == 1) g_spikeSub1_6445++; else if (dFr6445 == 2) g_spikeSub2_6445++; else g_spikeSubFar_6445++; } if (g2 > 35.0) { g_spike2_6441++; if (CFAbsoluteTimeGetCurrent() - _piperLastSubmitT < 0.05) g_spike2Pip_6441++; } } // 6413 aus 6412 + 6441 Spitzen
             if (shotBuf) {
                 NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
                 if (docs.length) {
