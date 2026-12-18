@@ -6571,6 +6571,15 @@ static double g_scrPot6474 = -1, g_scrCur6474 = -1; static int g_refMode6474 = -
 static int g_vui6474OK = 0, g_vuiSigType6474 = -1, g_vuiRange6474 = -1, g_vuiColDesc6474 = -1, g_vuiPrim6474 = -1, g_vuiXfer6474 = -1, g_vuiMat6474 = -1;
 static int g_spsW6474 = 0, g_spsH6474 = 0, g_spsBit6474 = 0, g_spsId6474 = -1, g_spsChg6474 = 0, g_codec2656474 = 0;
 static NSString *g_spsHex6474 = @"", *g_spsPrevHex6474 = @"";
+// 6475 Duplikat-Reuse-Zustand (vor PXPerfTickSample deklariert)
+typedef struct { uint64_t uid; int n; CMTime pts[8]; } PXDupRec6475;
+static CVPixelBufferRef g_mboxPB = NULL; static CMTime g_mboxPts; static uint64_t g_mboxNum; static AVSampleBufferDisplayLayer *g_mboxLayer; static uint64_t g_mboxUid6475 = 0; static BOOL g_fsrBusy6431 = NO;
+static PXDupRec6475 g_recInflight6475; static PXDupRec6475 g_recPending6475;
+static uint64_t g_lastOutUid6475 = 0, g_nextUid6475 = 0, g_ownerUid6475 = 0; static BOOL g_ownerValid6475 = NO;
+static uint64_t g_pDupReuse6475 = 0, g_pDupQueued6475 = 0, g_pDupDropped6475 = 0, g_pDupOverflow6475 = 0, g_pDupUnmatched6475 = 0;
+static uint64_t g_pSecLastDupReuse6475 = 0, g_pSecLastDupQueued6475 = 0, g_pSecLastDupDropped6475 = 0, g_pSecLastDupOverflow6475 = 0, g_pSecLastDupUnmatched6475 = 0;
+static uint64_t g_outMetaCnt6475 = 0; static NSString *g_outMetaFirst6475 = @"";
+
 static NSString *PXValDesc6473(CFTypeRef v); // 6474 Vorwaertsdeklaration (Definition im 6473-Block darunter)
 static void PXCaptureOutMeta6474(CMVideoFormatDescriptionRef fd, CVImageBufferRef buf) {
     if (!fd) return;
@@ -8522,14 +8531,7 @@ static NSLock *PXDupOutLock(void) { // 6407 Lock fuer g_pLastOutPB (kein dispatc
     return lk;
 }
 
-// 6431/6475 Latest-Wins-Mailbox + geordnetes Duplikat-Output-Reuse (ChatGPT): ein Lock fuer Mailbox, Inflight/Pending-Records, LastOut+UID
-typedef struct { uint64_t uid; int n; CMTime pts[8]; } PXDupRec6475;
-static CVPixelBufferRef g_mboxPB = NULL; static CMTime g_mboxPts; static uint64_t g_mboxNum; static AVSampleBufferDisplayLayer *g_mboxLayer; static uint64_t g_mboxUid6475 = 0; static BOOL g_fsrBusy6431 = NO;
-static PXDupRec6475 g_recInflight6475; static PXDupRec6475 g_recPending6475;
-static uint64_t g_lastOutUid6475 = 0, g_nextUid6475 = 0, g_ownerUid6475 = 0; static BOOL g_ownerValid6475 = NO;
-static uint64_t g_pDupReuse6475 = 0, g_pDupQueued6475 = 0, g_pDupDropped6475 = 0, g_pDupOverflow6475 = 0, g_pDupUnmatched6475 = 0;
-static uint64_t g_pSecLastDupReuse6475 = 0, g_pSecLastDupQueued6475 = 0, g_pSecLastDupDropped6475 = 0, g_pSecLastDupOverflow6475 = 0, g_pSecLastDupUnmatched6475 = 0;
-static uint64_t g_outMetaCnt6475 = 0; static NSString *g_outMetaFirst6475 = @"";
+// 6431/6475 Latest-Wins-Mailbox + geordnetes Duplikat-Output-Reuse (ChatGPT): ein Lock fuer Mailbox, Inflight/Pending-Records, LastOut+UID (Deklarationen oben bei den Globals)
 
 static void PXFSRSubmitOne(CVPixelBufferRef input, CMTime pts, uint64_t frameNum, AVSampleBufferDisplayLayer *layerIn, uint64_t uid6475) { // 6431/6475 (uebernimmt Ownership von input)
     if (uid6475 != 0) g_pUniqProc6474++; // 6474/6475 Unique-Frame an GPU uebergeben
