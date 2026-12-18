@@ -6585,7 +6585,7 @@ static void PXCaptureOutMeta6474(CMVideoFormatDescriptionRef fd, CVImageBufferRe
         [out appendFormat:@" | fdExt: %@", parts.count ? [parts componentsJoinedByString:@" "] : @"none"];
         if (buf) {
             NSDictionary *at = (__bridge_transfer NSDictionary *)CVBufferCopyAttachments(buf, kCVAttachmentMode_ShouldPropagate);
-            if (at) { NSMutableArray *ap = [NSMutableArray array]; for (id k in at.allKeys) { if ([want containsObject:k] || ([k isKindOfClass:[NSString class]] && ([(NSString *)k.lowercaseString containsString:@"color"] || [(NSString *)k.lowercaseString containsString:@"ambient"]))) [ap addObject:[NSString stringWithFormat:@"%@=%@", k, PXValDesc6473((__bridge CFTypeRef)at[k])]]; } [out appendFormat:@" | buf: %@", ap.count ? [ap componentsJoinedByString:@" "] : @"none"]; }
+            if (at) { NSMutableArray *ap = [NSMutableArray array]; for (id k in at.allKeys) { BOOL relevant6474 = [want containsObject:k]; if (!relevant6474 && [k isKindOfClass:[NSString class]]) { NSString *kl6474 = [((NSString *)k) lowercaseString]; relevant6474 = ([kl6474 rangeOfString:@"color"].location != NSNotFound) || ([kl6474 rangeOfString:@"ambient"].location != NSNotFound); } if (relevant6474) [ap addObject:[NSString stringWithFormat:@"%@=%@", k, PXValDesc6473((__bridge CFTypeRef)at[k])]]; } [out appendFormat:@" | buf: %@", ap.count ? [ap componentsJoinedByString:@" "] : @"none"]; }
         }
         g_outMeta6474 = [out copy];
     }
@@ -8598,7 +8598,7 @@ static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float
         for (int y = 0; y < GH; y++) { for (int x = 0; x < GW; x++) { int acc6432 = 0; for (int sy4 = 0; sy4 < 4; sy4++) { const uint8_t *row = base + (size_t)(((y * 4 + sy4) * h) / (GH * 4)) * stride; for (int sx4 = 0; sx4 < 4; sx4++) { acc6432 += row[(((x * 4 + sx4) * w) / (GW * 4)) * 4 + comp]; } } cur[y*GW+x] = (uint8_t)(acc6432 >> 4); } } // 6432 4x4-Mittelung
     }
     CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly);
-    BOOL dup = NO; g_dupShiftPx6474 = 0;
+    BOOL dup = NO; g_dupShiftPx6474 = 0; float statMean6474 = 0, statFrac6474 = 0, statShift6474 = 0; BOOL statValid6474 = NO;
     if (g_dupPrevValid && g_dupPrevW == w && g_dupPrevH == h) {
         long sum = 0; int changed = 0;
         for (int i = 0; i < GW*GH; i++) { int d = (int)cur[i] - (int)g_dupPrev[i]; if (d < 0) d = -d; sum += d; if (d > 4) changed++; } // 6432 gemittelte Skala
@@ -8607,12 +8607,13 @@ static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float
         g_dupLastMean = mean; g_dupLastFrac = frac; // 6408 (6432: gemittelte Skala, Schwellen x0.35)
         dup = (mean <= meanMax * 0.35f && frac <= fracMax); // 6432
         { float bestMean6456 = mean; float bestFrac6456 = frac; int bestIx6456 = 3, bestIy6456 = 3; const float sh6456[7] = { -1.5f, -1.0f, -0.5f, 0.0f, 0.5f, 1.0f, 1.5f }; for (int ix = 0; ix < 7; ix++) { for (int iy = 0; iy < 7; iy++) { if (ix == 3 && iy == 3) continue; float dxf = sh6456[ix]; float dyf = sh6456[iy]; long ssum = 0; int chg = 0; int cnt = 0; for (int yy = 2; yy < GH - 2; yy++) { for (int xx = 2; xx < GW - 2; xx++) { float sx = (float)xx + dxf; float sy = (float)yy + dyf; int x0 = (int)floorf(sx); int y0 = (int)floorf(sy); float tx = sx - (float)x0; float ty = sy - (float)y0; float pv = (float)g_dupPrev[y0*GW+x0] * (1.0f - tx) * (1.0f - ty) + (float)g_dupPrev[y0*GW+x0+1] * tx * (1.0f - ty) + (float)g_dupPrev[(y0+1)*GW+x0] * (1.0f - tx) * ty + (float)g_dupPrev[(y0+1)*GW+x0+1] * tx * ty; float dd = fabsf((float)cur[yy*GW+xx] - pv); ssum += (long)(dd + 0.5f); if (dd > 4.0f) chg++; cnt++; } } if (cnt > 0) { float sm = (float)ssum / (float)cnt; float sf = (float)chg / (float)cnt; if (sm < bestMean6456) { bestMean6456 = sm; bestFrac6456 = sf; bestIx6456 = ix; bestIy6456 = iy; } } } } dup = (bestMean6456 <= meanMax * 0.35f && bestFrac6456 <= fracMax); g_dupShiftMean = bestMean6456; { float dxs = sh6456[bestIx6456] * (float)w / (float)GW; float dys = sh6456[bestIy6456] * (float)h / (float)GH; g_dupShiftPx6474 = sqrtf(dxs * dxs + dys * dys); } } // 6456/6474 bester Versatz + Versatz in Quell-px
+        statMean6474 = mean; statFrac6474 = frac; statShift6474 = g_dupShiftMean; statValid6474 = YES;
     }
-    { // 6474 Verteilungen: Dup-Klasse (alte Metrik) vs Non-Dup, plus Strict-Kandidat (mean<=2, frac<=0.02, shiftPx<=1)
-        BOOL strict6474 = (mean <= 2.0f && frac <= 0.02f && g_dupShiftPx6474 <= 1.0f);
+    if (statValid6474) { // 6474 Verteilungen: Dup-Klasse (alte Metrik) vs Non-Dup, plus Strict-Kandidat (mean<=2, frac<=0.02, shiftPx<=1)
+        BOOL strict6474 = (statMean6474 <= 2.0f && statFrac6474 <= 0.02f && g_dupShiftPx6474 <= 1.0f);
         if (strict6474) g_strictCnt6474++;
-        if (dup) { g_dCnt6474++; g_dSumMean6474 += mean; g_dSumFrac6474 += frac; g_dSumShift6474 += g_dupShiftMean; if (mean > g_dMaxMean6474) g_dMaxMean6474 = mean; if (frac > g_dMaxFrac6474) g_dMaxFrac6474 = frac; }
-        else { g_uCnt6474++; g_uSumMean6474 += mean; g_uSumFrac6474 += frac; g_uSumShift6474 += g_dupShiftMean; if (mean < g_uMinMean6474) g_uMinMean6474 = mean; if (frac < g_uMinFrac6474) g_uMinFrac6474 = frac; }
+        if (dup) { g_dCnt6474++; g_dSumMean6474 += statMean6474; g_dSumFrac6474 += statFrac6474; g_dSumShift6474 += statShift6474; if (statMean6474 > g_dMaxMean6474) g_dMaxMean6474 = statMean6474; if (statFrac6474 > g_dMaxFrac6474) g_dMaxFrac6474 = statFrac6474; }
+        else { g_uCnt6474++; g_uSumMean6474 += statMean6474; g_uSumFrac6474 += statFrac6474; g_uSumShift6474 += statShift6474; if (statMean6474 < g_uMinMean6474) g_uMinMean6474 = statMean6474; if (statFrac6474 < g_uMinFrac6474) g_uMinFrac6474 = statFrac6474; }
     }
     if (!dup) { memcpy(g_dupPrev, cur, sizeof(cur)); g_dupPrevW = w; g_dupPrevH = h; g_dupPrevValid = YES; } // 6439 Referenz = letztes akzeptiertes Frame (sonst friert langsame Bewegung ein)
     return dup;
