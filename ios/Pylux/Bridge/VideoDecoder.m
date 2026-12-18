@@ -6604,7 +6604,7 @@ void PXPlaceboTick(void) {
                         g_pPaceQCount--;
                     }
                 }
-                if (holdP) { lastRel6456 = nowP; PXEnqueueFrame(g_pAvLayer, (CVImageBufferRef)holdP, CMTimeMakeWithSeconds(nowP, 600), fnP); CFRelease(holdP); nextPaceT6437 += 1.0 / 60.0; if (nextPaceT6437 < nowP) nextPaceT6437 = nowP; } // 6437 Raster, keine Schuld-Bursts + 6457 Raster-PTS statt VT-PTS
+                if (holdP) { lastRel6456 = nowP; PXEnqueueFrame(g_pAvLayer, (CVImageBufferRef)holdP, ptsP, fnP); CFRelease(holdP); nextPaceT6437 += 1.0 / 60.0; if (nextPaceT6437 < nowP) nextPaceT6437 = nowP; } // 6437 Raster, keine Schuld-Bursts + 6457 Raster-PTS statt VT-PTS
                 else if (g_pPaceQCount == 0) nextPaceT6437 = nowP; // 6437/6456 nur leer fortschreiben; gehaltenes Frame beim naechsten Tick erneut pruefen
             }
         }
@@ -8321,7 +8321,7 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
     if (CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, displayBuffer, &fmtDesc) != noErr || !fmtDesc) return;
     CMSampleBufferRef sbuf = NULL;
     CMSampleTimingInfo timing = {
-        .duration = CMTimeMake(1, 60), // 6457 gueltige Dauer statt invalid (Layer-Scheduling)
+        .duration = kCMTimeInvalid, // 6457fix2 zurueck (Raster-PTS fror Layer ein)
         .presentationTimeStamp = pts,
         .decodeTimeStamp = kCMTimeInvalid
     };
@@ -8568,7 +8568,7 @@ static void outputCallback(void *decompressionOutputRefCon,
                 pts = CMTimeMake((int64_t)dec.framesDecoded, 90000);
             }
             CMSampleTimingInfo timing = {
-                .duration = CMTimeMake(1, 60), // 6457 gueltige Dauer statt invalid (Layer-Scheduling)
+                .duration = kCMTimeInvalid, // 6457fix2 zurueck (Raster-PTS fror Layer ein)
                 .presentationTimeStamp = pts,
                 .decodeTimeStamp = kCMTimeInvalid
             };
@@ -8885,7 +8885,7 @@ static uint8_t h265NALType(const uint8_t *nal, size_t len) {
     }
     CMSampleBufferRef sampleBuf = NULL;
     CMSampleTimingInfo timing = {
-        .duration = CMTimeMake(1, 60), // 6457 gueltige Dauer statt invalid (Layer-Scheduling)
+        .duration = kCMTimeInvalid, // 6457fix2 zurueck (Raster-PTS fror Layer ein)
         .presentationTimeStamp = CMTimeMake(self.presentationTimeStamp, 90000),
         .decodeTimeStamp = kCMTimeInvalid
     };
