@@ -2979,7 +2979,7 @@ static __weak CAMetalLayer *g_pLayerRef; // 6359fix
 }
 
 
-extern void PXVisionSubmit(CVPixelBufferRef src, int32_t acc); // 6396fix8
+extern void PXVisionSubmit(CVPixelBufferRef src, int32_t acc, int32_t frameNo); // 6396fix8 + 6451
 extern void PXPiperSubmit(CVPixelBufferRef src); // 6398
 extern CVPixelBufferRef PXPiperLatest(void);
 extern uint64_t PXPiperDivisor(void);
@@ -3002,7 +3002,7 @@ static int64_t g_lastFlowSubmitFrame_6445 = -1000; // 6445 (vor submitVisionFlow
     if (every > 1 && (++submitN % (uint64_t)every) != 0) return; // 6399 Drossel gegen Mikroruckler
     int acc = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempVisionAcc"];
     g_lastFlowSubmitFrame_6445 = (int64_t)_tFrame; // 6445
-    PXVisionSubmit(src, acc);
+    PXVisionSubmit(src, acc, (int32_t)_tFrame); // 6451 frame-genauer Divisor
 }
 
 static double g_rendCpuMs, g_rendStage1Ms, g_rendStage2Ms; // 6413 aus 6412: GPU-Stufenzeiten (vor Renderpfad, CI-Fix)
