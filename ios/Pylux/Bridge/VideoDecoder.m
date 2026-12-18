@@ -6604,7 +6604,7 @@ void PXPlaceboTick(void) {
                         g_pPaceQCount--;
                     }
                 }
-                if (holdP) { lastRel6456 = nowP; PXEnqueueFrame(g_pAvLayer, (CVImageBufferRef)holdP, CMTimeMakeWithSeconds(nowP, 600), fnP); // 6457 Raster-PTS statt VT-PTS CFRelease(holdP); nextPaceT6437 += 1.0 / 60.0; if (nextPaceT6437 < nowP) nextPaceT6437 = nowP; } // 6437 Raster, keine Schuld-Bursts
+                if (holdP) { lastRel6456 = nowP; PXEnqueueFrame(g_pAvLayer, (CVImageBufferRef)holdP, CMTimeMakeWithSeconds(nowP, 600), fnP); CFRelease(holdP); nextPaceT6437 += 1.0 / 60.0; if (nextPaceT6437 < nowP) nextPaceT6437 = nowP; } // 6437 Raster, keine Schuld-Bursts + 6457 Raster-PTS statt VT-PTS
                 else if (g_pPaceQCount == 0) nextPaceT6437 = nowP; // 6437/6456 nur leer fortschreiben; gehaltenes Frame beim naechsten Tick erneut pruefen
             }
         }
