@@ -6592,19 +6592,20 @@ void PXPlaceboTick(void) {
         NSUserDefaults *udP = [NSUserDefaults standardUserDefaults];
         BOOL pacerOn = [udP objectForKey:@"px.pacer"] ? [udP boolForKey:@"px.pacer"] : YES;
         if (pacerOn && g_pAvLayer) {
+            static CFAbsoluteTime lastRel6456 = 0; // 6456 letzte Freigabe (Puffer-Haltezeit)
             static CFAbsoluteTime nextPaceT6437 = 0; // 6437 festes 60-Hz-Freigabe-Raster (statt 14ms/40ms-Schwellen des 6409-Pacers)
             CFAbsoluteTime nowP = CFAbsoluteTimeGetCurrent();
             if (nowP >= nextPaceT6437) {
                 CVPixelBufferRef holdP = NULL; CMTime ptsP = kCMTimeInvalid; uint64_t fnP = 0;
                 @synchronized ([NSNull null]) {
-                    if (g_pPaceQCount >= 1) {
+                    if (g_pPaceQCount >= 2 || (g_pPaceQCount == 1 && (lastRel6456 == 0 || nowP - lastRel6456 >= 0.024))) { // 6456 Puffer: erst ab Tiefe 2 freigeben
                         holdP = g_pPaceQPB[0]; ptsP = g_pPaceQPts[0]; fnP = g_pPaceQNum[0];
                         for (int i = 1; i < g_pPaceQCount; i++) { g_pPaceQPB[i-1] = g_pPaceQPB[i]; g_pPaceQPts[i-1] = g_pPaceQPts[i]; g_pPaceQNum[i-1] = g_pPaceQNum[i]; }
                         g_pPaceQCount--;
                     }
                 }
-                if (holdP) { PXEnqueueFrame(g_pAvLayer, (CVImageBufferRef)holdP, ptsP, fnP); CFRelease(holdP); nextPaceT6437 += 1.0 / 60.0; if (nextPaceT6437 < nowP) nextPaceT6437 = nowP; } // 6437 Raster, keine Schuld-Bursts
-                else nextPaceT6437 = nowP; // 6437 Queue leer: naechstes fertiges Frame sofort (naechster Tick) freigeben statt 40ms halten
+                if (holdP) { lastRel6456 = nowP; PXEnqueueFrame(g_pAvLayer, (CVImageBufferRef)holdP, ptsP, fnP); CFRelease(holdP); nextPaceT6437 += 1.0 / 60.0; if (nextPaceT6437 < nowP) nextPaceT6437 = nowP; } // 6437 Raster, keine Schuld-Bursts
+                else if (g_pPaceQCount == 0) nextPaceT6437 = nowP; // 6437/6456 nur leer fortschreiben; gehaltenes Frame beim naechsten Tick erneut pruefen
             }
         }
     }
@@ -8446,7 +8447,7 @@ static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float
         float frac = (float)changed / (float)(GW*GH);
         g_dupLastMean = mean; g_dupLastFrac = frac; // 6408 (6432: gemittelte Skala, Schwellen x0.35)
         dup = (mean <= meanMax * 0.35f && frac <= fracMax); // 6432
-        { float cellW6435 = (float)w / (float)GW; float cellH6435 = (float)h / (float)GH; float fx = g_gmX6410 / cellW6435 * 0.5f; float fy = g_gmY6410 / cellH6435 * 0.5f; float bestShift = 1e9f; const float muls[3] = { 0.5f, 1.0f, 2.0f }; for (int mi = 0; mi < 3; mi++) { for (int sgn = -1; sgn <= 1; sgn += 2) { float dxf = fx * muls[mi] * (float)sgn; float dyf = fy * muls[mi] * (float)sgn; long ssum = 0; int scnt = 0; for (int yy = 0; yy < GH; yy++) { for (int xx = 0; xx < GW; xx++) { float sx = (float)xx + dxf; float sy = (float)yy + dyf; int x0 = (int)floorf(sx); int y0 = (int)floorf(sy); if (x0 < 0 || y0 < 0 || x0 + 1 >= GW || y0 + 1 >= GH) continue; float tx = sx - (float)x0; float ty = sy - (float)y0; float pv = (float)g_dupPrev[y0*GW+x0] * (1.0f - tx) * (1.0f - ty) + (float)g_dupPrev[y0*GW+x0+1] * tx * (1.0f - ty) + (float)g_dupPrev[(y0+1)*GW+x0] * (1.0f - tx) * ty + (float)g_dupPrev[(y0+1)*GW+x0+1] * tx * ty; float dd = fabsf((float)cur[yy*GW+xx] - pv); ssum += (long)(dd + 0.5f); scnt++; } } if (scnt > 0) { float sm = (float)ssum / (float)scnt; if (sm < bestShift) bestShift = sm; } } } g_dupShiftMean = bestShift; } // 6435 gebrochener Versatz
+        { float bestMean6456 = mean; float bestFrac6456 = frac; const float sh6456[7] = { -1.5f, -1.0f, -0.5f, 0.0f, 0.5f, 1.0f, 1.5f }; for (int ix = 0; ix < 7; ix++) { for (int iy = 0; iy < 7; iy++) { if (ix == 3 && iy == 3) continue; float dxf = sh6456[ix]; float dyf = sh6456[iy]; long ssum = 0; int chg = 0; int cnt = 0; for (int yy = 2; yy < GH - 2; yy++) { for (int xx = 2; xx < GW - 2; xx++) { float sx = (float)xx + dxf; float sy = (float)yy + dyf; int x0 = (int)floorf(sx); int y0 = (int)floorf(sy); float tx = sx - (float)x0; float ty = sy - (float)y0; float pv = (float)g_dupPrev[y0*GW+x0] * (1.0f - tx) * (1.0f - ty) + (float)g_dupPrev[y0*GW+x0+1] * tx * (1.0f - ty) + (float)g_dupPrev[(y0+1)*GW+x0] * (1.0f - tx) * ty + (float)g_dupPrev[(y0+1)*GW+x0+1] * tx * ty; float dd = fabsf((float)cur[yy*GW+xx] - pv); ssum += (long)(dd + 0.5f); if (dd > 4.0f) chg++; cnt++; } } if (cnt > 0) { float sm = (float)ssum / (float)cnt; float sf = (float)chg / (float)cnt; if (sm < bestMean6456) { bestMean6456 = sm; bestFrac6456 = sf; } } } } dup = (bestMean6456 <= meanMax * 0.35f && bestFrac6456 <= fracMax); g_dupShiftMean = bestMean6456; } // 6456 bester Versatz entscheidet (vorher nur Diagnose)
     }
     if (!dup) { memcpy(g_dupPrev, cur, sizeof(cur)); g_dupPrevW = w; g_dupPrevH = h; g_dupPrevValid = YES; } // 6439 Referenz = letztes akzeptiertes Frame (sonst friert langsame Bewegung ein)
     return dup;
