@@ -3004,6 +3004,7 @@ extern uint64_t PXVisionGen(void); // 6413 aus 6410
 }
 
 static double g_rendCpuMs, g_rendStage1Ms, g_rendStage2Ms; // 6413 aus 6412: GPU-Stufenzeiten (vor Renderpfad, CI-Fix)
+static uint64_t g_spike1_6441, g_spike1Reset_6441, g_spike2_6441, g_spike2Pip_6441; // 6441 Spitzen-Ursachen
 static float g_gmX6410, g_gmY6410, g_gmErr6410; // 6418: letzte GM-Schaetzung fuer perf.json
 static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfad beschrieben)
 
@@ -4845,7 +4846,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
 
         { double cpuMs = (CFAbsoluteTimeGetCurrent() - rendT0) * 1000.0; if (cpuMs > 0 && cpuMs < 1000) g_rendCpuMs = cpuMs; } // 6413 aus 6412
         [cb addCompletedHandler:^(id<MTLCommandBuffer> doneCb) { // 6428 async statt waitUntilCompleted (serielle Queue = Reihenfolge sicher)
-            { double g1 = rendCb1 ? (rendCb1.GPUEndTime - rendCb1.GPUStartTime) * 1000.0 : 0; double g2 = (doneCb.GPUEndTime - doneCb.GPUStartTime) * 1000.0; if (g1 > 0 && g1 < 1000) g_rendStage1Ms = g1; if (g2 > 0 && g2 < 1000) g_rendStage2Ms = g2; double gTot = rendCb1 ? g1 + g2 : g2; if (gTot > 0 && gTot < 1000) g_pSecRenderMs = gTot; } // 6413 aus 6412
+            { double g1 = rendCb1 ? (rendCb1.GPUEndTime - rendCb1.GPUStartTime) * 1000.0 : 0; double g2 = (doneCb.GPUEndTime - doneCb.GPUStartTime) * 1000.0; if (g1 > 0 && g1 < 1000) g_rendStage1Ms = g1; if (g2 > 0 && g2 < 1000) g_rendStage2Ms = g2; double gTot = rendCb1 ? g1 + g2 : g2; if (gTot > 0 && gTot < 1000) g_pSecRenderMs = gTot; if (g1 > 25.0) { g_spike1_6441++; if (_tScaler && _tScaler.reset) g_spike1Reset_6441++; } if (g2 > 35.0) { g_spike2_6441++; if (CFAbsoluteTimeGetCurrent() - _piperLastSubmitT < 0.05) g_spike2Pip_6441++; } } // 6413 aus 6412 + 6441 Spitzen
             if (shotBuf) {
                 NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
                 if (docs.length) {
@@ -6738,7 +6739,7 @@ static void PXPerfTickSample(void) {
         @"presHz":   @(g_pSecPresents / dt),
         @"interpHz": @(g_pSecInterp / dt),
         @"renderMs": @(g_pSecRenderMs),
-        @"cpuMs":    @(g_rendCpuMs), @"stage1Ms": @(g_rendStage1Ms), @"stage2Ms": @(g_rendStage2Ms), // 6413 aus 6412
+        @"cpuMs":    @(g_rendCpuMs), @"stage1Ms": @(g_rendStage1Ms), @"stage2Ms": @(g_rendStage2Ms), @"spike1": @(g_spike1_6441), @"spike1Reset": @(g_spike1Reset_6441), @"spike2": @(g_spike2_6441), @"spike2Pip": @(g_spike2Pip_6441), // 6413 aus 6412 + 6441
         @"gmX":      @(g_gmX6410), @"gmY": @(g_gmY6410), @"gmErr": @(g_gmErr6410), // 6418
         @"linkDurMs": @([[NSUserDefaults standardUserDefaults] doubleForKey:@"px.linkDurMs"]),
         @"upscaler": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.upscaler"]),
