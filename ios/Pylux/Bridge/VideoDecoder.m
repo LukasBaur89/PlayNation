@@ -6550,6 +6550,7 @@ static float g_dupLastMean, g_dupLastFrac; // 6408 Diagnose
 static float g_dupShiftMean; // 6434 Diagnose GM-versetzt
 static __weak AVSampleBufferDisplayLayer *g_pAvLayer; // 6409 Pacer-Ziel
 static CMTimebaseRef g_pTb6465 = NULL; static __weak AVSampleBufferDisplayLayer *g_pTbLayer6465 = nil; // 6465 Zeitbasis (Host-Clock), ein Sample je Unique-Frame
+static double g_dbgPts6465 = 0, g_dbgTb6465 = 0, g_dbgDiff6465 = 0; static uint64_t g_dbgLate6465 = 0, g_dbgNotReady6465 = 0; // 6465 Debug
 static CVPixelBufferRef g_pPaceQPB[5]; static CMTime g_pPaceQPts[5]; static uint64_t g_pPaceQNum[5]; static int g_pPaceQCount; // 6413 Dejitter-FIFO (6459 Tiefe 5)
 static void PX_PacePush(CVPixelBufferRef pb, CMTime pts, uint64_t num) { // 6413
     @synchronized ([NSNull null]) {
@@ -8328,7 +8329,6 @@ static void PXCreateFSRBufferAsync(CVPixelBufferRef src, void (^completion)(CVPi
 
 // MARK: - Async display enqueue (keeps the decoder thread free)
 
-static double g_dbgPts6465 = 0, g_dbgTb6465 = 0, g_dbgDiff6465 = 0; static uint64_t g_dbgLate6465 = 0, g_dbgNotReady6465 = 0; // 6465 Debug
 static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
                            CVImageBufferRef displayBuffer,
                            CMTime pts,
