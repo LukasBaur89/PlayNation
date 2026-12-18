@@ -6553,6 +6553,51 @@ static CMTimebaseRef g_pTb6465 = NULL; static __weak AVSampleBufferDisplayLayer 
 static double g_dbgPts6465 = 0, g_dbgTb6465 = 0, g_dbgDiff6465 = 0, g_dbgRate6465 = 0, g_dbgEff6465 = 0; static int g_dbgStat6465 = -1; static uint64_t g_dbgNotReadyR6465 = 0; static uint64_t g_dbgFut6471 = 0; static uint64_t g_dbgLate6465 = 0, g_dbgNotReady6465 = 0; // 6465 Debug
 static CMTime g_lastEnqPts6466; static BOOL g_lastEnqPts6466Valid = NO; static uint64_t g_dbgDupPts6466 = 0; // 6466 idempotenter Enqueue + Zaehler
 static uint64_t g_dbgFmtFail6467 = 0, g_dbgSbufFail6467 = 0, g_dbgTbFail6467 = 0, g_dbgAncFail6467 = 0; // 6467 Exit-Zaehler
+// 6473 HDR-Diagnose: Quell-Metadaten (FormatDescription-Extensions + Pixelbuffer-Attachments) + EDR-Telemetrie
+static NSString *g_srcMeta6473 = @"";
+static double g_edrPot6473 = -1, g_edrCur6473 = -1, g_bright6473 = -1;
+static uint64_t g_pDec6473 = 0, g_pSecLastDec6473 = 0, g_pSecLastFsDrop6473 = 0;
+static NSString *PXValDesc6473(CFTypeRef v) {
+    if (!v) return @"-";
+    CFTypeID tid = CFGetTypeID(v);
+    if (tid == CFStringGetTypeID()) return (__bridge NSString *)v;
+    if (tid == CFBooleanGetTypeID()) return CFBooleanGetValue((CFBooleanRef)v) ? @"true" : @"false";
+    if (tid == CFNumberGetTypeID()) return [NSString stringWithFormat:@"%@", (__bridge NSNumber *)v];
+    if (tid == CFDataGetTypeID()) { NSData *d = (__bridge NSData *)v; NSMutableString *h = [NSMutableString stringWithFormat:@"data(%lu):", (unsigned long)d.length]; const uint8_t *b = d.bytes; NSUInteger n = MIN(d.length, (NSUInteger)64); for (NSUInteger i = 0; i < n; i++) [h appendFormat:@"%02x", b[i]]; return h; }
+    if (tid == CFDictionaryGetTypeID()) return [NSString stringWithFormat:@"dict(%lu)", (unsigned long)CFDictionaryGetCount((CFDictionaryRef)v)];
+    if (tid == CFArrayGetTypeID()) return [NSString stringWithFormat:@"arr(%lu)", (unsigned long)CFArrayGetCount((CFArrayRef)v)];
+    return [NSString stringWithFormat:@"type(%lu)", (unsigned long)tid];
+}
+static void PXCaptureSrcMeta6473(CVPixelBufferRef buf, CMVideoFormatDescriptionRef fd) {
+    if (!buf) return;
+    @autoreleasepool {
+        OSType fmt = CVPixelBufferGetPixelFormatType(buf);
+        NSMutableString *out = [NSMutableString stringWithFormat:@"pix=%c%c%c%c", (char)((fmt >> 24) & 0xff), (char)((fmt >> 16) & 0xff), (char)((fmt >> 8) & 0xff), (char)(fmt & 0xff)];
+        NSArray *extKeys = @[@"ColorPrimaries", @"TransferFunction", @"YCbCrMatrix", @"FullRangeVideo", @"MasteringDisplayColorVolume", @"ContentLightLevelInfo", @"AmbientViewingEnvironment"];
+        if (fd) {
+            NSDictionary *ext = (__bridge NSDictionary *)CMFormatDescriptionGetExtensions(fd);
+            NSMutableArray *parts = [NSMutableArray array];
+            if (ext) {
+                for (NSString *k in extKeys) { id v = ext[k]; if (v) [parts addObject:[NSString stringWithFormat:@"%@=%@", k, PXValDesc6473((__bridge CFTypeRef)v)]]; }
+                for (id k in ext.allKeys) { if (![k isKindOfClass:[NSString class]] || [extKeys containsObject:k]) continue; NSString *kl = [(NSString *)k lowercaseString]; if ([kl containsString:@"ambient"] || [kl containsString:@"master"] || [kl containsString:@"light"] || [kl containsString:@"colour"] || [kl containsString:@"color"]) [parts addObject:[NSString stringWithFormat:@"%@=%@", k, PXValDesc6473((__bridge CFTypeRef)ext[k])]]; }
+            }
+            [out appendFormat:@" | fd: %@", parts.count ? [parts componentsJoinedByString:@" "] : @"none"];
+        } else { [out appendString:@" | fd: nil"]; }
+        for (int mode = 0; mode < 2; mode++) {
+            NSDictionary *at = (__bridge_transfer NSDictionary *)CVBufferCopyAttachments(buf, mode == 0 ? kCVAttachmentMode_ShouldPropagate : kCVAttachmentMode_ShouldNotPropagate);
+            NSMutableArray *parts = [NSMutableArray array];
+            if (at) {
+                for (id k in at.allKeys) { NSString *ks = [k isKindOfClass:[NSString class]] ? (NSString *)k : [k description]; [parts addObject:[NSString stringWithFormat:@"%@=%@", ks, PXValDesc6473((__bridge CFTypeRef)at[k])]]; }
+            }
+            NSString *joined = parts.count ? [parts componentsJoinedByString:@" "] : @"none";
+            if (joined.length > 500) joined = [[joined substringToIndex:500] stringByAppendingString:@"..."];
+            [out appendFormat:@" | buf%@: %@", mode == 0 ? @"Prop" : @"NoProp", joined];
+        }
+        if (out.length > 1600) out = (NSMutableString *)[[out substringToIndex:1600] stringByAppendingString:@"..."];
+        g_srcMeta6473 = [out copy];
+    }
+}
+
 static CVPixelBufferRef g_pPaceQPB[5]; static CMTime g_pPaceQPts[5]; static uint64_t g_pPaceQNum[5]; static int g_pPaceQCount; // 6413 Dejitter-FIFO (6459 Tiefe 5)
 static void PX_PacePush(CVPixelBufferRef pb, CMTime pts, uint64_t num) { // 6413
     @synchronized ([NSNull null]) {
@@ -6921,15 +6966,20 @@ static void PXPerfTickSample(void) {
                         : 2),
         @"noFrame":  @((double)(g_pPerfNoFrame - g_pSecLastNoFrame) / dt),
         @"t":        @([[NSDate date] timeIntervalSince1970]),
+        @"srcMeta": g_srcMeta6473.length ? g_srcMeta6473 : @"", // 6473 HDR-Quellmetadaten
+        @"edrPot": @(g_edrPot6473), @"edrCur": @(g_edrCur6473), @"bright": @(g_bright6473), // 6473 UIScreen EDR
+        @"decFps": @((double)(g_pDec6473 - g_pSecLastDec6473) / dt), @"mailboxReplace": @((double)(g_fsDrop - g_pSecLastFsDrop6473) / dt), // 6473 Transport + Mailbox-Ersetzungen
     };
     g_pSecLastBusy = g_pPerfBusy;
     g_pSecLastNoFrame = g_pPerfNoFrame;
     g_pSecLastAvEnq = g_pAvEnq;
     g_pSecLastDupSkip = g_pDupSkip; // 6407
+    g_pSecLastDec6473 = g_pDec6473; g_pSecLastFsDrop6473 = g_fsDrop; // 6473
     g_enqGapMaxMs = 0; // 6409
     g_pSecLastAvDrop = g_pAvDrop;
     // 6202: write off the display-link thread. A synchronous disk write once per
     // second on the main run loop can stall input handling for tens of ms.
+    dispatch_async(dispatch_get_main_queue(), ^{ UIScreen *scr6473 = UIScreen.mainScreen; if (scr6473) { g_edrPot6473 = scr6473.potentialEDRHeadroom; g_edrCur6473 = scr6473.currentEDRHeadroom; g_bright6473 = scr6473.brightness; } }); // 6473 EDR-Headroom auf Main-Thread
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
         if (!docs.length) return;
@@ -8523,6 +8573,8 @@ static void outputCallback(void *decompressionOutputRefCon,
 #endif
         return;
     }
+    if (dec.framesDecoded < 2 || (dec.framesDecoded % 120) == 1) { PXCaptureSrcMeta6473((CVPixelBufferRef)imageBuffer, dec.formatDesc); } // 6473 Quell-Metadaten VOR unseren erzwungenen Tags
+    g_pDec6473 += 1; // 6473 Transport-Frames/s
     dec.framesDecoded++;
     PXWriteLiveSnapshot((CVPixelBufferRef)imageBuffer);
     if (!dec.loggedFirstFrame) {
