@@ -3057,6 +3057,9 @@ static int g_over33RunW6483 = 0, g_over33RunMaxW6483 = 0;
 static double g_lastRenderTotal6483 = 0, g_lastS1_6483 = 0, g_lastS2_6483 = 0;
 typedef struct { uint64_t uid; double ptsMs; double tEvt; float renderMs, s1, s2, flowMs; int flags; int cont; int pend; int pip; } PXEv6483;
 static PXEv6483 g_evRing6483[256]; static int g_evIdx6483 = 0, g_evCount6483 = 0;
+static BOOL g_piperSlowResume6484 = NO; // 6484 erster Piper-Submit nach Druckende erst nach >=1500 ms
+typedef struct { uint64_t seq; double ptsMs; double tArr; float mean8, frac; int maxCell8, cluster, tileCluster, hires; int cls; } PXIn6484;
+static PXIn6484 g_inRing6484[256]; static int g_inIdx6484 = 0, g_inCount6484 = 0;
 static uint64_t g_spike1_6441, g_spike1Reset_6441, g_spike2_6441, g_spike2Pip_6441; // 6441 Spitzen-Ursachen
 static uint64_t g_spikeSub0_6445, g_spikeSub1_6445, g_spikeSub2_6445, g_spikeSubFar_6445; // 6445 Sub-Buckets
 static float g_gmX6410, g_gmY6410, g_gmErr6410; // 6418: letzte GM-Schaetzung fuer perf.json
@@ -3956,7 +3959,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                       // 6483 Druckfenster: Eintritt sofort bei Pending, 1s-p95 > 33 ms oder Render > 50 ms in diesem Fenster; Austritt nach 2 ruhigen 1s-Fenstern im Perf-Tick
                                       BOOL pres6482 = g_piperPressure6482;
                                       if (!pres6482 && (g_hasPendingUnique6482 || g_p95_1s6483 > 33.0 || g_rendOver50W6478 > 0)) { g_piperPressure6482 = YES; pres6482 = YES; g_calmWins6483 = 0; }
-                                      double pipMinEff6482 = pres6482 ? fmax((double)pipMinMs, 500.0) : (double)pipMinMs;
+                                      double pipMinEff6482 = pres6482 ? 1e12 : (g_piperSlowResume6484 ? fmax((double)pipMinMs, 1500.0) : (double)pipMinMs); // 6484 Druck: keine neuen Piper-Jobs
                                       BOOL gateOk6482 = (fabsf(_prevGmX) + fabsf(_prevGmY) < pipGate);
                                       double sinceMs6482 = (nowT - _piperLastSubmitT) * 1000.0;
                                       BOOL wantNormal6482 = gateOk6482 && (sinceMs6482 >= (double)pipMinMs);
@@ -3964,7 +3967,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                       BOOL pipBusy6482 = (PXPiperBusy() != 0);
                                       BOOL freeze6483 = ([udC objectForKey:@"px.piperFreeze"] ? (int)[udC integerForKey:@"px.piperFreeze"] : 0) != 0; // 6483 A/B
                                       BOOL pipGo = wantGo6482 && !pipBusy6482 && !freeze6483;
-                                      if ((wantGo6482 && pipBusy6482) || (wantNormal6482 && !wantGo6482)) g_pPiperDeferred6482++; // 6482 single-flight/Druck verzoegert
+                                      if (gateOk6482 && !pipGo) g_pPiperDeferred6482++; // 6482/6484 single-flight / Druck / Freeze verzoegert
                                       if (pipGo) {
                                           enc = [cb computeCommandEncoder];
                                           [enc setTexture:srcTex atIndex:0];
@@ -3973,6 +3976,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                           [self dispatch:enc pipe:_copyHdrPipe w:pw h:ph];
                                           [enc endEncoding];
                                           PXPiperSubmit(_piperInBuf); _piperAccX = 0.0f; _piperAccY = 0.0f; _piperLastSubmitT = nowT; g_pPiperStarted6482++; g_piperDoneEst6482 = nowT + (PXPiperMs() > 1.0 ? PXPiperMs() : 240.0) / 1000.0; // 6406/6482
+                                          g_piperSlowResume6484 = NO; // 6484
                                       }
                                       CFRelease(inRef);
                                   }
@@ -6984,7 +6988,12 @@ static void PXPerfTickSample(void) {
     { int n6478 = g_rendRingN6478; if (n6478 > 0) { double tmp6478[240]; memcpy(tmp6478, g_rendRing6478, sizeof(double) * (size_t)n6478); qsort(tmp6478, (size_t)n6478, sizeof(double), PXCmpD6478); rP50_6478 = tmp6478[(int)(0.50 * (n6478 - 1))]; rP95_6478 = tmp6478[(int)(0.95 * (n6478 - 1))]; rP99_6478 = tmp6478[(int)(0.99 * (n6478 - 1))]; rMax_6478 = tmp6478[n6478 - 1]; } }
     g_lastP95Render6482 = rP95_6478; // 6482 Druck-Entscheidung
     double p951s6483 = 0; { int nw6483 = g_winRendN6483; if (nw6483 > 0) { double tw6483[128]; memcpy(tw6483, g_winRend6483, sizeof(double) * (size_t)nw6483); qsort(tw6483, (size_t)nw6483, sizeof(double), PXCmpD6478); p951s6483 = tw6483[(int)(0.95 * (nw6483 - 1))]; } } g_p95_1s6483 = p951s6483; // 6483 1s-Fenster-p95
-    { int calmOk6483 = (!g_hasPendingUnique6482 && p951s6483 > 0.0 && p951s6483 < 30.0 && g_rendOver40W6478 == 0 && (g_pContUniq6479 - g_pSecLastContUniq6479) == 0); if (calmOk6483) { g_calmWins6483++; if (g_calmWins6483 >= 2 && g_piperPressure6482) { g_piperPressure6482 = NO; g_calmWins6483 = 0; } } else g_calmWins6483 = 0; } // 6483 Hysterese 2 ruhige 1s-Fenster
+    { int calmOk6483 = (!g_hasPendingUnique6482 && p951s6483 > 0.0 && p951s6483 < 30.0 && g_rendOver40W6478 == 0 && (g_pContUniq6479 - g_pSecLastContUniq6479) == 0); if (calmOk6483) { g_calmWins6483++; if (g_calmWins6483 >= 2 && g_piperPressure6482) { g_piperPressure6482 = NO; g_calmWins6483 = 0; g_piperSlowResume6484 = YES; } } else g_calmWins6483 = 0; } // 6483 Hysterese 2 ruhige 1s-Fenster
+    NSMutableArray *inOut6484 = [NSMutableArray arrayWithCapacity:192]; // 6484 Input-Ring-Export
+    @synchronized ([NSNull null]) {
+        int totI6484 = g_inCount6484; int cntI6484 = totI6484 < 192 ? totI6484 : 192;
+        for (int kI6484 = 0; kI6484 < cntI6484; kI6484++) { int ixI6484 = (g_inIdx6484 - cntI6484 + kI6484 + 256 * 16) % 256; PXIn6484 eI6484 = g_inRing6484[ixI6484]; [inOut6484 addObject:@{@"seq": @(eI6484.seq), @"ptsMs": @(eI6484.ptsMs), @"t": @(eI6484.tArr), @"cls": @(eI6484.cls), @"mean8": @(eI6484.mean8), @"frac": @(eI6484.frac), @"maxCell8": @(eI6484.maxCell8), @"cluster": @(eI6484.cluster), @"tile": @(eI6484.tileCluster), @"hires": @(eI6484.hires)}]; }
+    }
     NSMutableArray *evOut6483 = [NSMutableArray arrayWithCapacity:192]; // 6483 Event-Export
     @synchronized ([NSNull null]) {
         int tot6483 = g_evCount6483; int cnt6483 = tot6483 < 192 ? tot6483 : 192;
@@ -7123,6 +7132,7 @@ static void PXPerfTickSample(void) {
         @"piperStarted": @((double)(g_pPiperStarted6482 - g_pSecLastPiperStarted6482) / dt), @"piperDeferred": @((double)(g_pPiperDeferred6482 - g_pSecLastPiperDeferred6482) / dt), @"piperInFlight": @(PXPiperBusy()), @"piperPressure": @(g_piperPressure6482 ? 1 : 0), @"piperResultAgeMs": @(g_piperDoneEst6482 > 0 ? fmax(0.0, ([[NSDate date] timeIntervalSinceReferenceDate] - g_piperDoneEst6482) * 1000.0) : -1.0), @"pendingUnique": @(g_hasPendingUnique6482 ? 1 : 0), // 6482 Piper-Attribution
         @"stage1P95": @(s1P95_6482), @"stage2P95": @(s2P95_6482), @"contHWM": @(g_contHWM6482), @"contOverflow": @((double)(g_pContOverflow6482 - g_pSecLastContOverflow6482) / dt), @"ptsMonotonicReject": @((double)(g_dbgDupPts6466 - g_pSecLastDupPts6478) / dt), // 6482 Queue/Rejects
         @"p95_1s": @(p951s6483), @"calmWins": @(g_calmWins6483), @"rOver33RunMax": @(g_over33RunMaxW6483), @"evN": @(g_evCount6483), @"winN": @(g_winRendN6483), // 6483 1s-Fenster + Burst
+        @"inN": @(g_inCount6484), @"piperSlowResume": @(g_piperSlowResume6484 ? 1 : 0), // 6484
         @"vuiOK": @(g_vui6474OK), @"vuiSig": @(g_vuiSigType6474), @"vuiFull": @(g_vuiRange6474), @"vuiColDesc": @(g_vuiColDesc6474), @"vuiPrim": @(g_vuiPrim6474), @"vuiXfer": @(g_vuiXfer6474), @"vuiMat": @(g_vuiMat6474), @"spsW": @(g_spsW6474), @"spsH": @(g_spsH6474), @"spsBit": @(g_spsBit6474), @"spsId": @(g_spsId6474), @"spsChg": @(g_spsChg6474), @"spsHex": g_spsHex6474, @"codec265": @(g_codec2656474), // 6474 Bitstream-Wahrheit
         @"srcMeta0": g_srcMetaInit6473 ? [g_srcMetaInit6473 copy] : @"", @"outMeta": g_outMeta6474, // 6474 pristine f0-f2 + Output-FD
         @"scrPot": @(g_scrPot6474), @"scrCur": @(g_scrCur6474), @"refMode": @(g_refMode6474), @"layerReady": @(g_layerReady6474), @"layerTb": @(g_layerTb6474), @"layerGrav": g_layerGrav6474 ?: @"", // 6474 Fenster-Screen + Layer
@@ -7174,6 +7184,8 @@ static void PXPerfTickSample(void) {
         if (json) [json writeToFile:[docs stringByAppendingPathComponent:@"perf.json"] atomically:YES];
         NSData *evj6483 = [NSJSONSerialization dataWithJSONObject:evOut6483 options:0 error:nil];
         if (evj6483) [evj6483 writeToFile:[docs stringByAppendingPathComponent:@"events.json"] atomically:YES];
+        NSData *inj6484 = [NSJSONSerialization dataWithJSONObject:inOut6484 options:0 error:nil];
+        if (inj6484) [inj6484 writeToFile:[docs stringByAppendingPathComponent:@"inputs.json"] atomically:YES];
     });
     g_pSecTicks = 0; g_pSecPresents = 0; g_pSecInterp = 0; g_pSecRenderMs = 0;
     g_pSecStart = now;
@@ -9025,6 +9037,7 @@ static void outputCallback(void *decompressionOutputRefCon,
             CMTime ptsDup6475 = presentationTimeStamp;
             if (!CMTIME_IS_VALID(ptsDup6475) || !CMTIME_IS_NUMERIC(ptsDup6475)) ptsDup6475 = CMClockGetTime(CMClockGetHostTimeClock()); // 6469/6475 Fallback Host-Uhr
             BOOL confirmedDup6475 = (dupEnable6475 && hadPrev6475 && globalOK6478 && localOK6478 && g_ownerValid6475);
+            BOOL auditForced6484 = NO; // 6484 Input-Ring: Grund
             if (confirmedDup6475) { // 6478 Audit-Refresh: 100 ms ohne Unique (10 Hz) oder 8 Dups in Folge -> aktuelles Frame als Unique verarbeiten
                 NSUserDefaults *udA = [NSUserDefaults standardUserDefaults];
                 int auditOn = [udA objectForKey:@"px.dupAudit"] ? (int)[udA integerForKey:@"px.dupAudit"] : 1;
@@ -9033,11 +9046,17 @@ static void outputCallback(void *decompressionOutputRefCon,
                 if (auditOn && (g_dupRun6478 >= 8 || (g_lastNonDupT6478 > 0 && nowA - g_lastNonDupT6478 >= 0.100))) {
                     BOOL hasPending6479 = NO;
                     [PXDupOutLock() lock]; hasPending6479 = (g_mboxPB != NULL); [PXDupOutLock() unlock];
-                    if (!hasPending6479) { confirmedDup6475 = NO; g_dupRun6478 = 0; g_pAuditForced6478++; } // 6479 Audit ersetzt nie ein wartendes Unique
+                    if (!hasPending6479) { confirmedDup6475 = NO; g_dupRun6478 = 0; g_pAuditForced6478++; auditForced6484 = YES; } // 6479 Audit ersetzt nie ein wartendes Unique
                     else { g_pAuditDeferred6479++; }
                 }
             }
             if (!confirmedDup6475) { g_dupRun6478 = 0; g_lastNonDupT6478 = CFAbsoluteTimeGetCurrent(); }
+            { // 6484 Input-/Klassifikator-Ring pro decodiertem Frame (Quell-PTS, Ankunft, Entscheidung, Metriken)
+                PXIn6484 ir6484; ir6484.seq = dec.framesDecoded; ir6484.ptsMs = (CMTIME_IS_NUMERIC(ptsDup6475) ? CMTimeGetSeconds(ptsDup6475) : 0.0) * 1000.0; ir6484.tArr = CFAbsoluteTimeGetCurrent();
+                int cls6484 = 0; if (!dupEnable6475 || !hadPrev6475 || !globalOK6478) cls6484 = 0; else if (!localOK6478) cls6484 = 2; else if (auditForced6484) cls6484 = 3; else cls6484 = 1;
+                ir6484.cls = cls6484; ir6484.mean8 = (float)g_lastMean8_6478; ir6484.frac = (float)g_lastFrac8_6478; ir6484.maxCell8 = g_lastMaxCell8_6478; ir6484.cluster = g_lastCluster6478; ir6484.tileCluster = g_lastTileCluster6478; ir6484.hires = g_lastHiresMax8_6478;
+                @synchronized ([NSNull null]) { g_inRing6484[g_inIdx6484] = ir6484; g_inIdx6484 = (g_inIdx6484 + 1) % 256; if (g_inCount6484 < 256) g_inCount6484++; }
+            }
             if (!confirmedDup6475) {
                 g_ownerUid6475 = ++g_nextUid6475; g_ownerValid6475 = YES; // 6475 neue Unique-Identitaet
                 CVPixelBufferRef input = (CVPixelBufferRef)imageBuffer;
