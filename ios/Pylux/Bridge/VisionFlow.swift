@@ -32,39 +32,6 @@ public final class VisionFlowTracker {
         return pb
     }
 
-    private var smallBuffer: CVPixelBuffer? // 6447 gepoolter Downscale-Buffer
-
-    private func downscaled(_ src: CVPixelBuffer, maxW: Int = 960) -> CVPixelBuffer { // 6447
-        let w = CVPixelBufferGetWidth(src); let h = CVPixelBufferGetHeight(src)
-        guard w > maxW, CVPixelBufferGetPlaneCount(src) >= 2 else { return src }
-        let dw = maxW; let dh = max(2, (h * maxW) / w)
-        if smallBuffer == nil || CVPixelBufferGetWidth(smallBuffer!) != dw || CVPixelBufferGetHeight(smallBuffer!) != dh {
-            var pb: CVPixelBuffer?
-            let attrs: [String: Any] = [kCVPixelBufferMetalCompatibilityKey as String: true, kCVPixelBufferIOSurfacePropertiesKey as String: [:]]
-            if CVPixelBufferCreate(kCFAllocatorDefault, dw, dh, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pb) == kCVReturnSuccess { smallBuffer = pb } else { return src }
-        }
-        guard let dst = smallBuffer else { return src }
-        guard CVPixelBufferLockBaseAddress(src, .readOnly) == kCVReturnSuccess else { return src }
-        guard CVPixelBufferLockBaseAddress(dst, []) == kCVReturnSuccess else { CVPixelBufferUnlockBaseAddress(src, []); return src }
-        let base = CVPixelBufferGetBaseAddressOfPlane(src, 0)!.assumingMemoryBound(to: UInt8.self)
-        let stride = CVPixelBufferGetBytesPerRowOfPlane(src, 0)
-        let dbase = CVPixelBufferGetBaseAddressOfPlane(dst, 0)!.assumingMemoryBound(to: UInt8.self)
-        let dstride = CVPixelBufferGetBytesPerRow(dst)
-        let fx = max(1, w / dw); let fy = max(1, h / dh); let n = fx * fy
-        for y in 0..<dh {
-            let sy0 = y * fy; let drow = dbase + y * dstride
-            for x in 0..<dw {
-                let sx0 = x * fx; var acc = 0
-                for yy in 0..<fy { let r = base + (sy0 + yy) * stride; for xx in 0..<fx { acc += Int(r[sx0 + xx]) } }
-                let v = UInt8(acc / n)
-                drow[x * 4 + 0] = v; drow[x * 4 + 1] = v; drow[x * 4 + 2] = v; drow[x * 4 + 3] = 255
-            }
-        }
-        CVPixelBufferUnlockBaseAddress(dst, [])
-        CVPixelBufferUnlockBaseAddress(src, [])
-        return dst
-    }
-
     public func flow(from pixelBuffer: CVPixelBuffer, accuracy: Int) -> CVPixelBuffer? {
         if request == nil {
             let req = TrackOpticalFlowRequest()
@@ -82,7 +49,7 @@ public final class VisionFlowTracker {
         let sem = DispatchSemaphore(value: 0)
         Task {
             do {
-                if let obs = try await req.perform(on: self.downscaled(pixelBuffer)) { // 6447
+                if let obs = try await req.perform(on: pixelBuffer) { // 6447
                     CVPixelBufferLockBaseAddress(out, [])
                     let base = CVPixelBufferGetBaseAddressOfPlane(out, 0)!
                     let stride = CVPixelBufferGetBytesPerRow(out)
