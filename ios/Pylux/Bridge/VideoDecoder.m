@@ -309,6 +309,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.piperFreeze"];
         } else if ([k isEqualToString:@"ptsGrid"] || [k isEqualToString:@"px.ptsGrid"]) { // 6485 A/B: Phase-Locked 60-Hz-Ausgabe-PTS-Gitter
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.ptsGrid"];
+        } else if ([k isEqualToString:@"stage2Shed"] || [k isEqualToString:@"px.stage2Shed"]) { // 6487 A/B: unter Druck optionale Stage-2-Paesse (Piper-Fusion, Spatial-Detail, RCAS) ueberspringen
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.stage2Shed"];
         } else if ([k isEqualToString:@"saturation"] || [k isEqualToString:@"px.saturation"]) { // 6344
             float f = [v floatValue];
             if (f < 0.65f) f = 0.65f;
@@ -3064,6 +3066,7 @@ typedef struct { uint64_t seq; double ptsMs; double tArr; float mean8, frac; int
 typedef struct { double ptsMs; long long slot; int tag; uint64_t srcUid; long long srcSlot; double t; } PXOut6486;
 static PXOut6486 g_outRing6486[256]; static int g_outIdx6486 = 0, g_outCount6486 = 0; static int g_gridActive6485 = 0;
 static long long g_lastRawSlot6485 = -1; static int g_lastMonotonicFixed6485 = 0; static long long g_uidSlotMap6486[64]; // 6486 Slot-Map UID->Unique-Slot
+static uint64_t g_pShed6487 = 0, g_pSecLastShed6487 = 0; static int g_shedLast6487 = 0; // 6487 Stage-2-Shedding unter Druck
 // 6485 Phase-Locked 60-Hz-PTS-Gitter (Host-Uhr, Timebase/Lead unveraendert)
 static double g_gridEpoch6485 = -1.0; static long long g_gridLastSlot6485 = -1; static uint64_t g_pSlotSkip6485 = 0, g_pSecLastSlotSkip6485 = 0, g_pMonotonicFix6485 = 0, g_pSecLastMonotonicFix6485 = 0; static double g_lastPhaseErrMs6485 = 0, g_lastRawPtsMs6485 = 0, g_lastGridPtsMs6485 = 0; static long long g_lastSlot6485 = -1;
 static PXIn6484 g_inRing6484[256]; static int g_inIdx6484 = 0, g_inCount6484 = 0;
@@ -3937,6 +3940,8 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                             }
                         }
                     }
+                    BOOL shed6487 = NO; // 6487 unter Druck optionale Stage-2-Paesse ueberspringen (Kernrekonstruktion bleibt)
+                    { NSUserDefaults *udS6487 = [NSUserDefaults standardUserDefaults]; int shedOn6487 = [udS6487 objectForKey:@"px.stage2Shed"] ? (int)[udS6487 integerForKey:@"px.stage2Shed"] : 1; if (shedOn6487 != 0) { if (!g_piperPressure6482 && (g_hasPendingUnique6482 || g_p95_1s6483 > 33.0 || g_rendOver50W6478 > 0)) g_piperPressure6482 = YES; shed6487 = g_piperPressure6482; } if (shed6487) g_pShed6487++; g_shedLast6487 = shed6487 ? 1 : 0; }
                     if (!useTemp || _tOut1080) { // 6370: 1080p-Zwischenstufe -> Spatial aufs Panel
                         _scaler.colorTexture = (useTemp && _tOut1080) ? _texTempOut : srcTex; // 6370
                         _scaler.outputTexture = _texRcas;
@@ -3947,7 +3952,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                       float spatAmt = [udC objectForKey:@"px.tempSpatAmt"] ? [udC floatForKey:@"px.tempSpatAmt"] : 0.6f;
                       float pipAmt = [udC objectForKey:@"px.tempPiperAmt"] ? [udC floatForKey:@"px.tempPiperAmt"] : 0.0f;
                       id<MTLTexture> aiTex = nil; float useAmt = 0.0f;
-                      if (useTemp && pipAmt > 0.001f) { // 6402 Piper auch Zwei-Stufen
+                      if (useTemp && pipAmt > 0.001f && !shed6487) { // 6402 Piper auch Zwei-Stufen; 6487 unter Druck aus
                           int pw = PXPiperInW(); int ph = PXPiperInH();
                           if (pw > 0 && ph > 0) {
                               if (!_piperInBuf || CVPixelBufferGetWidth(_piperInBuf) != (size_t)pw || CVPixelBufferGetHeight(_piperInBuf) != (size_t)ph) {
@@ -4003,14 +4008,14 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                               }
                           }
                       }
-                      if (!aiTex && useTemp && spatAmt > 0.001f && _texSpatOut && _scaler && _detailPipe) { // 6400 Spatial-Detail (beide Modi)
+                      if (!aiTex && useTemp && spatAmt > 0.001f && !shed6487 && _texSpatOut && _scaler && _detailPipe) { // 6400 Spatial-Detail (beide Modi); 6487 unter Druck aus
                           _scaler.colorTexture = srcTex;
                           _scaler.outputTexture = _texSpatOut;
                           [_scaler encodeToCommandBuffer:cb];
                           aiTex = _texSpatOut;
                           useAmt = spatAmt;
                       }
-                      float rcasPrefF6433 = 0.2f; { NSNumber *rcasNumF = [udC objectForKey:@"px.fsr1Sharpness"]; if (rcasNumF) rcasPrefF6433 = [rcasNumF floatValue]; if (rcasPrefF6433 < -0.6f) rcasPrefF6433 = -0.6f; if (rcasPrefF6433 > 1.0f) rcasPrefF6433 = 1.0f; } // 6433
+                      float rcasPrefF6433 = 0.2f; { NSNumber *rcasNumF = [udC objectForKey:@"px.fsr1Sharpness"]; if (rcasNumF) rcasPrefF6433 = [rcasNumF floatValue]; if (rcasPrefF6433 < -0.6f) rcasPrefF6433 = -0.6f; if (rcasPrefF6433 > 1.0f) rcasPrefF6433 = 1.0f; } if (shed6487) rcasPrefF6433 = 1.0f; // 6433/6487
                       if (aiTex && useAmt > 0.001f && _rcasDetailPipe && _texRcas && _texFinal && rcasPrefF6433 < 0.999f && ![[NSUserDefaults standardUserDefaults] boolForKey:@"px.debugColors"]) { // 6433 ein Pass: Detail+RCAS
                           float sharpF6433 = exp2f(-rcasPrefF6433);
                           float detFloorF6433 = [udC objectForKey:@"px.detailFloor"] ? [udC floatForKey:@"px.detailFloor"] : 0.002f;
@@ -4068,6 +4073,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         // 6236: Bereich nach oben geoeffnet (negativ = staerker als RCAS-Maximum)
         if (rcasPref < -0.6f) rcasPref = -0.6f;
         if (rcasPref > 1.0f) rcasPref = 1.0f;
+        if (shed6487) rcasPref = 1.0f; // 6487 RCAS unter Druck aus
         id<MTLTexture> storeTex = preSharpTex;
         if (fused6433) storeTex = _texFinal; // 6433
         if (rcasPref < 0.999f && !fused6433) { // 6433
@@ -7148,6 +7154,7 @@ static void PXPerfTickSample(void) {
         @"inN": @(g_inCount6484), @"piperSlowResume": @(g_piperSlowResume6484 ? 1 : 0), // 6484
         @"ptsGrid": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.ptsGrid"]), @"slotSkip": @((double)(g_pSlotSkip6485 - g_pSecLastSlotSkip6485) / dt), @"monotonicFix": @((double)(g_pMonotonicFix6485 - g_pSecLastMonotonicFix6485) / dt), @"phaseErrMs": @(g_lastPhaseErrMs6485), @"gridSlot": @(g_lastSlot6485), // 6485 PTS-Gitter
         @"outN": @(g_outCount6486), @"rawSlot": @(g_lastRawSlot6485), @"monoFixLast": @(g_lastMonotonicFixed6485), // 6486
+        @"shed6487": @(g_shedLast6487), @"shedFps": @((double)(g_pShed6487 - g_pSecLastShed6487) / dt), @"stage2Shed": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.stage2Shed"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.stage2Shed"] : 1), // 6487
         @"vuiOK": @(g_vui6474OK), @"vuiSig": @(g_vuiSigType6474), @"vuiFull": @(g_vuiRange6474), @"vuiColDesc": @(g_vuiColDesc6474), @"vuiPrim": @(g_vuiPrim6474), @"vuiXfer": @(g_vuiXfer6474), @"vuiMat": @(g_vuiMat6474), @"spsW": @(g_spsW6474), @"spsH": @(g_spsH6474), @"spsBit": @(g_spsBit6474), @"spsId": @(g_spsId6474), @"spsChg": @(g_spsChg6474), @"spsHex": g_spsHex6474, @"codec265": @(g_codec2656474), // 6474 Bitstream-Wahrheit
         @"srcMeta0": g_srcMetaInit6473 ? [g_srcMetaInit6473 copy] : @"", @"outMeta": g_outMeta6474, // 6474 pristine f0-f2 + Output-FD
         @"scrPot": @(g_scrPot6474), @"scrCur": @(g_scrCur6474), @"refMode": @(g_refMode6474), @"layerReady": @(g_layerReady6474), @"layerTb": @(g_layerTb6474), @"layerGrav": g_layerGrav6474 ?: @"", // 6474 Fenster-Screen + Layer
@@ -7169,6 +7176,7 @@ static void PXPerfTickSample(void) {
     g_pSecLastPiperStarted6482 = g_pPiperStarted6482; g_pSecLastPiperDeferred6482 = g_pPiperDeferred6482; g_pSecLastContOverflow6482 = g_pContOverflow6482; g_contHWM6482 = 0; // 6482 Fenster
     g_winRendN6483 = 0; g_over33RunW6483 = 0; g_over33RunMaxW6483 = 0; // 6483 Fenster
     g_pSecLastSlotSkip6485 = g_pSlotSkip6485; g_pSecLastMonotonicFix6485 = g_pMonotonicFix6485; // 6485 Fenster
+    g_pSecLastShed6487 = g_pShed6487; // 6487 Fenster
     g_cmpCnt6478 = 0; g_globalOKCnt6478 = 0; g_localRejCnt6478 = 0; g_confCnt6478 = 0; g_uniqByGlobalCnt6478 = 0; g_sumMean8_6478 = 0; g_sumP95_6478 = 0; g_maxMean8_6478 = 0; g_maxP95_6478 = 0; g_maxCell8_6478 = 0; g_sumCluster6478 = 0; g_maxCluster6478 = 0; g_maxTileCluster6478 = 0; g_maxHires6478 = 0; g_maxHiresCnt6478 = 0; g_confMaxMean8_6478 = 0; g_confMaxCluster6478 = 0; g_confMaxTile6478 = 0; g_confMaxHires6478 = 0; g_confMaxCell6478 = 0; g_uniqMinCluster6478 = 1e9; g_uniqMinMean8_6478 = 1e9; g_uniqMinHires6478 = 1000000;
     for (int gi6478 = 0; gi6478 < 7; gi6478++) g_gapH6478[gi6478] = 0; g_gapMaxW6478 = 0; g_rendOver33W6478 = 0; g_rendOver40W6478 = 0; g_rendOver50W6478 = 0; // 6478 Fenster-Reset
     g_enqGapMaxMs = 0; // 6409
