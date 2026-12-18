@@ -904,7 +904,7 @@ static NSString *PXFSRShaderSource(void) {
      "                          constant float &autoFactor [[buffer(5)]], // 6354\n"
      "                          uint2 ip [[thread_position_in_grid]]) {\n"
      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
-     "    float3 rgb = src.read(uint2(clamp(int2(ip), int2(12), int2(size) - 13))).rgb; // 6436 Rand-Replikation\n"
+     "    float3 rgb = src.read(uint2(clamp(int2(ip), int2(12, 24), int2(size) - int2(13, 25)))).rgb; // 6436 Rand-Replikation\n"
      "    float tmMx = max(rgb.r, max(rgb.g, rgb.b)) * 1000.0; // 6350: cd/m2 post-gain\n"
      "    float tmF = 1.0 / (1.0 + tonemap * 1.1 * sqrt(max(tmMx * 0.01, 0.0))); // 6350: linear Reinhard, hue-erhaltend\n"
      "    rgb *= tmF * autoFactor; // 6350/6354\n"
@@ -922,7 +922,7 @@ static NSString *PXFSRShaderSource(void) {
      "    dstY.write(float4(y10 / 1023.0, 0.0, 0.0, 1.0), ip);\n"
      "    if ((ip.x & 1u) == 0u && (ip.y & 1u) == 0u) {\n"
      "        int2 mx = int2(size) - 1;\n"
-     "        int2 p = clamp(int2(ip), int2(12), mx - 12); // 6436 Rand-Replikation (Chroma)\n"
+     "        int2 p = clamp(int2(ip), int2(12, 24), mx - int2(12, 24)); // 6436 Rand-Replikation (Chroma)\n"
      "        float3 a = src.read(uint2(p)).rgb;\n"
      "        float3 c = src.read(uint2(clamp(p + int2(1, 0), int2(0), mx))).rgb;\n"
      "        float3 d = src.read(uint2(clamp(p + int2(0, 1), int2(0), mx))).rgb;\n"
@@ -1868,7 +1868,7 @@ static NSString *PXFSRShaderSource(void) {
      "                          constant uint2 &size [[buffer(0)]],\n"
      "                          uint2 ip [[thread_position_in_grid]]) {\n"
      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
-     "    float4 c = src.read(uint2(clamp(int2(ip), int2(12), int2(size) - 13))); // 6436 Rand-Replikation\n"
+     "    float4 c = src.read(uint2(clamp(int2(ip), int2(12, 24), int2(size) - int2(13, 25)))); // 6436 Rand-Replikation\n"
      // 6319: kein synthetisches Korn mehr im Store.
      "    dst.write(float4(saturate(c.rgb), 1.0), ip);\n"
      "}\n"
@@ -1879,14 +1879,14 @@ static NSString *PXFSRShaderSource(void) {
      "                          constant uint2 &size [[buffer(0)]],\n"
      "                          uint2 ip [[thread_position_in_grid]]) {\n"
      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
-     "    float3 rgb = src.read(uint2(clamp(int2(ip), int2(12), int2(size) - 13))).rgb; // 6436 Rand-Replikation\n"
+     "    float3 rgb = src.read(uint2(clamp(int2(ip), int2(12, 24), int2(size) - int2(13, 25)))).rgb; // 6436 Rand-Replikation\n"
      "    float y = 0.2627 * rgb.r + 0.6780 * rgb.g + 0.0593 * rgb.b;\n"
      // 6319: kein Dither-Rauschen mehr im 10-Bit-Store.
      "    float y10 = clamp(64.0 + 876.0 * y, 64.0, 940.0);\n"
      "    dstY.write(float4(y10 / 1023.0, 0.0, 0.0, 1.0), ip);\n"
      "    if ((ip.x & 1u) == 0u && (ip.y & 1u) == 0u) {\n"
      "        int2 mx = int2(size) - 1;\n"
-     "        int2 p = clamp(int2(ip), int2(12), mx - 12); // 6436 Rand-Replikation (Chroma)\n"
+     "        int2 p = clamp(int2(ip), int2(12, 24), mx - int2(12, 24)); // 6436 Rand-Replikation (Chroma)\n"
      "        float3 a = src.read(uint2(p)).rgb;\n"
      "        float3 c = src.read(uint2(clamp(p + int2(1, 0), int2(0), mx))).rgb;\n"
      "        float3 d = src.read(uint2(clamp(p + int2(0, 1), int2(0), mx))).rgb;\n"
@@ -8404,8 +8404,7 @@ static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float
         dup = (mean <= meanMax * 0.35f && frac <= fracMax); // 6432
         { float cellW6435 = (float)w / (float)GW; float cellH6435 = (float)h / (float)GH; float fx = g_gmX6410 / cellW6435 * 0.5f; float fy = g_gmY6410 / cellH6435 * 0.5f; float bestShift = 1e9f; const float muls[3] = { 0.5f, 1.0f, 2.0f }; for (int mi = 0; mi < 3; mi++) { for (int sgn = -1; sgn <= 1; sgn += 2) { float dxf = fx * muls[mi] * (float)sgn; float dyf = fy * muls[mi] * (float)sgn; long ssum = 0; int scnt = 0; for (int yy = 0; yy < GH; yy++) { for (int xx = 0; xx < GW; xx++) { float sx = (float)xx + dxf; float sy = (float)yy + dyf; int x0 = (int)floorf(sx); int y0 = (int)floorf(sy); if (x0 < 0 || y0 < 0 || x0 + 1 >= GW || y0 + 1 >= GH) continue; float tx = sx - (float)x0; float ty = sy - (float)y0; float pv = (float)g_dupPrev[y0*GW+x0] * (1.0f - tx) * (1.0f - ty) + (float)g_dupPrev[y0*GW+x0+1] * tx * (1.0f - ty) + (float)g_dupPrev[(y0+1)*GW+x0] * (1.0f - tx) * ty + (float)g_dupPrev[(y0+1)*GW+x0+1] * tx * ty; float dd = fabsf((float)cur[yy*GW+xx] - pv); ssum += (long)(dd + 0.5f); scnt++; } } if (scnt > 0) { float sm = (float)ssum / (float)scnt; if (sm < bestShift) bestShift = sm; } } } g_dupShiftMean = bestShift; } // 6435 gebrochener Versatz
     }
-    memcpy(g_dupPrev, cur, sizeof(cur));
-    g_dupPrevW = w; g_dupPrevH = h; g_dupPrevValid = YES;
+    if (!dup) { memcpy(g_dupPrev, cur, sizeof(cur)); g_dupPrevW = w; g_dupPrevH = h; g_dupPrevValid = YES; } // 6439 Referenz = letztes akzeptiertes Frame (sonst friert langsame Bewegung ein)
     return dup;
 }
 
