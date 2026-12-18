@@ -910,7 +910,7 @@ static NSString *PXFSRShaderSource(void) {
      "    float tmMx = max(rgb.r, max(rgb.g, rgb.b)) * 1000.0; // 6350: cd/m2 post-gain\n"
      "    float tmF = 1.0 / (1.0 + tonemap * 1.1 * sqrt(max(tmMx * 0.01, 0.0))); // 6350: linear Reinhard, hue-erhaltend\n"
      "    rgb *= tmF * autoFactor; // 6350/6354\n"
-     "    rgb *= float3(0.95, 1.0, 1.06); // 6454 Weissabgleich\n"
+     "    rgb *= float3(0.90, 1.0, 1.12); // 6454 Weissabgleich\n"
      "    rgb = float3(px_pq_oetf(rgb.r), px_pq_oetf(rgb.g), px_pq_oetf(rgb.b)); // 6326: linear -> PQ\n"
      "    float lum0 = dot(rgb, float3(0.2627, 0.6780, 0.0593)); // 6332: Lift in PQ-Domaene\n"
      "    rgb += float3(shadowLift * (1.0 - smoothstep(0.0, 0.30, lum0))); // 6332: nur Tiefen\n"
@@ -934,7 +934,7 @@ static NSString *PXFSRShaderSource(void) {
      "    float tmMxA = max(avg.r, max(avg.g, avg.b)) * 1000.0; // 6350\n"
      "    float tmFA = 1.0 / (1.0 + tonemap * 1.1 * sqrt(max(tmMxA * 0.01, 0.0))); // 6350\n"
      "    avg *= tmFA * autoFactor; // 6350/6354\n"
-     "        avg *= float3(0.95, 1.0, 1.06); // 6454 Weissabgleich\n"
+     "        avg *= float3(0.90, 1.0, 1.12); // 6454 Weissabgleich\n"
      "    avg = float3(px_pq_oetf(avg.r), px_pq_oetf(avg.g), px_pq_oetf(avg.b)); // 6326\n"
      "        float lumA = dot(avg, float3(0.2627, 0.6780, 0.0593)); // 6332\n"
      "        avg += float3(shadowLift * (1.0 - smoothstep(0.0, 0.30, lumA))); // 6332\n"
@@ -1874,7 +1874,7 @@ static NSString *PXFSRShaderSource(void) {
      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
      "    int cx6449 = clamp((int)ip.x, 12, (int)size.x - 13); float xw6449 = 1.0; if (ip.x < 12u) xw6449 = (float)ip.x / 12.0; else if (ip.x > size.x - 13u) xw6449 = (float)(size.x - 1u - ip.x) / 12.0; float4 c = mix(src.read(uint2(cx6449, ip.y)), src.read(ip), xw6449); // 6449 X-Blend-Rampe // 6444 Y eigene Texel, X-Replikation bleibt // 6443 Y-Blend-Rampe // 6442 Y-Spiegelung // 6436 Rand-Replikation\n"
      // 6319: kein synthetisches Korn mehr im Store.
-     "    dst.write(float4(saturate(c.rgb * float3(0.97, 1.0, 1.04)), 1.0), ip); // 6454 Weissabgleich\n"
+     "    dst.write(float4(saturate(c.rgb * float3(0.93, 1.0, 1.10)), 1.0), ip); // 6454 Weissabgleich\n"
      "}\n"
      "\n"
      "kernel void px_store_p010(texture2d<float, access::read> src [[texture(0)]],\n"
@@ -1884,7 +1884,7 @@ static NSString *PXFSRShaderSource(void) {
      "                          uint2 ip [[thread_position_in_grid]]) {\n"
      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
      "    int cx6449 = clamp((int)ip.x, 12, (int)size.x - 13); float xw6449 = 1.0; if (ip.x < 12u) xw6449 = (float)ip.x / 12.0; else if (ip.x > size.x - 13u) xw6449 = (float)(size.x - 1u - ip.x) / 12.0; float3 rgb = mix(src.read(uint2(cx6449, ip.y)).rgb, src.read(ip).rgb, xw6449); // 6449 X-Blend-Rampe // 6444 Y eigene Texel // 6443 Y-Blend-Rampe // 6442 Y-Spiegelung // 6436 Rand-Replikation\n"
-     "    rgb *= float3(0.97, 1.0, 1.04); // 6455 Weissabgleich (Nicht-Lin)\n"
+     "    rgb *= float3(0.93, 1.0, 1.10); // 6455 Weissabgleich (Nicht-Lin)\n"
      "    float y = 0.2627 * rgb.r + 0.6780 * rgb.g + 0.0593 * rgb.b;\n"
      // 6319: kein Dither-Rauschen mehr im 10-Bit-Store.
      "    float y10 = clamp(64.0 + 876.0 * y, 64.0, 940.0);\n"
@@ -6604,7 +6604,7 @@ void PXPlaceboTick(void) {
                         g_pPaceQCount--;
                     }
                 }
-                if (holdP) { lastRel6456 = nowP; PXEnqueueFrame(g_pAvLayer, (CVImageBufferRef)holdP, ptsP, fnP); CFRelease(holdP); nextPaceT6437 += 1.0 / 60.0; if (nextPaceT6437 < nowP) nextPaceT6437 = nowP; } // 6437 Raster, keine Schuld-Bursts
+                if (holdP) { lastRel6456 = nowP; PXEnqueueFrame(g_pAvLayer, (CVImageBufferRef)holdP, CMTimeMakeWithSeconds(nowP, 600), fnP); // 6457 Raster-PTS statt VT-PTS CFRelease(holdP); nextPaceT6437 += 1.0 / 60.0; if (nextPaceT6437 < nowP) nextPaceT6437 = nowP; } // 6437 Raster, keine Schuld-Bursts
                 else if (g_pPaceQCount == 0) nextPaceT6437 = nowP; // 6437/6456 nur leer fortschreiben; gehaltenes Frame beim naechsten Tick erneut pruefen
             }
         }
@@ -8321,7 +8321,7 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
     if (CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, displayBuffer, &fmtDesc) != noErr || !fmtDesc) return;
     CMSampleBufferRef sbuf = NULL;
     CMSampleTimingInfo timing = {
-        .duration = kCMTimeInvalid,
+        .duration = CMTimeMake(1, 60), // 6457 gueltige Dauer statt invalid (Layer-Scheduling)
         .presentationTimeStamp = pts,
         .decodeTimeStamp = kCMTimeInvalid
     };
@@ -8568,7 +8568,7 @@ static void outputCallback(void *decompressionOutputRefCon,
                 pts = CMTimeMake((int64_t)dec.framesDecoded, 90000);
             }
             CMSampleTimingInfo timing = {
-                .duration = kCMTimeInvalid,
+                .duration = CMTimeMake(1, 60), // 6457 gueltige Dauer statt invalid (Layer-Scheduling)
                 .presentationTimeStamp = pts,
                 .decodeTimeStamp = kCMTimeInvalid
             };
@@ -8885,7 +8885,7 @@ static uint8_t h265NALType(const uint8_t *nal, size_t len) {
     }
     CMSampleBufferRef sampleBuf = NULL;
     CMSampleTimingInfo timing = {
-        .duration = kCMTimeInvalid,
+        .duration = CMTimeMake(1, 60), // 6457 gueltige Dauer statt invalid (Layer-Scheduling)
         .presentationTimeStamp = CMTimeMake(self.presentationTimeStamp, 90000),
         .decodeTimeStamp = kCMTimeInvalid
     };
