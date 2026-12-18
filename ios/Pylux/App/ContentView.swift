@@ -1089,6 +1089,8 @@ vec4 hook() {
                 PXLiveSlider("Detail-Transfer (Textur, 0=aus)", key: "px.detailAmt", range: 0.0...1.5, step: 0.05, fallback: 0.0) // 6337
                 PXLiveSlider("Detail-Schwelle (Rauschgrenze)", key: "px.detailFloor", range: 0.0...0.05, step: 0.002, fallback: 0.008) // 6337
                 PXLiveSlider("Sättigung (1,0=Original, kleiner=dezenter)", key: "px.saturation", range: 0.65...1.10, step: 0.05, fallback: 1.0) // 6344
+                PXLiveSlider("Weißabgleich Rot (kleiner = kühler)", key: "px.wbR", range: 0.80...1.10, step: 0.01, fallback: 0.93) // 6462
+                PXLiveSlider("Weißabgleich Blau (größer = kühler)", key: "px.wbB", range: 0.90...1.25, step: 0.01, fallback: 1.09) // 6462
                 PXLiveSlider("Dunst-Entfernung Dehaze (0=aus)", key: "px.dehaze", range: 0.0...1.0, step: 0.05, fallback: 0.0) // 6345
                 PXLiveSlider("Lokaler Kontrast (Textur-Körper, 0=aus)", key: "px.localContrast", range: 0.0...1.5, step: 0.1, fallback: 0.0) // 6353
                 PXLiveToggle("Auto-Belichtung (experimentell)", key: "px.autoGain", fallback: false) // 6354
