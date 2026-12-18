@@ -732,10 +732,11 @@ static NSString *PXFSRShaderSource(void) {
      "                           constant int &tenBit [[buffer(1)]],\n"
      "                           constant int &use2020 [[buffer(2)]],\n"
      "                           constant int &chromaMode [[buffer(3)]],\n"
+     "                           constant float2 &jit [[buffer(4)]], // 6453 Ein-Jitter\n"
      "                           uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
-     "    float2 uv = (float2(gid) + 0.5) / float2(size);\n"
+     "    float2 uv = (float2(gid) + 0.5 - jit) / float2(size) // 6453;\n"
      "    float y = texY.sample(s, uv).r;\n"
      "    float2 c;\n"
      "    if (chromaMode != 0) {\n"
@@ -842,10 +843,11 @@ static NSString *PXFSRShaderSource(void) {
      "                           constant int &use2020 [[buffer(2)]],\n"
      "                           constant int &chromaMode [[buffer(3)]],\n"
           "                           constant float &gain [[buffer(4)]],\n"
+     "                           constant float2 &jit [[buffer(5)]], // 6453 Ein-Jitter\n"
 "                           uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
-     "    float2 uv = (float2(gid) + 0.5) / float2(size);\n"
+     "    float2 uv = (float2(gid) + 0.5 - jit) / float2(size) // 6453;\n"
      "    float y = texY.sample(s, uv).r;\n"
      "    float2 c;\n"
      "    if (chromaMode != 0) {\n"
@@ -3199,6 +3201,21 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         [enc setBytes:&ten length:sizeof(ten) atIndex:1];
         [enc setBytes:&use2020 length:sizeof(use2020) atIndex:2];
         [enc setBytes:&chromaMode length:sizeof(chromaMode) atIndex:3];
+        float jitEarly[2] = { 0.0f, 0.0f }; // 6453 Ein-Jitter im YUV-Sampling (Offset == Scaler-Offset)
+        { NSUserDefaults *udJY = [NSUserDefaults standardUserDefaults];
+          BOOL jitOnY = [udJY objectForKey:@"px.tempJitter"] ? [udJY boolForKey:@"px.tempJitter"] : NO;
+          BOOL tsOnY = [udJY objectForKey:@"px.tempScaler"] ? [udJY boolForKey:@"px.tempScaler"] : NO; // 6453 nur mit aktivem Temporal-Scaler
+          if (jitOnY && tsOnY) {
+              float jsY = [udJY objectForKey:@"px.tempJitterScale"] ? [udJY floatForKey:@"px.tempJitterScale"] : 1.0f;
+              float jsgY = [udJY objectForKey:@"px.jitSign"] ? [udJY floatForKey:@"px.jitSign"] : 1.0f;
+              int jpY = [udJY objectForKey:@"px.tempJitterPeriod"] ? [udJY integerForKey:@"px.tempJitterPeriod"] : 0;
+              int ftY = (int)_tFrame + 1; // _tFrame wird spaeter in diesem Frame inkrementiert -> gleiche Halton-Indizes wie am Scaler
+              float rX = 0.0f; { float f = 0.5f; int idx = (jpY > 0) ? ((ftY % jpY) + 1) : (ftY + 1); while (idx > 0) { rX += f * (float)(idx % 2); idx /= 2; f *= 0.5f; } }
+              float rY = 0.0f; { float f = 1.0f / 3.0f; int idx = (jpY > 0) ? ((ftY % jpY) + 1) : (ftY + 1); while (idx > 0) { rY += f * (float)(idx % 3); idx /= 3; f /= 3.0f; } }
+              jitEarly[0] = (rX - 0.5f) * jsgY * jsY;
+              jitEarly[1] = (rY - 0.5f) * jsgY * jsY;
+          } }
+        [enc setBytes:&jitEarly length:sizeof(jitEarly) atIndex:((_useLinYuv && _yuvLinPipe) ? 5 : 4)]; // 6453
         if (_useLinYuv && _yuvLinPipe) { float gl = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.hdrLinGain"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 0.25f; [enc setBytes:&gl length:sizeof(gl) atIndex:4]; } // 6327
         [self dispatch:enc pipe:(_useLinYuv && _yuvLinPipe) ? _yuvLinPipe : _yuvPipe w:sw h:sh]; // 6326
 
@@ -3801,23 +3818,14 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                     } // 6396 visionMV-else ende
                                     jitOn = [udTS objectForKey:@"px.tempJitter"] ? [udTS boolForKey:@"px.tempJitter"] : NO; // 6363/6369fix
                                     jitSignF = [udTS objectForKey:@"px.jitSign"] ? [udTS floatForKey:@"px.jitSign"] : 1.0f; // 6366/6369fix
-                                    if (jitOn && (tMask & 16)) { // 6373 jitter
-                                        enc = [cb computeCommandEncoder];
-                                        [enc setTexture:srcTex atIndex:0];
-                                        [enc setTexture:_texJit atIndex:1];
-                                        [enc setBytes:&isz length:sizeof(isz) atIndex:0];
-                                        [enc setBytes:&jitV length:sizeof(jitV) atIndex:1];
-                                        BOOL jitLin = [udTS objectForKey:@"px.tempJitterLin"] ? [udTS boolForKey:@"px.tempJitterLin"] : YES; // 6378
-                                        [self dispatch:enc pipe:(jitLin && _jitCopyLinPipe) ? _jitCopyLinPipe : _jitCopyPipe w:sw h:sh]; // 6378
-                                        [enc endEncoding];
-                                    }
+                                    // 6453: Jitter steckt im YUV-Sampling (ein Pfad); Copy-Pass entfaellt
                                     reactiveOn = [udTS objectForKey:@"px.tempReactive"] ? [udTS boolForKey:@"px.tempReactive"] : NO; // 6380
                                     BOOL dbgOn0 = [udTS objectForKey:@"px.debugColors"] ? [udTS boolForKey:@"px.debugColors"] : NO; // 6385
                                     if ((reactiveOn || dbgOn0) && _texReactiveMask && _texDebugMask && _mvMaskPipe) { // 6380/6385
                                         float amtF = [udTS objectForKey:@"px.tempReactiveAmt"] ? [udTS floatForKey:@"px.tempReactiveAmt"] : 2.5f;
                                         float uiF = [udTS objectForKey:@"px.tempReactiveUI"] ? [udTS floatForKey:@"px.tempReactiveUI"] : 0.8f;
                                         enc = [cb computeCommandEncoder];
-                                        [enc setTexture:(jitOn ? _texJit : srcTex) atIndex:0];
+                                        [enc setTexture:srcTex atIndex:0]; // 6453 srcTex ist YUV-jittered
                                         [enc setTexture:_texPrevIn atIndex:1];
                                         [enc setTexture:(denseOn ? _texMVRef : _texMV) atIndex:2];
                                         [enc setTexture:_texReactiveMaskPrev atIndex:3]; // 6383
@@ -3847,7 +3855,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                     }
                                     // 6371: Depth aus fused Expand (kein eigener Depth-Encoder mehr)
                                     } // 6369 kernelsOn-Ende
-                                    _tScaler.colorTexture = jitOn ? _texJit : srcTex; // 6361
+                                    _tScaler.colorTexture = srcTex; // 6453 (YUV-Jitter; Offset am Scaler unveraendert) // 6361
                                     int tDepthMode = [udTS objectForKey:@"px.tempDepthMode"] ? [udTS integerForKey:@"px.tempDepthMode"] : 0; // 6369
                                     _tScaler.depthTexture = (tDepthMode == 1) ? _texDepthDummy : _texDepthFull; // 6369
                                     _tScaler.motionTexture = denseOn ? _texMVRef : _texMV; // 6367
@@ -4828,6 +4836,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
 
         // 6234: optionaler Bilddump direkt aus der fertigen Textur
         __block id<MTLBuffer> shotBuf = nil; // 6428 (Handler schreibt)
+        __block BOOL dumpP010 = NO; // 6453 finales Signal dumpen
         size_t shotPitch = 0;
         if (g_pWantShot && _intermediateFormat != MTLPixelFormatRGBA16Float) {
             g_pWantShot = NO;
@@ -4848,6 +4857,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                 [blit endEncoding];
             }
         }
+        else if (g_pWantShot && _intermediateFormat == MTLPixelFormatRGBA16Float) { g_pWantShot = NO; dumpP010 = YES; } // 6453
 
         { double cpuMs = (CFAbsoluteTimeGetCurrent() - rendT0) * 1000.0; if (cpuMs > 0 && cpuMs < 1000) g_rendCpuMs = cpuMs; } // 6413 aus 6412
         [cb addCompletedHandler:^(id<MTLCommandBuffer> doneCb) { // 6428 async statt waitUntilCompleted (serielle Queue = Reihenfolge sicher)
@@ -4896,6 +4906,27 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
             if (oyRef) CFRelease(oyRef);
             if (ocRef) CFRelease(ocRef);
             CFRelease(yRef); CFRelease(cRef);
+            if (dumpP010) { // 6453 finales Ausgabe-Signal (P010/BGRA) fuer Gelblicht-Messung dumpen
+                int pcD = CVPixelBufferGetPlaneCount(out);
+                if (CVPixelBufferLockBaseAddress(out, 0) == kCVReturnSuccess) {
+                    NSString *docsD = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+                    if (docsD.length) {
+                        int fmtD = (pcD >= 2) ? 2 : 3; // 2=P010, 3=BGRA8
+                        size_t yPitchD = (pcD >= 2) ? CVPixelBufferGetBytesPerRowOfPlane(out, 0) : CVPixelBufferGetBytesPerRow(out);
+                        size_t cPitchD = (pcD >= 2) ? CVPixelBufferGetBytesPerRowOfPlane(out, 1) : 0;
+                        int wD = (int)CVPixelBufferGetWidth(out), hD = (int)CVPixelBufferGetHeight(out);
+                        const void *ybD = (pcD >= 2) ? CVPixelBufferGetBaseAddressOfPlane(out, 0) : CVPixelBufferGetBaseAddress(out);
+                        NSData *ydD = [NSData dataWithBytes:ybD length:yPitchD * (size_t)hD];
+                        [ydD writeToFile:[docsD stringByAppendingPathComponent:@"shotY.raw"] atomically:YES];
+                        if (pcD >= 2) { int chD = (int)CVPixelBufferGetHeightOfPlane(out, 1); NSData *cdD = [NSData dataWithBytes:CVPixelBufferGetBaseAddressOfPlane(out, 1) length:cPitchD * (size_t)chD]; [cdD writeToFile:[docsD stringByAppendingPathComponent:@"shotC.raw"] atomically:YES]; }
+                        NSDictionary *metaD = @{ @"w": @(wD), @"h": @(hD), @"pitch": @(yPitchD), @"cpitch": @(cPitchD), @"fmt": @(fmtD) };
+                        NSData *mjD = [NSJSONSerialization dataWithJSONObject:metaD options:0 error:nil];
+                        [mjD writeToFile:[docsD stringByAppendingPathComponent:@"shotmeta.json"] atomically:YES];
+                    }
+                    CVPixelBufferUnlockBaseAddress(out, 0);
+                }
+                dumpP010 = NO;
+            }
             if (completion) completion(out);
         }];
         [cb commit];
