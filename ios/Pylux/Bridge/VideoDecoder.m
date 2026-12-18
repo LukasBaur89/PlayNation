@@ -6551,7 +6551,7 @@ static float g_dupShiftMean; // 6434 Diagnose GM-versetzt
 static __weak AVSampleBufferDisplayLayer *g_pAvLayer; // 6409 Pacer-Ziel
 static CMTimebaseRef g_pTb6465 = NULL; static __weak AVSampleBufferDisplayLayer *g_pTbLayer6465 = nil; // 6465 Zeitbasis (Host-Clock), ein Sample je Unique-Frame
 static double g_dbgPts6465 = 0, g_dbgTb6465 = 0, g_dbgDiff6465 = 0; static uint64_t g_dbgLate6465 = 0, g_dbgNotReady6465 = 0; // 6465 Debug
-static CMTime g_lastEnqPts6466 = kCMTimeInvalid; static uint64_t g_dbgDupPts6466 = 0; // 6466 idempotenter Enqueue + Zaehler
+static CMTime g_lastEnqPts6466; static BOOL g_lastEnqPts6466Valid = NO; static uint64_t g_dbgDupPts6466 = 0; // 6466 idempotenter Enqueue + Zaehler
 static CVPixelBufferRef g_pPaceQPB[5]; static CMTime g_pPaceQPts[5]; static uint64_t g_pPaceQNum[5]; static int g_pPaceQCount; // 6413 Dejitter-FIFO (6459 Tiefe 5)
 static void PX_PacePush(CVPixelBufferRef pb, CMTime pts, uint64_t num) { // 6413
     @synchronized ([NSNull null]) {
@@ -8345,7 +8345,7 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
             if (CMTimebaseCreateWithSourceClock(kCFAllocatorDefault, CMClockGetHostTimeClock(), &tb) == noErr && tb) {
                 g_pTb6465 = tb; g_pTbLayer6465 = layer;
                 layer.controlTimebase = tb;
-                g_lastEnqPts6466 = kCMTimeInvalid; // 6466 neuer Stream/Timeline
+                g_lastEnqPts6466Valid = NO; // 6466 neuer Stream/Timeline
                 CMTime init = CMTimeSubtract(pts, CMTimeMake(10, 100)); // 6466 100 ms Lead (3 Frames)
                 CMTimebaseSetRateAndAnchorTime(tb, 1.0, init, CMClockGetTime(CMClockGetHostTimeClock()));
             }
@@ -8353,7 +8353,7 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
     }
     if (g_pTb6465) { // 6465 spaete/abgelaufene Samples verwerfen statt nachreichen
         CMTime nowM = CMTimebaseGetTime(g_pTb6465);
-        if (CMTIME_IS_VALID(g_lastEnqPts6466) && CMTimeCompare(pts, g_lastEnqPts6466) <= 0) { g_dbgDupPts6466++; return; } // 6466 Doppel-Submit derselben PTS verwerfen
+        if (g_lastEnqPts6466Valid && CMTimeCompare(pts, g_lastEnqPts6466) <= 0) { g_dbgDupPts6466++; return; } // 6466 Doppel-Submit derselben PTS verwerfen
         g_dbgPts6465 = CMTimeGetSeconds(pts); g_dbgTb6465 = CMTimeGetSeconds(nowM); g_dbgDiff6465 = g_dbgPts6465 - g_dbgTb6465; if (CMTimeCompare(CMTimeAdd(pts, CMTimeMake(1, 30)), nowM) <= 0) { g_dbgLate6465++; g_pAvDrop++; g_pSecAvDrop++; return; } // 6466 nur abgelaufene Intervalle verwerfen
     }
     if (!layer.readyForMoreMediaData) {
@@ -8387,7 +8387,7 @@ static void PXEnqueueFrame(AVSampleBufferDisplayLayer *layer,
             CFRelease(sbuf);
         });
     }
-    if (g_pTb6465) g_lastEnqPts6466 = pts; // 6466 letzte erfolgreich eingereichte PTS
+    if (g_pTb6465) { g_lastEnqPts6466 = pts; g_lastEnqPts6466Valid = YES; } // 6466 letzte erfolgreich eingereichte PTS
 }
 
 static dispatch_queue_t gPXFSRQueue;
