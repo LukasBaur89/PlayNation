@@ -3009,7 +3009,6 @@ static double g_lastStage1Ms6458 = 0; // 6458 Mirror fuer Submit-Gate
     int every = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempVisionEvery"]; // 6399
     if (every < 1) every = 1;
     if (every > 1 && (++submitN % (uint64_t)every) != 0) return; // 6399 Drossel gegen Mikroruckler
-    if (g_lastStage1Ms6458 > 20.0) return; // 6458 GPU-Druck: Submit aussetzen (Divisor frame-genau seit 6451)
     int acc = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempVisionAcc"];
     g_lastFlowSubmitFrame_6445 = (int64_t)_tFrame; // 6445
     PXVisionSubmit(src, acc, (int32_t)_tFrame); // 6451 frame-genauer Divisor
@@ -6527,10 +6526,10 @@ static uint8_t g_dupPrev[48*27]; static BOOL g_dupPrevValid; static int g_dupPre
 static float g_dupLastMean, g_dupLastFrac; // 6408 Diagnose
 static float g_dupShiftMean; // 6434 Diagnose GM-versetzt
 static __weak AVSampleBufferDisplayLayer *g_pAvLayer; // 6409 Pacer-Ziel
-static CVPixelBufferRef g_pPaceQPB[3]; static CMTime g_pPaceQPts[3]; static uint64_t g_pPaceQNum[3]; static int g_pPaceQCount; // 6413 Dejitter-FIFO (Tiefe 3)
+static CVPixelBufferRef g_pPaceQPB[5]; static CMTime g_pPaceQPts[5]; static uint64_t g_pPaceQNum[5]; static int g_pPaceQCount; // 6413 Dejitter-FIFO (6459 Tiefe 5)
 static void PX_PacePush(CVPixelBufferRef pb, CMTime pts, uint64_t num) { // 6413
     @synchronized ([NSNull null]) {
-        if (g_pPaceQCount >= 3) { CFRelease(g_pPaceQPB[0]); for (int i = 1; i < 3; i++) { g_pPaceQPB[i-1] = g_pPaceQPB[i]; g_pPaceQPts[i-1] = g_pPaceQPts[i]; g_pPaceQNum[i-1] = g_pPaceQNum[i]; } g_pPaceQCount = 2; }
+        if (g_pPaceQCount >= 5) { CFRelease(g_pPaceQPB[0]); for (int i = 1; i < 5; i++) { g_pPaceQPB[i-1] = g_pPaceQPB[i]; g_pPaceQPts[i-1] = g_pPaceQPts[i]; g_pPaceQNum[i-1] = g_pPaceQNum[i]; } g_pPaceQCount = 4; } // 6459
         int ti = g_pPaceQCount++;
         g_pPaceQPB[ti] = (CVPixelBufferRef)CFRetain(pb); g_pPaceQPts[ti] = pts; g_pPaceQNum[ti] = num;
     }
@@ -6600,7 +6599,7 @@ void PXPlaceboTick(void) {
             if (nowP >= nextPaceT6437) {
                 CVPixelBufferRef holdP = NULL; CMTime ptsP = kCMTimeInvalid; uint64_t fnP = 0;
                 @synchronized ([NSNull null]) {
-                    if (g_pPaceQCount >= 2 || (g_pPaceQCount == 1 && (lastRel6456 == 0 || nowP - lastRel6456 >= 0.024))) { // 6456 Puffer: erst ab Tiefe 2 freigeben
+                    if (g_pPaceQCount >= 3 || (g_pPaceQCount >= 1 && (lastRel6456 == 0 || nowP - lastRel6456 >= 0.050))) { // 6459 Puffer: erst ab Tiefe 3 freigeben, Reste max 50ms halten
                         holdP = g_pPaceQPB[0]; ptsP = g_pPaceQPts[0]; fnP = g_pPaceQNum[0];
                         for (int i = 1; i < g_pPaceQCount; i++) { g_pPaceQPB[i-1] = g_pPaceQPB[i]; g_pPaceQPts[i-1] = g_pPaceQPts[i]; g_pPaceQNum[i-1] = g_pPaceQNum[i]; }
                         g_pPaceQCount--;
