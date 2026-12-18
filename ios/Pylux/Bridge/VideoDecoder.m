@@ -8290,23 +8290,23 @@ static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float
         size_t stride = CVPixelBufferGetBytesPerRowOfPlane(buf, 0);
         int pw = (int)CVPixelBufferGetWidthOfPlane(buf, 0), ph = (int)CVPixelBufferGetHeightOfPlane(buf, 0);
         if (!base || stride == 0 || pw < 64 || ph < 48) { CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly); return NO; }
-        for (int y = 0; y < GH; y++) { int sy = (y * ph) / GH; const uint8_t *row = base + (size_t)sy * stride; for (int x = 0; x < GW; x++) { cur[y*GW+x] = row[(x * pw) / GW]; } }
+        for (int y = 0; y < GH; y++) { for (int x = 0; x < GW; x++) { int acc6432 = 0; for (int sy4 = 0; sy4 < 4; sy4++) { const uint8_t *row = base + (size_t)(((y * 4 + sy4) * ph) / (GH * 4)) * stride; for (int sx4 = 0; sx4 < 4; sx4++) { acc6432 += row[(((x * 4 + sx4) * pw) / (GW * 4))]; } } cur[y*GW+x] = (uint8_t)(acc6432 >> 4); } } // 6432 4x4-Mittelung
     } else {
         const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddress(buf);
         size_t stride = CVPixelBufferGetBytesPerRow(buf);
         int comp = (fmt == kCVPixelFormatType_32BGRA) ? 1 : 2;
         if (!base || stride == 0) { CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly); return NO; }
-        for (int y = 0; y < GH; y++) { int sy = (y * h) / GH; const uint8_t *row = base + (size_t)sy * stride; for (int x = 0; x < GW; x++) { cur[y*GW+x] = row[((x * w) / GW) * 4 + comp]; } }
+        for (int y = 0; y < GH; y++) { for (int x = 0; x < GW; x++) { int acc6432 = 0; for (int sy4 = 0; sy4 < 4; sy4++) { const uint8_t *row = base + (size_t)(((y * 4 + sy4) * h) / (GH * 4)) * stride; for (int sx4 = 0; sx4 < 4; sx4++) { acc6432 += row[(((x * 4 + sx4) * w) / (GW * 4)) * 4 + comp]; } } cur[y*GW+x] = (uint8_t)(acc6432 >> 4); } } // 6432 4x4-Mittelung
     }
     CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly);
     BOOL dup = NO;
     if (g_dupPrevValid && g_dupPrevW == w && g_dupPrevH == h) {
         long sum = 0; int changed = 0;
-        for (int i = 0; i < GW*GH; i++) { int d = (int)cur[i] - (int)g_dupPrev[i]; if (d < 0) d = -d; sum += d; if (d > 6) changed++; }
+        for (int i = 0; i < GW*GH; i++) { int d = (int)cur[i] - (int)g_dupPrev[i]; if (d < 0) d = -d; sum += d; if (d > 4) changed++; // 6432 gemittelte Skala }
         float mean = (float)sum / (float)(GW*GH);
         float frac = (float)changed / (float)(GW*GH);
-        g_dupLastMean = mean; g_dupLastFrac = frac; // 6408
-        dup = (mean <= meanMax && frac <= fracMax);
+        g_dupLastMean = mean; g_dupLastFrac = frac; // 6408 (6432: gemittelte Skala, Schwellen x0.35)
+        dup = (mean <= meanMax * 0.35f && frac <= fracMax); // 6432
     }
     memcpy(g_dupPrev, cur, sizeof(cur));
     g_dupPrevW = w; g_dupPrevH = h; g_dupPrevValid = YES;
