@@ -8302,7 +8302,7 @@ static BOOL PXIsDuplicateDecodedFrame(CVImageBufferRef buf, float meanMax, float
     BOOL dup = NO;
     if (g_dupPrevValid && g_dupPrevW == w && g_dupPrevH == h) {
         long sum = 0; int changed = 0;
-        for (int i = 0; i < GW*GH; i++) { int d = (int)cur[i] - (int)g_dupPrev[i]; if (d < 0) d = -d; sum += d; if (d > 4) changed++; // 6432 gemittelte Skala }
+        for (int i = 0; i < GW*GH; i++) { int d = (int)cur[i] - (int)g_dupPrev[i]; if (d < 0) d = -d; sum += d; if (d > 4) changed++; } // 6432 gemittelte Skala
         float mean = (float)sum / (float)(GW*GH);
         float frac = (float)changed / (float)(GW*GH);
         g_dupLastMean = mean; g_dupLastFrac = frac; // 6408 (6432: gemittelte Skala, Schwellen x0.35)
