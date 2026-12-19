@@ -343,6 +343,8 @@ static double g_texHF_A6518 = 0.0, g_texHF_B6518 = 0.0, g_texHF_D6518 = 0.0, g_t
 static double g_texFlatSigma6518 = 0.0, g_texChromaRes6518 = 0.0, g_texTemporalRes6518 = 0.0;
 static double g_texEdgePreserve6518 = 1.0, g_texMotion6518 = 0.0, g_texFlatFrac6518 = 0.0;
 static int g_texDiagN6518 = 0, g_texDiagTmp6518 = 0;
+static double g_texEdgeFrac6519 = 0.0, g_texGradMean6519 = 0.0;
+static unsigned g_texDiagRateCnt6518 = 0;
 static float g_texScrA6518[PX_TEX_CELLS6518], g_texScrC6518[PX_TEX_CELLS6518], g_texScrT6518[PX_TEX_CELLS6518];
 static float g_texCurY6518[PX_TEX_CELLS6518], g_texPrevY6518[PX_TEX_CELLS6518];
 static uint8_t g_texCurFlat6518[PX_TEX_CELLS6518], g_texPrevFlat6518[PX_TEX_CELLS6518];
@@ -351,13 +353,13 @@ static int px_tex_cmpf6518(const void *a, const void *b) { float x = *(const flo
 static void PXTEXDiagUpdate6518(const float *cells, int slot) {
     if (!cells) return;
     int nAgg = 0, flatN = 0, edgeN = 0, tempN = 0;
-    double sHfA = 0.0, sHfB = 0.0, sHfD = 0.0, sHfP = 0.0, sMv = 0.0, sEf = 0.0, sEs = 0.0;
+    double sHfA = 0.0, sHfB = 0.0, sHfD = 0.0, sHfP = 0.0, sMv = 0.0, sEf = 0.0, sEs = 0.0, sGAll = 0.0;
     for (int i = 0; i < PX_TEX_CELLS6518; i++) {
         const float *c = cells + i * 12;
         float hfF = c[0], hfS = c[1], hfT = c[2], hfP = c[3];
         float gf = c[4], gs = c[5], hfc = c[6], gmin = c[7];
         float ym = c[8], mvl = c[9];
-        if (ym > 0.003f) { sHfA += hfT; sHfB += hfS; sHfD += hfF; sHfP += hfP; nAgg++; sMv += mvl; }
+        if (ym > 0.003f) { sHfA += hfT; sHfB += hfS; sHfD += hfF; sHfP += hfP; nAgg++; sMv += mvl; sGAll += gs; }
         int flat = (gmin < 0.0015f && ym > 0.008f && ym < 0.5f && mvl < 0.75f) ? 1 : 0;
         if (flat) { g_texScrA6518[flatN] = hfF; g_texScrC6518[flatN] = hfc; flatN++; }
         if (gs > 0.004f) { sEf += (double)gf; sEs += (double)gs; edgeN++; }
@@ -389,6 +391,8 @@ static void PXTEXDiagUpdate6518(const float *cells, int slot) {
     g_texTemporalRes6518 = tres;
     g_texFlatFrac6518 = (double)flatN / (double)PX_TEX_CELLS6518;
     g_texDiagN6518 = nAgg;
+    g_texEdgeFrac6519 = nAgg > 0 ? (double)edgeN / (double)nAgg : 0.0;
+    g_texGradMean6519 = nAgg > 0 ? (sGAll / (double)nAgg) * 1000.0 : 0.0;
     g_texDiagTmp6518 = (slot >= 0 && slot < 2) ? g_texSlotTmpValid6518[slot] : 0;
     g_texDiagUpdates6518++;
     memcpy(g_texPrevY6518, g_texCurY6518, sizeof(g_texPrevY6518));
@@ -396,7 +400,7 @@ static void PXTEXDiagUpdate6518(const float *cells, int slot) {
     g_texPrevValid6518 = 1;
 }
 static void PXTEXDiagDone6518(int slot) { if (slot >= 0 && slot < 2) atomic_store(&g_texSlotState6518[slot], 2); }
-static int PXTEXDiagPrepare6518(BOOL enabled) {
+static int PXTEXDiagPrepare6518(BOOL enabled, BOOL startNew) {
     if (!g_texSlotInit6518) { g_texSlotInit6518 = 1; atomic_init(&g_texSlotState6518[0], 0); atomic_init(&g_texSlotState6518[1], 0); }
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (now - g_texLastUpdT6518 > 2.0) { g_texPrevValid6518 = 0; }
@@ -406,7 +410,7 @@ static int PXTEXDiagPrepare6518(BOOL enabled) {
             atomic_store(&g_texSlotState6518[s2], 0);
         }
     }
-    if (!enabled) return -1;
+    if (!enabled || !startNew) return -1;
     int pref = g_texFrameTick6518 & 1, slot = -1;
     if (atomic_load(&g_texSlotState6518[pref]) == 0) slot = pref;
     else if (atomic_load(&g_texSlotState6518[pref ^ 1]) == 0) slot = pref ^ 1;
@@ -788,6 +792,47 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.texReactiveProtection"]; // 6518 TIE Reactive-Mask-Schutz (Default 1)
                 } else if ([k isEqualToString:@"texSceneCutReset"] || [k isEqualToString:@"px.texSceneCutReset"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.texSceneCutReset"]; // 6518 TIE History-Reset bei Szenenwechsel (Default 1)
+                } else if ([k isEqualToString:@"texAdaptiveDetail"] || [k isEqualToString:@"px.texAdaptiveDetail"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.texAdaptiveDetail"]; // 6519 adaptives Detail-Gating (Default 1)
+                } else if ([k isEqualToString:@"texAdaptiveRCAS"] || [k isEqualToString:@"px.texAdaptiveRCAS"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.texAdaptiveRCAS"]; // 6519 adaptives RCAS-Gating (Default 1)
+                } else if ([k isEqualToString:@"texDetailFlatScale"] || [k isEqualToString:@"px.texDetailFlatScale"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 2.0f) f = 2.0f;
+            [ud2 setFloat:f forKey:@"px.texDetailFlatScale"]; // 6519 Detail-Faktor flach (Default 0.30)
+                } else if ([k isEqualToString:@"texDetailEdgeScale"] || [k isEqualToString:@"px.texDetailEdgeScale"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 2.0f) f = 2.0f;
+            [ud2 setFloat:f forKey:@"px.texDetailEdgeScale"]; // 6519 Detail-Faktor Kante (Default 1.00)
+                } else if ([k isEqualToString:@"texRCASFlat"] || [k isEqualToString:@"px.texRCASFlat"]) {
+            float f = [v floatValue];
+            if (f < -0.6f) f = -0.6f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.texRCASFlat"]; // 6519 RCAS-Pref flach (Default 0.05)
+                } else if ([k isEqualToString:@"texRCASEdge"] || [k isEqualToString:@"px.texRCASEdge"]) {
+            float f = [v floatValue];
+            if (f < -0.6f) f = -0.6f;
+            if (f > 1.0f) f = 1.0f;
+            [ud2 setFloat:f forKey:@"px.texRCASEdge"]; // 6519 RCAS-Pref Kante (Default 0.20)
+                } else if ([k isEqualToString:@"texGateGradientLow"] || [k isEqualToString:@"px.texGateGradientLow"]) {
+            float f = [v floatValue];
+            if (f < 0.0f) f = 0.0f;
+            if (f > 0.2f) f = 0.2f;
+            [ud2 setFloat:f forKey:@"px.texGateGradientLow"]; // 6519 Gate-Schwelle low linear (Default 0.006)
+                } else if ([k isEqualToString:@"texGateGradientHigh"] || [k isEqualToString:@"px.texGateGradientHigh"]) {
+            float f = [v floatValue];
+            if (f < 0.0005f) f = 0.0005f;
+            if (f > 0.5f) f = 0.5f;
+            [ud2 setFloat:f forKey:@"px.texGateGradientHigh"]; // 6519 Gate-Schwelle high linear (Default 0.030)
+                } else if ([k isEqualToString:@"texGateChromaProtection"] || [k isEqualToString:@"px.texGateChromaProtection"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.texGateChromaProtection"]; // 6519 Chromakanten-Schutz (Default 1)
+                } else if ([k isEqualToString:@"texDiagRate"] || [k isEqualToString:@"px.texDiagRate"]) {
+            int m = [v intValue];
+            if (m < 1) m = 1;
+            if (m > 120) m = 120;
+            [ud2 setInteger:m forKey:@"px.texDiagRate"]; // 6519 TIE-Diagnose jeder N-te Unique-Frame (Default 8)
                 } else if ([k isEqualToString:@"lookContrast"] || [k isEqualToString:@"px.lookContrast"]) { // 6489 Realismus-Look: Luminanz-Kontrast (1.0 = aus)
             float f = [v floatValue];
             if (f < 0.5f) f = 0.5f;
@@ -2633,6 +2678,15 @@ static NSString *PXFSRShaderSource(void) {
       "                          constant float &strength [[buffer(2)]],\n"
       "                          constant float &floorAmt [[buffer(3)]],\n"
       "                          constant float2 &warp [[buffer(4)]],\n"
+      "                          constant int &adaptDetail [[buffer(5)]],\n"
+      "                          constant int &adaptRcas [[buffer(6)]],\n"
+      "                          constant float &detFlatScale [[buffer(7)]],\n"
+      "                          constant float &detEdgeScale [[buffer(8)]],\n"
+      "                          constant float &rcasFlat [[buffer(9)]],\n"
+      "                          constant float &rcasEdge [[buffer(10)]],\n"
+      "                          constant float &gateLow [[buffer(11)]],\n"
+      "                          constant float &gateHigh [[buffer(12)]],\n"
+      "                          constant int &chromaProt [[buffer(13)]],\n"
       "                          uint2 ip [[thread_position_in_grid]]) {\n"
       "    if (ip.x >= tsize.x || ip.y >= tsize.y) return;\n"
       "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -2641,10 +2695,20 @@ static NSString *PXFSRShaderSource(void) {
       "    float2 aisz = float2((float)ai.get_width(), (float)ai.get_height());\n"
       "    float2 pt = 1.0f / aisz;\n"
       "    const int2 offs[5] = { int2(0,-1), int2(-1,0), int2(0,0), int2(1,0), int2(0,1) };\n"
-      "    float3 taps[5];\n"
+      "    float3 taps[5]; float3 bases[5];\n"
       "    for (int ti = 0; ti < 5; ti++) {\n"
       "        int2 tp = clamp(p + offs[ti], int2(0), mx);\n"
-      "        float3 h = base.read(uint2(tp)).rgb;\n"
+      "        bases[ti] = base.read(uint2(tp)).rgb;\n"
+      "    }\n"
+      "    float3 wg = float3(0.2627, 0.6780, 0.0593);\n"
+      "    float gxG = dot(bases[3] - bases[1], wg) * 0.5; float gyG = dot(bases[4] - bases[0], wg) * 0.5;\n"
+      "    float gradG = sqrt(gxG * gxG + gyG * gyG);\n"
+      "    if (chromaProt != 0) { float3 cxC = ((bases[3] - bases[1]) - wg * dot(bases[3] - bases[1], wg)) * 0.5; float3 cyC = ((bases[4] - bases[0]) - wg * dot(bases[4] - bases[0], wg)) * 0.5; gradG = max(gradG, sqrt(dot(cxC, cxC) + dot(cyC, cyC))); }\n"
+      "    float gateG = smoothstep(gateLow, max(gateHigh, gateLow + 1e-6), gradG);\n"
+      "    float sDet = (adaptDetail != 0) ? (detFlatScale + gateG * (detEdgeScale - detFlatScale)) : 1.0;\n"
+      "    for (int ti = 0; ti < 5; ti++) {\n"
+      "        int2 tp = clamp(p + offs[ti], int2(0), mx);\n"
+      "        float3 h = bases[ti];\n"
       "        float2 tuv = (float2(tp) + 0.5f) / float2(tsize);\n"
       "        float2 auv = clamp(tuv + warp, abs(warp) * 0.5, 1.0 - abs(warp) * 0.5); // wie 6429\n"
       "        float al = dot(ai.sample(s, auv).rgb, w3);\n"
@@ -2652,8 +2716,9 @@ static NSString *PXFSRShaderSource(void) {
       "        blur *= 0.25f;\n"
       "        float detail = (al - blur) * strength;\n"
       "        float kept = sign(detail) * fmax(fabs(detail) - floorAmt, 0.0f);\n"
-"        float bd6434 = min(min((float)tp.x, (float)tp.y), min((float)(mx.x - tp.x), (float)(mx.y - tp.y)));\n"
-"        kept *= clamp(bd6434 / 32.0, 0.0, 1.0); // 6453 Fade 32px (eine Spatial-Kachel)\n"
+      "        kept *= sDet; // 6519 adaptives Detail-Gating (flach -> detFlatScale, Kante -> detEdgeScale)\n"
+      "        float bd6434 = min(min((float)tp.x, (float)tp.y), min((float)(mx.x - tp.x), (float)(mx.y - tp.y)));\n"
+      "        kept *= clamp(bd6434 / 32.0, 0.0, 1.0); // 6453 Fade 32px (eine Spatial-Kachel)\n"
       "        taps[ti] = clamp(h + kept, 0.0f, 8.0f);\n"
       "    }\n"
       "    float3 b = taps[0]; float3 d = taps[1]; float3 e = taps[2]; float3 f = taps[3]; float3 h = taps[4];\n"
@@ -2680,7 +2745,8 @@ static NSString *PXFSRShaderSource(void) {
       "    float lobeR = max(-hitMinR, hitMaxR);\n"
       "    float lobeG = max(-hitMinG, hitMaxG);\n"
       "    float lobeB = max(-hitMinB, hitMaxB);\n"
-      "    float lobe = max(-0.1875, min(max(max(lobeR, lobeG), lobeB), 0.0)) * sharp;\n"
+      "    float sharpEff = (adaptRcas != 0) ? exp2(-(rcasFlat + gateG * (rcasEdge - rcasFlat))) : sharp;\n"
+      "    float lobe = max(-0.1875, min(max(max(lobeR, lobeG), lobeB), 0.0)) * sharpEff;\n"
       "    float rcpL = 1.0 / (4.0 * lobe + 1.0);\n"
       "    float3 res = (lobe * b + lobe * d + lobe * h + lobe * f + e) * rcpL;\n"
       "    dst.write(float4(saturate(res), 1.0), ip);\n"
@@ -5043,6 +5109,15 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                           float wvF6433[2] = { 0.0f, 0.0f };
                           if (aiTex != _texSpatOut && _detailWarpPipe) { float wMulF = [udC objectForKey:@"px.tempPiperWarp"] ? [udC floatForKey:@"px.tempPiperWarp"] : -1.0f; wvF6433[0] = _piperAccX * wMulF / (float)outW; wvF6433[1] = _piperAccY * wMulF / (float)outH; } // 6401 Piper-Warp wie bisher
                           uint32_t oszF6433[2] = { (uint32_t)outW, (uint32_t)outH };
+                          int adDet6519 = [udC objectForKey:@"px.texAdaptiveDetail"] ? (int)[udC integerForKey:@"px.texAdaptiveDetail"] : 1;
+                          int adRcas6519 = [udC objectForKey:@"px.texAdaptiveRCAS"] ? (int)[udC integerForKey:@"px.texAdaptiveRCAS"] : 1;
+                          float detFlat6519 = [udC objectForKey:@"px.texDetailFlatScale"] ? [udC floatForKey:@"px.texDetailFlatScale"] : 0.30f;
+                          float detEdge6519 = [udC objectForKey:@"px.texDetailEdgeScale"] ? [udC floatForKey:@"px.texDetailEdgeScale"] : 1.00f;
+                          float rcasFlat6519 = [udC objectForKey:@"px.texRCASFlat"] ? [udC floatForKey:@"px.texRCASFlat"] : 0.05f;
+                          float rcasEdge6519 = [udC objectForKey:@"px.texRCASEdge"] ? [udC floatForKey:@"px.texRCASEdge"] : 0.20f;
+                          float gateLow6519 = [udC objectForKey:@"px.texGateGradientLow"] ? [udC floatForKey:@"px.texGateGradientLow"] : 0.006f;
+                          float gateHigh6519 = [udC objectForKey:@"px.texGateGradientHigh"] ? [udC floatForKey:@"px.texGateGradientHigh"] : 0.030f;
+                          int chromaProt6519 = [udC objectForKey:@"px.texGateChromaProtection"] ? (int)[udC integerForKey:@"px.texGateChromaProtection"] : 1;
                           enc = [cb computeCommandEncoder];
                           [enc setTexture:stage2Base6518 atIndex:0];
                           [enc setTexture:aiTex atIndex:1];
@@ -5052,6 +5127,15 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                           [enc setBytes:&useAmt length:sizeof(useAmt) atIndex:2];
                           [enc setBytes:&detFloorF6433 length:sizeof(detFloorF6433) atIndex:3];
                           [enc setBytes:&wvF6433 length:sizeof(wvF6433) atIndex:4];
+                          [enc setBytes:&adDet6519 length:sizeof(adDet6519) atIndex:5];
+                          [enc setBytes:&adRcas6519 length:sizeof(adRcas6519) atIndex:6];
+                          [enc setBytes:&detFlat6519 length:sizeof(detFlat6519) atIndex:7];
+                          [enc setBytes:&detEdge6519 length:sizeof(detEdge6519) atIndex:8];
+                          [enc setBytes:&rcasFlat6519 length:sizeof(rcasFlat6519) atIndex:9];
+                          [enc setBytes:&rcasEdge6519 length:sizeof(rcasEdge6519) atIndex:10];
+                          [enc setBytes:&gateLow6519 length:sizeof(gateLow6519) atIndex:11];
+                          [enc setBytes:&gateHigh6519 length:sizeof(gateHigh6519) atIndex:12];
+                          [enc setBytes:&chromaProt6519 length:sizeof(chromaProt6519) atIndex:13];
                           [self dispatch:enc pipe:_rcasDetailPipe w:outW h:outH]; // 6433
                           [enc endEncoding];
                           fused6433 = YES;
@@ -5923,7 +6007,11 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         { NSUserDefaults *udTD18 = [NSUserDefaults standardUserDefaults];
           BOOL texDiagEn18 = [udTD18 objectForKey:@"px.texDiagEnabled"] ? ([udTD18 integerForKey:@"px.texDiagEnabled"] != 0) : YES;
           BOOL texDiagPath18 = texDiagEn18 && tenBit && _useLinYuv && _p010LinPipe && storeTex && _texRcas && _texDiagPipe6518;
-          texDiagSlot6518 = PXTEXDiagPrepare6518(texDiagPath18);
+          int texDiagRate18 = [udTD18 objectForKey:@"px.texDiagRate"] ? (int)[udTD18 integerForKey:@"px.texDiagRate"] : 8;
+          if (texDiagRate18 < 1) texDiagRate18 = 1;
+          BOOL texDiagStart18 = NO;
+          if (texDiagPath18) { if ((g_texDiagRateCnt6518 % (unsigned)texDiagRate18) == 0u) texDiagStart18 = YES; g_texDiagRateCnt6518++; }
+          texDiagSlot6518 = PXTEXDiagPrepare6518(texDiagPath18, texDiagStart18);
           if (texDiagSlot6518 >= 0 && g_texDiagBuf6518[texDiagSlot6518]) {
               int tmpOk18 = (_texTempOut ? 1 : 0);
               id<MTLTexture> tTmp18 = _texTempOut ? _texTempOut : storeTex;
@@ -8286,6 +8374,7 @@ static void PXPerfTickSample(void) {
         @"lookRefStrength": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookRefStrength"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookRefStrength"] : 0.0), // 6513
         @"lookRefTone": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookRefTone"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookRefTone"] : 0.0), // 6516
         @"paeOn": @(g_paeOn6517), @"paeN": @(g_paeN6517), @"paeConf": @(g_paeConf6517), @"paeStrength": @(g_paeStrength6517), @"paeTarget": @(g_paeTargetStr6517), @"paeValid": @(g_paeValid6517), @"paeWsX": @(g_paeWsX6517), @"paeWsY": @(g_paeWsY6517), @"paeMeasX": @(g_paeMeasX6517), @"paeMeasY": @(g_paeMeasY6517), @"paeDxy": @(g_paeDxyFull6517), @"paeSpread": @(g_paeSpread6517), @"paeGainR": @(g_paeGainR6517), @"paeGainB": @(g_paeGainB6517), @"paeP10": @(g_paeP10_6517), @"paeP50": @(g_paeP50_6517), @"paeP90": @(g_paeP90_6517), @"paeP99": @(g_paeP99_6517), @"paeChroma": @(g_paeChroma6517), @"paeVeg": @(g_paeVeg6517), @"paeSky": @(g_paeSky6517), @"paeSkin": @(g_paeSkin6517), @"paeNeutralFrac": @(g_paeNeutralFrac6517), @"paeCut": @(g_paeCut6517), @"paeUpdates": @(g_paeUpdates6517), // 6517 PAE
+        @"texEdgeFrac": @(g_texEdgeFrac6519), @"texGradMean": @(g_texGradMean6519), @"texDiagRateSet": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texDiagRate"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texDiagRate"] : 8), @"texAdaptiveDetail": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texAdaptiveDetail"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texAdaptiveDetail"] : 1), @"texAdaptiveRCAS": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texAdaptiveRCAS"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texAdaptiveRCAS"] : 1), @"texDetailFlatScale": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texDetailFlatScale"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texDetailFlatScale"] : 0.30), @"texDetailEdgeScale": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texDetailEdgeScale"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texDetailEdgeScale"] : 1.00), @"texRCASFlat": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texRCASFlat"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texRCASFlat"] : 0.05), @"texRCASEdge": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texRCASEdge"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texRCASEdge"] : 0.20), @"texGateLow": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texGateGradientLow"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texGateGradientLow"] : 0.006), @"texGateHigh": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texGateGradientHigh"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texGateGradientHigh"] : 0.030), // 6519
         @"texHF_A": @(g_texHF_A6518), @"texHF_B": @(g_texHF_B6518), @"texHF_D": @(g_texHF_D6518), @"texHF_P": @(g_texHF_P6518), @"texFlatSigma": @(g_texFlatSigma6518), @"texChromaRes": @(g_texChromaRes6518), @"texTemporalRes": @(g_texTemporalRes6518), @"texEdgePreserve": @(g_texEdgePreserve6518), @"texMotion": @(g_texMotion6518), @"texFlatFrac": @(g_texFlatFrac6518), @"texDiagN": @(g_texDiagN6518), @"texDiagUpdates": @(g_texDiagUpdates6518), @"texDiagTmp": @(g_texDiagTmp6518), @"texSpatialEnabled": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texSpatialEnabled"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texSpatialEnabled"] : 0), @"texSpatialStrength": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texSpatialStrength"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texSpatialStrength"] : 0.0), @"texChromaStrength": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texChromaStrength"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texChromaStrength"] : 0.0), @"texTemporalEnabled": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texTemporalEnabled"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texTemporalEnabled"] : 0), @"texTemporalMaxAlpha": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texTemporalMaxAlpha"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texTemporalMaxAlpha"] : 0.12), // 6518 TIE
         @"spatFallback": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.spatFallback"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.spatFallback"] : 0), @"liveSnapshot": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.liveSnapshot"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.liveSnapshot"] : 0), @"perfRings": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.perfRings"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.perfRings"] : 0), // 6488
         @"vuiOK": @(g_vui6474OK), @"vuiSig": @(g_vuiSigType6474), @"vuiFull": @(g_vuiRange6474), @"vuiColDesc": @(g_vuiColDesc6474), @"vuiPrim": @(g_vuiPrim6474), @"vuiXfer": @(g_vuiXfer6474), @"vuiMat": @(g_vuiMat6474), @"spsW": @(g_spsW6474), @"spsH": @(g_spsH6474), @"spsBit": @(g_spsBit6474), @"spsId": @(g_spsId6474), @"spsChg": @(g_spsChg6474), @"spsHex": g_spsHex6474, @"codec265": @(g_codec2656474), // 6474 Bitstream-Wahrheit
