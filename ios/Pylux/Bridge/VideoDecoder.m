@@ -3158,6 +3158,7 @@ static int g_contHWM6482 = 0; static uint64_t g_pContOverflow6482 = 0, g_pSecLas
 static double g_s1Ring6482[240], g_s2Ring6482[240]; static int g_s1Idx6482 = 0, g_s1N6482 = 0, g_s2Idx6482 = 0, g_s2N6482 = 0;
 // 6483 Event-Ring + kurzes Druckfenster + Burst-Zaehler
 static int g_calmWins6483 = 0; static double g_p95_1s6483 = 0;
+static int g_presWins6502 = 0; // 6502: aufeinanderfolgende belastete 1s-Fenster (Druck-Eintritt erst ab 2)
 static double g_winRend6483[128]; static int g_winRendN6483 = 0;
 static int g_over33RunW6483 = 0, g_over33RunMaxW6483 = 0;
 static double g_lastRenderTotal6483 = 0, g_lastS1_6483 = 0, g_lastS2_6483 = 0;
@@ -4127,7 +4128,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                         }
                     }
                     BOOL shed6487 = NO; // 6487 unter Druck optionale Stage-2-Paesse ueberspringen (Kernrekonstruktion bleibt)
-                    { NSUserDefaults *udS6487 = [NSUserDefaults standardUserDefaults]; int shedOn6487 = [udS6487 objectForKey:@"px.stage2Shed"] ? (int)[udS6487 integerForKey:@"px.stage2Shed"] : 0; if (shedOn6487 != 0) { if (!g_piperPressure6482 && (g_hasPendingUnique6482 || g_p95_1s6483 > 33.0 || g_rendOver50W6478 > 0)) g_piperPressure6482 = YES; shed6487 = g_piperPressure6482; } if (shed6487) g_pShed6487++; g_shedLast6487 = shed6487 ? 1 : 0; g_shedFrame6487 = shed6487 ? 1 : 0; }
+                    { NSUserDefaults *udS6487 = [NSUserDefaults standardUserDefaults]; int shedOn6487 = [udS6487 objectForKey:@"px.stage2Shed"] ? (int)[udS6487 integerForKey:@"px.stage2Shed"] : 0; if (shedOn6487 != 0) { shed6487 = g_piperPressure6482; } if (shed6487) g_pShed6487++; g_shedLast6487 = shed6487 ? 1 : 0; g_shedFrame6487 = shed6487 ? 1 : 0; } // 6502: Druck kommt nur aus Perf-Tick-Hysterese
                     if (!useTemp || _tOut1080) { // 6370: 1080p-Zwischenstufe -> Spatial aufs Panel
                         _scaler.colorTexture = (useTemp && _tOut1080) ? _texTempOut : srcTex; // 6370
                         _scaler.outputTexture = _texRcas;
@@ -4154,9 +4155,8 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                       float pipGate = [udC objectForKey:@"px.tempPiperGate"] ? [udC floatForKey:@"px.tempPiperGate"] : 2.0f; // 6406
                                       float pipMinMs = [udC objectForKey:@"px.tempPiperMinMs"] ? [udC floatForKey:@"px.tempPiperMinMs"] : 1500.0f; // 6406
                                       CFAbsoluteTime nowT = CFAbsoluteTimeGetCurrent(); // 6406
-                                      // 6483 Druckfenster: Eintritt sofort bei Pending, 1s-p95 > 33 ms oder Render > 50 ms in diesem Fenster; Austritt nach 2 ruhigen 1s-Fenstern im Perf-Tick
+                                      // 6502: Druckzustand kommt nur aus der Perf-Tick-Hysterese (2 belastete 1s-Fenster); kein Sofort-Latch durch Pending oder Einzelspike
                                       BOOL pres6482 = g_piperPressure6482;
-                                      if (!pres6482 && (g_hasPendingUnique6482 || g_p95_1s6483 > 33.0 || g_rendOver50W6478 > 0)) { g_piperPressure6482 = YES; pres6482 = YES; g_calmWins6483 = 0; }
                                       double pipMinEff6482 = pres6482 ? 1e12 : (g_piperSlowResume6484 ? fmax((double)pipMinMs, 1500.0) : (double)pipMinMs); // 6484 Druck: keine neuen Piper-Jobs
                                       BOOL gateOk6482 = (fabsf(_prevGmX) + fabsf(_prevGmY) < pipGate);
                                       double sinceMs6482 = (nowT - _piperLastSubmitT) * 1000.0;
@@ -7191,7 +7191,8 @@ static void PXPerfTickSample(void) {
     { int n6478 = g_rendRingN6478; if (n6478 > 0) { double tmp6478[240]; memcpy(tmp6478, g_rendRing6478, sizeof(double) * (size_t)n6478); qsort(tmp6478, (size_t)n6478, sizeof(double), PXCmpD6478); rP50_6478 = tmp6478[(int)(0.50 * (n6478 - 1))]; rP95_6478 = tmp6478[(int)(0.95 * (n6478 - 1))]; rP99_6478 = tmp6478[(int)(0.99 * (n6478 - 1))]; rMax_6478 = tmp6478[n6478 - 1]; } }
     g_lastP95Render6482 = rP95_6478; // 6482 Druck-Entscheidung
     double p951s6483 = 0; { int nw6483 = g_winRendN6483; if (nw6483 > 0) { double tw6483[128]; memcpy(tw6483, g_winRend6483, sizeof(double) * (size_t)nw6483); qsort(tw6483, (size_t)nw6483, sizeof(double), PXCmpD6478); p951s6483 = tw6483[(int)(0.95 * (nw6483 - 1))]; } } g_p95_1s6483 = p951s6483; // 6483 1s-Fenster-p95
-    { int calmOk6483 = (!g_hasPendingUnique6482 && p951s6483 > 0.0 && p951s6483 < 30.0 && g_rendOver40W6478 == 0 && (g_pContUniq6479 - g_pSecLastContUniq6479) == 0); if (calmOk6483) { g_calmWins6483++; if (g_calmWins6483 >= 2 && g_piperPressure6482) { g_piperPressure6482 = NO; g_calmWins6483 = 0; g_piperSlowResume6484 = YES; } } else g_calmWins6483 = 0; } // 6483 Hysterese 2 ruhige 1s-Fenster
+    // 6502 Piper-Druckpolitik: Eintritt erst nach 2 aufeinanderfolgenden belasteten 1s-Fenstern (p95>33, deckt auch 50ms-Spike-Cluster); Austritt nach 2 ruhigen Fenstern (p95<33, 0 ueber40) - kein Latch durch Einzelspike/Pending
+    { BOOL susWin6502 = (p951s6483 > 33.0); BOOL calmWin6502 = (p951s6483 > 0.0 && p951s6483 < 33.0 && g_rendOver40W6478 == 0); if (susWin6502) { g_calmWins6483 = 0; g_presWins6502++; if (g_presWins6502 >= 2) { g_piperPressure6482 = YES; g_presWins6502 = 2; } } else if (calmWin6502) { g_presWins6502 = 0; g_calmWins6483++; if (g_calmWins6483 >= 2 && g_piperPressure6482) { g_piperPressure6482 = NO; g_calmWins6483 = 0; g_piperSlowResume6484 = YES; } } } // 6502
     BOOL ringsOn6488 = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.perfRings"]; // 6488 Ring-Exporte nur opt-in
     NSMutableArray *inOut6484 = nil;
     if (ringsOn6488) { inOut6484 = [NSMutableArray arrayWithCapacity:192];
