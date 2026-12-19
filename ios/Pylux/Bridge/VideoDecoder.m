@@ -312,6 +312,11 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:m forKey:@"px.hdrTestPattern"];
         } else if ([k isEqualToString:@"piperFreeze"] || [k isEqualToString:@"px.piperFreeze"]) { // 6483 A/B: Piper-Updates einfrieren (letztes gueltiges Ergebnis bleibt)
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.piperFreeze"];
+        } else if ([k isEqualToString:@"tbLeadMs"] || [k isEqualToString:@"px.tbLeadMs"]) { // 6501 Vorlauf CMTimebase (HostClock - lead), Default 100 ms
+            float f = [v floatValue];
+            if (f < 20.0f) f = 20.0f;
+            if (f > 150.0f) f = 150.0f;
+            [ud2 setFloat:f forKey:@"px.tbLeadMs"];
         } else if ([k isEqualToString:@"ptsGrid"] || [k isEqualToString:@"px.ptsGrid"]) { // 6485 A/B: Phase-Locked 60-Hz-Ausgabe-PTS-Gitter
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.ptsGrid"];
         } else if ([k isEqualToString:@"stage2Shed"] || [k isEqualToString:@"px.stage2Shed"]) { // 6487 A/B: unter Druck optionale Stage-2-Paesse (Piper-Fusion, Spatial-Detail, RCAS) ueberspringen
@@ -6783,6 +6788,7 @@ static float g_dupLastMean, g_dupLastFrac; // 6408 Diagnose
 static float g_dupShiftMean; // 6434 Diagnose GM-versetzt
 static __weak AVSampleBufferDisplayLayer *g_pAvLayer; // 6409 Pacer-Ziel
 static CMTimebaseRef g_pTb6465 = NULL; static __weak AVSampleBufferDisplayLayer *g_pTbLayer6465 = nil; // 6465 Zeitbasis (Host-Clock), ein Sample je Unique-Frame
+static float g_tbLeadApplied6501 = -1.0f; static double g_dbgLeadMs6501 = 100.0, g_dbgTbRel6501 = 0.0; // 6501 Zeitbasis-Vorlauf
 static double g_dbgPts6465 = 0, g_dbgTb6465 = 0, g_dbgDiff6465 = 0, g_dbgRate6465 = 0, g_dbgEff6465 = 0; static int g_dbgStat6465 = -1; static uint64_t g_dbgNotReadyR6465 = 0; static uint64_t g_dbgFut6471 = 0; static uint64_t g_dbgLate6465 = 0, g_dbgNotReady6465 = 0; // 6465 Debug
 static CMTime g_lastEnqPts6466; static BOOL g_lastEnqPts6466Valid = NO; static uint64_t g_dbgDupPts6466 = 0; // 6466 idempotenter Enqueue + Zaehler
 static uint64_t g_dbgFmtFail6467 = 0, g_dbgSbufFail6467 = 0, g_dbgTbFail6467 = 0, g_dbgAncFail6467 = 0; // 6467 Exit-Zaehler
@@ -7251,6 +7257,7 @@ static void PXPerfTickSample(void) {
         @"tmpAA": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.temporalAA"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.temporalAAStrength"] : 0.0), // 6324
         @"hdrLin": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.hdrLinear"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 0.0), // 6327: Gain-Wert
         @"dbgPts": @(g_dbgPts6465), @"dbgTb": @(g_dbgTb6465), @"dbgDiff": @(g_dbgDiff6465), @"dbgLate": @(g_dbgLate6465), @"dbgNotReady": @(g_dbgNotReady6465), @"dbgDupPts": @(g_dbgDupPts6466), @"dbgRate": @(g_dbgRate6465), @"dbgEff": @(g_dbgEff6465), @"dbgStat": @(g_dbgStat6465), @"dbgNotReadyR": @(g_dbgNotReadyR6465), @"dbgFut": @(g_dbgFut6471), // 6465/6466/6470/6471 Debug
+        @"dbgLeadMs": @(g_dbgLeadMs6501), @"dbgTbRelMs": @(g_dbgTbRel6501 * 1000.0), // 6501 Zeitbasis-Vorlauf
         @"dbgFmt": @(g_dbgFmtFail6467), @"dbgSbuf": @(g_dbgSbufFail6467), @"dbgTbFail": @(g_dbgTbFail6467), @"dbgAnc": @(g_dbgAncFail6467), // 6467 Exit-Zaehler
         @"linActive": @(g_linActive6455), // 6455
         @"shadowLift": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0), // 6331
@@ -8841,16 +8848,23 @@ static void PXEnqueueFrameEx(AVSampleBufferDisplayLayer *layer,
             if (CMTimebaseCreateWithSourceClock(kCFAllocatorDefault, CMClockGetHostTimeClock(), &tb) != noErr || !tb) { g_dbgTbFail6467++; CFRelease(sbuf); return; }
             g_lastEnqPts6466Valid = NO;
             CMTime hostNow6471 = CMClockGetTime(CMClockGetHostTimeClock());
-            CMTime init = CMTimeSubtract(hostNow6471, CMTimeMake(10, 100)); // 6471 TB = HostClock - 100 ms (PTS ist Host-Clock)
+            float leadMs6501 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.tbLeadMs"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tbLeadMs"] : 100.0f; // 6501
+            if (leadMs6501 < 20.0f) leadMs6501 = 20.0f; if (leadMs6501 > 150.0f) leadMs6501 = 150.0f;
+            CMTime init = CMTimeSubtract(hostNow6471, CMTimeMake((int64_t)llroundf(leadMs6501), 1000)); // 6471/6501 TB = HostClock - tbLeadMs (Default 100 ms)
             OSStatus ast = CMTimebaseSetRateAndAnchorTime(tb, 1.0, init, hostNow6471);
+            g_tbLeadApplied6501 = leadMs6501; g_dbgLeadMs6501 = leadMs6501;
             if (ast != noErr) { g_dbgAncFail6467++; CFRelease(tb); CFRelease(sbuf); return; }
             g_pTb6465 = tb; g_pTbLayer6465 = layer;
             layer.controlTimebase = tb;
             if (@available(iOS 17.0, *)) { [layer.sampleBufferRenderer flush]; } // 6471 alte Samples gegen alte Timeline loeschen
         }
+        float leadNow6501 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.tbLeadMs"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tbLeadMs"] : 100.0f; // 6501 Live-Umhaengung
+        if (leadNow6501 < 20.0f) leadNow6501 = 20.0f; if (leadNow6501 > 150.0f) leadNow6501 = 150.0f;
+        if (g_tbLeadApplied6501 > 0.0f && fabsf(leadNow6501 - g_tbLeadApplied6501) > 0.05f) { CMTime hostNowL = CMClockGetTime(CMClockGetHostTimeClock()); CMTime initL = CMTimeSubtract(hostNowL, CMTimeMake((int64_t)llroundf(leadNow6501), 1000)); OSStatus astL = CMTimebaseSetRateAndAnchorTime(g_pTb6465, 1.0, initL, hostNowL); if (astL == noErr) { g_tbLeadApplied6501 = leadNow6501; } }
         CMTime nowM = CMTimebaseGetTime(g_pTb6465);
         if (g_lastEnqPts6466Valid && CMTimeCompare(pts, g_lastEnqPts6466) <= 0) { g_dbgDupPts6466++; CFRelease(sbuf); return; }
         g_dbgPts6465 = CMTimeGetSeconds(pts); g_dbgTb6465 = CMTimeGetSeconds(nowM); g_dbgDiff6465 = g_dbgPts6465 - g_dbgTb6465; g_dbgRate6465 = CMTimebaseGetRate(g_pTb6465); g_dbgEff6465 = CMTimebaseGetEffectiveRate(g_pTb6465);
+        g_dbgLeadMs6501 = leadNow6501; g_dbgTbRel6501 = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())) - g_dbgTb6465; // 6501 HostClock - Layer-TB (soll ~ lead)
         if (CMTimeCompare(CMTimeAdd(pts, CMTimeMake(1, 30)), nowM) <= 0) { g_dbgLate6465++; g_pAvDrop++; g_pSecAvDrop++; CFRelease(sbuf); return; }
         if (CMTimeGetSeconds(CMTimeSubtract(pts, nowM)) > 0.2) { g_dbgFut6471++; CFRelease(sbuf); return; } // 6471 verdaechtig weit in der Zukunft -> nicht einreihen
         BOOL ready6465 = layer.readyForMoreMediaData;
