@@ -449,13 +449,16 @@ final class StreamSession: ObservableObject {
             )
         case 10: // ChiakiSessionBridgeEventTriggerEffects
             // Mirror Qt: skip entirely when the console's trigger intensity is Off.
-            if adaptiveTriggersEnabled && consoleTriggerScale > 0 {
+            let atAllowed6510 = UserDefaults.standard.object(forKey: "px.adaptiveTriggers") != nil ? (UserDefaults.standard.integer(forKey: "px.adaptiveTriggers") != 0) : true // 6510 A/B-Schalter
+            if adaptiveTriggersEnabled && consoleTriggerScale > 0 && atAllowed6510 {
                 let l = withUnsafeBytes(of: event.trigger_left) { Array($0) }
                 let r = withUnsafeBytes(of: event.trigger_right) { Array($0) }
                 StreamTriggerFeedback.apply(controller: input.currentController,
                                             typeLeft: event.trigger_type_left, left: l,
                                             typeRight: event.trigger_type_right, right: r,
                                             intensityScale: consoleTriggerScale)
+            } else if !atAllowed6510 {
+                StreamTriggerFeedback.reset(controller: input.currentController) // 6510: Effekte loesen, wenn per Param aus
             }
         case 14: // ChiakiSessionBridgeEventHapticIntensity (console setting)
             consoleRumbleScale = Self.intensityScale(event.effect_intensity)

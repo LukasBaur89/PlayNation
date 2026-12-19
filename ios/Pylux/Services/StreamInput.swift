@@ -143,6 +143,13 @@ class StreamInput {
     private var inRingSeqN: Double = 0
     private var inRingLastT: CFAbsoluteTime = 0
     private var inRingV = [[Float]](repeating: [Float](repeating: 0, count: 17), count: 240)
+    private var lastRawL2: Float = 0 // 6510 Trigger-Diagnose
+    private var lastRawR2: Float = 0
+    private var inRingL2Raw = [Float](repeating: 0, count: 240)
+    private var inRingR2Raw = [Float](repeating: 0, count: 240)
+    private var inRingL2Out = [Float](repeating: 0, count: 240)
+    private var inRingR2Out = [Float](repeating: 0, count: 240)
+    private var inRingBtn = [Double](repeating: 0, count: 240)
     private var inRingIdx = 0
     private var inRingCount = 0
 
@@ -187,13 +194,15 @@ class StreamInput {
                 let v6500 = inRingV[ix6500]
                 var row6500: [Double] = [inRingSeq[ix6500], inRingT[ix6500]]
                 for j6500 in 0..<17 { row6500.append(Double(v6500[j6500])) }
+                row6500.append(Double(inRingL2Raw[ix6500])); row6500.append(Double(inRingR2Raw[ix6500])); row6500.append(Double(inRingL2Out[ix6500])); row6500.append(Double(inRingR2Out[ix6500])); row6500.append(inRingBtn[ix6500]) // 6510
                 row6500.append(inRingGap[ix6500])
                 ring6500.append(row6500)
             }
         }
         guard dt > 0.2 else { return }
         let payload: [String: Any] = [
-            "ring": ring6500, // 6500: [seq, tMs, rawLx, rawLy, rawRx, rawRy, calLx, calLy, sentLx, sentLy, sentRx, sentRy, dzL, dzR, evtToPollMs, pollToSendMs, sendCbMs, mode, sentFlag, pollGapMs]
+            "ring": ring6500, // 6500/6510: [seq, tMs, rawLx, rawLy, rawRx, rawRy, calLx, calLy, sentLx, sentLy, sentRx, sentRy, dzL, dzR, evtToPollMs, pollToSendMs, sendCbMs, mode, sentFlag, l2Raw, r2Raw, l2Out, r2Out, buttons, pollGapMs]
+            "adaptiveTriggersOn": (UserDefaults.standard.object(forKey: "px.adaptiveTriggers") != nil ? UserDefaults.standard.integer(forKey: "px.adaptiveTriggers") != 0 : true), "l2Raw": Double(lastRawL2), "r2Raw": Double(lastRawR2), "l2Out": Int(controllerState.l2_state), "r2Out": Int(controllerState.r2_state), "buttons": Double(controllerState.buttons), // 6510
             "latEvtToPollAvgMs": evtPollAvg6500, "latEvtToPollMaxMs": evtPollMax6500,
             "latPollToSendAvgMs": pollSendAvg6500, "latPollToSendMaxMs": pollSendMax6500,
             "latSendCbAvgMs": sendAvg, "latSendCbMaxMs": sendCbMax6500, "latSendCount": sendsN6500,
@@ -691,6 +700,7 @@ class StreamInput {
         inRingT[inRingIdx] = tRec6500 * 1000.0
         let modeNow6500 = UserDefaults.standard.object(forKey: "px.stickFilterMode") != nil ? UserDefaults.standard.integer(forKey: "px.stickFilterMode") : 1
         inRingV[inRingIdx] = [lastRawL.x, lastRawL.y, lastRawR.x, lastRawR.y, lastCalL.x, lastCalL.y, lastSentL.x, lastSentL.y, lastSentR.x, lastSentR.y, lastDzL, lastDzR, Float(lastEventToPollMs), Float(lastPollToSendMs), Float(lastSendCbMs), Float(modeNow6500), lastSentFlag ? 1 : 0]
+        inRingL2Raw[inRingIdx] = lastRawL2; inRingR2Raw[inRingIdx] = lastRawR2; inRingL2Out[inRingIdx] = Float(controllerState.l2_state); inRingR2Out[inRingIdx] = Float(controllerState.r2_state); inRingBtn[inRingIdx] = Double(controllerState.buttons) // 6510
         inRingIdx = (inRingIdx + 1) % 240
         if inRingCount < 240 { inRingCount += 1 }
     }
@@ -945,6 +955,7 @@ class StreamInput {
             if pad.buttonMenu.isPressed { state.buttons |= UInt32(1 << 12) }
             if pad.buttonOptions?.isPressed == true { state.buttons |= UInt32(1 << 13) }
             if pad.buttonHome?.isPressed == true { state.buttons |= UInt32(1 << 15) }
+            lastRawL2 = pad.leftTrigger.value; lastRawR2 = pad.rightTrigger.value // 6510
             state.l2_state = UInt8(max(0, min(255, Int(pad.leftTrigger.value * 255))))
             state.r2_state = UInt8(max(0, min(255, Int(pad.rightTrigger.value * 255))))
             // 6165: radial deadzone + clamped Int16 (raw rescale could exceed 1.0

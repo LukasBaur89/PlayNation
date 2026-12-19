@@ -325,6 +325,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.spatFallback"];
         } else if ([k isEqualToString:@"liveSnapshot"] || [k isEqualToString:@"px.liveSnapshot"]) { // 6488 Monitoring live.jpg (Default aus, opt-in)
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.liveSnapshot"];
+        } else if ([k isEqualToString:@"adaptiveTriggers"] || [k isEqualToString:@"px.adaptiveTriggers"]) { // 6510 Adaptive-Trigger-Feedback A/B (Default 1 = an, 0 = aus + reset)
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.adaptiveTriggers"];
         } else if ([k isEqualToString:@"inputRing"] || [k isEqualToString:@"px.inputRing"]) { // 6509 Input-Ring-Export in input.json (Default aus, opt-in)
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.inputRing"];
         } else if ([k isEqualToString:@"perfRings"] || [k isEqualToString:@"px.perfRings"]) { // 6488 Ring-Exporte events/inputs/outputs.json (Default aus, opt-in)
