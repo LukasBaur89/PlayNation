@@ -178,7 +178,8 @@ class StreamInput {
         latTrackN = 0
         latTrackMaxMs = 0
         var ring6500: [[Double]] = []
-        let rn6500 = min(inRingCount, 240)
+        let ringOn6509 = UserDefaults.standard.object(forKey: "px.inputRing") != nil ? UserDefaults.standard.bool(forKey: "px.inputRing") : false // 6509: Export nur bei Bedarf
+        let rn6500 = ringOn6509 ? min(inRingCount, 240) : 0
         if rn6500 > 0 {
             ring6500.reserveCapacity(rn6500)
             for k6500 in 0..<rn6500 {

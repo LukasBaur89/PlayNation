@@ -325,6 +325,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.spatFallback"];
         } else if ([k isEqualToString:@"liveSnapshot"] || [k isEqualToString:@"px.liveSnapshot"]) { // 6488 Monitoring live.jpg (Default aus, opt-in)
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.liveSnapshot"];
+        } else if ([k isEqualToString:@"inputRing"] || [k isEqualToString:@"px.inputRing"]) { // 6509 Input-Ring-Export in input.json (Default aus, opt-in)
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.inputRing"];
         } else if ([k isEqualToString:@"perfRings"] || [k isEqualToString:@"px.perfRings"]) { // 6488 Ring-Exporte events/inputs/outputs.json (Default aus, opt-in)
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.perfRings"];
         } else if ([k isEqualToString:@"lookContrast"] || [k isEqualToString:@"px.lookContrast"]) { // 6489 Realismus-Look: Luminanz-Kontrast (1.0 = aus)
@@ -7202,7 +7204,22 @@ static double PXFootprintMB(void) {
     return (double)info.phys_footprint / (1024.0 * 1024.0);
 }
 
+// 6509 Batterie-/Lade-/Thermal-Telemetrie (nur Beobachtung, keine Drosselung)
+static NSMutableArray *g_pwrTransitions6509 = nil;
+static void PXInitPowerTelemetry6509(void) {
+    static dispatch_once_t once6509; dispatch_once(&once6509, ^{
+        g_pwrTransitions6509 = [NSMutableArray array];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [UIDevice currentDevice].batteryMonitoringEnabled = YES;
+            NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+            [nc addObserverForName:UIDeviceBatteryStateDidChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { @synchronized ([NSNull null]) { if (g_pwrTransitions6509.count > 15) [g_pwrTransitions6509 removeObjectAtIndex:0]; [g_pwrTransitions6509 addObject:[NSString stringWithFormat:@"%.3f:B%d", [[NSDate date] timeIntervalSince1970], (int)[UIDevice currentDevice].batteryState]]; } }];
+            [nc addObserverForName:UIDeviceBatteryLevelDidChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { @synchronized ([NSNull null]) { if (g_pwrTransitions6509.count > 15) [g_pwrTransitions6509 removeObjectAtIndex:0]; [g_pwrTransitions6509 addObject:[NSString stringWithFormat:@"%.3f:L%.2f", [[NSDate date] timeIntervalSince1970], (double)[UIDevice currentDevice].batteryLevel]]; } }];
+            [nc addObserverForName:NSProcessInfoThermalStateDidChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { @synchronized ([NSNull null]) { if (g_pwrTransitions6509.count > 15) [g_pwrTransitions6509 removeObjectAtIndex:0]; [g_pwrTransitions6509 addObject:[NSString stringWithFormat:@"%.3f:T%d", [[NSDate date] timeIntervalSince1970], (int)[NSProcessInfo processInfo].thermalState]]; } }];
+        });
+    });
+}
 static void PXPerfTickSample(void) {
+    PXInitPowerTelemetry6509(); // 6509
     g_pSecTicks++;
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (g_pSecStart <= 0) { g_pSecStart = now; return; }
@@ -7252,6 +7269,9 @@ static void PXPerfTickSample(void) {
         // and the low-power switch. When these climb the GPU is being throttled.
         @"thermal":  @([[NSProcessInfo processInfo] thermalState]),
         @"lowPower": @([[NSProcessInfo processInfo] isLowPowerModeEnabled]),
+        @"batteryState": @((int)[[UIDevice currentDevice] batteryState]), @"batteryLevel": @((double)[[UIDevice currentDevice] batteryLevel]), // 6509 0 unknown 1 unplugged 2 charging 3 full
+        @"thermalTransitions": (^{ NSString *_r = @""; @synchronized ([NSNull null]) { if (g_pwrTransitions6509.count > 0) _r = [g_pwrTransitions6509 componentsJoinedByString:@","]; } return _r; }()), // 6509
+        @"inputRingOn": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.inputRing"]), // 6509
         @"memMB":    @(PXFootprintMB()),
         @"avEnq":    @((double)(g_pAvEnq - g_pSecLastAvEnq) / dt),
         @"dupSkip":  @((double)(g_pDupSkip - g_pSecLastDupSkip) / dt), // 6407
