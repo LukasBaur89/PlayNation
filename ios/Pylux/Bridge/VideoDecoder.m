@@ -308,7 +308,7 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"hdrTestPattern"] || [k isEqualToString:@"px.hdrTestPattern"]) { // 6477 PQ-Testmuster (0=aus, 1=Grau-Patches, 2=Grau-Rampe, 3=Farb-Patches)
             int m = [v intValue];
             if (m < 0) m = 0;
-            if (m > 17) m = 17; // 6508: zusaetzlich HUD-ueber-Bewegtbild-Modi 16/17
+            if (m > 18) m = 18; // 6511: zusaetzlich ColorChecker-24+Referenzen Modus 18
             [ud2 setInteger:m forKey:@"px.hdrTestPattern"];
         } else if ([k isEqualToString:@"piperFreeze"] || [k isEqualToString:@"px.piperFreeze"]) { // 6483 A/B: Piper-Updates einfrieren (letztes gueltiges Ergebnis bleibt)
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.piperFreeze"];
@@ -6852,9 +6852,11 @@ static float g_ghOff6507[10][160]; static int g_ghOffIdx6507[10]; static int g_g
 static void PXGhostOffSample6507(CVPixelBufferRef out, int phase);
 static NSString *PXGhostOffStats6507(void);
 static float g_hud6508[8][160]; static int g_hudIdx6508[8]; static int g_hudCnt6508[8]; static float g_hudOnRef6508 = 275.0f, g_hudBarOn6508 = 250.0f; // 6508: 0..3 Patch-Rest, 4..7 Balken-Rest (Frames 0..3 nach Aus)
+static CVPixelBufferRef PXMakeColorCheckerPattern6511(int w, int h); // 6511
+static void PXSampleColor36_6511(CVPixelBufferRef buf);
 static void PXGhostHudSample6508(CVPixelBufferRef out, int phase);
 static NSString *PXGhostHudStats6508(void);
-static const char *g_colorNames6503 = "g2,g5,g10,g18,g50,g100,g203,g400,g600,g1000,g150,R300,G300,B300,C300,M300,Y300,W300,Warm300-240-180,Warm2-300-210-150,g75,g120,g250,g800";
+static char g_colorNames6503[1024] = "g2,g5,g10,g18,g50,g100,g203,g400,g600,g1000,g150,R300,G300,B300,C300,M300,Y300,W300,Warm300-240-180,Warm2-300-210-150,g75,g120,g250,g800";
 static int g_dupRun6478 = 0; static double g_lastNonDupT6478 = 0; static uint64_t g_pAuditForced6478 = 0, g_pSecLastAuditForced6478 = 0;
 static uint64_t g_gapH6478[7]; static double g_gapMaxW6478 = 0;
 static uint64_t g_pSecLastLate6478 = 0, g_pSecLastNotReady6478 = 0, g_pSecLastDupPts6478 = 0;
@@ -7385,7 +7387,7 @@ static void PXPerfTickSample(void) {
         @"uniqOffer": @((double)(g_pUniqOffer6474 - g_pSecLastUniqOffer6474) / dt), @"uniqProc": @((double)(g_pUniqProc6474 - g_pSecLastUniqProc6474) / dt), @"uniqRepl": @((double)(g_pUniqRepl6474 - g_pSecLastUniqRepl6474) / dt), @"dupOffer": @((double)(g_pDupOffer6474 - g_pSecLastDupOffer6474) / dt), @"dupRepl": @((double)(g_pDupRepl6474 - g_pSecLastDupRepl6474) / dt), @"strictFps": @((double)g_confCnt6478 / dt), // 6478 bestaetigte Duplikate/s (global+lokal)
         @"tpMode": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.hdrTestPattern"]), // 6477 Testmuster-Modus
         @"pipeY": g_pipeY6480, // 6480 Pipeline-Ausgabe-Luma10 an Musterzentren
-        @"pipeColor": ([NSString stringWithUTF8String:g_pipeColor6503] ?: @""), @"srcColor": ([NSString stringWithUTF8String:g_srcColor6503] ?: @""), @"colorNames": @(g_colorNames6503), // 6503 Farbdiagnose (final Y,Cb,Cr je Patch; Quelle Y,Cb,Cr)
+        @"pipeColor": ([NSString stringWithUTF8String:g_pipeColor6503] ?: @""), @"srcColor": ([NSString stringWithUTF8String:g_srcColor6503] ?: @""), @"colorNames": ([NSString stringWithUTF8String:g_colorNames6503] ?: @""), // 6503/6511 Farbdiagnose
         @"ghostStats": PXGhostStats6506(), // 6506 Ghost-Energie G1..G4 (p50/p95/max in %), curNits, bgNits, n
         @"ghostOff": PXGhostOffStats6507(), // 6507 On/Off-Patch: Rest % in Frames 0..8 nach Ausblenden (median/max), OnNits, BgNits
         @"ghostHud": PXGhostHudStats6508(), // 6508 statisches HUD (Patch+Balken) ueber scrollendem Hintergrund: Rest % Frames 0..3 nach Aus, onRef/barOn
@@ -9006,7 +9008,7 @@ static void PXFSRSubmitOne(CVPixelBufferRef input, CMTime pts, uint64_t frameNum
                     if (CMTimeCompare(contDrain6479[ci6479], pts) > 0) { PXEnqueueFrameEx(layerStrong, (CVImageBufferRef)out, contDrain6479[ci6479], 0, 3, uid6475, g_uidSlotMap6486[uid6475 & 63]); if (contKindDrain6479[ci6479]) g_pContUniq6479++; else g_pContDup6479++; }
                 }
                 if (contDrainN6479 > g_contRunMax6479) g_contRunMax6479 = contDrainN6479;
-                { int tpm6480 = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.hdrTestPattern"]; if (tpm6480 >= 4 && tpm6480 <= 6) { g_pipeY6480 = PXSamplePatternGrid6480(out, tpm6480 - 3); } else if (tpm6480 == 12) { (void)PXSampleColorPatches6503(out); } else if ((tpm6480 == 13 || tpm6480 == 14) && uid6475 != 0) { int ix65 = (int)(uid6475 & 63); if (g_tpUidValid6506[ix65]) { PXGhostSample6506(out, g_tpUidMode6506[ix65], g_tpUidOff6506[ix65], g_tpUidStep6506[ix65]); } } else if (tpm6480 == 15 && uid6475 != 0) { int ix67 = (int)(uid6475 & 63); if (g_tpUidValid6506[ix67]) { PXGhostOffSample6507(out, g_tpUidPhase6507[ix67]); } } else if ((tpm6480 == 16 || tpm6480 == 17) && uid6475 != 0) { int ix68 = (int)(uid6475 & 63); if (g_tpUidValid6506[ix68]) { PXGhostHudSample6508(out, g_tpUidPhase6507[ix68]); } } } // 6480/6503/6506/6507/6508 Output-Codes der Pipeline
+                { int tpm6480 = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.hdrTestPattern"]; if (tpm6480 >= 4 && tpm6480 <= 6) { g_pipeY6480 = PXSamplePatternGrid6480(out, tpm6480 - 3); } else if (tpm6480 == 12) { (void)PXSampleColorPatches6503(out); } else if (tpm6480 == 18) { PXSampleColor36_6511(out); } else if ((tpm6480 == 13 || tpm6480 == 14) && uid6475 != 0) { int ix65 = (int)(uid6475 & 63); if (g_tpUidValid6506[ix65]) { PXGhostSample6506(out, g_tpUidMode6506[ix65], g_tpUidOff6506[ix65], g_tpUidStep6506[ix65]); } } else if (tpm6480 == 15 && uid6475 != 0) { int ix67 = (int)(uid6475 & 63); if (g_tpUidValid6506[ix67]) { PXGhostOffSample6507(out, g_tpUidPhase6507[ix67]); } } else if ((tpm6480 == 16 || tpm6480 == 17) && uid6475 != 0) { int ix68 = (int)(uid6475 & 63); if (g_tpUidValid6506[ix68]) { PXGhostHudSample6508(out, g_tpUidPhase6507[ix68]); } } } // 6480/6503/6506/6507/6508 Output-Codes der Pipeline
                 PXUpdateOutTemporal6490(out); // 6490 Output-Temporalitaet (Unique-Output)
                 g_pPrevPts = pts; g_pPrevPtsValid = YES; // 6338
                 CVPixelBufferRelease(out);
@@ -9584,6 +9586,88 @@ static NSString *PXGhostHudStats6508(void) {
     [o appendFormat:@";onRef=%.1f;barOn=%.1f", g_hudOnRef6508, g_hudBarOn6508];
     return o;
 }
+// 6511: ColorChecker Classic 24 + 12 Referenzen (D65-Weiss 203 nits, Neutral 18%, Schwarz, Himmel, Vegetation, Gold, Haut, Sonne, Kuehltag) -> 6x6 Felder
+static double PXSrgb8ToLin6511(int c) { double v = (double)c / 255.0; return (v <= 0.04045) ? (v / 12.92) : pow((v + 0.055) / 1.055, 2.4); }
+static CVPixelBufferRef g_cc6511 = NULL; static int g_ccW6511 = 0, g_ccH6511 = 0;
+static CVPixelBufferRef PXMakeColorCheckerPattern6511(int w, int h) {
+    if (g_cc6511 && g_ccW6511 == w && g_ccH6511 == h) return (CVPixelBufferRef)CFRetain(g_cc6511);
+    static const int cc24[24][3] = {
+        {115,82,68},{194,150,130},{98,122,157},{87,108,67},{133,128,177},{103,189,170},
+        {214,126,44},{80,91,166},{193,90,99},{94,60,108},{157,188,64},{224,163,46},
+        {56,61,150},{70,148,73},{175,54,60},{231,199,31},{187,86,149},{8,133,161},
+        {243,243,242},{200,200,200},{160,160,160},{122,122,121},{85,85,85},{52,52,52}
+    };
+    static const int refSrgb[9][3] = { {135,206,235},{70,130,200},{85,125,60},{170,190,60},{240,200,60},{230,190,170},{170,120,95},{255,220,170},{200,220,240} };
+    double nits[36][3];
+    for (int i = 0; i < 24; i++) for (int c = 0; c < 3; c++) nits[i][c] = PXSrgb8ToLin6511(cc24[i][c]) * 203.0;
+    nits[24][0] = nits[24][1] = nits[24][2] = 203.0; // D65 Weiss 203 nits
+    nits[25][0] = nits[25][1] = nits[25][2] = 36.54; // 18 % Grau
+    nits[26][0] = nits[26][1] = nits[26][2] = 0.0; // Schwarz
+    for (int i = 0; i < 9; i++) for (int c = 0; c < 3; c++) nits[27 + i][c] = PXSrgb8ToLin6511(refSrgb[i][c]) * 203.0;
+    int py[36], pcb[36], pcr[36]; char sbuf[4096]; int sp = 0;
+    for (int i = 0; i < 36; i++) {
+        double rN = PXPQInv6477(nits[i][0]), gN = PXPQInv6477(nits[i][1]), bN = PXPQInv6477(nits[i][2]);
+        PXPQEncYCbCr6477(rN, gN, bN, &py[i], &pcb[i], &pcr[i]);
+        sp += snprintf(sbuf + sp, sizeof(sbuf) - (size_t)sp, "%s%d,%d,%d", i ? ";" : "", py[i], pcb[i], pcr[i]);
+    }
+    @synchronized ([NSNull null]) {
+        strncpy(g_srcColor6503, sbuf, sizeof(g_srcColor6503) - 1); g_srcColor6503[sizeof(g_srcColor6503) - 1] = 0;
+        snprintf(g_colorNames6503, sizeof(g_colorNames6503), "DC,LS,BS,FL,BF,BG,OR,PB,MR,PU,YG,OY,BL,GR,RD,YE,MA,CY,W95,N8,N65,N5,N35,N2,D65W,NG18,BLK,Sky,DeepSky,Fol,BGY,Gold,SkinL,SkinT,Sun,CoolDay");
+    }
+    if (g_cc6511) { CVPixelBufferRelease(g_cc6511); g_cc6511 = NULL; }
+    NSDictionary *attrs = @{ (id)kCVPixelBufferIOSurfacePropertiesKey: @{}, (id)kCVPixelBufferMetalCompatibilityKey: @YES };
+    CVPixelBufferRef pb = NULL;
+    if (CVPixelBufferCreate(kCFAllocatorDefault, (size_t)w, (size_t)h, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, (__bridge CFDictionaryRef)attrs, &pb) != kCVReturnSuccess || !pb) return NULL;
+    CVPixelBufferLockBaseAddress(pb, 0);
+    uint16_t *yp = (uint16_t *)CVPixelBufferGetBaseAddressOfPlane(pb, 0); size_t ys = CVPixelBufferGetBytesPerRowOfPlane(pb, 0) / 2; int yh = (int)CVPixelBufferGetHeightOfPlane(pb, 0);
+    uint16_t *cp = (uint16_t *)CVPixelBufferGetBaseAddressOfPlane(pb, 1); size_t cs = CVPixelBufferGetBytesPerRowOfPlane(pb, 1) / 2; int chh = (int)CVPixelBufferGetHeightOfPlane(pb, 1), cww = (int)CVPixelBufferGetWidthOfPlane(pb, 1);
+    if (yp && cp) {
+        for (int i = 0; i < 36; i++) {
+            int r = i / 6, c = i % 6;
+            int x0 = (c * w) / 6, x1 = ((c + 1) * w) / 6, y0 = (r * h) / 6, y1 = ((r + 1) * h) / 6;
+            uint16_t yv = (uint16_t)(py[i] << 6);
+            for (int y = y0; y < y1 && y < yh; y++) { uint16_t *row = yp + (size_t)y * ys; for (int x = x0; x < x1 && x < w; x++) row[x] = yv; }
+            int cx0 = (c * cww) / 6, cx1 = ((c + 1) * cww) / 6, cy0 = (r * chh) / 6, cy1 = ((r + 1) * chh) / 6;
+            uint16_t cbv = (uint16_t)(pcb[i] << 6), crv = (uint16_t)(pcr[i] << 6);
+            for (int y = cy0; y < cy1 && y < chh; y++) { uint16_t *row = cp + (size_t)y * cs; for (int x = cx0; x < cx1 && x < cww; x++) { row[x * 2] = cbv; row[x * 2 + 1] = crv; } }
+        }
+    }
+    CVPixelBufferUnlockBaseAddress(pb, 0);
+    CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_2020, kCVAttachmentMode_ShouldPropagate);
+    CVBufferSetAttachment(pb, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, kCVAttachmentMode_ShouldPropagate);
+    CVBufferSetAttachment(pb, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_2020, kCVAttachmentMode_ShouldPropagate);
+    g_cc6511 = pb; g_ccW6511 = w; g_ccH6511 = h;
+    return (CVPixelBufferRef)CFRetain(pb);
+}
+static void PXSampleColor36_6511(CVPixelBufferRef buf) {
+    if (!buf) return;
+    if (CVPixelBufferLockBaseAddress(buf, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return;
+    char obuf[4096]; int op = 0; int ok = 0;
+    if (CVPixelBufferGetPlaneCount(buf) >= 2) {
+        const uint8_t *ybase = (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(buf, 0);
+        size_t ys = CVPixelBufferGetBytesPerRowOfPlane(buf, 0);
+        int yw = (int)CVPixelBufferGetWidthOfPlane(buf, 0), yh = (int)CVPixelBufferGetHeightOfPlane(buf, 0);
+        const uint8_t *cbase = (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(buf, 1);
+        size_t cs = CVPixelBufferGetBytesPerRowOfPlane(buf, 1);
+        int cw = (int)CVPixelBufferGetWidthOfPlane(buf, 1), ch = (int)CVPixelBufferGetHeightOfPlane(buf, 1);
+        OSType fmt = CVPixelBufferGetPixelFormatType(buf);
+        BOOL is10 = (fmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange || fmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange);
+        if (ybase && cbase && yw > 0 && yh > 0 && cw > 0 && ch > 0) {
+            ok = 1;
+            for (int i = 0; i < 36; i++) {
+                int r = i / 6, c = i % 6; double nx = ((double)c + 0.5) / 6.0, ny = ((double)r + 0.5) / 6.0;
+                int yx = (int)(nx * (double)yw); if (yx >= yw) yx = yw - 1; int yy = (int)(ny * (double)yh); if (yy >= yh) yy = yh - 1;
+                int yv; if (is10) { const uint16_t *row = (const uint16_t *)(ybase + (size_t)yy * ys); yv = (int)(row[yx] >> 6); } else { yv = (int)ybase[(size_t)yy * ys + yx]; }
+                int cx = (int)(nx * (double)cw); if (cx >= cw) cx = cw - 1; int cy = (int)(ny * (double)ch); if (cy >= ch) cy = ch - 1;
+                int cbv, crv; if (is10) { const uint16_t *row = (const uint16_t *)(cbase + (size_t)cy * cs); cbv = (int)(row[cx * 2] >> 6); crv = (int)(row[cx * 2 + 1] >> 6); } else { cbv = cbase[(size_t)cy * cs + cx * 2]; crv = cbase[(size_t)cy * cs + cx * 2 + 1]; }
+                op += snprintf(obuf + op, sizeof(obuf) - (size_t)op, "%s%d,%d,%d", i ? ";" : "", yv, cbv, crv);
+            }
+        }
+    }
+    CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly);
+    if (!ok) return;
+    @synchronized ([NSNull null]) { strncpy(g_pipeColor6503, obuf, sizeof(g_pipeColor6503) - 1); g_pipeColor6503[sizeof(g_pipeColor6503) - 1] = 0; }
+}
 static int PXSampleLuma10_6480(CVPixelBufferRef buf, double nx, double ny) {
     if (!buf) return -1;
     if (CVPixelBufferLockBaseAddress(buf, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return -1;
@@ -9655,7 +9739,7 @@ static void outputCallback(void *decompressionOutputRefCon,
             PXEnqueueFrame(layer, imageBuffer, ptsT6480, dec.framesDecoded);
             return;
         }
-        if (testPat6477 >= 8 && testPat6477 <= 17) { // 6496..6508 Testmuster durch die echte Pipeline (30 Uniques/s): 8/9 Quadrat, 10/11 Scroll, 12 Farbdiagnose, 13/14 Ghost-Energie, 15 On/Off-Patch, 16/17 HUD ueber Scroll
+        if (testPat6477 >= 8 && testPat6477 <= 18) { // 6496..6511 Testmuster durch die echte Pipeline (30 Uniques/s): ... 18 ColorChecker+Referenzen
             if ((dec.framesDecoded & 1ULL) == 0) return;
             static uint64_t tpMoveN6496 = 0;
             int tpStepPx6497 = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.tpStep"];
@@ -9668,7 +9752,7 @@ static void outputCallback(void *decompressionOutputRefCon,
             if (testPat6477 == 15) { stepM6496 = (int)(nNow6508 % 90ULL); phaseM6508 = stepM6496; }
             else if (testPat6477 == 16 || testPat6477 == 17) { stepM6496 = (int)((nNow6508 * (uint64_t)tpStepPx6497) % 480ULL); phaseM6508 = (int)(nNow6508 % 90ULL); }
             else { stepM6496 = (int)((nNow6508 * (uint64_t)tpStepPx6497) % spanM6506); }
-            CVPixelBufferRef patM6496 = (testPat6477 == 12) ? PXMakeColorPattern6503(1920, 1080) : ((testPat6477 == 13 || testPat6477 == 14) ? PXMakeGhostPattern6506(testPat6477, 1920, 1080, stepM6496) : ((testPat6477 == 15) ? PXMakeOnOffPattern6507(1920, 1080, stepM6496) : ((testPat6477 == 16 || testPat6477 == 17) ? PXMakeHudPattern6508(testPat6477, 1920, 1080, stepM6496, phaseM6508) : ((testPat6477 == 10 || testPat6477 == 11) ? PXMakeScrollPattern6497(testPat6477, 1920, 1080, stepM6496) : PXMakeMovingPattern6496(testPat6477, 1920, 1080, stepM6496)))));
+            CVPixelBufferRef patM6496 = (testPat6477 == 12) ? PXMakeColorPattern6503(1920, 1080) : ((testPat6477 == 18) ? PXMakeColorCheckerPattern6511(1920, 1080) : ((testPat6477 == 13 || testPat6477 == 14) ? PXMakeGhostPattern6506(testPat6477, 1920, 1080, stepM6496) : ((testPat6477 == 15) ? PXMakeOnOffPattern6507(1920, 1080, stepM6496) : ((testPat6477 == 16 || testPat6477 == 17) ? PXMakeHudPattern6508(testPat6477, 1920, 1080, stepM6496, phaseM6508) : ((testPat6477 == 10 || testPat6477 == 11) ? PXMakeScrollPattern6497(testPat6477, 1920, 1080, stepM6496) : PXMakeMovingPattern6496(testPat6477, 1920, 1080, stepM6496))))));
             if (patM6496) {
                 CMTime ptsM6496 = presentationTimeStamp;
                 if (!CMTIME_IS_VALID(ptsM6496) || !CMTIME_IS_NUMERIC(ptsM6496)) ptsM6496 = CMClockGetTime(CMClockGetHostTimeClock());
