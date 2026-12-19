@@ -553,55 +553,26 @@ static id<MTLComputePipelineState> PXSelectStorePipe6523(id<MTLComputePipelineSt
     return neutral ? neutralPipe : linPipe;
 }
 
-// 6524 GPU-Pass-Timing: Metall-Counter-Timestamps (MTLCommonCounterSetTimestamp) pro Pass ueber eine
-// Mini-Marker-Encoder (px_tsmark6524). Nur aktiv bei px.perfPassTiming=1; Normalbetrieb unveraendert.
-// Sample-Indizes: Stage1 0=Start,1=nach Pre-Passes,2=nach MV,3=Ende; Stage2 16=Start,17=nach Spatial,
-// 18=nach Piper+SpatialDenoise,19=nach Gate-Map/Stats,20=nach Detail+RCAS,21=nach sep. RCAS/Extras,
-// 22=nach PAE,23=nach TIE-Diag,24=nach Store. Delta-Millisekunden werden je Stage auf die gemessene
-// Command-Buffer-GPU-Zeit (g1/g2) normiert (falls Timestamps nicht in ns laufen). Gleitender Mittelwert (EMA 0.10).
+// 6524fix: Minimaler Metal-Counter-Test - 2 Timestamp-Samples (Index 0,1, withBarrier:YES) in EINEM
+// bestehenden Compute-Encoder (YUV-Konvertierung). Keine zusaetzlichen Encoder/Kernel; Default aus.
 #define PX_PT_SAMPLES6524 32
-static id<MTLComputePipelineState> g_ptMarkPipe6524;
-static id<MTLBuffer> g_ptDummyBuf6524;
 static int g_ptCounterOK6524 = 0, g_ptEnabledLast6524 = 0, g_ptValid6524 = 0;
 static unsigned long long g_ptUpdates6524 = 0, g_ptN6524 = 0;
 static double g_ptAvg6524[16];
-static double g_ptScaleLast6524 = 1.0;
-static void PXPassMark6524(id<MTLCommandBuffer> cb, id<MTLCounterSampleBuffer> sb, NSUInteger idx) {
-    if (!sb || !cb || !g_ptMarkPipe6524 || !g_ptDummyBuf6524) return;
-    id<MTLComputeCommandEncoder> me = [cb computeCommandEncoder];
-    [me setComputePipelineState:g_ptMarkPipe6524];
-    [me setBuffer:g_ptDummyBuf6524 offset:0 atIndex:0];
-    [me sampleCountersInBuffer:sb atSampleIndex:idx withBarrier:NO];
-    [me dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
-    [me endEncoding];
-}
+static double g_ptScaleLast6524 = 0.0;
 static void PXPassTimingResolve6524(id<MTLCounterSampleBuffer> sb, double g1Ms, double g2Ms, double cpu1Ms, double cpu2Ms) {
     if (!sb) return;
-    NSData *d = [sb resolveCounterRange:NSMakeRange(0, PX_PT_SAMPLES6524)];
-    if (!d) return;
-    NSUInteger n64 = d.length / sizeof(uint64_t);
-    if (n64 > PX_PT_SAMPLES6524) n64 = PX_PT_SAMPLES6524;
-    uint64_t ts[PX_PT_SAMPLES6524];
-    memset(ts, 0, sizeof(ts));
-    if (n64 > 0) memcpy(ts, d.bytes, n64 * sizeof(uint64_t));
-    double raw1 = (ts[3] > ts[0]) ? (double)(ts[3] - ts[0]) / 1e6 : 0.0;
-    double raw2 = (ts[24] > ts[16]) ? (double)(ts[24] - ts[16]) / 1e6 : 0.0;
-    double s1 = (raw1 > 1e-6 && g1Ms > 0.1) ? (g1Ms / raw1) : 1.0;
-    double s2 = (raw2 > 1e-6 && g2Ms > 0.1) ? (g2Ms / raw2) : 1.0;
-    if (s1 < 0.01 || s1 > 100.0) s1 = 1.0;
-    if (s2 < 0.01 || s2 > 100.0) s2 = 1.0;
-    g_ptScaleLast6524 = s1;
+    NSData *d = [sb resolveCounterRange:NSMakeRange(0, 2)];
+    if (!d || d.length < 2 * sizeof(uint64_t)) return;
+    uint64_t ts[2];
+    memcpy(ts, d.bytes, sizeof(ts));
     double v[16];
     memset(v, 0, sizeof(v));
-#define PX_PT_D6524(a, b, sc) ((ts[(b)] > ts[(a)]) ? (((double)(ts[(b)] - ts[(a)]) / 1e6) * (sc)) : 0.0)
-    v[0] = PX_PT_D6524(0, 1, s1); v[1] = PX_PT_D6524(1, 2, s1); v[2] = PX_PT_D6524(2, 3, s1);
-    v[3] = (g1Ms > 0.1) ? g1Ms : PX_PT_D6524(0, 3, s1);
-    v[4] = PX_PT_D6524(16, 17, s2); v[5] = PX_PT_D6524(17, 18, s2); v[6] = PX_PT_D6524(18, 19, s2);
-    v[7] = PX_PT_D6524(19, 20, s2); v[8] = PX_PT_D6524(20, 21, s2); v[9] = PX_PT_D6524(21, 22, s2);
-    v[10] = PX_PT_D6524(22, 23, s2); v[11] = PX_PT_D6524(23, 24, s2);
-    v[12] = (g2Ms > 0.1) ? g2Ms : PX_PT_D6524(16, 24, s2);
-    v[13] = cpu1Ms; v[14] = cpu2Ms; v[15] = (g1Ms > 0.0 ? g1Ms : 0.0) + (g2Ms > 0.0 ? g2Ms : 0.0);
-#undef PX_PT_D6524
+    v[0] = (ts[1] > ts[0]) ? (double)(ts[1] - ts[0]) / 1e6 : 0.0; // YUV-Encoder GPU-Zeit (ns -> ms)
+    v[3] = (g1Ms > 0.0) ? g1Ms : 0.0;
+    v[12] = (g2Ms > 0.0) ? g2Ms : 0.0;
+    v[13] = cpu1Ms; v[14] = cpu2Ms; v[15] = v[3] + v[12];
+    g_ptScaleLast6524 = (v[0] > 1e-6 && g1Ms > 0.1) ? (v[0] / g1Ms) : 0.0; // Anteil YUV an Stage1 (Plausibilitaet)
     if (g_ptN6524 == 0) { for (int i = 0; i < 16; i++) g_ptAvg6524[i] = v[i]; }
     else { for (int i = 0; i < 16; i++) g_ptAvg6524[i] += (v[i] - g_ptAvg6524[i]) * 0.10; }
     g_ptN6524++;
@@ -1097,7 +1068,7 @@ static void PXApplyLiveParams(void) {
                 } else if ([k isEqualToString:@"texNbrDiag"] || [k isEqualToString:@"px.texNbrDiag"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.texNbrDiag"]; // 6523 Nbr-Probe-Telemetrie nur bei Diagnose (Default 0)
                 } else if ([k isEqualToString:@"perfPassTiming"] || [k isEqualToString:@"px.perfPassTiming"]) {
-            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.perfPassTiming"]; // 6524 GPU-Pass-Timing (Default 0)
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.perfPassTiming"]; // 6524 Min-Test (Default 0)
                 } else if ([k isEqualToString:@"lookContrast"] || [k isEqualToString:@"px.lookContrast"]) { // 6489 Realismus-Look: Luminanz-Kontrast (1.0 = aus)
             float f = [v floatValue];
             if (f < 0.5f) f = 0.5f;
@@ -2267,10 +2238,6 @@ static NSString *PXFSRShaderSource(void) {
       "        float c10r = clamp(512.0 + 896.0 * cr, 64.0, 960.0);\n"
       "        dstC.write(float4(c10b / 1023.0, c10r / 1023.0, 0.0, 1.0), uint2(ip.x / 2u, ip.y / 2u));\n"
       "    }\n"
-      "}\n"
-      "kernel void px_tsmark6524(device uint *out [[buffer(0)]],\n"
-      "                         uint gid [[thread_position_in_grid]]) {\n"
-      "    if (gid == 0u) { out[0] = 1u; }\n"
       "}\n"
      "// 6329: Global-Motion-warpte History-Akkumulation (Opt-in px.flowAA).\n"
      "kernel void px_temporal_accum_gm(texture2d<float, access::sample> cur [[texture(0)]],\n"
@@ -3788,7 +3755,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLTexture> _texDenSpatial6518, _texDenTemporalA6518, _texDenTemporalB6518; BOOL _texDenTemporalValid6518; CFAbsoluteTime _texDenTemporalLastT6518; // 6518 TIE
     id<MTLComputePipelineState> _gateMapPipe6520, _gateStatsPipe6520; id<MTLTexture> _texGateMap6520; // 6520 Auto-Gate
     id<MTLComputePipelineState> _storeNeutralPipe6523; // 6523 neutraler Store-Fast-Path
-    id<MTLCounterSampleBuffer> _ptSampleBufs6524[4]; int _ptSbIdx6524; // 6524 GPU-Pass-Timing
+    id<MTLCounterSampleBuffer> _ptSampleBufs6524[4]; int _ptSbIdx6524; // 6524 Counter-Test
     id<MTLFXSpatialScaler> _scaler;
     CVMetalTextureCacheRef _texCache;
     id<MTLTexture> _texYUV, _texYUV2; BOOL _yuvFlip; // 6421 Pingpong
@@ -3979,8 +3946,6 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     for (int texI = 0; texI < 2; texI++) g_texDiagBuf6518[texI] = [_device newBufferWithLength:(NSUInteger)PX_TEX_CELLS6518 * 12 * 4 options:MTLResourceStorageModeShared]; // 6518
     _gateMapPipe6520 = [self pipeline:lib name:@"px_gate_map6520"]; // 6520
     _storeNeutralPipe6523 = [self pipeline:lib name:@"px_store_p010_neutral"]; // 6523
-    g_ptMarkPipe6524 = [self pipeline:lib name:@"px_tsmark6524"]; // 6524
-    g_ptDummyBuf6524 = [_device newBufferWithLength:4 options:MTLResourceStorageModeShared]; // 6524
     g_ptCounterOK6524 = 0;
     {
         id<MTLCounterSet> tsSet6524 = nil;
@@ -4642,7 +4607,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
     @autoreleasepool { // 6369: Pool pro Frame (Leck-Hypothese)
     @synchronized (self) {
         CFAbsoluteTime rendT0 = CFAbsoluteTimeGetCurrent(); id<MTLCommandBuffer> rendCb1 = nil; // 6413 aus 6412: Encode-Zeit + Stufen-Split
-        id<MTLCounterSampleBuffer> ptSB6524 = nil; double ptT1_6524 = 0.0, ptCpu1_6524 = 0.0, ptCpu2_6524 = 0.0; g_ptEnabledLast6524 = 0; // 6524
+        id<MTLCounterSampleBuffer> ptSB6524 = nil; double ptT1_6524 = 0.0, ptCpu1_6524 = 0.0, ptCpu2_6524 = 0.0; g_ptEnabledLast6524 = 0; // 6524fix
         if ([[NSUserDefaults standardUserDefaults] boolForKey:@"px.perfPassTiming"] && g_ptCounterOK6524 && _ptSampleBufs6524[0]) { ptSB6524 = _ptSampleBufs6524[_ptSbIdx6524 & 3]; _ptSbIdx6524++; g_ptEnabledLast6524 = 1; }
         int sw = (int)CVPixelBufferGetWidth(src);
         int sh = (int)CVPixelBufferGetHeight(src);
@@ -4743,8 +4708,8 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         }
 
         id<MTLCommandBuffer> cb = [_queue commandBuffer];
-        PXPassMark6524(cb, ptSB6524, 0); // 6524 Stage1 Start
         id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+        if (ptSB6524) [enc sampleCountersInBuffer:ptSB6524 atSampleIndex:0 withBarrier:YES]; // 6524fix Sample 0
 
         // 1. YCbCr -> RGB
         [enc setTexture:yTex atIndex:0];
@@ -4777,6 +4742,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         [enc setBytes:&jitEarly length:sizeof(jitEarly) atIndex:((_useLinYuv && _yuvLinPipe) ? 5 : 4)]; // 6453
         if (_useLinYuv && _yuvLinPipe) { float gl = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.hdrLinGain"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 1.0f; [enc setBytes:&gl length:sizeof(gl) atIndex:4]; } // 6327 + 6464 Default 1.0 (absolute Nits)
         [self dispatch:enc pipe:(_useLinYuv && _yuvLinPipe) ? _yuvLinPipe : _yuvPipe w:sw h:sh]; // 6326
+        if (ptSB6524) [enc sampleCountersInBuffer:ptSB6524 atSampleIndex:1 withBarrier:YES]; // 6524fix Sample 1
 
         [enc endEncoding];
 
@@ -5166,7 +5132,6 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                     }
                 }
                 if (!nisReady) {
-                    PXPassMark6524(cb, ptSB6524, 1); // 6524 Stage1 Pre Ende
                     BOOL useTemp = NO; // 6357
                     {
                         NSUserDefaults *udTS = [NSUserDefaults standardUserDefaults];
@@ -5432,13 +5397,11 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                     _tScaler.reset = (tResetMode == 2) ? YES : (_tResetPending || (tResetMode == 0 && (_prevGmErr > 15.0f) && (_tResetCd <= 0))); // 6369
                                     _tResetPending = NO;
                                     if (_tScaler.reset) _tResetCd = 120; // 6360
-                                    PXPassMark6524(cb, ptSB6524, 2); // 6524 Stage1 MV Ende
                                     [_tScaler encodeToCommandBuffer:cb];
                                     if (_mvStatsPipe6496 && _mvStatsBuf6496 && [[NSUserDefaults standardUserDefaults] boolForKey:@"px.perfRings"]) { id<MTLTexture> mvSt6496 = denseOn ? _texMVRef : _texMV; if (mvSt6496) { id<MTLComputeCommandEncoder> menc6496 = [cb computeCommandEncoder]; [menc6496 setTexture:mvSt6496 atIndex:0]; [menc6496 setBuffer:_mvStatsBuf6496 offset:0 atIndex:0]; uint32_t ssz6496[2] = { 64, 36 }; [menc6496 setBytes:&ssz6496 length:sizeof(ssz6496) atIndex:1]; [self dispatch:menc6496 pipe:_mvStatsPipe6496 w:64 h:36]; [menc6496 endEncoding]; id<MTLBuffer> bufC6496 = _mvStatsBuf6496; int dFlag6496 = denseOn ? 1 : 0; int tw6496 = sw, th6496 = sh; [cb addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull cbuf6496) { (void)cbuf6496; PXMeasureMVStats6496(bufC6496, dFlag6496, tw6496, th6496); }]; } } // 6496 MV-Diagnose
                                     _texPrevIn = srcTex; // 6421 Pingpong statt Blit-Kopie (Vorframe-Textur direkt, gleiche Pixel)
                                     useTemp = YES;
-                                    PXPassMark6524(cb, ptSB6524, 3); // 6524 Stage1 Ende
-                                    ptT1_6524 = CFAbsoluteTimeGetCurrent(); rendCb1 = cb; [cb commit]; cb = [_queue commandBuffer]; PXPassMark6524(cb, ptSB6524, 16); // 6413 aus 6412: Stufen-Split Temporal|Spatial
+                                    ptT1_6524 = CFAbsoluteTimeGetCurrent(); rendCb1 = cb; [cb commit]; cb = [_queue commandBuffer]; // 6413 aus 6412: Stufen-Split Temporal|Spatial
                                                                     }
                             }
                         }
@@ -5450,7 +5413,6 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                         _scaler.outputTexture = _texRcas;
                         [_scaler encodeToCommandBuffer:cb];
                     }
-                    PXPassMark6524(cb, ptSB6524, 17); // 6524 Stage2 Spatial Ende
                     // 6433: fused6433 ist Funktions-lokal deklariert (bei preSharpTex)
                     { NSUserDefaults *udC = [NSUserDefaults standardUserDefaults]; // 6400
                       float spatAmt = [udC objectForKey:@"px.tempSpatAmt"] ? [udC floatForKey:@"px.tempSpatAmt"] : 0.6f;
@@ -5609,7 +5571,6 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                         } else if (!tpOn18) { _texDenTemporalValid6518 = NO; }
                       }
                       if (stage2Base6518 != _texRcas) preSharpTex = stage2Base6518;
-                      PXPassMark6524(cb, ptSB6524, 18); // 6524 Stage2 Piper+SpatialDenoise Ende
                       // 6520 Auto-Struktur-Gate: Gate-Map 640x360 + 160x90-Stichprobe -> TL/TH (Perzentile, EMA, max. Aenderung)
                       float gateLowUse6520 = 0.006f, gateHighUse6520 = 0.030f, chromaMix6520 = 0.0f;
                       { NSUserDefaults *udG20 = [NSUserDefaults standardUserDefaults];
@@ -5678,7 +5639,6 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                         if (gateHighUse6520 < gateLowUse6520 + 0.002f) gateHighUse6520 = gateLowUse6520 + 0.002f;
                         g_gateLowUse6520 = gateLowUse6520; g_gateHighUse6520 = gateHighUse6520; g_gateChromaMix6520 = chromaMix6520;
                       }
-                      PXPassMark6524(cb, ptSB6524, 19); // 6524 Stage2 Gate Ende
                       float rcasPrefF6433 = 0.2f; { NSNumber *rcasNumF = [udC objectForKey:@"px.fsr1Sharpness"]; if (rcasNumF) rcasPrefF6433 = [rcasNumF floatValue]; if (rcasPrefF6433 < -0.6f) rcasPrefF6433 = -0.6f; if (rcasPrefF6433 > 1.0f) rcasPrefF6433 = 1.0f; } if (shed6487) rcasPrefF6433 = 1.0f; // 6433/6487
                       if (aiTex && useAmt > 0.001f && _rcasDetailPipe && _texRcas && _texFinal && rcasPrefF6433 < 0.999f && ![[NSUserDefaults standardUserDefaults] boolForKey:@"px.debugColors"]) { // 6433 ein Pass: Detail+RCAS
                           float sharpF6433 = exp2f(-rcasPrefF6433);
@@ -5757,7 +5717,6 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
             }
         }
 
-        PXPassMark6524(cb, ptSB6524, 20); // 6524 Stage2 Detail+RCAS Ende
         // 3. FSR1 RCAS sharpening (PXPlay default fsrSharpening 0.2 -> exp2(-0.2))
         uint32_t outSize[2] = { (uint32_t)outW, (uint32_t)outH };
         { BOOL dbgOn = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.debugColors"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.debugColors"] : NO; // 6385
@@ -6579,7 +6538,6 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
             }
         }
 
-        PXPassMark6524(cb, ptSB6524, 21); // 6524 Stage2 sep. RCAS/Extras Ende
         // 6517 PAE: Szene analysieren (160x90) + geglaettete Farbanpassungsmatrix vorbereiten
         int paeSlot6517 = -1;
         { NSUserDefaults *udPae6517 = [NSUserDefaults standardUserDefaults];
@@ -6598,7 +6556,6 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
               [cb addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull paeCb6517) { (void)paeCb6517; PXPAEDone6517(paeSlotH6517); }];
           }
         }
-        PXPassMark6524(cb, ptSB6524, 22); // 6524 Stage2 PAE Ende
         // 6518 TIE: Textur-Diagnose (160x90): HF je Stufe (Temporal/Spatial/Detail/RCAS), Chroma, Gradienten, MV
         int texDiagSlot6518 = -1;
         { NSUserDefaults *udTD18 = [NSUserDefaults standardUserDefaults];
@@ -6634,7 +6591,6 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
               [cb addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull tcb18d) { (void)tcb18d; PXTEXDiagDone6518(slotH18d); }];
           }
         }
-        PXPassMark6524(cb, ptSB6524, 23); // 6524 Stage2 TIE-Diag Ende
         // 4. Store
         uint32_t storeSize[2] = { (uint32_t)storeW, (uint32_t)storeH };
         enc = [cb computeCommandEncoder];
@@ -6696,7 +6652,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         }
         else if (g_pWantShot && _intermediateFormat == MTLPixelFormatRGBA16Float) { g_pWantShot = NO; dumpP010 = YES; } // 6453
 
-        ptCpu1_6524 = (ptT1_6524 > 0.0) ? (ptT1_6524 - rendT0) * 1000.0 : 0.0; // 6524 CPU Encode Stage1/2
+        ptCpu1_6524 = (ptT1_6524 > 0.0) ? (ptT1_6524 - rendT0) * 1000.0 : 0.0; // 6524fix CPU Encode
         ptCpu2_6524 = (ptT1_6524 > 0.0) ? (CFAbsoluteTimeGetCurrent() - ptT1_6524) * 1000.0 : 0.0;
         { double cpuMs = (CFAbsoluteTimeGetCurrent() - rendT0) * 1000.0; if (cpuMs > 0 && cpuMs < 1000) g_rendCpuMs = cpuMs; } // 6413 aus 6412
         [cb addCompletedHandler:^(id<MTLCommandBuffer> doneCb) { // 6428 async statt waitUntilCompleted (serielle Queue = Reihenfolge sicher)
@@ -6768,7 +6724,6 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
             }
             if (completion) completion(out);
         }];
-        PXPassMark6524(cb, ptSB6524, 24); // 6524 Stage2 Store Ende
         [cb commit];
         return nil; // 6428: Ergebnis kommt per Completion, wenn die GPU fertig ist
     }
@@ -8975,7 +8930,7 @@ static void PXPerfTickSample(void) {
         @"lookRefStrength": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookRefStrength"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookRefStrength"] : 0.0), // 6513
         @"lookRefTone": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookRefTone"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookRefTone"] : 0.0), // 6516
         @"paeOn": @(g_paeOn6517), @"paeN": @(g_paeN6517), @"paeConf": @(g_paeConf6517), @"paeStrength": @(g_paeStrength6517), @"paeTarget": @(g_paeTargetStr6517), @"paeValid": @(g_paeValid6517), @"paeWsX": @(g_paeWsX6517), @"paeWsY": @(g_paeWsY6517), @"paeMeasX": @(g_paeMeasX6517), @"paeMeasY": @(g_paeMeasY6517), @"paeDxy": @(g_paeDxyFull6517), @"paeSpread": @(g_paeSpread6517), @"paeGainR": @(g_paeGainR6517), @"paeGainB": @(g_paeGainB6517), @"paeP10": @(g_paeP10_6517), @"paeP50": @(g_paeP50_6517), @"paeP90": @(g_paeP90_6517), @"paeP99": @(g_paeP99_6517), @"paeChroma": @(g_paeChroma6517), @"paeVeg": @(g_paeVeg6517), @"paeSky": @(g_paeSky6517), @"paeSkin": @(g_paeSkin6517), @"paeNeutralFrac": @(g_paeNeutralFrac6517), @"paeCut": @(g_paeCut6517), @"paeUpdates": @(g_paeUpdates6517), // 6517 PAE
-        @"ptEnabled": @(g_ptEnabledLast6524), @"ptValid": @(g_ptValid6524), @"ptCounterOK": @(g_ptCounterOK6524), @"ptUpdates": @((double)g_ptUpdates6524), @"ptScale": @(g_ptScaleLast6524), @"ptS1Pre": @(g_ptAvg6524[0]), @"ptS1MV": @(g_ptAvg6524[1]), @"ptS1Temp": @(g_ptAvg6524[2]), @"ptS1Gpu": @(g_ptAvg6524[3]), @"ptS2Spatial": @(g_ptAvg6524[4]), @"ptS2PipeSpat": @(g_ptAvg6524[5]), @"ptS2Gate": @(g_ptAvg6524[6]), @"ptS2Fused": @(g_ptAvg6524[7]), @"ptS2Rcas": @(g_ptAvg6524[8]), @"ptS2PAE": @(g_ptAvg6524[9]), @"ptS2Diag": @(g_ptAvg6524[10]), @"ptS2Store": @(g_ptAvg6524[11]), @"ptS2Gpu": @(g_ptAvg6524[12]), @"ptS1Cpu": @(g_ptAvg6524[13]), @"ptS2Cpu": @(g_ptAvg6524[14]), @"ptTotalGpu": @(g_ptAvg6524[15]), // 6524 GPU-Pass-Timing
+        @"ptEnabled": @(g_ptEnabledLast6524), @"ptValid": @(g_ptValid6524), @"ptCounterOK": @(g_ptCounterOK6524), @"ptUpdates": @((double)g_ptUpdates6524), @"ptScale": @(g_ptScaleLast6524), @"ptS1Pre": @(g_ptAvg6524[0]), @"ptS1MV": @(g_ptAvg6524[1]), @"ptS1Temp": @(g_ptAvg6524[2]), @"ptS1Gpu": @(g_ptAvg6524[3]), @"ptS2Spatial": @(g_ptAvg6524[4]), @"ptS2PipeSpat": @(g_ptAvg6524[5]), @"ptS2Gate": @(g_ptAvg6524[6]), @"ptS2Fused": @(g_ptAvg6524[7]), @"ptS2Rcas": @(g_ptAvg6524[8]), @"ptS2PAE": @(g_ptAvg6524[9]), @"ptS2Diag": @(g_ptAvg6524[10]), @"ptS2Store": @(g_ptAvg6524[11]), @"ptS2Gpu": @(g_ptAvg6524[12]), @"ptS1Cpu": @(g_ptAvg6524[13]), @"ptS2Cpu": @(g_ptAvg6524[14]), @"ptTotalGpu": @(g_ptAvg6524[15]), // 6524fix Counter-Test
         @"storeNeutral": @(g_storeNeutralSel6523), @"storeNeutralFast": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.storeNeutralFast"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.storeNeutralFast"] : 1), @"texNbrDiag": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texNbrDiag"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texNbrDiag"] : 0), // 6523
         @"texGateTL": @(g_gateLowUse6520), @"texGateTH": @(g_gateHighUse6520), @"texGateAuto": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texAutoGate"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texAutoGate"] : 1), @"texGateTLema": @(g_gateTL6520), @"texGateTHema": @(g_gateTH6520), @"texG50": @(g_gateG50_6520), @"texG85": @(g_gateG85_6520), @"texGateMean": @(g_gateMean6520), @"texGateP25": @(g_gateP25_6520), @"texGateP50": @(g_gateP50_6520), @"texGateP75": @(g_gateP75_6520), @"texGateOpen": @(g_gateOpenFrac6520), @"texGateUpdates": @(g_gateUpdates6520), @"texGateRate": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texGateUpdateRate"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texGateUpdateRate"] : 8), // 6520
         @"texNbrWeightMean": @(g_texNbrWeightMean6522), @"texNbrCorrMean": @(g_texNbrCorrMean6522), @"texNbrDeltaRMS": @(g_texNbrDeltaRMS6522), @"texFusedNeighborCorrection": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texFusedNeighborCorrection"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texFusedNeighborCorrection"] : 1), @"texFusedNeighborBeta": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texFusedNeighborBeta"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texFusedNeighborBeta"] : 0.35), @"texFusedNeighborSigmaR": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texFusedNeighborSigmaR"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texFusedNeighborSigmaR"] : 0.012), // 6522
