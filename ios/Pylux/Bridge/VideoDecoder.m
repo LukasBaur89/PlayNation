@@ -430,6 +430,7 @@ static int g_gateSlotInit6520 = 0;
 static id<MTLBuffer> g_gateStatsBuf6520[2];
 static unsigned g_gateFrameTick6520 = 0;
 static id<MTLBuffer> g_nbrStatsBuf6522[2];
+static int g_nbrDiagOn6522 = 0;
 static double g_texNbrWeightMean6522 = 0.0, g_texNbrCorrMean6522 = 0.0, g_texNbrDeltaRMS6522 = 0.0;
 static double g_gateTL6520 = 0.006, g_gateTH6520 = 0.030;
 static int g_gateThreshValid6520 = 0, g_gateUpdates6520 = 0;
@@ -551,7 +552,6 @@ static id<MTLComputePipelineState> PXSelectStorePipe6523(id<MTLComputePipelineSt
     g_storeNeutralSel6523 = neutral ? 1 : 0;
     return neutral ? neutralPipe : linPipe;
 }
-static int g_nbrDiagOn6522 = 0;
 
 static void PXApplyLiveParams(void) {
     // 6245: zeitbasiert statt frame-basiert, damit der Aufruf aus einem Timer
