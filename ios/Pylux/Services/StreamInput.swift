@@ -93,6 +93,14 @@ class StreamInput {
     private var restCount = 0
     private var lastRawR = (x: Float(0), y: Float(0))
     private var lastSentR = (x: Float(0), y: Float(0))
+    private var lastRawL = (x: Float(0), y: Float(0))
+    private var lastSentL = (x: Float(0), y: Float(0))
+    private var lastCalR = (x: Float(0), y: Float(0))
+    private var lastCalL = (x: Float(0), y: Float(0))
+    private var lastDzL: Float = 0.20
+    private var lastDzR: Float = 0.22
+    private var lastCentreReady = false
+    private var lastMotionOn = false
     private var controllerDrops = 0
     // 6202: input timing probe. Measures what the app contributes to latency:
     // how often the 60 Hz poll actually runs, the longest gap between two poll
@@ -133,6 +141,15 @@ class StreamInput {
                 ? UserDefaults.standard.integer(forKey: "px.stickFilterMode") : 1,
             "rawR": [Double(lastRawR.x), Double(lastRawR.y)],
             "sentR": [Double(lastSentR.x), Double(lastSentR.y)],
+            "rawL": [Double(lastRawL.x), Double(lastRawL.y)],
+            "sentL": [Double(lastSentL.x), Double(lastSentL.y)],
+            "calR": [Double(lastCalR.x), Double(lastCalR.y)],
+            "calL": [Double(lastCalL.x), Double(lastCalL.y)],
+            "dzL": Double(lastDzL),
+            "dzR": Double(lastDzR),
+            "centre": [Double(stickCentre.lx), Double(stickCentre.ly), Double(stickCentre.rx), Double(stickCentre.ry)],
+            "centreReady": lastCentreReady,
+            "motionOn": lastMotionOn,
             "filtered": spikeRejects,
             "drops": controllerDrops,
             "eventAgeMs": (CFAbsoluteTimeGetCurrent() - lastInputEvent) * 1000.0,
@@ -908,10 +925,18 @@ class StreamInput {
             let dzRY = max(0.0, min(0.40, dzRYraw))
             var ry = st.ry - stickCentre.ry
             if abs(ry) < dzRY { ry = 0 }
+            lastRawL = (rawLX, rawLY)
+            lastCalL = (st.lx - stickCentre.lx, st.ly - stickCentre.ly)
+            lastCalR = (st.rx - stickCentre.rx, ry)
+            lastDzL = dzL
+            lastDzR = dzR
+            lastCentreReady = stickCentreReady
+            lastMotionOn = usesControllerMotion || usesPhoneMotion
             let l = applyDeadzone(st.lx - stickCentre.lx, st.ly - stickCentre.ly, dzL)
             let r = applyDeadzone(st.rx - stickCentre.rx, ry, dzR)
             lastRawR = (rawRX, rawRY)
             lastSentR = (r.x, r.y)
+            lastSentL = (l.x, l.y)
             // 6268: Y-Achse des rechten Sticks optional umdrehen. Manche
             // Spiele/Profile erwarten die Kameraachse andersherum; ohne
             // In-Game-Option ist das der einzige Weg, "unten = unten" zu
