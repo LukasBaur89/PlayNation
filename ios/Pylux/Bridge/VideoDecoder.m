@@ -327,7 +327,6 @@ static void PXApplyLiveParams(void) {
             if (f < 50.0f) f = 50.0f;
             if (f > 400.0f) f = 400.0f;
             [ud2 setFloat:f forKey:@"px.lookPivot"];
-        }
         } else if ([k isEqualToString:@"saturation"] || [k isEqualToString:@"px.saturation"]) { // 6344
             float f = [v floatValue];
             if (f < 0.65f) f = 0.65f;
