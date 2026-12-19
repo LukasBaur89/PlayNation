@@ -3101,6 +3101,40 @@ static PXOut6486 g_outRing6486[256]; static int g_outIdx6486 = 0, g_outCount6486
 static long long g_lastRawSlot6485 = -1; static int g_lastMonotonicFixed6485 = 0; static long long g_uidSlotMap6486[64]; // 6486 Slot-Map UID->Unique-Slot
 static uint64_t g_pShed6487 = 0, g_pSecLastShed6487 = 0; static int g_shedLast6487 = 0; // 6487 Stage-2-Shedding unter Druck
 static int g_shedFrame6487 = 0; // 6487 Frame-Flag fuer RCAS-Pass ausserhalb des inneren Blocks
+// 6490 Temporale Stabilitaet: 32x18-Luma-Gitter Input (unique) vs Output (unique) ueber Zeit
+static uint8_t g_prevInGrid6490[32*18], g_prevOutGrid6490[32*18]; static BOOL g_prevInValid6490 = NO, g_prevOutValid6490 = NO;
+static double g_tInMeanSum6490 = 0, g_tOutMeanSum6490 = 0, g_tInFracSum6490 = 0, g_tOutFracSum6490 = 0; static uint64_t g_tInNw6490 = 0, g_tOutNw6490 = 0; static int g_tInP95Max6490 = 0, g_tOutP95Max6490 = 0;
+static void PXSampleGrid6490(CVPixelBufferRef buf, uint8_t *outGrid) {
+    memset(outGrid, 0, 32*18);
+    if (!buf) return;
+    if (CVPixelBufferLockBaseAddress(buf, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return;
+    if (CVPixelBufferGetPlaneCount(buf) >= 2) {
+        const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(buf, 0);
+        size_t stride = CVPixelBufferGetBytesPerRowOfPlane(buf, 0);
+        int pw = (int)CVPixelBufferGetWidthOfPlane(buf, 0), ph = (int)CVPixelBufferGetHeightOfPlane(buf, 0);
+        OSType fmt = CVPixelBufferGetPixelFormatType(buf);
+        BOOL is10 = (fmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange || fmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange);
+        if (base && pw > 0 && ph > 0) { for (int gy = 0; gy < 18; gy++) for (int gx = 0; gx < 32; gx++) { int px = (int)((gx + 0.5) * (double)pw / 32.0); if (px >= pw) px = pw - 1; int py = (int)((gy + 0.5) * (double)ph / 18.0); if (py >= ph) py = ph - 1; int v; if (is10) { const uint16_t *r16 = (const uint16_t *)(base + (size_t)py * stride); v = (int)((r16[px] >> 6) >> 2); } else { v = (int)base[(size_t)py * stride + px]; } outGrid[gy * 32 + gx] = (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v)); } }
+    }
+    CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly);
+}
+static void PXDiffGrid6490(const uint8_t *cur, const uint8_t *prev, double *meanOut, int *p95Out, double *fracOut) {
+    int hist[256]; memset(hist, 0, sizeof(hist)); long sum = 0; int chg = 0;
+    for (int i = 0; i < 32 * 18; i++) { int d = (int)cur[i] - (int)prev[i]; if (d < 0) d = -d; sum += d; hist[d]++; if (d > 6) chg++; }
+    *meanOut = (double)sum / (double)(32 * 18);
+    int want = (int)(32 * 18 * 0.95), acc = 0, p95 = 0; for (int b = 0; b < 256; b++) { acc += hist[b]; if (acc >= want) { p95 = b; break; } }
+    *p95Out = p95; *fracOut = (double)chg / (double)(32 * 18);
+}
+static void PXUpdateInTemporal6490(CVPixelBufferRef inBuf) {
+    uint8_t g[32*18]; PXSampleGrid6490(inBuf, g);
+    if (g_prevInValid6490) { double m = 0, f = 0; int p = 0; PXDiffGrid6490(g, g_prevInGrid6490, &m, &p, &f); g_tInMeanSum6490 += m; g_tInFracSum6490 += f; g_tInNw6490++; if (p > g_tInP95Max6490) g_tInP95Max6490 = p; }
+    memcpy(g_prevInGrid6490, g, sizeof(g)); g_prevInValid6490 = YES;
+}
+static void PXUpdateOutTemporal6490(CVPixelBufferRef outBuf) {
+    uint8_t g[32*18]; PXSampleGrid6490(outBuf, g);
+    if (g_prevOutValid6490) { double m = 0, f = 0; int p = 0; PXDiffGrid6490(g, g_prevOutGrid6490, &m, &p, &f); g_tOutMeanSum6490 += m; g_tOutFracSum6490 += f; g_tOutNw6490++; if (p > g_tOutP95Max6490) g_tOutP95Max6490 = p; }
+    memcpy(g_prevOutGrid6490, g, sizeof(g)); g_prevOutValid6490 = YES;
+}
 // 6485 Phase-Locked 60-Hz-PTS-Gitter (Host-Uhr, Timebase/Lead unveraendert)
 static double g_gridEpoch6485 = -1.0; static long long g_gridLastSlot6485 = -1; static uint64_t g_pSlotSkip6485 = 0, g_pSecLastSlotSkip6485 = 0, g_pMonotonicFix6485 = 0, g_pSecLastMonotonicFix6485 = 0; static double g_lastPhaseErrMs6485 = 0, g_lastRawPtsMs6485 = 0, g_lastGridPtsMs6485 = 0; static long long g_lastSlot6485 = -1;
 static PXIn6484 g_inRing6484[256]; static int g_inIdx6484 = 0, g_inCount6484 = 0;
@@ -7195,6 +7229,7 @@ static void PXPerfTickSample(void) {
         @"outN": @(g_outCount6486), @"rawSlot": @(g_lastRawSlot6485), @"monoFixLast": @(g_lastMonotonicFixed6485), // 6486
         @"shed6487": @(g_shedLast6487), @"shedFps": @((double)(g_pShed6487 - g_pSecLastShed6487) / dt), @"stage2Shed": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.stage2Shed"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.stage2Shed"] : 0), // 6487/6488 Default aus
         @"lookContrast": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookContrast"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookContrast"] : 1.0), @"lookPivot": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookPivot"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookPivot"] : 203.0), // 6489
+        @"tInMean": @(g_tInNw6490 ? g_tInMeanSum6490 / (double)g_tInNw6490 : 0.0), @"tOutMean": @(g_tOutNw6490 ? g_tOutMeanSum6490 / (double)g_tOutNw6490 : 0.0), @"tInFrac": @(g_tInNw6490 ? g_tInFracSum6490 / (double)g_tInNw6490 : 0.0), @"tOutFrac": @(g_tOutNw6490 ? g_tOutFracSum6490 / (double)g_tOutNw6490 : 0.0), @"tInP95Max": @(g_tInP95Max6490), @"tOutP95Max": @(g_tOutP95Max6490), @"tNIn": @(g_tInNw6490), @"tNOut": @(g_tOutNw6490), @"tRatio": @(g_tInNw6490 && g_tOutNw6490 && g_tInMeanSum6490 > 1e-9 ? (g_tOutMeanSum6490 / (double)g_tOutNw6490) / (g_tInMeanSum6490 / (double)g_tInNw6490) : 0.0), // 6490 temporale Stabilitaet Input vs Output
         @"spatFallback": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.spatFallback"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.spatFallback"] : 0), @"liveSnapshot": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.liveSnapshot"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.liveSnapshot"] : 0), @"perfRings": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.perfRings"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.perfRings"] : 0), // 6488
         @"vuiOK": @(g_vui6474OK), @"vuiSig": @(g_vuiSigType6474), @"vuiFull": @(g_vuiRange6474), @"vuiColDesc": @(g_vuiColDesc6474), @"vuiPrim": @(g_vuiPrim6474), @"vuiXfer": @(g_vuiXfer6474), @"vuiMat": @(g_vuiMat6474), @"spsW": @(g_spsW6474), @"spsH": @(g_spsH6474), @"spsBit": @(g_spsBit6474), @"spsId": @(g_spsId6474), @"spsChg": @(g_spsChg6474), @"spsHex": g_spsHex6474, @"codec265": @(g_codec2656474), // 6474 Bitstream-Wahrheit
         @"srcMeta0": g_srcMetaInit6473 ? [g_srcMetaInit6473 copy] : @"", @"outMeta": g_outMeta6474, // 6474 pristine f0-f2 + Output-FD
@@ -7218,6 +7253,7 @@ static void PXPerfTickSample(void) {
     g_winRendN6483 = 0; g_over33RunW6483 = 0; g_over33RunMaxW6483 = 0; // 6483 Fenster
     g_pSecLastSlotSkip6485 = g_pSlotSkip6485; g_pSecLastMonotonicFix6485 = g_pMonotonicFix6485; // 6485 Fenster
     g_pSecLastShed6487 = g_pShed6487; // 6487 Fenster
+    g_tInMeanSum6490 = 0; g_tOutMeanSum6490 = 0; g_tInFracSum6490 = 0; g_tOutFracSum6490 = 0; g_tInNw6490 = 0; g_tOutNw6490 = 0; g_tInP95Max6490 = 0; g_tOutP95Max6490 = 0; // 6490 Fenster
     g_cmpCnt6478 = 0; g_globalOKCnt6478 = 0; g_localRejCnt6478 = 0; g_confCnt6478 = 0; g_uniqByGlobalCnt6478 = 0; g_sumMean8_6478 = 0; g_sumP95_6478 = 0; g_maxMean8_6478 = 0; g_maxP95_6478 = 0; g_maxCell8_6478 = 0; g_sumCluster6478 = 0; g_maxCluster6478 = 0; g_maxTileCluster6478 = 0; g_maxHires6478 = 0; g_maxHiresCnt6478 = 0; g_confMaxMean8_6478 = 0; g_confMaxCluster6478 = 0; g_confMaxTile6478 = 0; g_confMaxHires6478 = 0; g_confMaxCell6478 = 0; g_uniqMinCluster6478 = 1e9; g_uniqMinMean8_6478 = 1e9; g_uniqMinHires6478 = 1000000;
     for (int gi6478 = 0; gi6478 < 7; gi6478++) g_gapH6478[gi6478] = 0; g_gapMaxW6478 = 0; g_rendOver33W6478 = 0; g_rendOver40W6478 = 0; g_rendOver50W6478 = 0; // 6478 Fenster-Reset
     g_enqGapMaxMs = 0; // 6409
@@ -8785,6 +8821,7 @@ static void PXFSRSubmitOne(CVPixelBufferRef input, CMTime pts, uint64_t frameNum
                 }
                 if (contDrainN6479 > g_contRunMax6479) g_contRunMax6479 = contDrainN6479;
                 { int tpm6480 = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.hdrTestPattern"]; if (tpm6480 >= 4 && tpm6480 <= 6) { g_pipeY6480 = PXSamplePatternGrid6480(out, tpm6480 - 3); } } // 6480 Output-Codes der Pipeline
+                PXUpdateOutTemporal6490(out); // 6490 Output-Temporalitaet (Unique-Output)
                 g_pPrevPts = pts; g_pPrevPtsValid = YES; // 6338
                 CVPixelBufferRelease(out);
             } else {
@@ -9147,6 +9184,7 @@ static void outputCallback(void *decompressionOutputRefCon,
             if (!confirmedDup6475) {
                 g_ownerUid6475 = ++g_nextUid6475; g_ownerValid6475 = YES; // 6475 neue Unique-Identitaet
                 g_uidSlotMap6486[g_ownerUid6475 & 63] = g_lastSlot6485;
+                PXUpdateInTemporal6490(imageBuffer); // 6490 Input-Temporalitaet (nur Unique)
                 CVPixelBufferRef input = (CVPixelBufferRef)imageBuffer;
                 CFRetain(input); // Ownership geht an die Mailbox
                 g_pUniqOffer6474++;
@@ -9176,6 +9214,7 @@ static void outputCallback(void *decompressionOutputRefCon,
                     g_pDupUnmatched6475++;
                     g_ownerUid6475 = ++g_nextUid6475; g_ownerValid6475 = YES; // 6475 Fallback: als Unique behandeln
                     g_uidSlotMap6486[g_ownerUid6475 & 63] = g_lastSlot6485;
+                    PXUpdateInTemporal6490(imageBuffer); // 6490 Input-Temporalitaet (Fallback unique)
                     CVPixelBufferRef input = (CVPixelBufferRef)imageBuffer;
                     CFRetain(input);
                     g_pUniqOffer6474++;
