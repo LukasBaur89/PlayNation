@@ -1608,13 +1608,13 @@ static NSString *PXFSRShaderSource(void) {
      "                                 texture2d<float, access::write> mvOut [[texture(1)]],\n"
      "                                 texture2d<float, access::write> depthOut [[texture(2)]],\n"
      "                                 constant uint2 &isize [[buffer(0)]],\n"
-     "                                 constant float &mvscale [[buffer(1)]],\n"
+     "                                 constant float2 &mvscale [[buffer(1)]],\n"
      "                                 constant float2 &gmv [[buffer(2)]], constant float &bandW [[buffer(3)]], // 6446\n"
      "                                 uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= isize.x || gid.y >= isize.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
      "    float2 uv = (float2(gid) + 0.5) / float2(isize);\n"
-     "    float2 mv = flow.sample(s, uv).rg * mvscale;\n"
+     "    float2 mv = flow.sample(s, uv).rg * mvscale; // 6499: anisotrope Skalierung (x W/343, y H/210) aus Kalibrierung\n"
 "    float bd6440 = (float)min(min(gid.x, gid.y), min(isize.x - 1u - gid.x, isize.y - 1u - gid.y)); mv = mix(gmv, mv, smoothstep(0.0, bandW, bd6440)); // 6446 // 6440 MV-Band-Fade (Flow-Randzellen unzuverlaessig) // 6434 Rand-MV global\n"
      "    mvOut.write(float4(mv.x, mv.y, 0.0, 1.0), gid);\n"
      "    float rel = length(mv - gmv);\n"
@@ -3968,9 +3968,10 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                         MTLPixelFormat mf = (bppF == 8) ? MTLPixelFormatRG32Float : (bppF == 16) ? MTLPixelFormatRGBA32Float : MTLPixelFormatInvalid;
                                         if (mf != MTLPixelFormatInvalid && CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _visionFlowBuf, NULL, mf, CVPixelBufferGetWidth(_visionFlowBuf), CVPixelBufferGetHeight(_visionFlowBuf), 0, &flowRef) == kCVReturnSuccess) {
                                             id<MTLTexture> flowTex = CVMetalTextureGetTexture(flowRef);
-                                            float vSign = [udTS objectForKey:@"px.tempVisionSign"] ? [udTS floatForKey:@"px.tempVisionSign"] : -1.0f; // 6396
+                                            float vSign = [udTS objectForKey:@"px.tempVisionSign"] ? [udTS floatForKey:@"px.tempVisionSign"] : 1.0f; // 6499: +1 = Vision-Vektor ist bereits cur->prev (Screen)
                                             float vScale = [udTS objectForKey:@"px.tempVisionScale"] ? [udTS floatForKey:@"px.tempVisionScale"] : 1.0f; // 6396
-                                            float mvS = vSign * vScale / (float)(_visionFlowDiv > 0 ? _visionFlowDiv : 1); // 6396
+                                            float vDivF6499 = (float)(_visionFlowDiv > 0 ? _visionFlowDiv : 1); // 6499
+                                            float mvS[2] = { vSign * vScale * ((float)sw / 343.0f) / vDivF6499, vSign * vScale * ((float)sh / 210.0f) / vDivF6499 }; // 6499 Kalibrierung 1920x1080: 16px -> 2.906(X)/3.158(Y)
                                             float gmvNeg2[2] = { -_prevGmX, -_prevGmY }; // 6421 fused depthPara-gmv (MetalFX-Konvention)
                                             enc = [cb computeCommandEncoder]; // 6421 fusioniert Conv+Depth
                                             [enc setTexture:flowTex atIndex:0];

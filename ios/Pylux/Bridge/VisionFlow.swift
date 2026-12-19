@@ -61,7 +61,7 @@ public final class VisionFlowTracker {
                             let nx = (Float(gx) + 0.5) / Float(gridW)
                             let f = obs.flow(at: NormalizedPoint(x: CGFloat(nx), y: CGFloat(ny)))
                             row[0] = f.0
-                            row[1] = -f.1 // 6415: Vision-y ist up+; unsere Kette rechnet down+ (sonst Y-Warp invertiert)
+                            row[1] = f.1 // 6499: flow(at:)-Vektor ist bereits Screen-y-down (cur->prev wie MetalFX); 6415-Negation spiegelte X/Y falsch
                             row[2] = 0
                             row[3] = 1
                             row = row.advanced(by: 4)
