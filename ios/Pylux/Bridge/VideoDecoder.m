@@ -275,10 +275,10 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:f forKey:@"px.audioBassComp"];
         } else if ([k isEqualToString:@"audio3D"] || [k isEqualToString:@"px.audio3D"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.audio3D"];
-        } else if ([k isEqualToString:@"hdrLinGain"] || [k isEqualToString:@"px.hdrLinGain"]) { // 6331: fehlte im Live-Kanal
+        } else if ([k isEqualToString:@"hdrLinGain"] || [k isEqualToString:@"px.hdrLinGain"]) { // 6331: fehlte im Live-Kanal; 6493 bis 4.0 fuer HDR-Expansion bei niedrigem Quell-Luminanzbereich
             float f = [v floatValue];
             if (f < 0.02f) f = 0.02f;
-            if (f > 1.0f) f = 1.0f;
+            if (f > 4.0f) f = 4.0f;
             [ud2 setFloat:f forKey:@"px.hdrLinGain"];
         } else if ([k isEqualToString:@"shadowLift"] || [k isEqualToString:@"px.shadowLift"]) { // 6331
             float f = [v floatValue];

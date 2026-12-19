@@ -1083,7 +1083,7 @@ vec4 hook() {
                 PXLiveToggle("Frame-Interpolation (experimentell, braucht Kachel an)", key: "px.frameInterp", fallback: false) // 6338
                 PXLiveSlider("Motion-Skala (Schätzung)", key: "px.flowScale", range: 0.1...1.0, step: 0.05, format: "%.2f", fallback: 0.35) // 6330
                 PXLiveToggle("HDR-Linear-Pfad (experimentell, Standard aus)", key: "px.hdrLinear", fallback: false) // 6326
-                PXLiveSlider("HDR-Linear Gain (1,0 = Original-Nits)", key: "px.hdrLinGain", range: 0.02...2.0, step: 0.01, fallback: 1.0) // 6464
+                PXLiveSlider("HDR-Linear Gain (1,0 = Original-Nits)", key: "px.hdrLinGain", range: 0.02...4.0, step: 0.01, fallback: 1.0) // 6464/6493
                 PXLiveSlider("Schatten-Lift (nur Tiefen, 0=aus)", key: "px.shadowLift", range: 0.0...0.10, step: 0.005, fallback: 0.0) // 6332
                 PXLiveSlider("HDR-Kontrast Papierweiß (Mitten, 0=aus, −=Gegenzug)", key: "px.paperWhite", range: -1.0...1.0, step: 0.05, fallback: 0.0) // 6334
                 PXLiveSlider("Detail-Transfer (Textur, 0=aus)", key: "px.detailAmt", range: 0.0...1.5, step: 0.05, fallback: 0.0) // 6337
