@@ -117,6 +117,35 @@ class StreamInput {
 
     private var sentTick = 0
 
+    // 6500 Input-Latenz-Diagnose: Zeitstempel GC-Event -> Poll/Filter -> State-Callback; Ring letzte 240 Polls
+    private var lastGCEventT: CFAbsoluteTime = 0
+    private var lastGCEventGapMs: Double = 0
+    private var lastPollT: CFAbsoluteTime = 0
+    private var lastEventToPollMs: Double = -1
+    private var lastPollToSendMs: Double = -1
+    private var lastSendCbMs: Double = 0
+    private var lastSentFlag = false
+    private var probeEvtToPollSum: Double = 0
+    private var probeEvtToPollN: Double = 0
+    private var probeEvtToPollMax: Double = 0
+    private var probePollToSendSum: Double = 0
+    private var probePollToSendN: Double = 0
+    private var probePollToSendMax: Double = 0
+    private var probeSendCbMaxMs: Double = 0
+    private var lastRawForLat = (Float(0), Float(0), Float(0), Float(0))
+    private var latLastRawChangeT: CFAbsoluteTime = 0
+    private var latTrackSumMs: Double = 0
+    private var latTrackN: Double = 0
+    private var latTrackMaxMs: Double = 0
+    private var inRingT = [Double](repeating: 0, count: 240)
+    private var inRingSeq = [Double](repeating: 0, count: 240)
+    private var inRingGap = [Double](repeating: 0, count: 240)
+    private var inRingSeqN: Double = 0
+    private var inRingLastT: CFAbsoluteTime = 0
+    private var inRingV = [[Float]](repeating: [Float](repeating: 0, count: 17), count: 240)
+    private var inRingIdx = 0
+    private var inRingCount = 0
+
 
     // 6202: written from a background queue so the probe itself cannot stall
     // the run loop it is measuring.
@@ -125,13 +154,49 @@ class StreamInput {
         probeLastWrite = now
         let ticks = probeTicks, events = probeEvents, gap = probeMaxGapMs
         let sendAvg = probeSendCount > 0 ? probeSendSumMs / Double(probeSendCount) : 0
+        let evtPollAvg6500 = probeEvtToPollN > 0 ? probeEvtToPollSum / Double(probeEvtToPollN) : -1
+        let evtPollMax6500 = probeEvtToPollMax
+        let pollSendAvg6500 = probePollToSendN > 0 ? probePollToSendSum / Double(probePollToSendN) : -1
+        let pollSendMax6500 = probePollToSendMax
+        let sendCbMax6500 = probeSendCbMaxMs
+        let sendsN6500 = probeSendCount
+        let trackAvg6500 = latTrackN > 0 ? latTrackSumMs / Double(latTrackN) : -1
+        let trackMax6500 = latTrackMaxMs
         probeTicks = 0
         probeEvents = 0
         probeMaxGapMs = 0
         probeSendSumMs = 0
         probeSendCount = 0
+        probeEvtToPollSum = 0
+        probeEvtToPollN = 0
+        probeEvtToPollMax = 0
+        probePollToSendSum = 0
+        probePollToSendN = 0
+        probePollToSendMax = 0
+        probeSendCbMaxMs = 0
+        latTrackSumMs = 0
+        latTrackN = 0
+        latTrackMaxMs = 0
+        var ring6500: [[Double]] = []
+        let rn6500 = min(inRingCount, 240)
+        if rn6500 > 0 {
+            ring6500.reserveCapacity(rn6500)
+            for k6500 in 0..<rn6500 {
+                let ix6500 = (inRingIdx - rn6500 + k6500 + 240) % 240
+                let v6500 = inRingV[ix6500]
+                var row6500: [Double] = [inRingSeq[ix6500], inRingT[ix6500]]
+                for j6500 in 0..<17 { row6500.append(Double(v6500[j6500])) }
+                row6500.append(inRingGap[ix6500])
+                ring6500.append(row6500)
+            }
+        }
         guard dt > 0.2 else { return }
         let payload: [String: Any] = [
+            "ring": ring6500, // 6500: [seq, tMs, rawLx, rawLy, rawRx, rawRy, calLx, calLy, sentLx, sentLy, sentRx, sentRy, dzL, dzR, evtToPollMs, pollToSendMs, sendCbMs, mode, sentFlag, pollGapMs]
+            "latEvtToPollAvgMs": evtPollAvg6500, "latEvtToPollMaxMs": evtPollMax6500,
+            "latPollToSendAvgMs": pollSendAvg6500, "latPollToSendMaxMs": pollSendMax6500,
+            "latSendCbAvgMs": sendAvg, "latSendCbMaxMs": sendCbMax6500, "latSendCount": sendsN6500,
+            "latGcEventGapMs": lastGCEventGapMs, "latTrackAvgMs": trackAvg6500, "latTrackMaxMs": trackMax6500, // 6500
             "pollHz": Double(ticks) / dt,
             "evtHz": Double(events) / dt,
             "maxGapMs": gap,
@@ -489,7 +554,10 @@ class StreamInput {
     private func registerHandlers(on controller: GCController) {
         let bump: () -> Void = { [weak self] in
             guard let self else { return }
-            self.lastInputEvent = CFAbsoluteTimeGetCurrent()
+            let nowG6500 = CFAbsoluteTimeGetCurrent()
+            if self.lastGCEventT > 0 { self.lastGCEventGapMs = (nowG6500 - self.lastGCEventT) * 1000.0 }
+            self.lastGCEventT = nowG6500
+            self.lastInputEvent = nowG6500
             self.probeEvents += 1
             self.mergeGamepadWithTouchAndNotify()
         }
@@ -591,6 +659,7 @@ class StreamInput {
         chiaki_controller_state_set_idle(&merged)
         chiaki_controller_state_or(&merged, &gamepad, &overlay)
         chiaki_controller_state_or(&controllerState, &merged, &physicalTouchpadState)
+        lastSentFlag = false; lastPollToSendMs = -1; lastSendCbMs = 0 // 6500
         notifyIfChanged()
         // 6179: what we actually SEND, not just what the stick reports. If the
         // camera still moves while these are zero, the drift is not our input
@@ -603,6 +672,26 @@ class StreamInput {
                   forKey: "px.sentAxes")
             d.set(Int(controllerState.buttons), forKey: "px.sentButtons")
         }
+        // 6500 Input-Ring + Tracking-Latenz (Roh-Aenderung -> gesendete Aenderung, gleiche Polls)
+        let tRec6500 = CFAbsoluteTimeGetCurrent()
+        let rawD6500 = max(max(abs(lastRawL.x - lastRawForLat.0), abs(lastRawL.y - lastRawForLat.1)), max(abs(lastRawR.x - lastRawForLat.2), abs(lastRawR.y - lastRawForLat.3)))
+        if rawD6500 > 0.08 { latLastRawChangeT = tRec6500 }
+        lastRawForLat = (lastRawL.x, lastRawL.y, lastRawR.x, lastRawR.y)
+        let prevSent6500 = inRingV[(inRingIdx + 239) % 240]
+        let sentD6500 = inRingCount > 0 ? max(max(abs(lastSentL.x - prevSent6500[6]), abs(lastSentL.y - prevSent6500[7])), max(abs(lastSentR.x - prevSent6500[8]), abs(lastSentR.y - prevSent6500[9]))) : 0
+        if sentD6500 > 0.08 && latLastRawChangeT > 0 {
+            let dl6500 = (tRec6500 - latLastRawChangeT) * 1000.0
+            if dl6500 >= 0 && dl6500 < 500.0 { latTrackSumMs += dl6500; latTrackN += 1; if dl6500 > latTrackMaxMs { latTrackMaxMs = dl6500 } }
+        }
+        inRingSeqN += 1.0
+        inRingSeq[inRingIdx] = inRingSeqN
+        inRingGap[inRingIdx] = inRingLastT > 0 ? (tRec6500 - inRingLastT) * 1000.0 : 0.0
+        inRingLastT = tRec6500
+        inRingT[inRingIdx] = tRec6500 * 1000.0
+        let modeNow6500 = UserDefaults.standard.object(forKey: "px.stickFilterMode") != nil ? UserDefaults.standard.integer(forKey: "px.stickFilterMode") : 1
+        inRingV[inRingIdx] = [lastRawL.x, lastRawL.y, lastRawR.x, lastRawR.y, lastCalL.x, lastCalL.y, lastSentL.x, lastSentL.y, lastSentR.x, lastSentR.y, lastDzL, lastDzR, Float(lastEventToPollMs), Float(lastPollToSendMs), Float(lastSendCbMs), Float(modeNow6500), lastSentFlag ? 1 : 0]
+        inRingIdx = (inRingIdx + 1) % 240
+        if inRingCount < 240 { inRingCount += 1 }
     }
 
     // MARK: - Physical DualSense touchpad
@@ -947,6 +1036,10 @@ class StreamInput {
             state.left_y = axis16(-l.y)
             state.right_x = axis16(r.x)
             state.right_y = axis16(invertRY ? r.y : -r.y)
+            let tFillEnd6500 = CFAbsoluteTimeGetCurrent()
+            lastPollT = tFillEnd6500
+            lastEventToPollMs = lastGCEventT > 0 ? (tFillEnd6500 - lastGCEventT) * 1000.0 : -1
+            if lastEventToPollMs >= 0 && lastEventToPollMs < 100.0 { probeEvtToPollSum += lastEventToPollMs; probeEvtToPollN += 1; if lastEventToPollMs > probeEvtToPollMax { probeEvtToPollMax = lastEventToPollMs } }
         } else if let micro = controller.microGamepad {
             if micro.buttonA.isPressed { state.buttons |= UInt32(1 << 0) }
             if micro.buttonX.isPressed { state.buttons |= UInt32(1 << 2) }
@@ -1019,7 +1112,14 @@ class StreamInput {
         d.set(Int(controllerState.right_x), forKey: "px.camRX")
         d.set(Int(controllerState.right_y), forKey: "px.camRY")
         d.set(motionSource.rawValue, forKey: "px.camMotion")
+        let tS6500 = CFAbsoluteTimeGetCurrent()
+        lastPollToSendMs = lastPollT > 0 ? (tS6500 - lastPollT) * 1000.0 : -1
         controllerStateChangedCallback?(&controllerState)
+        let tE6500 = CFAbsoluteTimeGetCurrent()
+        lastSendCbMs = (tE6500 - tS6500) * 1000.0
+        lastSentFlag = true
+        probeSendSumMs += lastSendCbMs; probeSendCount += 1; if lastSendCbMs > probeSendCbMaxMs { probeSendCbMaxMs = lastSendCbMs }
+        if lastPollToSendMs >= 0 && lastPollToSendMs < 1000.0 { probePollToSendSum += lastPollToSendMs; probePollToSendN += 1; if lastPollToSendMs > probePollToSendMax { probePollToSendMax = lastPollToSendMs } }
     }
 
     private func stateHash() -> Int {
