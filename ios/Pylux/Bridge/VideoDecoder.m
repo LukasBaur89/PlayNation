@@ -506,14 +506,14 @@ static void PXGateUpdate6520(const float *vals, const float *nbrVals) {
         g_texNbrWeightMean6522 = sw / (double)PX_GATE_CELLS6520;
         g_texNbrCorrMean6522 = sc / (double)PX_GATE_CELLS6520;
         g_texNbrDeltaRMS6522 = sqrt(sd / (double)PX_GATE_CELLS6520);
-    }
+    } else { g_texNbrWeightMean6522 = 0.0; g_texNbrCorrMean6522 = 0.0; g_texNbrDeltaRMS6522 = 0.0; }
 }
 static void PXGateStatsDone6520(int slot) { if (slot >= 0 && slot < 2) atomic_store(&g_gateSlotState6520[slot], 2); }
 static int PXGateStatsPrepare6520(BOOL enabled, BOOL startNew) {
     if (!g_gateSlotInit6520) { g_gateSlotInit6520 = 1; atomic_init(&g_gateSlotState6520[0], 0); atomic_init(&g_gateSlotState6520[1], 0); }
     for (int s2 = 0; s2 < 2; s2++) {
         if (atomic_load(&g_gateSlotState6520[s2]) == 2) {
-            if (enabled && g_gateStatsBuf6520[s2]) PXGateUpdate6520((const float *)g_gateStatsBuf6520[s2].contents, g_nbrStatsBuf6522[s2] ? (const float *)g_nbrStatsBuf6522[s2].contents : NULL);
+            if (enabled && g_gateStatsBuf6520[s2]) PXGateUpdate6520((const float *)g_gateStatsBuf6520[s2].contents, (g_nbrDiagOn6522 && g_nbrStatsBuf6522[s2]) ? (const float *)g_nbrStatsBuf6522[s2].contents : NULL);
             atomic_store(&g_gateSlotState6520[s2], 0);
         }
     }
@@ -525,6 +525,33 @@ static int PXGateStatsPrepare6520(BOOL enabled, BOOL startNew) {
     atomic_store(&g_gateSlotState6520[slot], 1);
     return slot;
 }
+
+// 6523 Neutraler Store-Fast-Path: Auswahl nur bei exakt neutralen Look-Parametern (bit-identische Ausgabe).
+static int g_storeNeutralSel6523 = 0;
+static id<MTLComputePipelineState> PXSelectStorePipe6523(id<MTLComputePipelineState> linPipe, id<MTLComputePipelineState> neutralPipe) {
+    if (!linPipe || !neutralPipe) return linPipe;
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    BOOL fastCfg = [ud objectForKey:@"px.storeNeutralFast"] ? ([ud integerForKey:@"px.storeNeutralFast"] != 0) : YES;
+    if (!fastCfg) { g_storeNeutralSel6523 = 0; return linPipe; }
+    float shL = [ud objectForKey:@"px.shadowLift"] ? [ud floatForKey:@"px.shadowLift"] : 0.0f;
+    float pwA = [ud objectForKey:@"px.paperWhite"] ? [ud floatForKey:@"px.paperWhite"] : 0.0f;
+    float satA = [ud objectForKey:@"px.saturation"] ? [ud floatForKey:@"px.saturation"] : 1.0f;
+    float tmA = [ud objectForKey:@"px.tonemap"] ? [ud floatForKey:@"px.tonemap"] : 0.0f;
+    float wbRv = [ud objectForKey:@"px.wbR"] ? [ud floatForKey:@"px.wbR"] : 0.93f;
+    float wbBv = [ud objectForKey:@"px.wbB"] ? [ud floatForKey:@"px.wbB"] : 1.09f;
+    float lcA = [ud objectForKey:@"px.lookContrast"] ? [ud floatForKey:@"px.lookContrast"] : 1.0f;
+    float lclA = [ud objectForKey:@"px.lookClarity"] ? [ud floatForKey:@"px.lookClarity"] : 0.0f;
+    float ltoeA = [ud objectForKey:@"px.lookToe"] ? [ud floatForKey:@"px.lookToe"] : 0.0f;
+    float lmapA = [ud objectForKey:@"px.lookMapStrength"] ? [ud floatForKey:@"px.lookMapStrength"] : 0.0f;
+    float llcA = [ud objectForKey:@"px.lookLocalContrast"] ? [ud floatForKey:@"px.lookLocalContrast"] : 0.0f;
+    float lrefA = [ud objectForKey:@"px.lookRefStrength"] ? [ud floatForKey:@"px.lookRefStrength"] : 0.0f;
+    float ltoneA = [ud objectForKey:@"px.lookRefTone"] ? [ud floatForKey:@"px.lookRefTone"] : 0.0f;
+    BOOL autoExp = [ud boolForKey:@"px.tempAutoExp"];
+    BOOL neutral = shL == 0.0f && pwA == 0.0f && satA == 1.0f && tmA == 0.0f && wbRv == 1.0f && wbBv == 1.0f && lcA == 1.0f && lclA == 0.0f && ltoeA == 0.0f && lmapA == 0.0f && llcA == 0.0f && lrefA == 0.0f && ltoneA == 0.0f && g_paeOn6517 == 0.0f && !autoExp;
+    g_storeNeutralSel6523 = neutral ? 1 : 0;
+    return neutral ? neutralPipe : linPipe;
+}
+static int g_nbrDiagOn6522 = 0;
 
 static void PXApplyLiveParams(void) {
     // 6245: zeitbasiert statt frame-basiert, damit der Aufruf aus einem Timer
@@ -1009,6 +1036,10 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0005f) f = 0.0005f;
             if (f > 0.1f) f = 0.1f;
             [ud2 setFloat:f forKey:@"px.texFusedNeighborSigmaR"]; // 6522 SigmaR absolut (Default 0.012)
+                } else if ([k isEqualToString:@"storeNeutralFast"] || [k isEqualToString:@"px.storeNeutralFast"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.storeNeutralFast"]; // 6523 neutraler Store-Fast-Path (Default 1)
+                } else if ([k isEqualToString:@"texNbrDiag"] || [k isEqualToString:@"px.texNbrDiag"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.texNbrDiag"]; // 6523 Nbr-Probe-Telemetrie nur bei Diagnose (Default 0)
                 } else if ([k isEqualToString:@"lookContrast"] || [k isEqualToString:@"px.lookContrast"]) { // 6489 Realismus-Look: Luminanz-Kontrast (1.0 = aus)
             float f = [v floatValue];
             if (f < 0.5f) f = 0.5f;
@@ -2004,12 +2035,14 @@ static NSString *PXFSRShaderSource(void) {
       "                              constant float &nSigR [[buffer(6)]],\n"
       "                              constant float &nBeta [[buffer(7)]],\n"
       "                              constant float &nNbrSigR [[buffer(8)]],\n"
+      "                              constant int &nNbrOn [[buffer(9)]],\n"
       "                              uint2 gid [[thread_position_in_grid]]) {\n"
       "    if (gid.x >= 160u || gid.y >= 90u) return;\n"
       "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
       "    float2 uv = (float2(gid) + 0.5) / float2(160.0, 90.0);\n"
       "    float4 g = gateMap.sample(s, uv);\n"
       "    out[gid.y * 160u + gid.x] = g.r;\n"
+      "    if (nNbrOn == 0) return;\n"
       "    float3 wgS = float3(0.2627, 0.6780, 0.0593);\n"
       "    float2 px = 1.0 / float2((float)bsize.x, (float)bsize.y);\n"
       "    float3 c0 = base.sample(s, uv).rgb; float y0 = dot(c0, wgS);\n"
@@ -2120,6 +2153,63 @@ static NSString *PXFSRShaderSource(void) {
      "        dstC.write(float4(c10b / 1023.0, c10r / 1023.0, 0.0, 1.0), uint2(ip.x / 2u, ip.y / 2u));\n"
      "    }\n"
      "}\n"
+      "kernel void px_store_p010_neutral(texture2d<float, access::read> src [[texture(0)]],\n"
+      "                          texture2d<float, access::write> dstY [[texture(1)]],\n"
+      "                          texture2d<float, access::write> dstC [[texture(2)]],\n"
+      "                          constant uint2 &size [[buffer(0)]],\n"
+      "                          constant float &shadowLift [[buffer(1)]],\n"
+      "                          constant float &paperWhite [[buffer(2)]],\n"
+      "                          constant float &saturation [[buffer(3)]],\n"
+      "                          constant float &tonemap [[buffer(4)]],\n"
+      "                          constant float &autoFactor [[buffer(5)]],\n"
+      "                          constant float &wbR [[buffer(6)]],\n"
+      "                          constant float &wbB [[buffer(7)]],\n"
+      "                          constant float &lookContrast [[buffer(8)]],\n"
+      "                          constant float &lookPivot [[buffer(9)]],\n"
+      "                          constant float &lookClarity [[buffer(10)]],\n"
+      "                          constant float &lookToe [[buffer(11)]],\n"
+      "                          constant float &lookMapStrength [[buffer(12)]],\n"
+      "                          constant float &lookLocalContrast [[buffer(13)]],\n"
+      "                          constant float &lookRefStrength [[buffer(14)]],\n"
+      "                          constant float &lookRefTone [[buffer(15)]],\n"
+      "                          constant float &paeOn [[buffer(16)]],\n"
+      "                          constant float4 &paeRow0 [[buffer(17)]],\n"
+      "                          constant float4 &paeRow1 [[buffer(18)]],\n"
+      "                          constant float4 &paeRow2 [[buffer(19)]],\n"
+      "                          uint2 ip [[thread_position_in_grid]]) {\n"
+      "    // 6523 Neutraler Fast-Path (nur bei wb 1/1, sat 1, Looks aus, tonemap 0, PAE aus, shadowLift/paperWhite 0)\n"
+      "    // Bit-identisch: gleiche Reihenfolge/Rundung fuer WB(1/1), Saettigung(1.0), PQ-OETF (Schulter bei tonemap=0 Identitaet).\n"
+      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
+      "    float3 rgb;\n"
+      "    if (ip.x >= 12u && ip.x <= size.x - 13u) { rgb = src.read(ip).rgb; }\n"
+      "    else { int cx6449 = clamp((int)ip.x, 12, (int)size.x - 13); float xw6449 = 1.0; if (ip.x < 12u) xw6449 = (float)ip.x / 12.0; else if (ip.x > size.x - 13u) xw6449 = (float)(size.x - 1u - ip.x) / 12.0; rgb = mix(src.read(uint2(cx6449, ip.y)).rgb, src.read(ip).rgb, xw6449); }\n"
+      "    rgb *= autoFactor;\n"
+      "    { float _yw = dot(rgb, float3(0.2627, 0.6780, 0.0593)); if (_yw <= 1e-6) { rgb = rgb * (_yw / 1e-6); } }\n"
+      "    { float _yc = dot(rgb, float3(0.2627, 0.6780, 0.0593)); rgb = float3(_yc) + 1.0 * (rgb - float3(_yc)); }\n"
+      "    rgb = float3(px_pq_oetf(rgb.r), px_pq_oetf(rgb.g), px_pq_oetf(rgb.b));\n"
+      "    float y = 0.2627 * rgb.r + 0.6780 * rgb.g + 0.0593 * rgb.b;\n"
+      "    float y10 = clamp(64.0 + 876.0 * y, 64.0, 940.0);\n"
+      "    dstY.write(float4(y10 / 1023.0, 0.0, 0.0, 1.0), ip);\n"
+      "    if ((ip.x & 1u) == 0u && (ip.y & 1u) == 0u) {\n"
+      "        int2 mx = int2(size) - 1;\n"
+      "        int2 p = int2(clamp((int)ip.x, 12, mx.x - 12), (int)ip.y);\n"
+      "        float3 a = src.read(uint2(p)).rgb;\n"
+      "        float3 c = src.read(uint2(clamp(p + int2(1, 0), int2(0), mx))).rgb;\n"
+      "        float3 d = src.read(uint2(clamp(p + int2(0, 1), int2(0), mx))).rgb;\n"
+      "        float3 e = src.read(uint2(clamp(p + int2(1, 1), int2(0), mx))).rgb;\n"
+      "        float3 avg = (a + c + d + e) * 0.25;\n"
+      "        avg *= autoFactor;\n"
+      "        { float _yw = dot(avg, float3(0.2627, 0.6780, 0.0593)); if (_yw <= 1e-6) { avg = avg * (_yw / 1e-6); } }\n"
+      "        { float _yc = dot(avg, float3(0.2627, 0.6780, 0.0593)); avg = float3(_yc) + 1.0 * (avg - float3(_yc)); }\n"
+      "        avg = float3(px_pq_oetf(avg.r), px_pq_oetf(avg.g), px_pq_oetf(avg.b));\n"
+      "        float yy = 0.2627 * avg.r + 0.6780 * avg.g + 0.0593 * avg.b;\n"
+      "        float cb = (avg.b - yy) / 1.8814;\n"
+      "        float cr = (avg.r - yy) / 1.4746;\n"
+      "        float c10b = clamp(512.0 + 896.0 * cb, 64.0, 960.0);\n"
+      "        float c10r = clamp(512.0 + 896.0 * cr, 64.0, 960.0);\n"
+      "        dstC.write(float4(c10b / 1023.0, c10r / 1023.0, 0.0, 1.0), uint2(ip.x / 2u, ip.y / 2u));\n"
+      "    }\n"
+      "}\n"
      "// 6329: Global-Motion-warpte History-Akkumulation (Opt-in px.flowAA).\n"
      "kernel void px_temporal_accum_gm(texture2d<float, access::sample> cur [[texture(0)]],\n"
      "                                   texture2d<float, access::sample> hist [[texture(1)]],\n"
@@ -3635,6 +3725,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _texDiagPipe6518, _texDenSpatPipe6518, _texDenTempPipe6518; // 6518 TIE
     id<MTLTexture> _texDenSpatial6518, _texDenTemporalA6518, _texDenTemporalB6518; BOOL _texDenTemporalValid6518; CFAbsoluteTime _texDenTemporalLastT6518; // 6518 TIE
     id<MTLComputePipelineState> _gateMapPipe6520, _gateStatsPipe6520; id<MTLTexture> _texGateMap6520; // 6520 Auto-Gate
+    id<MTLComputePipelineState> _storeNeutralPipe6523; // 6523 neutraler Store-Fast-Path
     id<MTLFXSpatialScaler> _scaler;
     CVMetalTextureCacheRef _texCache;
     id<MTLTexture> _texYUV, _texYUV2; BOOL _yuvFlip; // 6421 Pingpong
@@ -3824,6 +3915,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _texDenTempPipe6518 = [self pipeline:lib name:@"px_tex_denoise_temporal6518"]; // 6518
     for (int texI = 0; texI < 2; texI++) g_texDiagBuf6518[texI] = [_device newBufferWithLength:(NSUInteger)PX_TEX_CELLS6518 * 12 * 4 options:MTLResourceStorageModeShared]; // 6518
     _gateMapPipe6520 = [self pipeline:lib name:@"px_gate_map6520"]; // 6520
+    _storeNeutralPipe6523 = [self pipeline:lib name:@"px_store_p010_neutral"]; // 6523
     _gateStatsPipe6520 = [self pipeline:lib name:@"px_gate_stats6520"]; // 6520
     for (int ggI = 0; ggI < 2; ggI++) { g_gateStatsBuf6520[ggI] = [_device newBufferWithLength:(NSUInteger)PX_GATE_CELLS6520 * 4 options:MTLResourceStorageModeShared]; g_nbrStatsBuf6522[ggI] = [_device newBufferWithLength:(NSUInteger)PX_GATE_CELLS6520 * 16 options:MTLResourceStorageModeShared]; } // 6520/6522
     _yuvLinPipe = [self pipeline:lib name:@"px_yuv_to_rgba_lin"]; // 6326
@@ -5469,6 +5561,9 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                     float nNbrSigR6522 = [udG20 objectForKey:@"px.texFusedNeighborSigmaR"] ? [udG20 floatForKey:@"px.texFusedNeighborSigmaR"] : 0.012f;
                                     int nCorrOn6522 = [udG20 objectForKey:@"px.texFusedNeighborCorrection"] ? (int)[udG20 integerForKey:@"px.texFusedNeighborCorrection"] : 1;
                                     if (nCorrOn6522 == 0) nBeta6522 = 0.0f;
+                                    int nNbrDiagOn6522 = [udG20 objectForKey:@"px.texNbrDiag"] ? ([udG20 integerForKey:@"px.texNbrDiag"] != 0) : NO;
+                                    g_nbrDiagOn6522 = nNbrDiagOn6522 ? 1 : 0;
+                                    int nNbrOn6523 = nNbrDiagOn6522 ? 1 : 0;
                                     uint32_t nbSz6522[2] = { (uint32_t)outW, (uint32_t)outH };
                                     enc = [cb computeCommandEncoder];
                                     [enc setTexture:_texGateMap6520 atIndex:0];
@@ -5482,6 +5577,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                     [enc setBytes:&nSigR6522 length:sizeof(nSigR6522) atIndex:6];
                                     [enc setBytes:&nBeta6522 length:sizeof(nBeta6522) atIndex:7];
                                     [enc setBytes:&nNbrSigR6522 length:sizeof(nNbrSigR6522) atIndex:8];
+                                    [enc setBytes:&nNbrOn6523 length:sizeof(nNbrOn6523) atIndex:9];
                                     [self dispatch:enc pipe:_gateStatsPipe6520 w:160 h:90];
                                     [enc endEncoding];
                                     int gSlotH20 = gSlot20;
@@ -6336,7 +6432,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                             [enc setBytes:&isz length:sizeof(isz) atIndex:0];
                             if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; float satA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0f; [enc setBytes:&satA length:sizeof(satA) atIndex:3]; float tmA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.tonemap"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tonemap"] : 0.0f; [enc setBytes:&tmA length:sizeof(tmA) atIndex:4]; float afA = (_autoFactor > 0.01f) ? _autoFactor : 1.0f; [enc setBytes:&afA length:sizeof(afA) atIndex:5]; float wbRv = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbR"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbR"] : 0.93f; [enc setBytes:&wbRv length:sizeof(wbRv) atIndex:6]; float wbBv = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbB"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbB"] : 1.09f; [enc setBytes:&wbBv length:sizeof(wbBv) atIndex:7]; float lcA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookContrast"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookContrast"] : 1.0f; [enc setBytes:&lcA length:sizeof(lcA) atIndex:8]; float lpA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookPivot"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookPivot"] : 203.0f; [enc setBytes:&lpA length:sizeof(lpA) atIndex:9]; float lclA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookClarity"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookClarity"] : 0.0f; [enc setBytes:&lclA length:sizeof(lclA) atIndex:10]; float ltoeA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookToe"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookToe"] : 0.0f; [enc setBytes:&ltoeA length:sizeof(ltoeA) atIndex:11]; float lmapA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookMapStrength"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookMapStrength"] : 0.0f; [enc setBytes:&lmapA length:sizeof(lmapA) atIndex:12]; float llcA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookLocalContrast"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookLocalContrast"] : 0.0f; [enc setBytes:&llcA length:sizeof(llcA) atIndex:13]; float lrefA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookRefStrength"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookRefStrength"] : 0.0f; [enc setBytes:&lrefA length:sizeof(lrefA) atIndex:14]; float ltoneA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookRefTone"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookRefTone"] : 0.0f; [enc setBytes:&ltoneA length:sizeof(ltoneA) atIndex:15]; float paeOnA = g_paeOn6517; float paeRowA0[4] = { g_paeMat6517[0], g_paeMat6517[1], g_paeMat6517[2], 0.0f }; float paeRowA1[4] = { g_paeMat6517[3], g_paeMat6517[4], g_paeMat6517[5], 0.0f }; float paeRowA2[4] = { g_paeMat6517[6], g_paeMat6517[7], g_paeMat6517[8], 0.0f }; [enc setBytes:&paeOnA length:sizeof(paeOnA) atIndex:16]; [enc setBytes:paeRowA0 length:sizeof(paeRowA0) atIndex:17]; [enc setBytes:paeRowA1 length:sizeof(paeRowA1) atIndex:18]; [enc setBytes:paeRowA2 length:sizeof(paeRowA2) atIndex:19]; } // 6517 // 6354+6462/6489/6492/6494/6504/6513/6516
                             if (!(_useLinYuv && _p010LinPipe)) { float wbRv2 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbR"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbR"] : 0.93f; [enc setBytes:&wbRv2 length:sizeof(wbRv2) atIndex:1]; float wbBv2 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbB"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbB"] : 1.09f; [enc setBytes:&wbBv2 length:sizeof(wbBv2) atIndex:2]; } // 6462 Nicht-Lin-WB
-                            [self dispatch:enc pipe:(_useLinYuv && _p010LinPipe) ? _p010LinPipe : _p010Pipe w:storeW h:storeH];
+                            [self dispatch:enc pipe:(_useLinYuv && _p010LinPipe) ? PXSelectStorePipe6523(_p010LinPipe, _storeNeutralPipe6523) : _p010Pipe w:storeW h:storeH];
                         } else {
                             [enc setBytes:&isz length:sizeof(isz) atIndex:0];
                             { float wbRv3 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbR"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbR"] : 0.93f; [enc setBytes:&wbRv3 length:sizeof(wbRv3) atIndex:1]; float wbBv3 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbB"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbB"] : 1.09f; [enc setBytes:&wbBv3 length:sizeof(wbBv3) atIndex:2]; } // 6462 BGRA-WB
@@ -6455,7 +6551,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
             [enc setBytes:&storeSize length:sizeof(storeSize) atIndex:0];
             if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; float satA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0f; [enc setBytes:&satA length:sizeof(satA) atIndex:3]; float tmA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.tonemap"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tonemap"] : 0.0f; [enc setBytes:&tmA length:sizeof(tmA) atIndex:4]; float afA = (_autoFactor > 0.01f) ? _autoFactor : 1.0f; [enc setBytes:&afA length:sizeof(afA) atIndex:5]; float wbRv = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbR"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbR"] : 0.93f; [enc setBytes:&wbRv length:sizeof(wbRv) atIndex:6]; float wbBv = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbB"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbB"] : 1.09f; [enc setBytes:&wbBv length:sizeof(wbBv) atIndex:7]; float lcA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookContrast"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookContrast"] : 1.0f; [enc setBytes:&lcA length:sizeof(lcA) atIndex:8]; float lpA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookPivot"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookPivot"] : 203.0f; [enc setBytes:&lpA length:sizeof(lpA) atIndex:9]; float lclA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookClarity"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookClarity"] : 0.0f; [enc setBytes:&lclA length:sizeof(lclA) atIndex:10]; float ltoeA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookToe"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookToe"] : 0.0f; [enc setBytes:&ltoeA length:sizeof(ltoeA) atIndex:11]; float lmapA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookMapStrength"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookMapStrength"] : 0.0f; [enc setBytes:&lmapA length:sizeof(lmapA) atIndex:12]; float llcA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookLocalContrast"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookLocalContrast"] : 0.0f; [enc setBytes:&llcA length:sizeof(llcA) atIndex:13]; float lrefA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookRefStrength"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookRefStrength"] : 0.0f; [enc setBytes:&lrefA length:sizeof(lrefA) atIndex:14]; float ltoneA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookRefTone"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookRefTone"] : 0.0f; [enc setBytes:&ltoneA length:sizeof(ltoneA) atIndex:15]; float paeOnA = g_paeOn6517; float paeRowA0[4] = { g_paeMat6517[0], g_paeMat6517[1], g_paeMat6517[2], 0.0f }; float paeRowA1[4] = { g_paeMat6517[3], g_paeMat6517[4], g_paeMat6517[5], 0.0f }; float paeRowA2[4] = { g_paeMat6517[6], g_paeMat6517[7], g_paeMat6517[8], 0.0f }; [enc setBytes:&paeOnA length:sizeof(paeOnA) atIndex:16]; [enc setBytes:paeRowA0 length:sizeof(paeRowA0) atIndex:17]; [enc setBytes:paeRowA1 length:sizeof(paeRowA1) atIndex:18]; [enc setBytes:paeRowA2 length:sizeof(paeRowA2) atIndex:19]; } // 6517 // 6354+6462/6489/6492/6494/6504/6513/6516
             if (!(_useLinYuv && _p010LinPipe)) { float wbRv2 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbR"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbR"] : 0.93f; [enc setBytes:&wbRv2 length:sizeof(wbRv2) atIndex:1]; float wbBv2 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbB"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbB"] : 1.09f; [enc setBytes:&wbBv2 length:sizeof(wbBv2) atIndex:2]; } // 6462 Nicht-Lin-WB
-            [self dispatch:enc pipe:(_useLinYuv && _p010LinPipe) ? _p010LinPipe : _p010Pipe w:storeW h:storeH]; // 6326
+            [self dispatch:enc pipe:(_useLinYuv && _p010LinPipe) ? PXSelectStorePipe6523(_p010LinPipe, _storeNeutralPipe6523) : _p010Pipe w:storeW h:storeH]; // 6326
         } else {
             [enc setTexture:storeTex atIndex:0];
             [enc setTexture:oyTex atIndex:1];
@@ -8782,6 +8878,7 @@ static void PXPerfTickSample(void) {
         @"lookRefStrength": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookRefStrength"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookRefStrength"] : 0.0), // 6513
         @"lookRefTone": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookRefTone"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookRefTone"] : 0.0), // 6516
         @"paeOn": @(g_paeOn6517), @"paeN": @(g_paeN6517), @"paeConf": @(g_paeConf6517), @"paeStrength": @(g_paeStrength6517), @"paeTarget": @(g_paeTargetStr6517), @"paeValid": @(g_paeValid6517), @"paeWsX": @(g_paeWsX6517), @"paeWsY": @(g_paeWsY6517), @"paeMeasX": @(g_paeMeasX6517), @"paeMeasY": @(g_paeMeasY6517), @"paeDxy": @(g_paeDxyFull6517), @"paeSpread": @(g_paeSpread6517), @"paeGainR": @(g_paeGainR6517), @"paeGainB": @(g_paeGainB6517), @"paeP10": @(g_paeP10_6517), @"paeP50": @(g_paeP50_6517), @"paeP90": @(g_paeP90_6517), @"paeP99": @(g_paeP99_6517), @"paeChroma": @(g_paeChroma6517), @"paeVeg": @(g_paeVeg6517), @"paeSky": @(g_paeSky6517), @"paeSkin": @(g_paeSkin6517), @"paeNeutralFrac": @(g_paeNeutralFrac6517), @"paeCut": @(g_paeCut6517), @"paeUpdates": @(g_paeUpdates6517), // 6517 PAE
+        @"storeNeutral": @(g_storeNeutralSel6523), @"storeNeutralFast": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.storeNeutralFast"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.storeNeutralFast"] : 1), @"texNbrDiag": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texNbrDiag"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texNbrDiag"] : 0), // 6523
         @"texGateTL": @(g_gateLowUse6520), @"texGateTH": @(g_gateHighUse6520), @"texGateAuto": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texAutoGate"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texAutoGate"] : 1), @"texGateTLema": @(g_gateTL6520), @"texGateTHema": @(g_gateTH6520), @"texG50": @(g_gateG50_6520), @"texG85": @(g_gateG85_6520), @"texGateMean": @(g_gateMean6520), @"texGateP25": @(g_gateP25_6520), @"texGateP50": @(g_gateP50_6520), @"texGateP75": @(g_gateP75_6520), @"texGateOpen": @(g_gateOpenFrac6520), @"texGateUpdates": @(g_gateUpdates6520), @"texGateRate": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texGateUpdateRate"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texGateUpdateRate"] : 8), // 6520
         @"texNbrWeightMean": @(g_texNbrWeightMean6522), @"texNbrCorrMean": @(g_texNbrCorrMean6522), @"texNbrDeltaRMS": @(g_texNbrDeltaRMS6522), @"texFusedNeighborCorrection": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texFusedNeighborCorrection"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texFusedNeighborCorrection"] : 1), @"texFusedNeighborBeta": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texFusedNeighborBeta"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texFusedNeighborBeta"] : 0.35), @"texFusedNeighborSigmaR": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texFusedNeighborSigmaR"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texFusedNeighborSigmaR"] : 0.012), // 6522
         @"texEdgeFrac": @(g_texEdgeFrac6519), @"texGradMean": @(g_texGradMean6519), @"texDiagRateSet": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texDiagRate"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texDiagRate"] : 8), @"texAdaptiveDetail": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texAdaptiveDetail"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texAdaptiveDetail"] : 1), @"texAdaptiveRCAS": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texAdaptiveRCAS"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texAdaptiveRCAS"] : 1), @"texDetailFlatScale": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texDetailFlatScale"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texDetailFlatScale"] : 0.30), @"texDetailEdgeScale": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texDetailEdgeScale"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texDetailEdgeScale"] : 1.00), @"texRCASFlat": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texRCASFlat"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texRCASFlat"] : 0.05), @"texRCASEdge": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texRCASEdge"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texRCASEdge"] : 0.20), @"texGateLow": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texGateGradientLow"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texGateGradientLow"] : 0.006), @"texGateHigh": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texGateGradientHigh"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texGateGradientHigh"] : 0.030), // 6519
