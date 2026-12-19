@@ -3557,6 +3557,77 @@ static NSString *PXFSRShaderSource(void) {
      "    }\n"
      "    float w = strength * smoothstep(0.020, 0.06, edge) * (1.0 - smoothstep(0.14, 0.22, edge));\n"
      "    dst.write(float4(mix(c, avg, w), 1.0), gid);\n"
+     "}\n"
+     "\n"
+     "float3 px_ea_mix6527(float3 c, float3 l, float3 r, float3 u, float3 d, float lc, float ll, float lr, float lu, float ld, float strength) {\n"
+     "    float gx = fabs(lr - ll);\n"
+     "    float gy = fabs(ld - lu);\n"
+     "    float edge = max(gx, gy);\n"
+     "    if (edge < 0.020f || edge > 0.22f) return c;\n"
+     "    float3 avg;\n"
+     "    if (gx > gy) {\n"
+     "        avg = (u + c + d) / 3.0f;\n"
+     "    } else {\n"
+     "        avg = (l + c + r) / 3.0f;\n"
+     "    }\n"
+     "    float w = strength * smoothstep(0.020f, 0.06f, edge) * (1.0f - smoothstep(0.14f, 0.22f, edge));\n"
+     "    return mix(c, avg, w);\n"
+     "}\n"
+     "float3 px_ea_at6527(texture2d<float, access::read> src, int2 q, int2 mx, float strength) {\n"
+     "    float3 w3 = float3(0.2126f, 0.7152f, 0.0722f);\n"
+     "    float3 c = src.read(uint2(q)).rgb;\n"
+     "    float3 l = src.read(uint2(clamp(q + int2(-1, 0), int2(0), mx))).rgb;\n"
+     "    float3 r = src.read(uint2(clamp(q + int2( 1, 0), int2(0), mx))).rgb;\n"
+     "    float3 u = src.read(uint2(clamp(q + int2(0, -1), int2(0), mx))).rgb;\n"
+     "    float3 d = src.read(uint2(clamp(q + int2(0,  1), int2(0), mx))).rgb;\n"
+     "    return px_ea_mix6527(c, l, r, u, d, dot(c, w3), dot(l, w3), dot(r, w3), dot(u, w3), dot(d, w3), strength);\n"
+     "}\n"
+     "// 6527: px_edgeaa + px_refine fusioniert (ein Pass, Half-Rundung der 5 EdgeAA-Ergebnisse wie alte _texAA-Zwischenstufe).\n"
+     "kernel void px_edgeaa_refine(texture2d<float, access::read> src [[texture(0)]],\n"
+     "                             texture2d<float, access::write> dst [[texture(1)]],\n"
+     "                             constant uint2 &size [[buffer(0)]],\n"
+     "                             constant float &aaStrength [[buffer(1)]],\n"
+     "                             constant float &refineAmount [[buffer(2)]],\n"
+     "                             uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    int2 mx = int2(size) - 1;\n"
+     "    int2 p = int2(gid);\n"
+     "    float3 w3 = float3(0.2126f, 0.7152f, 0.0722f);\n"
+     "    float3 eC, eU, eD, eL, eR;\n"
+     "    if (p.x >= 2 && p.y >= 2 && p.x <= mx.x - 2 && p.y <= mx.y - 2) {\n"
+     "        const int2 off13[13] = { int2(0,0), int2(-1,0), int2(1,0), int2(0,-1), int2(0,1), int2(-1,-1), int2(1,-1), int2(-1,1), int2(1,1), int2(0,-2), int2(0,2), int2(-2,0), int2(2,0) };\n"
+     "        float3 sc[13]; float sl[13];\n"
+     "        for (int i = 0; i < 13; i++) { float3 v = src.read(uint2(p + off13[i])).rgb; sc[i] = v; sl[i] = dot(v, w3); }\n"
+     "        eC = px_ea_mix6527(sc[0], sc[1], sc[2], sc[3], sc[4], sl[0], sl[1], sl[2], sl[3], sl[4], aaStrength);\n"
+     "        eU = px_ea_mix6527(sc[3], sc[5], sc[6], sc[9], sc[0], sl[3], sl[5], sl[6], sl[9], sl[0], aaStrength);\n"
+     "        eD = px_ea_mix6527(sc[4], sc[7], sc[8], sc[0], sc[10], sl[4], sl[7], sl[8], sl[0], sl[10], aaStrength);\n"
+     "        eL = px_ea_mix6527(sc[1], sc[11], sc[0], sc[5], sc[7], sl[1], sl[11], sl[0], sl[5], sl[7], aaStrength);\n"
+     "        eR = px_ea_mix6527(sc[2], sc[0], sc[12], sc[6], sc[8], sl[2], sl[0], sl[12], sl[6], sl[8], aaStrength);\n"
+     "    } else {\n"
+     "        int2 qC = clamp(p, int2(0), mx);\n"
+     "        int2 qU = clamp(p + int2(0, -1), int2(0), mx);\n"
+     "        int2 qD = clamp(p + int2(0, 1), int2(0), mx);\n"
+     "        int2 qL = clamp(p + int2(-1, 0), int2(0), mx);\n"
+     "        int2 qR = clamp(p + int2(1, 0), int2(0), mx);\n"
+     "        eC = px_ea_at6527(src, qC, mx, aaStrength);\n"
+     "        eU = px_ea_at6527(src, qU, mx, aaStrength);\n"
+     "        eD = px_ea_at6527(src, qD, mx, aaStrength);\n"
+     "        eL = px_ea_at6527(src, qL, mx, aaStrength);\n"
+     "        eR = px_ea_at6527(src, qR, mx, aaStrength);\n"
+     "    }\n"
+     "    eC = float3(half3(eC)); eU = float3(half3(eU)); eD = float3(half3(eD)); eL = float3(half3(eL)); eR = float3(half3(eR));\n"
+     "    float lc = dot(eC, w3);\n"
+     "    float lu = dot(eU, w3), ld = dot(eD, w3), ll = dot(eL, w3), lr = dot(eR, w3);\n"
+     "    float mn = min(min(min(lc, lu), min(ld, ll)), lr);\n"
+     "    float mxL = max(max(max(lc, lu), max(ld, ll)), lr);\n"
+     "    float range = mxL - mn;\n"
+     "    float hp = lc - 0.25f * (lu + ld + ll + lr);\n"
+     "    float gate = smoothstep(0.0015f, 0.020f, range);\n"
+     "    float lim = 0.35f * range + 0.0008f;\n"
+     "    float delta = clamp(hp * (refineAmount * gate), -lim, lim);\n"
+     "    float lg = smoothstep(0.06f, 0.20f, lc) * (1.0f - smoothstep(0.80f, 0.96f, lc));\n"
+     "    float3 outc = eC + float3(delta * lg);\n"
+     "    dst.write(float4(clamp(outc, 0.0f, 1.0f), 1.0f), gid);\n"
      "}\n";
 }
 
@@ -3780,6 +3851,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _deblockPipe;
     id<MTLComputePipelineState> _tdenPipe;
     id<MTLComputePipelineState> _aaPipe;
+    id<MTLComputePipelineState> _edgeAARefinePipe6527; // 6527 EdgeAA+Refine fusioniert
     id<MTLComputePipelineState> _paeStatsPipe6517; // 6517 PAE Analyse
     id<MTLComputePipelineState> _texDiagPipe6518, _texDenSpatPipe6518, _texDenTempPipe6518; // 6518 TIE
     id<MTLTexture> _texDenSpatial6518, _texDenTemporalA6518, _texDenTemporalB6518; BOOL _texDenTemporalValid6518; CFAbsoluteTime _texDenTemporalLastT6518; // 6518 TIE
@@ -3994,6 +4066,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _deblockPipe = [self pipeline:lib name:@"px_deblock"];
     _tdenPipe = [self pipeline:lib name:@"px_tdenoise"];
     _aaPipe = [self pipeline:lib name:@"px_edgeaa"];
+    _edgeAARefinePipe6527 = [self pipeline:lib name:@"px_edgeaa_refine"]; // 6527 EdgeAA+Refine fusioniert
     if (!_yuvPipe || !_bgraPipe || !_p010Pipe || !_rcasPipe || !_dnPipe) {
         os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[Upscale] Pipeline creation failed");
         return self;
@@ -6080,7 +6153,13 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         BOOL aaFmtOK = (_intermediateFormat == MTLPixelFormatRGBA8Unorm ||
                         _intermediateFormat == MTLPixelFormatBGR10A2Unorm ||
                          _intermediateFormat == MTLPixelFormatRGBA16Float);
-        if (aaOn && _aaPipe && aaFmtOK) {
+        // 6527: EdgeAA+Refine nur fusionieren, wenn beide aktiv und keine Zwischenpasses (SMAA/adaptiveSharp) laufen.
+        float rfAmtFuse6527 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.refine"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.refine"] : 0.0f;
+        if (rfAmtFuse6527 < 0.0f) rfAmtFuse6527 = 0.0f; if (rfAmtFuse6527 > 1.0f) rfAmtFuse6527 = 1.0f;
+        float adFuse6527 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveSharp"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.adaptiveSharp"] : 0.0f;
+        if (adFuse6527 < 0.0f) adFuse6527 = 0.0f; if (adFuse6527 > 1.0f) adFuse6527 = 1.0f;
+        BOOL fusedEdgeRefine6527 = (aaOn && _aaPipe && aaFmtOK && rfAmtFuse6527 > 0.005f && _refinePipe && _edgeAARefinePipe6527 && !smaaOn && adFuse6527 <= 0.005f);
+        if (aaOn && _aaPipe && aaFmtOK && !fusedEdgeRefine6527) {
             if (!_texAA || _aaW != storeW || _aaH != storeH) {
                 _texAA = nil;
                 MTLTextureDescriptor *td = [MTLTextureDescriptor
@@ -6206,7 +6285,32 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                     ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.refine"] : 0.0f;
         if (rfAmt < 0.0f) rfAmt = 0.0f;
         if (rfAmt > 1.0f) rfAmt = 1.0f;
-        if (rfAmt > 0.005f && _refinePipe) {
+        if (fusedEdgeRefine6527) { // 6527: px_edgeaa_refine ein Pass storeTex -> _texRefine (Half-Rundung intern)
+            if (!_texRefine || _refineW != storeW || _refineH != storeH) {
+                _texRefine = nil;
+                MTLTextureDescriptor *td = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:_intermediateFormat
+                                                 width:storeW height:storeH mipmapped:NO];
+                td.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                td.storageMode = MTLStorageModePrivate;
+                _texRefine = [_device newTextureWithDescriptor:td];
+                _refineW = storeW; _refineH = storeH;
+            }
+            if (_texRefine) {
+                uint32_t rsz[2] = { (uint32_t)storeW, (uint32_t)storeH };
+                float aaStrF6527 = aaStr;
+                float rfAmtF6527 = rfAmtFuse6527;
+                enc = [cb computeCommandEncoder];
+                [enc setTexture:storeTex atIndex:0];
+                [enc setTexture:_texRefine atIndex:1];
+                [enc setBytes:&rsz length:sizeof(rsz) atIndex:0];
+                [enc setBytes:&aaStrF6527 length:sizeof(aaStrF6527) atIndex:1];
+                [enc setBytes:&rfAmtF6527 length:sizeof(rfAmtF6527) atIndex:2];
+                [self dispatch:enc pipe:_edgeAARefinePipe6527 w:storeW h:storeH];
+                [enc endEncoding];
+                storeTex = _texRefine;
+            }
+        } else if (rfAmt > 0.005f && _refinePipe) {
             if (!_texRefine || _refineW != storeW || _refineH != storeH) {
                 _texRefine = nil;
                 MTLTextureDescriptor *td = [MTLTextureDescriptor
