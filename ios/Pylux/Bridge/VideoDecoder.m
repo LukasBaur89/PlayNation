@@ -6857,6 +6857,7 @@ static void PXSampleColor36_6511(CVPixelBufferRef buf);
 static void PXGhostHudSample6508(CVPixelBufferRef out, int phase);
 static NSString *PXGhostHudStats6508(void);
 static char g_colorNames6503[1024] = "g2,g5,g10,g18,g50,g100,g203,g400,g600,g1000,g150,R300,G300,B300,C300,M300,Y300,W300,Warm300-240-180,Warm2-300-210-150,g75,g120,g250,g800";
+static int g_colorDiagErr6503 = 0; // 6512: Fehlerzaehler Farbdiagnose (0 = ok)
 static int g_dupRun6478 = 0; static double g_lastNonDupT6478 = 0; static uint64_t g_pAuditForced6478 = 0, g_pSecLastAuditForced6478 = 0;
 static uint64_t g_gapH6478[7]; static double g_gapMaxW6478 = 0;
 static uint64_t g_pSecLastLate6478 = 0, g_pSecLastNotReady6478 = 0, g_pSecLastDupPts6478 = 0;
@@ -9591,7 +9592,6 @@ static NSString *PXGhostHudStats6508(void) {
 // 6511: ColorChecker Classic 24 + 12 Referenzen (D65-Weiss 203 nits, Neutral 18%, Schwarz, Himmel, Vegetation, Gold, Haut, Sonne, Kuehltag) -> 6x6 Felder
 static double PXSrgb8ToLin6511(int c) { double v = (double)c / 255.0; return (v <= 0.04045) ? (v / 12.92) : pow((v + 0.055) / 1.055, 2.4); }
 static CVPixelBufferRef g_cc6511 = NULL; static int g_ccW6511 = 0, g_ccH6511 = 0;
-static int g_colorDiagErr6503 = 0; // 6512: Fehlerzaehler Farbdiagnose (0 = ok)
 static CVPixelBufferRef PXMakeColorCheckerPattern6511(int w, int h) {
     if (g_cc6511 && g_ccW6511 == w && g_ccH6511 == h) return (CVPixelBufferRef)CFRetain(g_cc6511);
     static const int cc24[24][3] = {
