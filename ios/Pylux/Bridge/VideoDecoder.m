@@ -7388,6 +7388,7 @@ static void PXPerfTickSample(void) {
         @"tpMode": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.hdrTestPattern"]), // 6477 Testmuster-Modus
         @"pipeY": g_pipeY6480, // 6480 Pipeline-Ausgabe-Luma10 an Musterzentren
         @"pipeColor": ([NSString stringWithUTF8String:g_pipeColor6503] ?: @""), @"srcColor": ([NSString stringWithUTF8String:g_srcColor6503] ?: @""), @"colorNames": ([NSString stringWithUTF8String:g_colorNames6503] ?: @""), // 6503/6511 Farbdiagnose
+        @"colorDiagErr": @(g_colorDiagErr6503), // 6512
         @"ghostStats": PXGhostStats6506(), // 6506 Ghost-Energie G1..G4 (p50/p95/max in %), curNits, bgNits, n
         @"ghostOff": PXGhostOffStats6507(), // 6507 On/Off-Patch: Rest % in Frames 0..8 nach Ausblenden (median/max), OnNits, BgNits
         @"ghostHud": PXGhostHudStats6508(), // 6508 statisches HUD (Patch+Balken) ueber scrollendem Hintergrund: Rest % Frames 0..3 nach Aus, onRef/barOn
@@ -9329,6 +9330,7 @@ static NSString *PXSampleColorPatches6503(CVPixelBufferRef buf) {
                 int yv; if (is10) { const uint16_t *row = (const uint16_t *)(ybase + (size_t)yy * ys); yv = (int)(row[yx] >> 6); } else { yv = (int)ybase[(size_t)yy * ys + yx]; }
                 int cx = (int)(nx * (double)cw); if (cx >= cw) cx = cw - 1; int cy = (int)(ny * (double)ch); if (cy >= ch) cy = ch - 1;
                 int cbv, crv; if (is10) { const uint16_t *row = (const uint16_t *)(cbase + (size_t)cy * cs); cbv = (int)(row[cx * 2] >> 6); crv = (int)(row[cx * 2 + 1] >> 6); } else { cbv = cbase[(size_t)cy * cs + cx * 2]; crv = cbase[(size_t)cy * cs + cx * 2 + 1]; }
+                if (op > (int)sizeof(obuf) - 32) break; // 6512
                 op += snprintf(obuf + op, sizeof(obuf) - (size_t)op, "%s%d,%d,%d", i ? ";" : "", yv, cbv, crv);
             }
         }
@@ -9589,6 +9591,7 @@ static NSString *PXGhostHudStats6508(void) {
 // 6511: ColorChecker Classic 24 + 12 Referenzen (D65-Weiss 203 nits, Neutral 18%, Schwarz, Himmel, Vegetation, Gold, Haut, Sonne, Kuehltag) -> 6x6 Felder
 static double PXSrgb8ToLin6511(int c) { double v = (double)c / 255.0; return (v <= 0.04045) ? (v / 12.92) : pow((v + 0.055) / 1.055, 2.4); }
 static CVPixelBufferRef g_cc6511 = NULL; static int g_ccW6511 = 0, g_ccH6511 = 0;
+static int g_colorDiagErr6503 = 0; // 6512: Fehlerzaehler Farbdiagnose (0 = ok)
 static CVPixelBufferRef PXMakeColorCheckerPattern6511(int w, int h) {
     if (g_cc6511 && g_ccW6511 == w && g_ccH6511 == h) return (CVPixelBufferRef)CFRetain(g_cc6511);
     static const int cc24[24][3] = {
@@ -9617,10 +9620,12 @@ static CVPixelBufferRef PXMakeColorCheckerPattern6511(int w, int h) {
     if (g_cc6511) { CVPixelBufferRelease(g_cc6511); g_cc6511 = NULL; }
     NSDictionary *attrs = @{ (id)kCVPixelBufferIOSurfacePropertiesKey: @{}, (id)kCVPixelBufferMetalCompatibilityKey: @YES };
     CVPixelBufferRef pb = NULL;
-    if (CVPixelBufferCreate(kCFAllocatorDefault, (size_t)w, (size_t)h, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, (__bridge CFDictionaryRef)attrs, &pb) != kCVReturnSuccess || !pb) return NULL;
+    if (w < 480 || h < 270) { g_colorDiagErr6503++; return NULL; } // 6512
+    if (CVPixelBufferCreate(kCFAllocatorDefault, (size_t)w, (size_t)h, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, (__bridge CFDictionaryRef)attrs, &pb) != kCVReturnSuccess || !pb) { g_colorDiagErr6503++; return NULL; } // 6512
     CVPixelBufferLockBaseAddress(pb, 0);
     uint16_t *yp = (uint16_t *)CVPixelBufferGetBaseAddressOfPlane(pb, 0); size_t ys = CVPixelBufferGetBytesPerRowOfPlane(pb, 0) / 2; int yh = (int)CVPixelBufferGetHeightOfPlane(pb, 0);
     uint16_t *cp = (uint16_t *)CVPixelBufferGetBaseAddressOfPlane(pb, 1); size_t cs = CVPixelBufferGetBytesPerRowOfPlane(pb, 1) / 2; int chh = (int)CVPixelBufferGetHeightOfPlane(pb, 1), cww = (int)CVPixelBufferGetWidthOfPlane(pb, 1);
+    if (!yp || !cp) { g_colorDiagErr6503++; CVPixelBufferUnlockBaseAddress(pb, 0); CVPixelBufferRelease(pb); return NULL; } // 6512
     if (yp && cp) {
         for (int i = 0; i < 36; i++) {
             int r = i / 6, c = i % 6;
@@ -9660,6 +9665,7 @@ static void PXSampleColor36_6511(CVPixelBufferRef buf) {
                 int yv; if (is10) { const uint16_t *row = (const uint16_t *)(ybase + (size_t)yy * ys); yv = (int)(row[yx] >> 6); } else { yv = (int)ybase[(size_t)yy * ys + yx]; }
                 int cx = (int)(nx * (double)cw); if (cx >= cw) cx = cw - 1; int cy = (int)(ny * (double)ch); if (cy >= ch) cy = ch - 1;
                 int cbv, crv; if (is10) { const uint16_t *row = (const uint16_t *)(cbase + (size_t)cy * cs); cbv = (int)(row[cx * 2] >> 6); crv = (int)(row[cx * 2 + 1] >> 6); } else { cbv = cbase[(size_t)cy * cs + cx * 2]; crv = cbase[(size_t)cy * cs + cx * 2 + 1]; }
+                if (op > (int)sizeof(obuf) - 32) break; // 6512
                 op += snprintf(obuf + op, sizeof(obuf) - (size_t)op, "%s%d,%d,%d", i ? ";" : "", yv, cbv, crv);
             }
         }
@@ -9753,6 +9759,7 @@ static void outputCallback(void *decompressionOutputRefCon,
             else if (testPat6477 == 16 || testPat6477 == 17) { stepM6496 = (int)((nNow6508 * (uint64_t)tpStepPx6497) % 480ULL); phaseM6508 = (int)(nNow6508 % 90ULL); }
             else { stepM6496 = (int)((nNow6508 * (uint64_t)tpStepPx6497) % spanM6506); }
             CVPixelBufferRef patM6496 = (testPat6477 == 12) ? PXMakeColorPattern6503(1920, 1080) : ((testPat6477 == 18) ? PXMakeColorCheckerPattern6511(1920, 1080) : ((testPat6477 == 13 || testPat6477 == 14) ? PXMakeGhostPattern6506(testPat6477, 1920, 1080, stepM6496) : ((testPat6477 == 15) ? PXMakeOnOffPattern6507(1920, 1080, stepM6496) : ((testPat6477 == 16 || testPat6477 == 17) ? PXMakeHudPattern6508(testPat6477, 1920, 1080, stepM6496, phaseM6508) : ((testPat6477 == 10 || testPat6477 == 11) ? PXMakeScrollPattern6497(testPat6477, 1920, 1080, stepM6496) : PXMakeMovingPattern6496(testPat6477, 1920, 1080, stepM6496))))));
+            if (!patM6496 && testPat6477 == 18) { g_colorDiagErr6503++; } // 6512: Diagnose-Fehler -> Frame ueberspringen, Stream laeuft weiter
             if (patM6496) {
                 CMTime ptsM6496 = presentationTimeStamp;
                 if (!CMTIME_IS_VALID(ptsM6496) || !CMTIME_IS_NUMERIC(ptsM6496)) ptsM6496 = CMClockGetTime(CMClockGetHostTimeClock());
