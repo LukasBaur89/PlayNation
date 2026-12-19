@@ -342,6 +342,13 @@ static void PXApplyLiveParams(void) {
             if (f < 0.0f) f = 0.0f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.lookMapStrength"];
+        } else if ([k isEqualToString:@"dupMode"] || [k isEqualToString:@"px.dupMode"]) { // 6495 Duplikat-Politik: 0 = v2 (globalOK+localOK), 1 = Cadence-Pair (Near-Repeat nur direkt nach Unique)
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.dupMode"];
+        } else if ([k isEqualToString:@"dupMaxMean8"] || [k isEqualToString:@"px.dupMaxMean8"]) { // 6495 Near-Repeat-Schwelle (8-Bit-Codes, Default 0.05)
+            float f = [v floatValue];
+            if (f < 0.005f) f = 0.005f;
+            if (f > 2.0f) f = 2.0f;
+            [ud2 setFloat:f forKey:@"px.dupMaxMean8"];
         } else if ([k isEqualToString:@"saturation"] || [k isEqualToString:@"px.saturation"]) { // 6344
             float f = [v floatValue];
             if (f < 0.65f) f = 0.65f;
@@ -6755,6 +6762,7 @@ typedef struct { uint64_t uid; int n; CMTime pts[8]; } PXDupRec6475;
 static CVPixelBufferRef g_mboxPB = NULL; static CMTime g_mboxPts; static uint64_t g_mboxNum; static AVSampleBufferDisplayLayer *g_mboxLayer; static uint64_t g_mboxUid6475 = 0; static BOOL g_fsrBusy6431 = NO;
 static PXDupRec6475 g_recInflight6475; static PXDupRec6475 g_recPending6475;
 static uint64_t g_lastOutUid6475 = 0, g_nextUid6475 = 0, g_ownerUid6475 = 0; static BOOL g_ownerValid6475 = NO;
+static BOOL g_prevWasDup6495 = NO; // 6495 Cadence-Pair: vorheriger Frame war Dup
 static uint64_t g_pDupReuse6475 = 0, g_pDupQueued6475 = 0, g_pDupDropped6475 = 0, g_pDupOverflow6475 = 0, g_pDupUnmatched6475 = 0;
 static uint64_t g_pSecLastDupReuse6475 = 0, g_pSecLastDupQueued6475 = 0, g_pSecLastDupDropped6475 = 0, g_pSecLastDupOverflow6475 = 0, g_pSecLastDupUnmatched6475 = 0;
 static uint64_t g_pDupReuseImm6475 = 0, g_pSecLastDupReuseImm6475 = 0; static int g_dupListMax6475w = 0; // 6476
@@ -7172,6 +7180,7 @@ static void PXPerfTickSample(void) {
         @"memMB":    @(PXFootprintMB()),
         @"avEnq":    @((double)(g_pAvEnq - g_pSecLastAvEnq) / dt),
         @"dupSkip":  @((double)(g_pDupSkip - g_pSecLastDupSkip) / dt), // 6407
+        @"dupMode": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.dupMode"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.dupMode"] : 0), @"dupMaxMean8": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.dupMaxMean8"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.dupMaxMean8"] : 0.05), @"prevWasDup": @(g_prevWasDup6495 ? 1 : 0), // 6495
         @"dupMean":  @(g_dupLastMean), // 6408
         @"dupFrac":  @(g_dupLastFrac), // 6408
         @"dupShiftMean": @(g_dupShiftMean), // 6434
@@ -9225,7 +9234,13 @@ static void outputCallback(void *decompressionOutputRefCon,
                 double rawS6485 = CMTIME_IS_NUMERIC(ptsDup6475) ? CMTimeGetSeconds(ptsDup6475) : 0.0;
                 g_lastRawPtsMs6485 = rawS6485 * 1000.0; g_lastGridPtsMs6485 = g_lastRawPtsMs6485; g_lastPhaseErrMs6485 = 0.0; g_lastSlot6485 = -1; g_gridActive6485 = 0; g_lastRawSlot6485 = -1; g_lastMonotonicFixed6485 = 0;
             }
-            BOOL confirmedDup6475 = (dupEnable6475 && hadPrev6475 && globalOK6478 && localOK6478 && g_ownerValid6475);
+            NSUserDefaults *udDup6495 = [NSUserDefaults standardUserDefaults];
+            int dupMode6495 = [udDup6495 objectForKey:@"px.dupMode"] ? (int)[udDup6495 integerForKey:@"px.dupMode"] : 0;
+            float dupMax6495 = [udDup6495 objectForKey:@"px.dupMaxMean8"] ? [udDup6495 floatForKey:@"px.dupMaxMean8"] : 0.05f;
+            BOOL nearRep6495 = (hadPrev6475 && globalOK6478 && localOK6478 && (g_lastMean8_6478 <= (double)dupMax6495));
+            BOOL confirmedDup6475;
+            if (dupMode6495 == 1) confirmedDup6475 = (dupEnable6475 && hadPrev6475 && nearRep6495 && g_ownerValid6475 && !g_prevWasDup6495); // 6495 Cadence-Pair
+            else confirmedDup6475 = (dupEnable6475 && hadPrev6475 && globalOK6478 && localOK6478 && g_ownerValid6475);
             BOOL auditForced6484 = NO; // 6484 Input-Ring: Grund
             if (confirmedDup6475) { // 6478 Audit-Refresh: 100 ms ohne Unique (10 Hz) oder 8 Dups in Folge -> aktuelles Frame als Unique verarbeiten
                 NSUserDefaults *udA = [NSUserDefaults standardUserDefaults];
@@ -9240,9 +9255,10 @@ static void outputCallback(void *decompressionOutputRefCon,
                 }
             }
             if (!confirmedDup6475) { g_dupRun6478 = 0; g_lastNonDupT6478 = CFAbsoluteTimeGetCurrent(); }
+            g_prevWasDup6495 = confirmedDup6475; // 6495 Cadence-Pair Zustand
             { // 6484 Input-/Klassifikator-Ring pro decodiertem Frame (Quell-PTS, Ankunft, Entscheidung, Metriken)
                 PXIn6484 ir6484; ir6484.seq = dec.framesDecoded; ir6484.ptsMs = (CMTIME_IS_NUMERIC(ptsDup6475) ? CMTimeGetSeconds(ptsDup6475) : 0.0) * 1000.0; ir6484.tArr = CFAbsoluteTimeGetCurrent();
-                int cls6484 = 0; if (!dupEnable6475 || !hadPrev6475 || !globalOK6478) cls6484 = 0; else if (!localOK6478) cls6484 = 2; else if (auditForced6484) cls6484 = 3; else cls6484 = 1;
+                int cls6484 = 0; if (dupMode6495 == 1) { if (!dupEnable6475 || !hadPrev6475) cls6484 = 0; else if (confirmedDup6475) cls6484 = 1; else if (nearRep6495) cls6484 = 4; else if (auditForced6484) cls6484 = 3; else cls6484 = 0; } else { if (!dupEnable6475 || !hadPrev6475 || !globalOK6478) cls6484 = 0; else if (!localOK6478) cls6484 = 2; else if (auditForced6484) cls6484 = 3; else cls6484 = 1; } // 6495
                 ir6484.cls = cls6484; ir6484.mean8 = (float)g_lastMean8_6478; ir6484.frac = (float)g_lastFrac8_6478; ir6484.maxCell8 = g_lastMaxCell8_6478; ir6484.cluster = g_lastCluster6478; ir6484.tileCluster = g_lastTileCluster6478; ir6484.hires = g_lastHiresMax8_6478; ir6484.rawPtsMs = g_lastRawPtsMs6485; ir6484.gridPtsMs = g_lastGridPtsMs6485; ir6484.phaseErrMs = g_lastPhaseErrMs6485; ir6484.slot = g_lastSlot6485; ir6484.rawSlot = g_lastRawSlot6485; ir6484.monoFix = g_lastMonotonicFixed6485; ir6484.flowMag = sqrt((double)g_gmX6410 * (double)g_gmX6410 + (double)g_gmY6410 * (double)g_gmY6410);
                 @synchronized ([NSNull null]) { g_inRing6484[g_inIdx6484] = ir6484; g_inIdx6484 = (g_inIdx6484 + 1) % 256; if (g_inCount6484 < 256) g_inCount6484++; }
             }
