@@ -994,6 +994,15 @@ static NSString *PXFSRShaderSource(void) {
       "    else f = px_lookmap6494_herm(l, 0.1970, 1.0000, 0.34000, 1.00000, 1.232254, 0.001684);\n"
       "    return l + s * (f - l);\n"
       "}\n"
+     "kernel void px_mv_stats6496(texture2d<float, access::sample> mv [[texture(0)]],\n"
+     "                              device float4 *out [[buffer(0)]],\n"
+     "                              constant uint2 &sz [[buffer(1)]],\n"
+     "                              uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= sz.x || gid.y >= sz.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::nearest, address::clamp_to_edge);\n"
+     "    float2 v = mv.sample(s, (float2(gid) + 0.5) / float2(sz)).rg;\n"
+     "    out[gid.y * sz.x + gid.x] = float4(v.x, v.y, length(v), 1.0);\n"
+     "}\n"
 "kernel void px_store_p010_lin(texture2d<float, access::read> src [[texture(0)]],\n"
      "                          texture2d<float, access::write> dstY [[texture(1)]],\n"
      "                          texture2d<float, access::write> dstC [[texture(2)]],\n"
@@ -2533,6 +2542,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     double _piperLastSubmitT; // 6406
     id<MTLComputePipelineState> _mvExpDepthPipe; // 6371
     id<MTLComputePipelineState> _mvBlendPipe; // 6376
+    id<MTLComputePipelineState> _mvStatsPipe6496; id<MTLBuffer> _mvStatsBuf6496; // 6496 MV-Diagnose
     id<MTLComputePipelineState> _jitCopyLinPipe; // 6378
     id<MTLComputePipelineState> _mvMaskPipe; // 6380
     id<MTLComputePipelineState> _maskBlurPipe; // 6381
@@ -2667,6 +2677,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _mvRefinePipe = [self pipeline:lib name:@"px_mv_refine"]; // 6367
     _mvExpDepthPipe = [self pipeline:lib name:@"px_mv_expand_depth"]; // 6371
     _mvBlendPipe = [self pipeline:lib name:@"px_mv_blend"]; // 6376
+    _mvStatsPipe6496 = [self pipeline:lib name:@"px_mv_stats6496"]; // 6496
+    _mvStatsBuf6496 = [_device newBufferWithLength:64*36*16 options:MTLResourceStorageModeShared]; // 6496
     _yuvLinPipe = [self pipeline:lib name:@"px_yuv_to_rgba_lin"]; // 6326
     _p010LinPipe = [self pipeline:lib name:@"px_store_p010_lin"]; // 6326
     _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
@@ -3181,6 +3193,32 @@ static void PXUpdateOutTemporal6490(CVPixelBufferRef outBuf) {
     uint8_t g[32*18]; PXSampleGrid6490(outBuf, g);
     if (g_prevOutValid6490) { double m = 0, f = 0; int p = 0; PXDiffGrid6490(g, g_prevOutGrid6490, &m, &p, &f); g_tOutMeanSum6490 += m; g_tOutFracSum6490 += f; g_tOutNw6490++; if (p > g_tOutP95Max6490) g_tOutP95Max6490 = p; }
     memcpy(g_prevOutGrid6490, g, sizeof(g)); g_prevOutValid6490 = YES;
+}
+// 6496 MV-Diagnose: Vision-Flow-Rohwerte und finale Motion-Textur (was MetalFX erhaelt)
+static double g_flMeanAbsX6496 = 0, g_flMeanAbsY6496 = 0, g_flMaxX6496 = 0, g_flMaxY6496 = 0, g_flCtrX6496 = 0, g_flCtrY6496 = 0, g_flAtMaxX6496 = 0, g_flAtMaxY6496 = 0; static int g_flAtMaxGX6496 = 0, g_flAtMaxGY6496 = 0, g_flN6496 = 0; static uint64_t g_flDiv6496 = 1;
+static double g_mvMeanAbsX6496 = 0, g_mvMeanAbsY6496 = 0, g_mvMaxAbsX6496 = 0, g_mvMaxAbsY6496 = 0, g_mvCtrX6496 = 0, g_mvCtrY6496 = 0, g_mvMeanLen6496 = 0, g_mvMaxLen6496 = 0; static int g_mvDense6496 = 0, g_mvN6496 = 0, g_mvTexW6496 = 0, g_mvTexH6496 = 0;
+static int g_tpMoveStep6496 = 0, g_tpMoveMode6496 = 0;
+static void PXMeasureVisionFlow6496(CVPixelBufferRef pb, uint64_t div) {
+    if (!pb) return;
+    if (CVPixelBufferGetPixelFormatType(pb) != kCVPixelFormatType_128RGBAFloat) return;
+    if (CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return;
+    int gw = (int)CVPixelBufferGetWidth(pb), gh = (int)CVPixelBufferGetHeight(pb);
+    size_t stride = CVPixelBufferGetBytesPerRow(pb);
+    const uint8_t *base = (const uint8_t *)CVPixelBufferGetBaseAddress(pb);
+    if (base && gw >= 8 && gh >= 8) {
+        double sx = 0, sy = 0, mxx = 0, mxy = 0, ctrx = 0, ctry = 0, atx = 0, aty = 0; float best = -1; int bgx = 0, bgy = 0; int n = 0;
+        for (int y = 0; y < gh; y++) { const float *row = (const float *)(base + (size_t)y * stride); for (int x = 0; x < gw; x++) { float fx = row[x * 4], fy = row[x * 4 + 1]; sx += fabsf(fx); sy += fabsf(fy); if (fabsf(fx) > mxx) mxx = fabsf(fx); if (fabsf(fy) > mxy) mxy = fabsf(fy); float l2 = fx * fx + fy * fy; if (l2 > best) { best = l2; bgx = x; bgy = y; atx = fx; aty = fy; } if (x == gw / 2 && y == gh / 2) { ctrx = fx; ctry = fy; } n++; } }
+        if (n > 0) { g_flMeanAbsX6496 = sx / n; g_flMeanAbsY6496 = sy / n; g_flMaxX6496 = mxx; g_flMaxY6496 = mxy; g_flCtrX6496 = ctrx; g_flCtrY6496 = ctry; g_flAtMaxX6496 = atx; g_flAtMaxY6496 = aty; g_flAtMaxGX6496 = bgx; g_flAtMaxGY6496 = bgy; g_flDiv6496 = div; g_flN6496++; }
+    }
+    CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+}
+static void PXMeasureMVStats6496(id<MTLBuffer> buf, int dense, int tw, int th) {
+    if (!buf) return;
+    const float *p = (const float *)[buf contents];
+    if (!p) return;
+    double sx = 0, sy = 0, mx = 0, my = 0, sl = 0, ml = 0, cx = 0, cy = 0; int n = 0;
+    for (int y = 0; y < 36; y++) for (int x = 0; x < 64; x++) { const float *q = p + (size_t)(y * 64 + x) * 4; double ax = fabsf(q[0]), ay = fabsf(q[1]), l = q[2]; sx += ax; sy += ay; sl += l; if (ax > mx) mx = ax; if (ay > my) my = ay; if (l > ml) ml = l; if (x == 32 && y == 18) { cx = q[0]; cy = q[1]; } n++; }
+    if (n > 0) { g_mvMeanAbsX6496 = sx / n; g_mvMeanAbsY6496 = sy / n; g_mvMaxAbsX6496 = mx; g_mvMaxAbsY6496 = my; g_mvMeanLen6496 = sl / n; g_mvMaxLen6496 = ml; g_mvCtrX6496 = cx; g_mvCtrY6496 = cy; g_mvDense6496 = dense; g_mvTexW6496 = tw; g_mvTexH6496 = th; g_mvN6496++; }
 }
 // 6492 Quell-Luminanz-Histogramm in absoluten Nits (decodierter Input vor MetalFX)
 static uint32_t g_srcHist6492[1024]; static uint64_t g_srcHistN6492 = 0; static float g_pqNits6492[1024]; static BOOL g_pqNitsReady6492 = NO;
@@ -3911,6 +3949,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                             CVPixelBufferRetain(_visionFlowBuf);
                                             if (oldB) CVPixelBufferRelease(oldB);
                                             _visionFlowDiv = PXVisionDivisor();
+                                            PXMeasureVisionFlow6496(_visionFlowBuf, _visionFlowDiv); // 6496 MV-Diagnose
                                         }
                                         { uint64_t vg = PXVisionGen(); if (vg != _visionSeenGen) { _visionSeenGen = vg; _visionFresh = YES; } } // 6413 aus 6410
                                         OSType vf = (OSType)PXVisionFmt();
@@ -4067,6 +4106,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                     _tResetPending = NO;
                                     if (_tScaler.reset) _tResetCd = 120; // 6360
                                     [_tScaler encodeToCommandBuffer:cb];
+                                    if (_mvStatsPipe6496 && _mvStatsBuf6496 && [[NSUserDefaults standardUserDefaults] boolForKey:@"px.perfRings"]) { id<MTLTexture> mvSt6496 = denseOn ? _texMVRef : _texMV; if (mvSt6496) { id<MTLComputeCommandEncoder> menc6496 = [cb computeCommandEncoder]; [menc6496 setTexture:mvSt6496 atIndex:0]; [menc6496 setBuffer:_mvStatsBuf6496 offset:0 atIndex:0]; uint32_t ssz6496[2] = { 64, 36 }; [menc6496 setBytes:&ssz6496 length:sizeof(ssz6496) atIndex:1]; [self dispatch:menc6496 pipe:_mvStatsPipe6496 w:64 h:36]; [menc6496 endEncoding]; id<MTLBuffer> bufC6496 = _mvStatsBuf6496; int dFlag6496 = denseOn ? 1 : 0; int tw6496 = sw, th6496 = sh; [cb addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull cbuf6496) { (void)cbuf6496; PXMeasureMVStats6496(bufC6496, dFlag6496, tw6496, th6496); }]; } } // 6496 MV-Diagnose
                                     _texPrevIn = srcTex; // 6421 Pingpong statt Blit-Kopie (Vorframe-Textur direkt, gleiche Pixel)
                                     useTemp = YES;
                                     rendCb1 = cb; [cb commit]; cb = [_queue commandBuffer]; // 6413 aus 6412: Stufen-Split Temporal|Spatial
@@ -7248,6 +7288,8 @@ static void PXPerfTickSample(void) {
         @"piperErr": ([[NSUserDefaults standardUserDefaults] stringForKey:@"px.piperErr"] ?: @""), // 6398fix
         @"piperSpec": ([[NSUserDefaults standardUserDefaults] stringForKey:@"px.piperSpec"] ?: @""), // 6398fix4
         @"visionOn": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempVisionFlow"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempVisionFlow"] : NO), // 6396
+        @"flMeanAbsX": @(g_flMeanAbsX6496), @"flMeanAbsY": @(g_flMeanAbsY6496), @"flMaxX": @(g_flMaxX6496), @"flMaxY": @(g_flMaxY6496), @"flCtrX": @(g_flCtrX6496), @"flCtrY": @(g_flCtrY6496), @"flAtMaxX": @(g_flAtMaxX6496), @"flAtMaxY": @(g_flAtMaxY6496), @"flAtMaxGX": @(g_flAtMaxGX6496), @"flAtMaxGY": @(g_flAtMaxGY6496), @"flDiv": @(g_flDiv6496), @"flN": @(g_flN6496), // 6496 Vision-Flow-Rohwerte (normiert? Pixel?)
+        @"mvMeanAbsX": @(g_mvMeanAbsX6496), @"mvMeanAbsY": @(g_mvMeanAbsY6496), @"mvMaxAbsX": @(g_mvMaxAbsX6496), @"mvMaxAbsY": @(g_mvMaxAbsY6496), @"mvCtrX": @(g_mvCtrX6496), @"mvCtrY": @(g_mvCtrY6496), @"mvMeanLen": @(g_mvMeanLen6496), @"mvMaxLen": @(g_mvMaxLen6496), @"mvDense": @(g_mvDense6496), @"mvTexW": @(g_mvTexW6496), @"mvTexH": @(g_mvTexH6496), @"mvN": @(g_mvN6496), @"tpMoveStep": @(g_tpMoveStep6496), @"tpMoveMode": @(g_tpMoveMode6496), // 6496 finale MV-Textur an MetalFX
         @"visionOK": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.visionOK"]), // 6396
         @"visionFmt": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.visionFmt"]), // 6396
         @"tempGrid": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempGrid"]), // 6388
@@ -9088,6 +9130,33 @@ static CVPixelBufferRef PXMakeTestPatternDims6477(int mode, int w, int h) {
     return (CVPixelBufferRef)CFRetain(pb);
 }
 static CVPixelBufferRef PXMakeTestPattern6477(int mode) { return PXMakeTestPatternDims6477(mode, 2732, 1537); } // 6480 Wrapper Panel-Format
+// 6496: Bewegtes Testmuster (1920x1080) fuer MV-Richtungs-/Betragstest: helles 240x180-Karree +8 px/Frame (Modus 8 = X, 9 = Y)
+static CVPixelBufferRef PXMakeMovingPattern6496(int mode, int w, int h, int step) {
+    int yBg = (int)lround(64.0 + PXPQInv6477(2.0) * 876.0);
+    int yHi = (int)lround(64.0 + PXPQInv6477(300.0) * 876.0);
+    int yMid = (int)lround(64.0 + PXPQInv6477(120.0) * 876.0);
+    NSDictionary *attrs = @{ (id)kCVPixelBufferIOSurfacePropertiesKey: @{}, (id)kCVPixelBufferMetalCompatibilityKey: @YES };
+    CVPixelBufferRef pb = NULL;
+    CVReturn cr = CVPixelBufferCreate(kCFAllocatorDefault, (size_t)w, (size_t)h, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, (__bridge CFDictionaryRef)attrs, &pb);
+    if (cr != kCVReturnSuccess || !pb) return NULL;
+    CVPixelBufferLockBaseAddress(pb, 0);
+    uint16_t *yp = (uint16_t *)CVPixelBufferGetBaseAddressOfPlane(pb, 0); size_t ys = CVPixelBufferGetBytesPerRowOfPlane(pb, 0) / 2; int yh = (int)CVPixelBufferGetHeightOfPlane(pb, 0);
+    uint16_t *cp = (uint16_t *)CVPixelBufferGetBaseAddressOfPlane(pb, 1); size_t cs = CVPixelBufferGetBytesPerRowOfPlane(pb, 1) / 2; int chh = (int)CVPixelBufferGetHeightOfPlane(pb, 1), cww = (int)CVPixelBufferGetWidthOfPlane(pb, 1);
+    int bw = 240, bh = 180;
+    int bx = (mode == 8) ? (300 + step * 8) : 840;
+    int by = (mode == 8) ? 450 : (150 + step * 8);
+    if (yp) {
+        uint16_t bg16 = (uint16_t)(yBg << 6);
+        for (int y = 0; y < yh; y++) { uint16_t *row = yp + (size_t)y * ys; for (int x = 0; x < w; x++) row[x] = bg16; }
+        for (int y = by; y < by + bh && y < yh; y++) { uint16_t *row = yp + (size_t)y * ys; int ly = y - by; for (int x = bx; x < bx + bw && x < w; x++) { int lx = x - bx; int chk = (((lx / 16) ^ (ly / 16)) & 1); row[x] = (uint16_t)((chk ? yMid : yHi) << 6); } }
+    }
+    if (cp) { uint16_t n16 = (uint16_t)(512 << 6); for (int cy = 0; cy < chh; cy++) { uint16_t *row = cp + (size_t)cy * cs; for (int cx = 0; cx < cww; cx++) { row[cx * 2] = n16; row[cx * 2 + 1] = n16; } } }
+    CVPixelBufferUnlockBaseAddress(pb, 0);
+    CVBufferSetAttachment(pb, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_2020, kCVAttachmentMode_ShouldPropagate);
+    CVBufferSetAttachment(pb, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ, kCVAttachmentMode_ShouldPropagate);
+    CVBufferSetAttachment(pb, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_2020, kCVAttachmentMode_ShouldPropagate);
+    return pb;
+}
 static int PXSampleLuma10_6480(CVPixelBufferRef buf, double nx, double ny) {
     if (!buf) return -1;
     if (CVPixelBufferLockBaseAddress(buf, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return -1;
@@ -9158,6 +9227,21 @@ static void outputCallback(void *decompressionOutputRefCon,
             if (!CMTIME_IS_VALID(ptsT6480) || !CMTIME_IS_NUMERIC(ptsT6480)) ptsT6480 = CMClockGetTime(CMClockGetHostTimeClock());
             PXEnqueueFrame(layer, imageBuffer, ptsT6480, dec.framesDecoded);
             return;
+        }
+        if (testPat6477 == 8 || testPat6477 == 9) { // 6496 bewegtes Testmuster durch die echte Pipeline (30 Uniques/s, +8 px/Frame)
+            if ((dec.framesDecoded & 1ULL) == 0) return;
+            static uint64_t tpMoveN6496 = 0;
+            int stepM6496 = (int)((tpMoveN6496++) % 60);
+            CVPixelBufferRef patM6496 = PXMakeMovingPattern6496(testPat6477, 1920, 1080, stepM6496);
+            if (patM6496) {
+                CMTime ptsM6496 = presentationTimeStamp;
+                if (!CMTIME_IS_VALID(ptsM6496) || !CMTIME_IS_NUMERIC(ptsM6496)) ptsM6496 = CMClockGetTime(CMClockGetHostTimeClock());
+                uint64_t uidM6496 = ++g_nextUid6475; g_ownerUid6475 = uidM6496; g_ownerValid6475 = YES;
+                g_pUniqOffer6474++;
+                g_tpMoveStep6496 = stepM6496; g_tpMoveMode6496 = testPat6477;
+                PXFSRMailboxOffer(patM6496, ptsM6496, dec.framesDecoded, layer, uidM6496);
+                return;
+            }
         }
         if (testPat6477 >= 4 && testPat6477 <= 6) { // 6480 Test A: synthetisches PQ-Muster 1920x1080 DURCH die echte Pipeline (Mailbox, 30 Uniques/s)
             if ((dec.framesDecoded & 1ULL) == 0) return;
