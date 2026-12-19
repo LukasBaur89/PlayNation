@@ -3080,11 +3080,21 @@ static NSString *PXFSRShaderSource(void) {
       "    dst.write(float4(hp, 0.0f, 0.0f, 0.0f), ip);\n"
       "}\n"
       "\n"
+      "float px_hp_at6528(texture2d<float, access::read> src, int2 q, int2 mx, float3 w3d) {\n"
+      "    float3 c = src.read(uint2(clamp(q, int2(0), mx))).rgb;\n"
+      "    float3 l = src.read(uint2(clamp(q + int2(-1, 0), int2(0), mx))).rgb;\n"
+      "    float3 r = src.read(uint2(clamp(q + int2( 1, 0), int2(0), mx))).rgb;\n"
+      "    float3 u = src.read(uint2(clamp(q + int2(0, -1), int2(0), mx))).rgb;\n"
+      "    float3 d = src.read(uint2(clamp(q + int2(0,  1), int2(0), mx))).rgb;\n"
+      "    return dot(c, w3d) - 0.25f * (dot(l, w3d) + dot(r, w3d) + dot(u, w3d) + dot(d, w3d));\n"
+      "}\n"
+      "\n"
       "// 6433 + 6526: Detail-Addition je RCAS-Tap (aus HP-Map) + unveraenderte RCAS-Loben (ein Panel-Pass statt drei).\n"
       "kernel void px_rcas_detail(texture2d<float, access::read> base [[texture(0)]],\n"
       "                          texture2d<float, access::sample> hpMap [[texture(1)]],\n"
       "                          texture2d<float, access::write> dst [[texture(2)]],\n"
       "                          texture2d<float, access::sample> gateMap [[texture(3)]],\n"
+      "                          texture2d<float, access::read> hpFallbackSrc [[texture(4)]],\n"
       "                          constant float &sharp [[buffer(0)]],\n"
       "                          constant uint2 &tsize [[buffer(1)]],\n"
       "                          constant float &strength [[buffer(2)]],\n"
@@ -3107,6 +3117,7 @@ static NSString *PXFSRShaderSource(void) {
       "                          constant int &nbrCorrEnable [[buffer(19)]],\n"
       "                          constant float &nbrBeta [[buffer(20)]],\n"
       "                          constant float &nbrSigmaR [[buffer(21)]],\n"
+      "                          constant int &hpFallback [[buffer(22)]],\n"
       "                          uint2 ip [[thread_position_in_grid]]) {\n"
       "    if (ip.x >= tsize.x || ip.y >= tsize.y) return;\n"
       "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -3171,14 +3182,41 @@ static NSString *PXFSRShaderSource(void) {
       "            }\n"
       "        }\n"
       "    }\n"
+      "    float hpU = 0.0f, hpL = 0.0f, hpC = 0.0f, hpR = 0.0f, hpD = 0.0f;\n"
+      "    if (hpFallback != 0) {\n"
+      "        if (p.x >= 2 && p.y >= 2 && p.x <= mx.x - 2 && p.y <= mx.y - 2) {\n"
+      "            const int2 o13[13] = { int2(0,0), int2(-1,0), int2(1,0), int2(0,-1), int2(0,1), int2(-1,-1), int2(1,-1), int2(-1,1), int2(1,1), int2(0,-2), int2(0,2), int2(-2,0), int2(2,0) };\n"
+      "            float lv[13];\n"
+      "            for (int i = 0; i < 13; i++) { float3 v = hpFallbackSrc.read(uint2(clamp(p + o13[i], int2(0), mx))).rgb; lv[i] = dot(v, w3); }\n"
+      "            float lC = lv[0], lL = lv[1], lR = lv[2], lU = lv[3], lD = lv[4], lUL = lv[5], lUR = lv[6], lDL = lv[7], lDR = lv[8], lUU = lv[9], lD2 = lv[10], lL2 = lv[11], lR2 = lv[12];\n"
+      "            hpU = lU - 0.25f * (lUL + lUR + lUU + lC);\n"
+      "            hpL = lL - 0.25f * (lL2 + lC + lUL + lDL);\n"
+      "            hpC = lC - 0.25f * (lL + lR + lU + lD);\n"
+      "            hpR = lR - 0.25f * (lC + lR2 + lUR + lDR);\n"
+      "            hpD = lD - 0.25f * (lDL + lDR + lD2 + lC);\n"
+      "        } else {\n"
+      "            hpU = px_hp_at6528(hpFallbackSrc, clamp(p + int2(0, -1), int2(0), mx), mx, w3);\n"
+      "            hpL = px_hp_at6528(hpFallbackSrc, clamp(p + int2(-1, 0), int2(0), mx), mx, w3);\n"
+      "            hpC = px_hp_at6528(hpFallbackSrc, clamp(p, int2(0), mx), mx, w3);\n"
+      "            hpR = px_hp_at6528(hpFallbackSrc, clamp(p + int2(1, 0), int2(0), mx), mx, w3);\n"
+      "            hpD = px_hp_at6528(hpFallbackSrc, clamp(p + int2(0, 1), int2(0), mx), mx, w3);\n"
+      "        }\n"
+      "        hpU = float(half(hpU)); hpL = float(half(hpL)); hpC = float(half(hpC)); hpR = float(half(hpR)); hpD = float(half(hpD));\n"
+      "    }\n"
       "    float3 taps[5];\n"
       "    for (int ti = 0; ti < 5; ti++) {\n"
       "        int2 tp = clamp(p + offs[ti], int2(0), mx);\n"
       "        float3 h;\n"
       "        if (spEnable != 0) { h = (ti == 2) ? eFilt : base9[crossIdx[ti]]; } else { h = base.read(uint2(tp)).rgb; }\n"
-      "        float2 tuv = (float2(tp) + 0.5f) / float2(tsize);\n"
-      "        float2 auv = clamp(tuv + warp, abs(warp) * 0.5, 1.0 - abs(warp) * 0.5); // wie 6429\n"
-      "        float hpRaw = hpMap.sample(s, auv).r;\n"
+      "        float hpRaw;\n"
+      "        if (hpFallback != 0) {\n"
+      "            float hv = (ti == 0) ? hpU : (ti == 1) ? hpL : (ti == 2) ? hpC : (ti == 3) ? hpR : hpD;\n"
+      "            hpRaw = float(half(hv));\n"
+      "        } else {\n"
+      "            float2 tuv = (float2(tp) + 0.5f) / float2(tsize);\n"
+      "            float2 auv = clamp(tuv + warp, abs(warp) * 0.5, 1.0 - abs(warp) * 0.5); // wie 6429\n"
+      "            hpRaw = hpMap.sample(s, auv).r;\n"
+      "        }\n"
       "        float detail = hpRaw * strength;\n"
       "        float kept = sign(detail) * fmax(fabs(detail) - floorAmt, 0.0f);\n"
       "        kept *= sDet; // 6520 Struktur-Gate (Map): flach -> detFlatScale, Struktur -> detEdgeScale\n"
@@ -5734,12 +5772,12 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                       }
                       if (ptOn6525) { PXPT6525Commit6525(cb, 4); cb = [_queue commandBuffer]; } // 6525 Split CB5 Filter/Gate -> CB6 Detail/RCAS
                       float rcasPrefF6433 = 0.2f; { NSNumber *rcasNumF = [udC objectForKey:@"px.fsr1Sharpness"]; if (rcasNumF) rcasPrefF6433 = [rcasNumF floatValue]; if (rcasPrefF6433 < -0.6f) rcasPrefF6433 = -0.6f; if (rcasPrefF6433 > 1.0f) rcasPrefF6433 = 1.0f; } if (shed6487) rcasPrefF6433 = 1.0f; // 6433/6487
-                      // 6526 Unified Detail/RCAS: Detailquelle = Piper (frisch) oder Fallback _texRcas (Spatial-Output), HP-Map R16F; Detail/RCAS laeuft immer.
+                      // 6526/6528 Unified Detail/RCAS: Piper-Pfad nutzt gecachte HP-Map (R16F, nur neue Generation); Fallback berechnet 5 HP-Werte lokal im RCAS-Kernel aus _texRcas (kein Map-Pass, keine _texFallbackHP6526).
                       BOOL piperFresh6526 = (aiTex && useAmt > 0.001f);
-                      BOOL fallbackReady6526 = (!piperFresh6526 && pipAmt > 0.001f);
+                      BOOL localFallback6526 = NO;
                       id<MTLTexture> hpMap6526 = nil; BOOL hpFromPiper6526 = NO; BOOL hpBuilt6526 = NO;
-                      if ((piperFresh6526 || fallbackReady6526) && _detailMapPipe6526 && _rcasDetailPipe && _texRcas && _texFinal && rcasPrefF6433 < 0.999f && ![[NSUserDefaults standardUserDefaults] boolForKey:@"px.debugColors"]) {
-                          if (piperFresh6526) {
+                      if (_rcasDetailPipe && _texRcas && _texFinal && rcasPrefF6433 < 0.999f && ![[NSUserDefaults standardUserDefaults] boolForKey:@"px.debugColors"]) {
+                          if (piperFresh6526 && _detailMapPipe6526) {
                               uint64_t pg6526 = PXPiperGen();
                               if (!_texPiperHP6526 || _texPiperHP6526.width != aiTex.width || _texPiperHP6526.height != aiTex.height) { _texPiperHP6526 = PXMakeHP6526(_device, aiTex.width, aiTex.height); _piperHPValid6526 = NO; }
                               if (_texPiperHP6526 && (!_piperHPValid6526 || pg6526 != _piperHPGen6526)) {
@@ -5748,16 +5786,11 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                               }
                               if (_texPiperHP6526) { hpMap6526 = _texPiperHP6526; hpFromPiper6526 = YES; if (!hpBuilt6526) g_texHPMode6526 = 1; }
                           }
-                          if (!hpMap6526 && fallbackReady6526) {
-                              if (!_texFallbackHP6526 || _texFallbackHP6526.width != (NSUInteger)outW || _texFallbackHP6526.height != (NSUInteger)outH) { _texFallbackHP6526 = PXMakeHP6526(_device, (NSUInteger)outW, (NSUInteger)outH); }
-                              if (_texFallbackHP6526) {
-                                  enc = [cb computeCommandEncoder]; [enc setTexture:_texRcas atIndex:0]; [enc setTexture:_texFallbackHP6526 atIndex:1]; [self dispatch:enc pipe:_detailMapPipe6526 w:outW h:outH]; [enc endEncoding]; // 6526 HP-Map Fallback aus _texRcas (Spatial-Output vor Bilateral)
-                                  hpMap6526 = _texFallbackHP6526; hpBuilt6526 = YES; g_texHPBuilds6526++; g_texHPFallback6526++; g_texHPMode6526 = 3;
-                              }
-                          }
+                          if (!hpMap6526 && pipAmt > 0.001f) { localFallback6526 = YES; g_texHPMode6526 = 3; } // 6528: lokaler HP aus _texRcas im RCAS-Kernel, kein Map-Build/Zaehler
                       }
-                      if (hpMap6526 && _rcasDetailPipe && _texRcas && _texFinal && rcasPrefF6433 < 0.999f && ![[NSUserDefaults standardUserDefaults] boolForKey:@"px.debugColors"]) { // 6526 ein Pass: Detail (HP-Map) + RCAS
+                      if ((hpMap6526 || localFallback6526) && _rcasDetailPipe && _texRcas && _texFinal && rcasPrefF6433 < 0.999f && ![[NSUserDefaults standardUserDefaults] boolForKey:@"px.debugColors"]) { // 6526/6528 ein Pass: Detail (HP-Map oder lokal) + RCAS
                           float useAmtEff6526 = hpFromPiper6526 ? useAmt : pipAmt;
+                          int hpFallback6526 = localFallback6526 ? 1 : 0;
                           float sharpF6433 = exp2f(-rcasPrefF6433);
                           float detFloorF6433 = [udC objectForKey:@"px.detailFloor"] ? [udC floatForKey:@"px.detailFloor"] : 0.002f;
                           float wvF6433[2] = { 0.0f, 0.0f };
@@ -5782,9 +5815,10 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                           float nbrSigR6522 = [udC objectForKey:@"px.texFusedNeighborSigmaR"] ? [udC floatForKey:@"px.texFusedNeighborSigmaR"] : 0.012f;
                           enc = [cb computeCommandEncoder];
                           [enc setTexture:stage2Base6518 atIndex:0];
-                          [enc setTexture:hpMap6526 atIndex:1];
+                          [enc setTexture:(hpMap6526 ? hpMap6526 : _texRcas) atIndex:1];
                           [enc setTexture:_texFinal atIndex:2];
                           [enc setTexture:(_texGateMap6520 ? _texGateMap6520 : stage2Base6518) atIndex:3];
+                          [enc setTexture:_texRcas atIndex:4]; // 6528 Fallback-HP-Quelle (nur bei hpFallback=1 gelesen)
                           [enc setBytes:&sharpF6433 length:sizeof(sharpF6433) atIndex:0];
                           [enc setBytes:&oszF6433 length:sizeof(oszF6433) atIndex:1];
                           [enc setBytes:&useAmtEff6526 length:sizeof(useAmtEff6526) atIndex:2];
@@ -5807,6 +5841,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                           [enc setBytes:&nbrCorr6522 length:sizeof(nbrCorr6522) atIndex:19];
                           [enc setBytes:&nbrBeta6522 length:sizeof(nbrBeta6522) atIndex:20];
                           [enc setBytes:&nbrSigR6522 length:sizeof(nbrSigR6522) atIndex:21];
+                          [enc setBytes:&hpFallback6526 length:sizeof(hpFallback6526) atIndex:22]; // 6528 lokaler Fallback-HP
                           [self dispatch:enc pipe:_rcasDetailPipe w:outW h:outH]; // 6433
                           [enc endEncoding];
                           fused6433 = YES;
