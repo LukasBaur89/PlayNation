@@ -308,7 +308,7 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"hdrTestPattern"] || [k isEqualToString:@"px.hdrTestPattern"]) { // 6477 PQ-Testmuster (0=aus, 1=Grau-Patches, 2=Grau-Rampe, 3=Farb-Patches)
             int m = [v intValue];
             if (m < 0) m = 0;
-            if (m > 9) m = 9;
+            if (m > 11) m = 11; // 6498: Scroll-Testmuster 10/11
             [ud2 setInteger:m forKey:@"px.hdrTestPattern"];
         } else if ([k isEqualToString:@"piperFreeze"] || [k isEqualToString:@"px.piperFreeze"]) { // 6483 A/B: Piper-Updates einfrieren (letztes gueltiges Ergebnis bleibt)
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.piperFreeze"];
