@@ -308,7 +308,7 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"hdrTestPattern"] || [k isEqualToString:@"px.hdrTestPattern"]) { // 6477 PQ-Testmuster (0=aus, 1=Grau-Patches, 2=Grau-Rampe, 3=Farb-Patches)
             int m = [v intValue];
             if (m < 0) m = 0;
-            if (m > 18) m = 18; // 6511: zusaetzlich ColorChecker-24+Referenzen Modus 18
+            if (m > 17) m = 17; // 6514: Modus 18 deaktiviert (Crash-Verdacht 6511/6513; Daten bereits gemessen)
             [ud2 setInteger:m forKey:@"px.hdrTestPattern"];
         } else if ([k isEqualToString:@"piperFreeze"] || [k isEqualToString:@"px.piperFreeze"]) { // 6483 A/B: Piper-Updates einfrieren (letztes gueltiges Ergebnis bleibt)
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.piperFreeze"];
@@ -1057,7 +1057,7 @@ static NSString *PXFSRShaderSource(void) {
       "    float B = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_;\n"
       "    float C = sqrt(A * A + B * B);\n"
       "    float h = atan2(B, A);\n"
-      "    const float D2R = 0.0174532925199433;\n"
+      "    float D2R = 0.0174532925199433;\n"
       "    float d1 = h - 83.0 * D2R; d1 = atan2(sin(d1), cos(d1));\n"
       "    float d2 = h - 125.0 * D2R; d2 = atan2(sin(d2), cos(d2));\n"
       "    float d3 = h - 225.0 * D2R; d3 = atan2(sin(d3), cos(d3));\n"
@@ -2733,6 +2733,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     atomic_init(&_aiWriteIdx, 0);
     NSError *err = nil;
     id<MTLLibrary> lib = [_device newLibraryWithSource:PXFSRShaderSource() options:nil error:&err];
+    { NSString *serr = lib ? @"ok" : ([NSString stringWithFormat:@"FAIL: %@", err.localizedDescription ?: @"?"]); NSString *sd = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject]; if (sd.length) [serr writeToFile:[sd stringByAppendingPathComponent:@"shader_err.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil]; } // 6514
     if (!lib) {
         os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[FSR] Shader compile failed: %{public}@", err.localizedDescription);
         return self;
