@@ -130,6 +130,7 @@ public final class PiperSRBridge {
     private var lastGen: UInt64 = 0
     public var latestPixelBuffer: CVPixelBuffer?
     public var latestDivisor: UInt64 = 1
+    public var latestGen: UInt64 = 0 // 6526 monotone Generation fuer HP-Map-Cache
     public var ok: Bool = false
     public var lastMs: Double = 0
     public var inW = 0
@@ -306,6 +307,7 @@ public final class PiperSRBridge {
                     let div = self.lastGen == 0 ? 1 : max(1, myGen &- self.lastGen)
                     self.latestDivisor = div
                     self.lastGen = myGen
+                    self.latestGen = myGen // 6526
                     self.ok = true
                 }
             }
@@ -326,6 +328,9 @@ public func PXPiperLatest() -> CVPixelBuffer? { sharedPiperBridge?.latestPixelBu
 
 @_cdecl("PXPiperDivisor")
 public func PXPiperDivisor() -> UInt64 { sharedPiperBridge?.latestDivisor ?? 1 }
+
+@_cdecl("PXPiperGen") // 6526
+public func PXPiperGen() -> UInt64 { sharedPiperBridge?.latestGen ?? 0 }
 
 @_cdecl("PXPiperOK")
 public func PXPiperOK() -> Int32 { (sharedPiperBridge?.ok ?? false) ? 1 : 0 }

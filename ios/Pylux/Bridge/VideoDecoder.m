@@ -529,6 +529,15 @@ static int PXGateStatsPrepare6520(BOOL enabled, BOOL startNew) {
 
 // 6523 Neutraler Store-Fast-Path: Auswahl nur bei exakt neutralen Look-Parametern (bit-identische Ausgabe).
 static int g_storeNeutralSel6523 = 0;
+static int g_texHPMode6526 = 0, g_texHPFallback6526 = 0; // 6526 Unified Detail/RCAS Diagnose (0 aus, 1 Piper-Cache, 2 Piper-Neuaufbau, 3 Fallback _texRcas)
+static unsigned long long g_texHPBuilds6526 = 0;
+static id<MTLTexture> PXMakeHP6526(id<MTLDevice> dev, NSUInteger w, NSUInteger h) { // 6526 R16F HP-Detailmap
+    if (!dev || w == 0 || h == 0) return nil;
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:w height:h mipmapped:NO];
+    d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    d.storageMode = MTLStorageModePrivate;
+    return [dev newTextureWithDescriptor:d];
+}
 static id<MTLComputePipelineState> PXSelectStorePipe6523(id<MTLComputePipelineState> linPipe, id<MTLComputePipelineState> neutralPipe) {
     if (!linPipe || !neutralPipe) return linPipe;
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
@@ -3053,9 +3062,27 @@ static NSString *PXFSRShaderSource(void) {
      "    dst.write(float4(saturate(pix), 1.0), ip);\n"
      "}\n"
      "\n"
-      "// 6433: Detail-Addition je RCAS-Tap + unveraenderte RCAS-Loben (ein Panel-Pass statt drei).\n"
+      "// 6526: High-Pass-Detailmap der Detailquelle (R16F, 5 Texel read); ein bilineares Sample davon entspricht (al-blur) des alten Shaders.\n"
+      "kernel void px_detailmap(texture2d<float, access::read> src [[texture(0)]],\n"
+      "                         texture2d<float, access::write> dst [[texture(1)]],\n"
+      "                         uint2 ip [[thread_position_in_grid]]) {\n"
+      "    uint2 dsz = uint2(dst.get_width(), dst.get_height());\n"
+      "    uint2 ssz = uint2(src.get_width(), src.get_height());\n"
+      "    if (ip.x >= dsz.x || ip.y >= dsz.y || dsz.x != ssz.x || dsz.y != ssz.y) return;\n"
+      "    uint2 mx = ssz - 1u;\n"
+      "    uint2 l = uint2(ip.x > 0u ? ip.x - 1u : 0u, ip.y);\n"
+      "    uint2 r = uint2(ip.x < mx.x ? ip.x + 1u : mx.x, ip.y);\n"
+      "    uint2 u = uint2(ip.x, ip.y > 0u ? ip.y - 1u : 0u);\n"
+      "    uint2 d = uint2(ip.x, ip.y < mx.y ? ip.y + 1u : mx.y);\n"
+      "    float3 w3d = float3(0.2126f, 0.7152f, 0.0722f);\n"
+      "    float lc = dot(src.read(ip).rgb, w3d);\n"
+      "    float hp = lc - 0.25f * (dot(src.read(l).rgb, w3d) + dot(src.read(r).rgb, w3d) + dot(src.read(u).rgb, w3d) + dot(src.read(d).rgb, w3d));\n"
+      "    dst.write(float4(hp, 0.0f, 0.0f, 0.0f), ip);\n"
+      "}\n"
+      "\n"
+      "// 6433 + 6526: Detail-Addition je RCAS-Tap (aus HP-Map) + unveraenderte RCAS-Loben (ein Panel-Pass statt drei).\n"
       "kernel void px_rcas_detail(texture2d<float, access::read> base [[texture(0)]],\n"
-      "                          texture2d<float, access::sample> ai [[texture(1)]],\n"
+      "                          texture2d<float, access::sample> hpMap [[texture(1)]],\n"
       "                          texture2d<float, access::write> dst [[texture(2)]],\n"
       "                          texture2d<float, access::sample> gateMap [[texture(3)]],\n"
       "                          constant float &sharp [[buffer(0)]],\n"
@@ -3085,8 +3112,6 @@ static NSString *PXFSRShaderSource(void) {
       "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
       "    float3 w3 = float3(0.2126f, 0.7152f, 0.0722f);\n"
       "    int2 p = int2(ip); int2 mx = int2(tsize) - 1;\n"
-      "    float2 aisz = float2((float)ai.get_width(), (float)ai.get_height());\n"
-      "    float2 pt = 1.0f / aisz;\n"
       "    const int2 offs[5] = { int2(0,-1), int2(-1,0), int2(0,0), int2(1,0), int2(0,1) };\n"
       "    float2 guv = (float2(ip) + 0.5) / float2(tsize);\n"
       "    float2 gpx = 1.0 / float2(tsize);\n"
@@ -3153,10 +3178,8 @@ static NSString *PXFSRShaderSource(void) {
       "        if (spEnable != 0) { h = (ti == 2) ? eFilt : base9[crossIdx[ti]]; } else { h = base.read(uint2(tp)).rgb; }\n"
       "        float2 tuv = (float2(tp) + 0.5f) / float2(tsize);\n"
       "        float2 auv = clamp(tuv + warp, abs(warp) * 0.5, 1.0 - abs(warp) * 0.5); // wie 6429\n"
-      "        float al = dot(ai.sample(s, auv).rgb, w3);\n"
-      "        float blur = dot(ai.sample(s, auv + float2(-pt.x, 0.0f)).rgb, w3) + dot(ai.sample(s, auv + float2(pt.x, 0.0f)).rgb, w3) + dot(ai.sample(s, auv + float2(0.0f, -pt.y)).rgb, w3) + dot(ai.sample(s, auv + float2(0.0f, pt.y)).rgb, w3);\n"
-      "        blur *= 0.25f;\n"
-      "        float detail = (al - blur) * strength;\n"
+      "        float hpRaw = hpMap.sample(s, auv).r;\n"
+      "        float detail = hpRaw * strength;\n"
       "        float kept = sign(detail) * fmax(fabs(detail) - floorAmt, 0.0f);\n"
       "        kept *= sDet; // 6520 Struktur-Gate (Map): flach -> detFlatScale, Struktur -> detEdgeScale\n"
       "        float bd6434 = min(min((float)tp.x, (float)tp.y), min((float)(mx.x - tp.x), (float)(mx.y - tp.y)));\n"
@@ -3734,6 +3757,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _copyHdrPipe;
     id<MTLComputePipelineState> _detailPipe;
     id<MTLComputePipelineState> _rcasDetailPipe; // 6433
+    id<MTLComputePipelineState> _detailMapPipe6526; // 6526 HP-Detailmap
     CVPixelBufferRef _frozen;
     void *_nisHandle;
     int _nisCfgInW, _nisCfgInH, _nisCfgOutW, _nisCfgOutH;
@@ -3761,6 +3785,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLTexture> _texDenSpatial6518, _texDenTemporalA6518, _texDenTemporalB6518; BOOL _texDenTemporalValid6518; CFAbsoluteTime _texDenTemporalLastT6518; // 6518 TIE
     id<MTLComputePipelineState> _gateMapPipe6520, _gateStatsPipe6520; id<MTLTexture> _texGateMap6520; // 6520 Auto-Gate
     id<MTLComputePipelineState> _storeNeutralPipe6523; // 6523 neutraler Store-Fast-Path
+    id<MTLTexture> _texPiperHP6526, _texFallbackHP6526; // 6526 HP-Detailmaps (R16F)
+    uint64_t _piperHPGen6526; BOOL _piperHPValid6526; // 6526 Piper-Generation/Gueltigkeit der HP-Map
     id<MTLFXSpatialScaler> _scaler;
     CVMetalTextureCacheRef _texCache;
     id<MTLTexture> _texYUV, _texYUV2; BOOL _yuvFlip; // 6421 Pingpong
@@ -3915,6 +3941,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _p010Pipe = [self pipeline:lib name:@"px_store_p010"];
     _rcasPipe = [self pipeline:lib name:@"px_rcas"]; // 6433 Basis
     _rcasDetailPipe = [self pipeline:lib name:@"px_rcas_detail"]; // 6433 Detail+RCAS fusioniert
+    _detailMapPipe6526 = [self pipeline:lib name:@"px_detailmap"]; // 6526 HP-Detailmap
     _copyHdrPipe = [self pipeline:lib name:@"px_copy_hdr16"];
     _tmpPipe = [self pipeline:lib name:@"px_temporal_accum"]; // 6324 (nur mit px.temporalAA genutzt)
     _flowPipe = [self pipeline:lib name:@"px_temporal_accum_flow"]; // 6328
@@ -4387,6 +4414,7 @@ extern void PXVisionSubmit(CVPixelBufferRef src, int32_t acc, int32_t frameNo); 
 extern void PXPiperSubmit(CVPixelBufferRef src); // 6398
 extern CVPixelBufferRef PXPiperLatest(void);
 extern uint64_t PXPiperDivisor(void);
+extern uint64_t PXPiperGen(void); // 6526 monotone Piper-Generation
 extern int32_t PXPiperOK(void);
 extern double PXPiperMs(void);
 extern int32_t PXPiperInW(void);
@@ -4599,6 +4627,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         BOOL ptOn6525 = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.perfPassTiming"]; double ptT1_6525 = 0.0; // 6525 Diagnose-Split
         if (ptOn6525 && !g_ptLastWasOn6525) { for (int pi6525 = 0; pi6525 < 8; pi6525++) g_ptPhaseMs6525[pi6525] = 0.0; g_ptPhaseMask6525 = 0; g_ptUpdates6525 = 0; g_ptCpu1Ms6525 = 0.0; g_ptCpu2Ms6525 = 0.0; }
         g_ptLastWasOn6525 = ptOn6525 ? 1 : 0; g_ptEnabledLast6525 = ptOn6525 ? 1 : 0;
+        g_texHPMode6526 = 0; // 6526 HP-Detailmap-Modus je Frame
         int sw = (int)CVPixelBufferGetWidth(src);
         int sh = (int)CVPixelBufferGetHeight(src);
         if (sw <= 0 || sh <= 0) { if (completion) completion(nil); return nil; } // 6428
@@ -5632,11 +5661,34 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                       }
                       if (ptOn6525) { PXPT6525Commit6525(cb, 4); cb = [_queue commandBuffer]; } // 6525 Split CB5 Filter/Gate -> CB6 Detail/RCAS
                       float rcasPrefF6433 = 0.2f; { NSNumber *rcasNumF = [udC objectForKey:@"px.fsr1Sharpness"]; if (rcasNumF) rcasPrefF6433 = [rcasNumF floatValue]; if (rcasPrefF6433 < -0.6f) rcasPrefF6433 = -0.6f; if (rcasPrefF6433 > 1.0f) rcasPrefF6433 = 1.0f; } if (shed6487) rcasPrefF6433 = 1.0f; // 6433/6487
-                      if (aiTex && useAmt > 0.001f && _rcasDetailPipe && _texRcas && _texFinal && rcasPrefF6433 < 0.999f && ![[NSUserDefaults standardUserDefaults] boolForKey:@"px.debugColors"]) { // 6433 ein Pass: Detail+RCAS
+                      // 6526 Unified Detail/RCAS: Detailquelle = Piper (frisch) oder Fallback _texRcas (Spatial-Output), HP-Map R16F; Detail/RCAS laeuft immer.
+                      BOOL piperFresh6526 = (aiTex && useAmt > 0.001f);
+                      BOOL fallbackReady6526 = (!piperFresh6526 && pipAmt > 0.001f);
+                      id<MTLTexture> hpMap6526 = nil; BOOL hpFromPiper6526 = NO; BOOL hpBuilt6526 = NO;
+                      if ((piperFresh6526 || fallbackReady6526) && _detailMapPipe6526 && _rcasDetailPipe && _texRcas && _texFinal && rcasPrefF6433 < 0.999f && ![[NSUserDefaults standardUserDefaults] boolForKey:@"px.debugColors"]) {
+                          if (piperFresh6526) {
+                              uint64_t pg6526 = PXPiperGen();
+                              if (!_texPiperHP6526 || _texPiperHP6526.width != aiTex.width || _texPiperHP6526.height != aiTex.height) { _texPiperHP6526 = PXMakeHP6526(_device, aiTex.width, aiTex.height); _piperHPValid6526 = NO; }
+                              if (_texPiperHP6526 && (!_piperHPValid6526 || pg6526 != _piperHPGen6526)) {
+                                  enc = [cb computeCommandEncoder]; [enc setTexture:aiTex atIndex:0]; [enc setTexture:_texPiperHP6526 atIndex:1]; [self dispatch:enc pipe:_detailMapPipe6526 w:(int)aiTex.width h:(int)aiTex.height]; [enc endEncoding]; // 6526 HP-Map aus Piper (nur neue Generation)
+                                  _piperHPGen6526 = pg6526; _piperHPValid6526 = YES; hpBuilt6526 = YES; g_texHPBuilds6526++; g_texHPMode6526 = 2;
+                              }
+                              if (_texPiperHP6526) { hpMap6526 = _texPiperHP6526; hpFromPiper6526 = YES; if (!hpBuilt6526) g_texHPMode6526 = 1; }
+                          }
+                          if (!hpMap6526 && fallbackReady6526) {
+                              if (!_texFallbackHP6526 || _texFallbackHP6526.width != (NSUInteger)outW || _texFallbackHP6526.height != (NSUInteger)outH) { _texFallbackHP6526 = PXMakeHP6526(_device, (NSUInteger)outW, (NSUInteger)outH); }
+                              if (_texFallbackHP6526) {
+                                  enc = [cb computeCommandEncoder]; [enc setTexture:_texRcas atIndex:0]; [enc setTexture:_texFallbackHP6526 atIndex:1]; [self dispatch:enc pipe:_detailMapPipe6526 w:outW h:outH]; [enc endEncoding]; // 6526 HP-Map Fallback aus _texRcas (Spatial-Output vor Bilateral)
+                                  hpMap6526 = _texFallbackHP6526; hpBuilt6526 = YES; g_texHPBuilds6526++; g_texHPFallback6526++; g_texHPMode6526 = 3;
+                              }
+                          }
+                      }
+                      if (hpMap6526 && _rcasDetailPipe && _texRcas && _texFinal && rcasPrefF6433 < 0.999f && ![[NSUserDefaults standardUserDefaults] boolForKey:@"px.debugColors"]) { // 6526 ein Pass: Detail (HP-Map) + RCAS
+                          float useAmtEff6526 = hpFromPiper6526 ? useAmt : pipAmt;
                           float sharpF6433 = exp2f(-rcasPrefF6433);
                           float detFloorF6433 = [udC objectForKey:@"px.detailFloor"] ? [udC floatForKey:@"px.detailFloor"] : 0.002f;
                           float wvF6433[2] = { 0.0f, 0.0f };
-                          if (aiTex != _texSpatOut && _detailWarpPipe) { float wMulF = [udC objectForKey:@"px.tempPiperWarp"] ? [udC floatForKey:@"px.tempPiperWarp"] : -1.0f; wvF6433[0] = _piperAccX * wMulF / (float)outW; wvF6433[1] = _piperAccY * wMulF / (float)outH; } // 6401 Piper-Warp wie bisher
+                          if (hpFromPiper6526 && aiTex != _texSpatOut && _detailWarpPipe) { float wMulF = [udC objectForKey:@"px.tempPiperWarp"] ? [udC floatForKey:@"px.tempPiperWarp"] : -1.0f; wvF6433[0] = _piperAccX * wMulF / (float)outW; wvF6433[1] = _piperAccY * wMulF / (float)outH; } // 6401 Piper-Warp wie bisher (Fallback: 0)
                           uint32_t oszF6433[2] = { (uint32_t)outW, (uint32_t)outH };
                           int adDet6519 = [udC objectForKey:@"px.texAdaptiveDetail"] ? (int)[udC integerForKey:@"px.texAdaptiveDetail"] : 1;
                           int adRcas6519 = [udC objectForKey:@"px.texAdaptiveRCAS"] ? (int)[udC integerForKey:@"px.texAdaptiveRCAS"] : 1;
@@ -5657,12 +5709,12 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                           float nbrSigR6522 = [udC objectForKey:@"px.texFusedNeighborSigmaR"] ? [udC floatForKey:@"px.texFusedNeighborSigmaR"] : 0.012f;
                           enc = [cb computeCommandEncoder];
                           [enc setTexture:stage2Base6518 atIndex:0];
-                          [enc setTexture:aiTex atIndex:1];
+                          [enc setTexture:hpMap6526 atIndex:1];
                           [enc setTexture:_texFinal atIndex:2];
                           [enc setTexture:(_texGateMap6520 ? _texGateMap6520 : stage2Base6518) atIndex:3];
                           [enc setBytes:&sharpF6433 length:sizeof(sharpF6433) atIndex:0];
                           [enc setBytes:&oszF6433 length:sizeof(oszF6433) atIndex:1];
-                          [enc setBytes:&useAmt length:sizeof(useAmt) atIndex:2];
+                          [enc setBytes:&useAmtEff6526 length:sizeof(useAmtEff6526) atIndex:2];
                           [enc setBytes:&detFloorF6433 length:sizeof(detFloorF6433) atIndex:3];
                           [enc setBytes:&wvF6433 length:sizeof(wvF6433) atIndex:4];
                           [enc setBytes:&adDet6519 length:sizeof(adDet6519) atIndex:5];
@@ -8930,6 +8982,7 @@ static void PXPerfTickSample(void) {
         @"lookRefTone": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookRefTone"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookRefTone"] : 0.0), // 6516
         @"paeOn": @(g_paeOn6517), @"paeN": @(g_paeN6517), @"paeConf": @(g_paeConf6517), @"paeStrength": @(g_paeStrength6517), @"paeTarget": @(g_paeTargetStr6517), @"paeValid": @(g_paeValid6517), @"paeWsX": @(g_paeWsX6517), @"paeWsY": @(g_paeWsY6517), @"paeMeasX": @(g_paeMeasX6517), @"paeMeasY": @(g_paeMeasY6517), @"paeDxy": @(g_paeDxyFull6517), @"paeSpread": @(g_paeSpread6517), @"paeGainR": @(g_paeGainR6517), @"paeGainB": @(g_paeGainB6517), @"paeP10": @(g_paeP10_6517), @"paeP50": @(g_paeP50_6517), @"paeP90": @(g_paeP90_6517), @"paeP99": @(g_paeP99_6517), @"paeChroma": @(g_paeChroma6517), @"paeVeg": @(g_paeVeg6517), @"paeSky": @(g_paeSky6517), @"paeSkin": @(g_paeSkin6517), @"paeNeutralFrac": @(g_paeNeutralFrac6517), @"paeCut": @(g_paeCut6517), @"paeUpdates": @(g_paeUpdates6517), // 6517 PAE
         @"ptEnabled": @(g_ptEnabledLast6525), @"ptValid": @(PXPT6525ValidCount()), @"ptPhaseMask": @(g_ptPhaseMask6525), @"ptUpdates": @((double)g_ptUpdates6525), @"ptPreMs": @(g_ptPhaseMs6525[0]), @"ptPostMs": @(g_ptPhaseMs6525[1]), @"ptTemporalMs": @(g_ptPhaseMs6525[2]), @"ptSpatialMs": @(g_ptPhaseMs6525[3]), @"ptFilterMs": @(g_ptPhaseMs6525[4]), @"ptDetailMs": @(g_ptPhaseMs6525[5]), @"ptAnalysisMs": @(g_ptPhaseMs6525[6]), @"ptStoreMs": @(g_ptPhaseMs6525[7]), @"ptTotalGpuMs": @(PXPT6525Total()), @"ptS1CpuMs": @(g_ptCpu1Ms6525), @"ptS2CpuMs": @(g_ptCpu2Ms6525), // 6525 Diagnose-Split-Timing
+        @"texHPMode": @(g_texHPMode6526), @"texHPBuildN": @((double)g_texHPBuilds6526), @"texHPFallbackN": @(g_texHPFallback6526), // 6526 Unified Detail/RCAS HP-Map
         @"storeNeutral": @(g_storeNeutralSel6523), @"storeNeutralFast": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.storeNeutralFast"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.storeNeutralFast"] : 1), @"texNbrDiag": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texNbrDiag"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texNbrDiag"] : 0), // 6523
         @"texGateTL": @(g_gateLowUse6520), @"texGateTH": @(g_gateHighUse6520), @"texGateAuto": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texAutoGate"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texAutoGate"] : 1), @"texGateTLema": @(g_gateTL6520), @"texGateTHema": @(g_gateTH6520), @"texG50": @(g_gateG50_6520), @"texG85": @(g_gateG85_6520), @"texGateMean": @(g_gateMean6520), @"texGateP25": @(g_gateP25_6520), @"texGateP50": @(g_gateP50_6520), @"texGateP75": @(g_gateP75_6520), @"texGateOpen": @(g_gateOpenFrac6520), @"texGateUpdates": @(g_gateUpdates6520), @"texGateRate": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texGateUpdateRate"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texGateUpdateRate"] : 8), // 6520
         @"texNbrWeightMean": @(g_texNbrWeightMean6522), @"texNbrCorrMean": @(g_texNbrCorrMean6522), @"texNbrDeltaRMS": @(g_texNbrDeltaRMS6522), @"texFusedNeighborCorrection": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texFusedNeighborCorrection"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texFusedNeighborCorrection"] : 1), @"texFusedNeighborBeta": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texFusedNeighborBeta"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texFusedNeighborBeta"] : 0.35), @"texFusedNeighborSigmaR": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texFusedNeighborSigmaR"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texFusedNeighborSigmaR"] : 0.012), // 6522
