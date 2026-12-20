@@ -6629,6 +6629,23 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
             }
         }
 
+        // A45 Diagnose: Zwischenstufen-Dumps fuer EdgeAA/Refine-Varianten. Nur auf expliziten Einmal-Trigger (g_pWantShot/shotflag,
+        // setzt px.freeze=1 und RGBA16F voraus); kein Dauerlauf, keine Allokation im Normalframe.
+        // a45_pre = storeTex unmittelbar VOR EdgeAA/Refine; a45_post = tatsaechliches storeTex NACH EdgeAA/Refine (je Variante).
+        __block id<MTLBuffer> a45PreBuf = nil; __block id<MTLBuffer> a45PostBuf = nil;
+        size_t a45DumpPitch = 0; int a45StageMode = g_a45ModeLastA45;
+        if (g_pWantShot && fz && _intermediateFormat == MTLPixelFormatRGBA16Float && storeTex && storeW > 0 && storeH > 0) {
+            a45DumpPitch = ((size_t)storeW * 8 + 255) & ~(size_t)255; // A45: 256-B-Alignment fuer Texture->Buffer-Blit; JSON fuehrt den echten Pitch
+            a45PreBuf = [_device newBufferWithLength:a45DumpPitch * (size_t)storeH options:MTLResourceStorageModeShared];
+            if (a45PreBuf) {
+                id<MTLBlitCommandEncoder> blitA45pre = [cb blitCommandEncoder];
+                if (blitA45pre) {
+                    [blitA45pre copyFromTexture:storeTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake((NSUInteger)storeW, (NSUInteger)storeH, 1) toBuffer:a45PreBuf destinationOffset:0 destinationBytesPerRow:a45DumpPitch destinationBytesPerImage:a45DumpPitch * (size_t)storeH];
+                    [blitA45pre endEncoding];
+                } else { a45PreBuf = nil; } // A45: fehlender Blit-Encoder -> kein Dump
+            }
+        }
+
         // 6264: kantenbasiertes Anti-Aliasing (SMAA-artig, konservativ).
         // Nur mittlere Kanten werden entlang der Kante geglaettet; Flächen und
         // starke Konturen bleiben unangetastet. Danach laeuft die Entkoernung.
@@ -6903,6 +6920,19 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
                 [enc endEncoding];
                 if (a17SepAAran && storeTex == _texAA) a17DumpSep = YES; // A17: separater Pfad EdgeAA->Refine lief in diesem Frame
                 storeTex = _texRefine;
+            }
+        }
+
+        // A45 Diagnose: Post-Stage-Dump = tatsaechliches storeTex nach EdgeAA/Refine bzw. nach der jeweiligen A45-Variante
+        // (v1: _texRefine aus px_refine auf Originalquelle; v2: _texAA aus px_edgeaa ohne Refine; Original/v3/v4: Fusion _texRefine).
+        if (a45PreBuf && fz && storeTex && storeW > 0 && storeH > 0) {
+            a45PostBuf = [_device newBufferWithLength:a45DumpPitch * (size_t)storeH options:MTLResourceStorageModeShared];
+            if (a45PostBuf) {
+                id<MTLBlitCommandEncoder> blitA45post = [cb blitCommandEncoder];
+                if (blitA45post) {
+                    [blitA45post copyFromTexture:storeTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake((NSUInteger)storeW, (NSUInteger)storeH, 1) toBuffer:a45PostBuf destinationOffset:0 destinationBytesPerRow:a45DumpPitch destinationBytesPerImage:a45DumpPitch * (size_t)storeH];
+                    [blitA45post endEncoding];
+                } else { a45PostBuf = nil; } // A45: fehlender Blit-Encoder -> kein Dump
             }
         }
 
@@ -7455,6 +7485,48 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
                 }
                 aaDumpBufA17 = nil;
             }
+            // A45 Diagnose: Pre- und Post-Stage nur GEMEINSAM in einen Temp-Ordner schreiben; erst wenn alle vier Dateien
+            // vollstaendig sind, wird der Ordner per Rename auf Documents/a45_dump/ umbenannt (kein halber Satz sichtbar;
+            // ein vorheriger gueltiger Dump bleibt bei Schreibfehlern erhalten und wird nur bei Erfolg ersetzt).
+            if (a45PreBuf && a45PostBuf && !doneCb.error) {
+                NSString *docsP45 = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+                if (docsP45.length) {
+                    NSString *finDir45 = [docsP45 stringByAppendingPathComponent:@"a45_dump"];
+                    NSString *tmpDir45 = [docsP45 stringByAppendingPathComponent:@"a45_dump.tmp"];
+                    NSString *oldDir45 = [docsP45 stringByAppendingPathComponent:@"a45_dump.old"];
+                    NSFileManager *fm45 = [NSFileManager defaultManager];
+                    if ([fm45 fileExistsAtPath:tmpDir45]) [fm45 removeItemAtPath:tmpDir45 error:nil];
+                    if ([fm45 fileExistsAtPath:oldDir45]) [fm45 removeItemAtPath:oldDir45 error:nil];
+                    BOOL okD45 = [fm45 createDirectoryAtPath:tmpDir45 withIntermediateDirectories:NO attributes:nil error:nil];
+                    NSData *rawP45 = [NSData dataWithBytes:a45PreBuf.contents length:a45DumpPitch * (size_t)storeH];
+                    NSDictionary *mjP45 = @{ @"w": @(storeW), @"h": @(storeH), @"pitch": @(a45DumpPitch), @"bytesPerPixel": @(8),
+                                             @"format": @"RGBA16F", @"layout": @"RGBA_half_native_le", @"stage": @"pre_edgeaa_refine",
+                                             @"a45Mode": @(a45StageMode), @"frozen": @(YES) };
+                    NSData *mjP45d = [NSJSONSerialization dataWithJSONObject:mjP45 options:0 error:nil];
+                    NSString *pathQ45 = (a45StageMode == 1) ? @"refine_only_px_refine" : ((a45StageMode == 2) ? @"edgeaa_only_px_edgeaa" : ((a45StageMode < 0) ? @"conflict_original" : @"fused_edgeaa_refine"));
+                    NSData *rawQ45 = [NSData dataWithBytes:a45PostBuf.contents length:a45DumpPitch * (size_t)storeH];
+                    NSDictionary *mjQ45 = @{ @"w": @(storeW), @"h": @(storeH), @"pitch": @(a45DumpPitch), @"bytesPerPixel": @(8),
+                                             @"format": @"RGBA16F", @"layout": @"RGBA_half_native_le", @"stage": @"post_edgeaa_refine",
+                                             @"path": pathQ45, @"a45Mode": @(a45StageMode), @"frozen": @(YES) };
+                    NSData *mjQ45d = [NSJSONSerialization dataWithJSONObject:mjQ45 options:0 error:nil];
+                    if (okD45) okD45 = (rawP45 && mjP45d && rawQ45 && mjQ45d
+                                        && [rawP45 writeToFile:[tmpDir45 stringByAppendingPathComponent:@"a45_pre.raw"] atomically:YES]
+                                        && [mjP45d writeToFile:[tmpDir45 stringByAppendingPathComponent:@"a45_pre.json"] atomically:YES]
+                                        && [rawQ45 writeToFile:[tmpDir45 stringByAppendingPathComponent:@"a45_post.raw"] atomically:YES]
+                                        && [mjQ45d writeToFile:[tmpDir45 stringByAppendingPathComponent:@"a45_post.json"] atomically:YES]);
+                    if (okD45) {
+                        if ([fm45 fileExistsAtPath:finDir45]) [fm45 moveItemAtPath:finDir45 toPath:oldDir45 error:nil];
+                        okD45 = [fm45 moveItemAtPath:tmpDir45 toPath:finDir45 error:nil];
+                        if (okD45) { if ([fm45 fileExistsAtPath:oldDir45]) [fm45 removeItemAtPath:oldDir45 error:nil]; }
+                        else if ([fm45 fileExistsAtPath:oldDir45]) { [fm45 moveItemAtPath:oldDir45 toPath:finDir45 error:nil]; } // alten gueltigen Dump wiederherstellen
+                    }
+                    if (!okD45) {
+                        if ([fm45 fileExistsAtPath:tmpDir45]) [fm45 removeItemAtPath:tmpDir45 error:nil];
+                        os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[A45] Dump-Schreibfehler -> Temp-Ordner verworfen, kein neuer Dump");
+                    }
+                }
+            }
+            a45PreBuf = nil; a45PostBuf = nil;
             if (final16BufA23 && !doneCb.error) {
                 NSString *docsF23 = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
                 if (docsF23.length) {
