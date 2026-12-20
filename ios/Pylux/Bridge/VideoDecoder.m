@@ -1203,6 +1203,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.a45DetailFlatGateBypass"]; // A45 Diagnose v3: 0=Original (Default), 1=Detail-Flat-Drosselung aus (sDet=1+gateG*(detEdge-1), GateMap/Chroma bleiben)
                 } else if ([k isEqualToString:@"a45TempAutoExp"] || [k isEqualToString:@"px.a45TempAutoExp"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.a45TempAutoExp"]; // A45 Diagnose v4: 0=Original (px.tempAutoExp, Default), 1=Temporal-AutoExposure an + Scaler-Neubau/History-Reset
+                } else if ([k isEqualToString:@"piperOnA46"] || [k isEqualToString:@"px.piperOnA46"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.piperOnA46"]; // A47 (A46): Piper-Detailpfad 0=aus (Default, Piper/HP-Detail aus Produktionskette entfernt), 1=an (nur nach Domain-Klaerung)
                 } else if ([k isEqualToString:@"renderScalePctA41"] || [k isEqualToString:@"px.renderScalePctA41"]) {
             int rsA41 = [v intValue]; if (rsA41 < 50) rsA41 = 50; if (rsA41 > 100) rsA41 = 100; [ud2 setInteger:rsA41 forKey:@"px.renderScalePctA41"]; // A41 Diagnose: interne Zielaufloesung in Prozent (Default 100)
                 } else if ([k isEqualToString:@"renderScaleAutoA42"] || [k isEqualToString:@"px.renderScaleAutoA42"]) {
@@ -3641,6 +3643,70 @@ static NSString *PXFSRShaderSource(void) {
      "    dst.write(float4(saturate(res), 1.0), ip);\n"
      "}\n"
      "\n"
+      "// A46: HDR-sicherer RCAS-Fallback ohne HP-Map/Detailaddition (Piper aus). Schaerfung adaptiv ueber GateMap\n"
+      "// (rcasFlat/rcasEdge/Chroma-Schutz wie px_rcas_detail). HDR: KEIN saturate auf [0,1]; pro Kanal wird auf eine\n"
+      "// lokale Skala sc=max(max(mx4,e),1.0) normiert (Werte <=1 wie bisher; >1 lokales Maximum), RCAS-Lobe-Limits\n"
+      "// (hitMin/hitMax) arbeiten in dieser normierten [0,1]-Domaene, Ergebnis wird zurueck *sc skaliert und auf\n"
+      "// [0,sc] (lokaler Wertebereich) begrenzt -> Highlights bis 10.0 (10000 nits) bleiben erhalten, kein Overshoot.\n"
+      "inline float px_rcas_channel_a46(float e, float b, float d, float f, float h, float sharpEff) {\n"
+      "    b = max(b, 0.0f); d = max(d, 0.0f); e = max(e, 0.0f); f = max(f, 0.0f); h = max(h, 0.0f);\n"
+      "    float mn4 = min(min(b, d), min(f, h));\n"
+      "    float mx4 = max(max(b, d), max(f, h));\n"
+      "    float sc = max(max(mx4, e), 1.0f); // <=1: unveraendert (sc=1); HDR >1: lokales Maximum als Skala\n"
+      "    float isc = 1.0f / sc;\n"
+      "    float bY = b * isc, dY = d * isc, eY = e * isc, fY = f * isc, hY = h * isc;\n"
+      "    float mn4Y = mn4 * isc, mx4Y = mx4 * isc;\n"
+      "    float hitMin = min(mn4Y, eY) / max(4.0f * mx4Y, 1e-6f);\n"
+      "    float dMax = min(4.0f * mn4Y - 4.0f, -1e-6f);\n"
+      "    float hitMax = (1.0f - max(mx4Y, eY)) / dMax;\n"
+      "    float lobe = max(-hitMin, hitMax);\n"
+      "    lobe = max(-0.1875f, min(lobe, 0.0f)) * sharpEff;\n"
+      "    float rcpL = 1.0f / (4.0f * lobe + 1.0f);\n"
+      "    float resY = (lobe * bY + lobe * dY + lobe * hY + lobe * fY + eY) * rcpL;\n"
+      "    resY = clamp(resY, 0.0f, 1.0f); // Halo-/Overshoot-Schutz im lokalen normierten Bereich; entspricht linear [0, sc]\n"
+      "    return resY * sc;\n"
+      "}\n"
+      "kernel void px_rcas_a46(texture2d<float, access::read> base [[texture(0)]],\n"
+      "                         texture2d<float, access::write> dst [[texture(1)]],\n"
+      "                         texture2d<float, access::sample> gateMap [[texture(2)]],\n"
+      "                         constant float &sharp [[buffer(0)]],\n"
+      "                         constant uint2 &tsize [[buffer(1)]],\n"
+      "                         constant int &adaptRcas [[buffer(2)]],\n"
+      "                         constant float &rcasFlat [[buffer(3)]],\n"
+      "                         constant float &rcasEdge [[buffer(4)]],\n"
+      "                         constant float &gateLow [[buffer(5)]],\n"
+      "                         constant float &gateHigh [[buffer(6)]],\n"
+      "                         constant float &chromaMix [[buffer(7)]],\n"
+      "                         uint2 ip [[thread_position_in_grid]]) {\n"
+      "    if (ip.x >= tsize.x || ip.y >= tsize.y) return;\n"
+      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+      "    int2 p = int2(ip); int2 mx = int2(tsize) - 1;\n"
+      "    float2 guv = (float2(ip) + 0.5) / float2(tsize);\n"
+      "    float2 gpx = 1.0 / float2(tsize);\n"
+      "    float4 gm = gateMap.sample(s, guv);\n"
+      "    float gateL = smoothstep(gateLow, max(gateHigh, gateLow + 1e-6), gm.r);\n"
+      "    float gateG = gateL;\n"
+      "    if (chromaMix > 0.0) {\n"
+      "        float c1 = gateMap.sample(s, clamp(guv + float2(gpx.x, 0.0), float2(0.0), float2(1.0))).g;\n"
+      "        float c2 = gateMap.sample(s, clamp(guv - float2(gpx.x, 0.0), float2(0.0), float2(1.0))).g;\n"
+      "        float c3 = gateMap.sample(s, clamp(guv + float2(0.0, gpx.y), float2(0.0), float2(1.0))).g;\n"
+      "        float c4 = gateMap.sample(s, clamp(guv - float2(0.0, gpx.y), float2(0.0), float2(1.0))).g;\n"
+      "        float cMax = max(gm.g, max(max(c1, c2), max(c3, c4)));\n"
+      "        float chE = smoothstep(0.004, 0.020, cMax);\n"
+      "        gateG = max(gateG, chromaMix * chE);\n"
+      "    }\n"
+      "    float sharpEff = (adaptRcas != 0) ? exp2(-(rcasFlat + gateG * (rcasEdge - rcasFlat))) : sharp;\n"
+      "    float3 cb = base.read(uint2(clamp(p + int2(0, -1), int2(0), mx))).rgb;\n"
+      "    float3 cd = base.read(uint2(clamp(p + int2(-1, 0), int2(0), mx))).rgb;\n"
+      "    float3 ce = base.read(uint2(p)).rgb;\n"
+      "    float3 cf = base.read(uint2(clamp(p + int2(1, 0), int2(0), mx))).rgb;\n"
+      "    float3 ch = base.read(uint2(clamp(p + int2(0, 1), int2(0), mx))).rgb;\n"
+      "    float3 res;\n"
+      "    res.r = px_rcas_channel_a46(ce.r, cb.r, cd.r, cf.r, ch.r, sharpEff);\n"
+      "    res.g = px_rcas_channel_a46(ce.g, cb.g, cd.g, cf.g, ch.g, sharpEff);\n"
+      "    res.b = px_rcas_channel_a46(ce.b, cb.b, cd.b, cf.b, ch.b, sharpEff);\n"
+      "    dst.write(float4(max(res, float3(0.0f)), 1.0f), ip); // HDR-erhaltend: kein saturate auf [0,1]\n"
+      "}\n"
      "inline float px_hash(uint2 p) {\n"
      "    return fract(sin(dot(float2(p), float2(12.9898, 78.233))) * 43758.5453);\n"
      "}\n"
@@ -4205,6 +4271,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _bgraPipe;
     id<MTLComputePipelineState> _p010Pipe;
     id<MTLComputePipelineState> _rcasPipe;
+    id<MTLComputePipelineState> _rcasA46Pipe; // A47 Reset: adaptive HDR-sichere RCAS-A46-Stufe (einzige Schaerfungsstufe)
     id<MTLComputePipelineState> _pqInvPipe;
     id<MTLComputePipelineState> _tonemapPipe;
     id<MTLComputePipelineState> _copyHdrPipe;
@@ -4402,6 +4469,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _bgraPipe = [self pipeline:lib name:@"px_store_bgra"];
     _p010Pipe = [self pipeline:lib name:@"px_store_p010"];
     _rcasPipe = [self pipeline:lib name:@"px_rcas"]; // 6433 Basis
+    _rcasA46Pipe = [self pipeline:lib name:@"px_rcas_a46"]; // A47 Reset: adaptive HDR-sichere RCAS-Stufe
     _rcasDetailPipe = [self pipeline:lib name:@"px_rcas_detail"]; // 6433 Detail+RCAS fusioniert
     _rcasDetailReadPipe = [self pipeline:lib name:@"px_rcas_detail_read"]; // A26: Fallback-HP-Read-Variante
     _detailMapPipe6526 = [self pipeline:lib name:@"px_detailmap"]; // 6526 HP-Detailmap
@@ -5045,6 +5113,10 @@ static uint64_t g_spikeSub0_6445, g_spikeSub1_6445, g_spikeSub2_6445, g_spikeSub
 static float g_gmX6410, g_gmY6410, g_gmErr6410; // 6418: letzte GM-Schaetzung fuer perf.json
 static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfad beschrieben)
 static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; static uint64_t g_rsSeenFrameIDA42 = 0; // A42 DRS-Automatik-Zustand (+ zuletzt gezaehlte Completion-Generation)
+static BOOL PXAutoDRSOnA46(void) { NSNumber *n = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.renderScaleAutoA42"]; return n ? ([n integerValue] != 0) : YES; } // A47 (aus A46): Auto-DRS Default AN; explizit px.renderScaleAutoA42=0 = aus
+static int g_gateMapFreshA46 = 0; // A47: 1 nur wenn GateMap-Pass im aktuellen Frame erfolgreich kodiert wurde (vor jedem Frame zurueckgesetzt)
+static int g_rcasA47Mode = 0; // A47: genutzte Schaerfungsstufe je Frame (1=px_rcas_a46 adaptiv/HDR-sicher, 0=px_rcas-Fallback)
+static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Temporal-Scaler gebaut wurde
 
 - (void)estimateGlobalMotion6410:(CVPixelBufferRef)cur outW:(int)outW outH:(int)outH { // 6418: Methode aus 6410
     float gmPx = _prevGmX, gmPy = _prevGmY; // 6419 EMA-Altwerte
@@ -5123,6 +5195,7 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
         if (ptOn6525 && !g_ptLastWasOn6525) { for (int pi6525 = 0; pi6525 < 8; pi6525++) g_ptPhaseMs6525[pi6525] = 0.0; g_ptPhaseMask6525 = 0; g_ptUpdates6525 = 0; g_ptCpu1Ms6525 = 0.0; g_ptCpu2Ms6525 = 0.0; }
         g_ptLastWasOn6525 = ptOn6525 ? 1 : 0; g_ptEnabledLast6525 = ptOn6525 ? 1 : 0;
         g_texHPMode6526 = 0; // 6526 HP-Detailmap-Modus je Frame
+        g_gateMapFreshA46 = 0; g_rcasA47Mode = 0; // A47: GateMap-Frische + RCAS-Modus je Frame zuruecksetzen
         // A45 Diagnose: Einzelvarianten-Schalter (Default alle 0 = Original). >1 aktiv -> Konflikt, Originalpfad.
         int a45EdgeByp = 0, a45RefByp = 0, a45DetFlatByp = 0, a45TempAutoExp = 0;
         { NSUserDefaults *udA45 = [NSUserDefaults standardUserDefaults];
@@ -5587,7 +5660,7 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
             // 6282: FSR1 EASU als kantenadaptiver 10-Bit-Upscaler (HDR).
             // Ersetzt MetalFX, wenn px.easu=1; bei Problemen einfach auf 0.
             BOOL easuOn = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.easu"]
-                        ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.easu"] : YES;
+                        ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.easu"] : NO; // A47: alter EASU-Only-Pfad (ohne Temporal, linear) Default AUS; EASU nicht Teil der Reset-Pipeline
             if (easuOn && _easuPipe && tenBit) {
                 float c0[4] = { (float)sw / (float)outW, (float)sh / (float)outH,
                                 0.5f * (float)sw / (float)outW - 0.5f,
@@ -5680,12 +5753,20 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
                         if (tRecreate > 0 && _tScaler && _tFrame > 0 && (_tFrame % tRecreate) == 0) _tScaler = nil; // 6369
                         // A45 v4: AutoExposure-Variante -> Scaler bei Moduswechsel neu erzeugen, History sauber zuruecksetzen (reset via _tResetPending)
                         if (_tScaler && g_a45TALastBuiltA45 != a45TempAutoExp) { _tScaler = nil; _reactivePrevSwapPending = NO; _tResetPending = YES; }
+                        // A47 Reset: Temporal-Ausgabe direkt auf Zielgroesse (Panel/DRS) als Default (px.tempOut1080 fehlt -> 0).
+                        // px.tempOut1080=1 schaltet auf 1080p-Zwischenstufe zurueck. Bei Moduswechsel Scaler neu erzeugen + History-Reset,
+                        // damit Descriptor-Ausgabegroesse, outputTexture und _tOut1080 konsistent bleiben.
+                        {
+                            BOOL wantOut1080A47 = [udTS objectForKey:@"px.tempOut1080"] ? [udTS boolForKey:@"px.tempOut1080"] : NO; // A47 Default 0
+                            _tOut1080 = wantOut1080A47;
+                            if (_tScaler && g_a47TOutBuilt != (wantOut1080A47 ? 1 : 0)) { _tScaler = nil; _reactivePrevSwapPending = NO; _tResetPending = YES; }
+                        }
                         if (tsOn && ![udTS boolForKey:@"px.flowAA"]) [self estimateGlobalMotion6410:src outW:outW outH:outH]; // 6418 aus 6410: _prevGmX/Y/Err auch ohne flowAA
                         if (tsOn && !_tFailed && _mvPipe && srcTex && _texRcas) {
                             if (!_tScaler && @available(iOS 16.0, *)) {
                                 MTLFXTemporalScalerDescriptor *tdesc = [[MTLFXTemporalScalerDescriptor alloc] init];
                                 tdesc.inputWidth = sw; tdesc.inputHeight = sh;
-                                _tOut1080 = [udTS objectForKey:@"px.tempOut1080"] ? [udTS boolForKey:@"px.tempOut1080"] : YES; // 6370
+                                // A47: _tOut1080 wurde oben gesetzt (Default 0 = Temporal direkt outW x outH); Descriptor-Ausgabe passend dazu
                                 tdesc.outputWidth = _tOut1080 ? sw : outW; tdesc.outputHeight = _tOut1080 ? sh : outH; // 6370
                                 tdesc.colorTextureFormat = _intermediateFormat;
                                 tdesc.depthTextureFormat = MTLPixelFormatR32Float; // 6358: Parallaxen-Tiefe als R32
@@ -5698,6 +5779,7 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
                                 if ([MTLFXTemporalScalerDescriptor supportsDevice:_device]) _tScaler = [tdesc newTemporalScalerWithDevice:_device];
                                 [udTS setBool:(_tScaler != nil) forKey:@"px.tempScalerOK"];
                                 if (_tScaler) g_a45TALastBuiltA45 = a45TempAutoExp; // A45 v4: gebautes AutoExposure-Flag merken
+                                if (_tScaler) g_a47TOutBuilt = _tOut1080 ? 1 : 0; // A47: gebaute Temporal-Ausgabegroesse merken
                                 if (!_tScaler) _tFailed = YES; // 6360
                                 _tResetPending = YES;
                             }
@@ -5998,7 +6080,8 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
                     // 6433: fused6433 ist Funktions-lokal deklariert (bei preSharpTex)
                     { NSUserDefaults *udC = [NSUserDefaults standardUserDefaults]; // 6400
                       float spatAmt = [udC objectForKey:@"px.tempSpatAmt"] ? [udC floatForKey:@"px.tempSpatAmt"] : 0.6f;
-                      float pipAmt = [udC objectForKey:@"px.tempPiperAmt"] ? [udC floatForKey:@"px.tempPiperAmt"] : 0.0f;
+                      BOOL piperOnA46 = ([[NSUserDefaults standardUserDefaults] integerForKey:@"px.piperOnA46"] != 0); // A47: Piper-Pfad Default AUS (Piper/HP-Detail aus Produktionskette entfernt)
+                      float pipAmt = (piperOnA46 && [udC objectForKey:@"px.tempPiperAmt"]) ? [udC floatForKey:@"px.tempPiperAmt"] : 0.0f; // A47: pipAmt=0 -> kein Feed/Submit/HP-Map/Fallback; Schaerfung nur RCAS-A46
                       id<MTLTexture> aiTex = nil; float useAmt = 0.0f;
                       if (useTemp && pipAmt > 0.001f && !shed6487) { // 6402 Piper auch Zwei-Stufen; 6487 unter Druck aus
                           int pw = PXPiperInW(); int ph = PXPiperInH();
@@ -6179,12 +6262,17 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
                             }
                             if (_texGateMap6520) {
                                 uint32_t gb20[2] = { (uint32_t)outW, (uint32_t)outH };
-                                enc = PXNewCE6534(cb, pcSB2_6534, 4, 5, PCP6534_GATEMAP, &pcMask6534);
-                                [enc setTexture:stage2Base6518 atIndex:0];
-                                [enc setTexture:_texGateMap6520 atIndex:1];
-                                [enc setBytes:&gb20 length:sizeof(gb20) atIndex:0];
-                                [self dispatch:enc pipe:_gateMapPipe6520 w:320 h:180];
-                                [enc endEncoding];
+                            if (_gateMapPipe6520 && stage2Base6518) { // A47: innerhalb if (_texGateMap6520): zusaetzlich Pipe + Ein-/Ausgabetexturen; Frische-Flag nur nach kodiertem Dispatch
+                                id<MTLComputeCommandEncoder> gEnc20A46 = PXNewCE6534(cb, pcSB2_6534, 4, 5, PCP6534_GATEMAP, &pcMask6534);
+                                if (gEnc20A46) {
+                                    [gEnc20A46 setTexture:stage2Base6518 atIndex:0];
+                                    [gEnc20A46 setTexture:_texGateMap6520 atIndex:1];
+                                    [gEnc20A46 setBytes:&gb20 length:sizeof(gb20) atIndex:0];
+                                    [self dispatch:gEnc20A46 pipe:_gateMapPipe6520 w:320 h:180];
+                                    [gEnc20A46 endEncoding];
+                                    g_gateMapFreshA46 = 1;
+                                }
+                            }
                                 if (gSlot20 >= 0 && g_gateStatsBuf6520[gSlot20] && g_nbrStatsBuf6522[gSlot20] && _gateStatsPipe6520) {
                                     float nStrL6522 = spFuse6518 ? spFuseL6518 : 0.0f;
                                     float nStrC6522 = spFuse6518 ? spFuseC6518 : 0.0f;
@@ -6347,14 +6435,57 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
         if (fused6433) storeTex = _texFinal; // 6433
         if (rcasPref < 0.999f && !fused6433) { // 6433
             float rcasSharp = exp2f(-rcasPref);
-            enc = [cb computeCommandEncoder];
-            [enc setTexture:preSharpTex atIndex:0];
-            [enc setTexture:_texFinal atIndex:1];
-            [enc setBytes:&rcasSharp length:sizeof(rcasSharp) atIndex:0];
-            [enc setBytes:&outSize length:sizeof(outSize) atIndex:1];
-            [self dispatch:enc pipe:_rcasPipe w:outW h:outH];
-            [enc endEncoding];
-            storeTex = _texFinal;
+            // A47 Reset: einzige Schaerfungsstufe = RCAS-A46 (adaptiv ueber GateMap, HDR-sicher). Nur wenn der GateMap-Pass in DIESEM Frame
+            // erfolgreich kodiert wurde (g_gateMapFreshA46), _texFinal gueltig ist (RGBA16F, outW x outH) und der Encoder angelegt+kodiert wurde;
+            // sonst sicherer Fallback = bisheriger px_rcas-Dispatch (kein A46-Erfolg ohne frischen GateMap/Encoder).
+            BOOL rcasA46 = (_rcasA46Pipe != nil && _texGateMap6520 != nil && g_gateMapFreshA46 != 0 && preSharpTex == _texRcas && _texRcas &&
+                            tenBit && _useLinYuv && _p010LinPipe && _intermediateFormat == MTLPixelFormatRGBA16Float &&
+                            _texRcas.pixelFormat == MTLPixelFormatRGBA16Float &&
+                            _texFinal && _texFinal.width == (NSUInteger)outW && _texFinal.height == (NSUInteger)outH && _texFinal.pixelFormat == MTLPixelFormatRGBA16Float);
+            BOOL rcasA46Encoded = NO;
+            if (rcasA46) {
+                NSUserDefaults *udR46 = [NSUserDefaults standardUserDefaults];
+                float rcasFlatA46 = [udR46 objectForKey:@"px.texRCASFlat"] ? [udR46 floatForKey:@"px.texRCASFlat"] : 0.80f;
+                float rcasEdgeA46 = [udR46 objectForKey:@"px.texRCASEdge"] ? [udR46 floatForKey:@"px.texRCASEdge"] : 0.10f;
+                int adaptRcasA46 = [udR46 objectForKey:@"px.texAdaptiveRCAS"] ? ([udR46 integerForKey:@"px.texAdaptiveRCAS"] != 0 ? 1 : 0) : 1;
+                float gLowA46 = g_gateLowUse6520, gHighA46 = g_gateHighUse6520, chMixA46 = g_gateChromaMix6520;
+                id<MTLComputeCommandEncoder> encA46 = [cb computeCommandEncoder];
+                if (encA46) {
+                    [encA46 setTexture:preSharpTex atIndex:0];
+                    [encA46 setTexture:_texFinal atIndex:1];
+                    [encA46 setTexture:_texGateMap6520 atIndex:2];
+                    [encA46 setBytes:&rcasSharp length:sizeof(rcasSharp) atIndex:0];
+                    [encA46 setBytes:&outSize length:sizeof(outSize) atIndex:1];
+                    [encA46 setBytes:&adaptRcasA46 length:sizeof(adaptRcasA46) atIndex:2];
+                    [encA46 setBytes:&rcasFlatA46 length:sizeof(rcasFlatA46) atIndex:3];
+                    [encA46 setBytes:&rcasEdgeA46 length:sizeof(rcasEdgeA46) atIndex:4];
+                    [encA46 setBytes:&gLowA46 length:sizeof(gLowA46) atIndex:5];
+                    [encA46 setBytes:&gHighA46 length:sizeof(gHighA46) atIndex:6];
+                    [encA46 setBytes:&chMixA46 length:sizeof(chMixA46) atIndex:7];
+                    [self dispatch:encA46 pipe:_rcasA46Pipe w:outW h:outH];
+                    [encA46 endEncoding];
+                    rcasA46Encoded = YES;
+                }
+            }
+            g_rcasA47Mode = rcasA46Encoded ? 1 : 0;
+            if (!rcasA46Encoded) {
+                // A47: Auch der px_rcas-Fallback prueft Pipe, Quell-/Zieltexturen (Existenz, RGBA16F, outW x outH) und Encoder.
+                // Fehlt etwas, wird NICHTS auf nil-Encoder gesendet und storeTex bleibt preSharpTex (bereits gueltig rekonstruiertes Temporal-Bild ohne Schaerfung).
+                BOOL fbOK47 = (_rcasPipe != nil && preSharpTex != nil && _texFinal &&
+                               _texFinal.width == (NSUInteger)outW && _texFinal.height == (NSUInteger)outH && _texFinal.pixelFormat == MTLPixelFormatRGBA16Float &&
+                               tenBit && _intermediateFormat == MTLPixelFormatRGBA16Float);
+                id<MTLComputeCommandEncoder> encR47 = fbOK47 ? [cb computeCommandEncoder] : nil;
+                if (encR47) {
+                    [encR47 setTexture:preSharpTex atIndex:0];
+                    [encR47 setTexture:_texFinal atIndex:1];
+                    [encR47 setBytes:&rcasSharp length:sizeof(rcasSharp) atIndex:0];
+                    [encR47 setBytes:&outSize length:sizeof(outSize) atIndex:1];
+                    [self dispatch:encR47 pipe:_rcasPipe w:outW h:outH];
+                    [encR47 endEncoding];
+                    rcasA46Encoded = YES; // Fallback erfolgreich kodiert -> _texFinal ist gueltig
+                }
+            }
+            if (rcasA46Encoded) storeTex = _texFinal;
         }
 
         // 6329: Global-Motion-Schätzung (Opt-in px.flowAA, ersetzt den Vision-Flow aus
@@ -6652,7 +6783,7 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
         BOOL smaaOn = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.smaa"]
                     ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.smaa"] : NO;
         smaaOn = smaaOn && _smaaReady;
-        BOOL aaOn = [[NSUserDefaults standardUserDefaults] integerForKey:@"px.edgeAA"] != 0;
+        BOOL aaOn = NO; // A47 Reset: EdgeAA+Refine aus der Produktionskette entfernt (Temporal uebernimmt AA; keine zweite Schaerfungsstufe)
         if (smaaOn) aaOn = NO; // nicht doppelt glaetten
         if (a45EdgeByp) aaOn = NO; // A45 v1: EdgeAA-Mischung aus, Refine bleibt eigenstaendig auf storeTex (px_refine)
         float aaStr = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.aaStrength"]
@@ -6795,8 +6926,7 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
         }
 
         // 6307: Luma-Refine auf Ausgabegroesse (hallo-begrenzt).
-        float rfAmt = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.refine"]
-                    ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.refine"] : 0.0f;
+        float rfAmt = 0.0f; // A47 Reset: Refine aus Produktionskette entfernt (keine zweite Schaerfungsstufe); zuvor: px.refine ? floatForKey : 0.0f
         if (rfAmt < 0.0f) rfAmt = 0.0f;
         if (rfAmt > 1.0f) rfAmt = 1.0f;
         if (a45RefByp) rfAmt = 0.0f; // A45 v2: Refine aus (auch separater Pfad)
@@ -6996,7 +7126,7 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
         // eigenen Textur mit Rauschschwelle wird addiert (kein Sync, kein Clamp-Verlust).
         {
             NSUserDefaults *udD = [NSUserDefaults standardUserDefaults];
-            float detAmt = [udD objectForKey:@"px.detailAmt"] ? [udD floatForKey:@"px.detailAmt"] : 0.0f;
+            float detAmt = 0.0f; // A47 Reset: DetailTransfer aus Produktionskette entfernt (nur eine Schaerfungsstufe: RCAS-A46); zuvor: px.detailAmt ? floatForKey : 0.0f
             if (detAmt > 0.001f && _detailPipe && storeTex) {
                 float detFloor = [udD objectForKey:@"px.detailFloor"] ? [udD floatForKey:@"px.detailFloor"] : 0.008f;
                 if (!_texDetail || _detW != storeW || _detH != storeH || _detFmt != storeTex.pixelFormat) {
@@ -7293,7 +7423,7 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
         // 6517 PAE: Szene analysieren (160x90) + geglaettete Farbanpassungsmatrix vorbereiten
         int paeSlot6517 = -1;
         { NSUserDefaults *udPae6517 = [NSUserDefaults standardUserDefaults];
-          BOOL paeEn6517 = [udPae6517 objectForKey:@"px.paeEnabled"] ? ([udPae6517 integerForKey:@"px.paeEnabled"] != 0) : YES;
+          BOOL paeEn6517 = NO; // A47 Reset: PAE aus (Analyse- und Farbmatrix-Pass aus der Produktionskette entfernt)
           BOOL paePath6517 = paeEn6517 && tenBit && _useLinYuv && _p010LinPipe && storeTex && _paeStatsPipe6517;
           paeSlot6517 = PXPAEPrepare6517(paePath6517);
           if (paeSlot6517 >= 0 && g_paeStatsBuf6517[paeSlot6517]) {
@@ -7311,7 +7441,7 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
         // 6518 TIE: Textur-Diagnose (160x90): HF je Stufe (Temporal/Spatial/Detail/RCAS), Chroma, Gradienten, MV
         int texDiagSlot6518 = -1;
         { NSUserDefaults *udTD18 = [NSUserDefaults standardUserDefaults];
-          BOOL texDiagEn18 = [udTD18 objectForKey:@"px.texDiagEnabled"] ? ([udTD18 integerForKey:@"px.texDiagEnabled"] != 0) : YES;
+          BOOL texDiagEn18 = NO; // A47 Reset: TIE-Diagnose aus der Produktionskette entfernt
           BOOL texDiagPath18 = texDiagEn18 && tenBit && _useLinYuv && _p010LinPipe && storeTex && _texRcas && _texDiagPipe6518;
           int texDiagRate18 = [udTD18 objectForKey:@"px.texDiagRate"] ? (int)[udTD18 integerForKey:@"px.texDiagRate"] : 8;
           if (texDiagRate18 < 1) texDiagRate18 = 1;
@@ -9815,8 +9945,8 @@ static void PXPerfTickSample(void) {
         @"tempDepthMode": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempDepthMode"]), // 6369
         @"tempResetMode": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempResetMode"]), // 6369
         @"tempRecreate": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempRecreate"]), // 6369
-        @"tempOut1080": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempOut1080"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempOut1080"] : YES), // 6370
-        @"renderScalePct": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.renderScaleAutoA42"] != 0 ? g_rsCurA42 : (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.renderScalePctA41"]), @"renderScaleAuto": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.renderScaleAutoA42"] != 0), // A42
+        @"tempOut1080": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempOut1080"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempOut1080"] : NO), // 6370 (A47 Default 0: Temporal direkt auf Zielgroesse)
+        @"renderScalePct": @(PXAutoDRSOnA46() ? g_rsCurA42 : (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.renderScalePctA41"]), @"renderScaleAuto": @(PXAutoDRSOnA46()), // A47 (A46): Auto-DRS Default AN (explizit 0 = aus)
         @"tempKernelMask": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempKernelMask"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempKernelMask"] : 31), // 6373/6374
         @"tempMVAlpha": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempMVAlpha"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempMVAlpha"] : 0.45), // 6376
         @"tempJitterLin": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempJitterLin"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempJitterLin"] : YES), // 6378
@@ -9907,6 +10037,7 @@ static void PXPerfTickSample(void) {
         @"ptEnabled": @(g_ptEnabledLast6525), @"ptValid": @(PXPT6525ValidCount()), @"ptPhaseMask": @(g_ptPhaseMask6525), @"ptUpdates": @((double)g_ptUpdates6525), @"ptPreMs": @(g_ptPhaseMs6525[0]), @"ptPostMs": @(g_ptPhaseMs6525[1]), @"ptTemporalMs": @(g_ptPhaseMs6525[2]), @"ptSpatialMs": @(g_ptPhaseMs6525[3]), @"ptFilterMs": @(g_ptPhaseMs6525[4]), @"ptDetailMs": @(g_ptPhaseMs6525[5]), @"ptAnalysisMs": @(g_ptPhaseMs6525[6]), @"ptStoreMs": @(g_ptPhaseMs6525[7]), @"ptTotalGpuMs": @(PXPT6525Total()), @"ptS1CpuMs": @(g_ptCpu1Ms6525), @"ptS2CpuMs": @(g_ptCpu2Ms6525), // 6525 Diagnose-Split-Timing
         @"texHPMode": @(g_texHPMode6526), @"texHPBuildN": @((double)g_texHPBuilds6526), @"texHPFallbackN": @(g_texHPFallback6526), // 6526 Unified Detail/RCAS HP-Map
         @"a45Mode": @(g_a45ModeLastA45), @"a45ConflictFrames": @((double)g_a45ConflictFramesA45), @"a45EdgeAABypass": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.a45EdgeAABypass"]), @"a45RefineBypass": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.a45RefineBypass"]), @"a45DetailFlatGateBypass": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.a45DetailFlatGateBypass"]), @"a45TempAutoExp": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.a45TempAutoExp"]), // A45 Diagnose
+        @"rcasMode": @(g_rcasA47Mode), @"gateFresh": @(g_gateMapFreshA46), @"piperOn": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.piperOnA46"]), // A47 Reset: Scharfstufe (1=RCAS-A46 adaptiv, 0=Fallback px_rcas), GateMap-Frische, Piper-Schalter
         @"pcEnabled": @(g_pcEnabledLast6534), @"pcCounterOK": @(g_pcCounterOK6534), @"pcValid": @(g_pcValidLast6534), @"pcUpdates": pcSnap6534[@"framesValid"], @"pcDropped": pcSnap6534[@"framesDropped"], @"pcCb1Ms": pcSnap6534[@"cb1Ms"], @"pcCb2Ms": pcSnap6534[@"cb2Ms"], @"pcTemporalInclMs": pcSnap6534[@"temporalInclEmaMs"], @"pcSpatialInclMs": pcSnap6534[@"spatialInclEmaMs"], @"pcStage1PassSumMs": pcSnap6534[@"stage1PassSumMs"], @"pcStage2PassSumMs": pcSnap6534[@"stage2PassSumMs"], @"pcStage1ResidualMs": pcSnap6534[@"stage1ResidualMs"], @"pcStage2ResidualMs": pcSnap6534[@"stage2ResidualMs"], @"pcYuvMs": pcSnap6534[@"yuvEmaMs"], @"pcStoreMs": pcSnap6534[@"storeEmaMs"], @"pcSumMs": @([pcSnap6534[@"yuvEmaMs"] doubleValue] + [pcSnap6534[@"storeEmaMs"] doubleValue]), @"pcPasses": pcSnap6534[@"passes"], // 6534 Pass-Timing-Inventur
         @"storeNeutral": @(g_storeNeutralSel6523), @"storeNeutralFast": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.storeNeutralFast"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.storeNeutralFast"] : 1), @"texNbrDiag": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texNbrDiag"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texNbrDiag"] : 0), // 6523
         @"texGateTL": @(g_gateLowUse6520), @"texGateTH": @(g_gateHighUse6520), @"texGateAuto": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texAutoGate"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texAutoGate"] : 1), @"texGateTLema": @(g_gateTL6520), @"texGateTHema": @(g_gateTH6520), @"texG50": @(g_gateG50_6520), @"texG85": @(g_gateG85_6520), @"texGateMean": @(g_gateMean6520), @"texGateP25": @(g_gateP25_6520), @"texGateP50": @(g_gateP50_6520), @"texGateP75": @(g_gateP75_6520), @"texGateOpen": @(g_gateOpenFrac6520), @"texGateUpdates": @(g_gateUpdates6520), @"texGateRate": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texGateUpdateRate"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texGateUpdateRate"] : 8), // 6520
@@ -11351,17 +11482,18 @@ static void PXCreateFSRBufferAsync(CVPixelBufferRef src, void (^completion)(CVPi
     if (ow <= sw || oh <= sh) { ow = sw; oh = sh; }
     { int rsPctA41 = (int)[defaults integerForKey:@"px.renderScalePctA41"];
       if (rsPctA41 < 50 || rsPctA41 >= 100) {
-          if ([defaults integerForKey:@"px.renderScaleAutoA42"] != 0) {
+          if (PXAutoDRSOnA46()) { // A47 (A46): Auto-DRS Default AN (px.renderScaleAutoA42 explizit 0 = aus)
               if (++g_rsFrameA42 >= 20) {
                   g_rsFrameA42 = 0;
                   uint64_t fidA42 = 0; double rmsA42 = 0; PXReadRenderSnapshotA42(&rmsA42, &fidA42); // A42: Wert+Generation als konsistenter Snapshot (echte GPU-Gesamtzeit, nicht der sekündlich genullte g_pSecRenderMs)
                   if (fidA42 == g_rsSeenFrameIDA42 || fidA42 == 0) { /* A42: kein neuer abgeschlossener Frame seit letzter Auswertung -> nicht erneut zaehlen */ }
                   else { g_rsSeenFrameIDA42 = fidA42;
-                  if (rmsA42 > 34.0 && g_rsCurA42 > 70) { if (++g_rsBadA42 >= 2) { g_rsCurA42 -= 5; g_rsBadA42 = 0; g_rsGoodA42 = 0; } }
+                  if (rmsA42 > 34.0 && g_rsCurA42 > 85) { if (++g_rsBadA42 >= 2) { g_rsCurA42 -= 5; g_rsBadA42 = 0; g_rsGoodA42 = 0; } } // A47/A46: Mindest-RenderScale 85 %
                   else if (rmsA42 > 0.0 && rmsA42 < 27.0 && [NSProcessInfo processInfo].thermalState < NSProcessInfoThermalStateSerious && g_rsCurA42 < 100) { if (++g_rsGoodA42 >= 4) { g_rsCurA42 += 5; g_rsGoodA42 = 0; g_rsBadA42 = 0; } }
                   else { g_rsBadA42 = 0; g_rsGoodA42 = 0; }
                   }
               }
+              if (g_rsCurA42 < 85) g_rsCurA42 = 85; if (g_rsCurA42 > 100) g_rsCurA42 = 100; // A47/A46: Grenzen 85..100
               rsPctA41 = g_rsCurA42;
           } else { g_rsCurA42 = 100; g_rsBadA42 = 0; g_rsGoodA42 = 0; g_rsFrameA42 = 0; { double rsVtmpA42 = 0; PXReadRenderSnapshotA42(&rsVtmpA42, &g_rsSeenFrameIDA42); } }
       }
