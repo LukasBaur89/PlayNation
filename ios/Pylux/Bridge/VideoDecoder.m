@@ -1190,6 +1190,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.a23DiagReset"]; // A23 Diagnose: Einmal-Reset von Masken-/Pending-/Temporal-Historie
                 } else if ([k isEqualToString:@"rcasReadA26"] || [k isEqualToString:@"px.rcasReadA26"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.rcasReadA26"]; // A26 Diagnose (temporaer): 1=Fallback-HP-Read-Kernel (Default), 0=Original-Sample-Kernel
+                } else if ([k isEqualToString:@"storeSplitA28"] || [k isEqualToString:@"px.storeSplitA28"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.storeSplitA28"]; // A28 Diagnose (temporaer): 0=Original kombiniert (Default), 1=getrennter Luma/Chroma-Pass
                 } else if ([k isEqualToString:@"lookContrast"] || [k isEqualToString:@"px.lookContrast"]) { // 6489 Realismus-Look: Luminanz-Kontrast (1.0 = aus)
             float f = [v floatValue];
             if (f < 0.5f) f = 0.5f;
@@ -2360,6 +2362,93 @@ static NSString *PXFSRShaderSource(void) {
       "        dstC.write(float4(c10b / 1023.0, c10r / 1023.0, 0.0, 1.0), uint2(ip.x / 2u, ip.y / 2u));\n"
       "    }\n"
       "}\n"
+      "\n"
+      "// A28: Neutraler P010-Store, aufgeteilt in Luma-Kernel (2732x1537) und Chroma-Kernel (1366x769); mathematisch identisch zu px_store_p010_neutral.\n"
+      "kernel void px_store_p010_neutral_luma(texture2d<float, access::read> src [[texture(0)]],\n"
+      "                          texture2d<float, access::write> dstY [[texture(1)]],\n"
+      "                          texture2d<float, access::write> dstC [[texture(2)]],\n"
+      "                          constant uint2 &size [[buffer(0)]],\n"
+      "                          constant float &shadowLift [[buffer(1)]],\n"
+      "                          constant float &paperWhite [[buffer(2)]],\n"
+      "                          constant float &saturation [[buffer(3)]],\n"
+      "                          constant float &tonemap [[buffer(4)]],\n"
+      "                          constant float &autoFactor [[buffer(5)]],\n"
+      "                          constant float &wbR [[buffer(6)]],\n"
+      "                          constant float &wbB [[buffer(7)]],\n"
+      "                          constant float &lookContrast [[buffer(8)]],\n"
+      "                          constant float &lookPivot [[buffer(9)]],\n"
+      "                          constant float &lookClarity [[buffer(10)]],\n"
+      "                          constant float &lookToe [[buffer(11)]],\n"
+      "                          constant float &lookMapStrength [[buffer(12)]],\n"
+      "                          constant float &lookLocalContrast [[buffer(13)]],\n"
+      "                          constant float &lookRefStrength [[buffer(14)]],\n"
+      "                          constant float &lookRefTone [[buffer(15)]],\n"
+      "                          constant float &paeOn [[buffer(16)]],\n"
+      "                          constant float4 &paeRow0 [[buffer(17)]],\n"
+      "                          constant float4 &paeRow1 [[buffer(18)]],\n"
+      "                          constant float4 &paeRow2 [[buffer(19)]],\n"
+      "                          uint2 ip [[thread_position_in_grid]]) {\n"
+      "    // 6523 Neutraler Fast-Path (nur bei wb 1/1, sat 1, Looks aus, tonemap 0, PAE aus, shadowLift/paperWhite 0)\n"
+      "    // Bit-identisch: gleiche Reihenfolge/Rundung fuer WB(1/1), Saettigung(1.0), PQ-OETF (Schulter bei tonemap=0 Identitaet).\n"
+      "    if (ip.x >= size.x || ip.y >= size.y) return;\n"
+      "    float3 rgb;\n"
+      "    if (ip.x >= 12u && ip.x <= size.x - 13u) { rgb = src.read(ip).rgb; }\n"
+      "    else { int cx6449 = clamp((int)ip.x, 12, (int)size.x - 13); float xw6449 = 1.0; if (ip.x < 12u) xw6449 = (float)ip.x / 12.0; else if (ip.x > size.x - 13u) xw6449 = (float)(size.x - 1u - ip.x) / 12.0; rgb = mix(src.read(uint2(cx6449, ip.y)).rgb, src.read(ip).rgb, xw6449); }\n"
+      "    rgb *= autoFactor;\n"
+      "    { float _yw = dot(rgb, float3(0.2627, 0.6780, 0.0593)); if (_yw <= 1e-6) { rgb = rgb * (_yw / 1e-6); } }\n"
+      "    { float _yc = dot(rgb, float3(0.2627, 0.6780, 0.0593)); rgb = float3(_yc) + 1.0 * (rgb - float3(_yc)); }\n"
+      "    rgb = float3(px_pq_oetf(rgb.r), px_pq_oetf(rgb.g), px_pq_oetf(rgb.b));\n"
+      "    float y = 0.2627 * rgb.r + 0.6780 * rgb.g + 0.0593 * rgb.b;\n"
+      "    float y10 = clamp(64.0 + 876.0 * y, 64.0, 940.0);\n"
+      "    dstY.write(float4(y10 / 1023.0, 0.0, 0.0, 1.0), ip);\n"
+      "}\n"
+      "\n"
+      "kernel void px_store_p010_neutral_chroma(texture2d<float, access::read> src [[texture(0)]],\n"
+      "                          texture2d<float, access::write> dstY [[texture(1)]],\n"
+      "                          texture2d<float, access::write> dstC [[texture(2)]],\n"
+      "                          constant uint2 &size [[buffer(0)]],\n"
+      "                          constant float &shadowLift [[buffer(1)]],\n"
+      "                          constant float &paperWhite [[buffer(2)]],\n"
+      "                          constant float &saturation [[buffer(3)]],\n"
+      "                          constant float &tonemap [[buffer(4)]],\n"
+      "                          constant float &autoFactor [[buffer(5)]],\n"
+      "                          constant float &wbR [[buffer(6)]],\n"
+      "                          constant float &wbB [[buffer(7)]],\n"
+      "                          constant float &lookContrast [[buffer(8)]],\n"
+      "                          constant float &lookPivot [[buffer(9)]],\n"
+      "                          constant float &lookClarity [[buffer(10)]],\n"
+      "                          constant float &lookToe [[buffer(11)]],\n"
+      "                          constant float &lookMapStrength [[buffer(12)]],\n"
+      "                          constant float &lookLocalContrast [[buffer(13)]],\n"
+      "                          constant float &lookRefStrength [[buffer(14)]],\n"
+      "                          constant float &lookRefTone [[buffer(15)]],\n"
+      "                          constant float &paeOn [[buffer(16)]],\n"
+      "                          constant float4 &paeRow0 [[buffer(17)]],\n"
+      "                          constant float4 &paeRow1 [[buffer(18)]],\n"
+      "                          constant float4 &paeRow2 [[buffer(19)]],\n"
+      "                          uint2 ip [[thread_position_in_grid]]) {\n"
+      "    // A28: Chroma-Teil isoliert (warp-uniforme Arbeit); gid=(cx,cy) -> Quellkoordinate ip=(2cx,2cy), Rechnung identisch zu px_store_p010_neutral.\n"
+      "    uint2 cip = ip * 2u;\n"
+      "    if (cip.x >= size.x || cip.y >= size.y) return;\n"
+      "        int2 mx = int2(size) - 1;\n"
+      "        int2 p = int2(clamp((int)cip.x, 12, mx.x - 12), (int)cip.y);\n"
+      "        float3 a = src.read(uint2(p)).rgb;\n"
+      "        float3 c = src.read(uint2(clamp(p + int2(1, 0), int2(0), mx))).rgb;\n"
+      "        float3 d = src.read(uint2(clamp(p + int2(0, 1), int2(0), mx))).rgb;\n"
+      "        float3 e = src.read(uint2(clamp(p + int2(1, 1), int2(0), mx))).rgb;\n"
+      "        float3 avg = (a + c + d + e) * 0.25;\n"
+      "        avg *= autoFactor;\n"
+      "        { float _yw = dot(avg, float3(0.2627, 0.6780, 0.0593)); if (_yw <= 1e-6) { avg = avg * (_yw / 1e-6); } }\n"
+      "        { float _yc = dot(avg, float3(0.2627, 0.6780, 0.0593)); avg = float3(_yc) + 1.0 * (avg - float3(_yc)); }\n"
+      "        avg = float3(px_pq_oetf(avg.r), px_pq_oetf(avg.g), px_pq_oetf(avg.b));\n"
+      "        float yy = 0.2627 * avg.r + 0.6780 * avg.g + 0.0593 * avg.b;\n"
+      "        float cb = (avg.b - yy) / 1.8814;\n"
+      "        float cr = (avg.r - yy) / 1.4746;\n"
+      "        float c10b = clamp(512.0 + 896.0 * cb, 64.0, 960.0);\n"
+      "        float c10r = clamp(512.0 + 896.0 * cr, 64.0, 960.0);\n"
+      "        dstC.write(float4(c10b / 1023.0, c10r / 1023.0, 0.0, 1.0), uint2(cip.x / 2u, cip.y / 2u));\n"
+      "}\n"
+      "\n"
      "// 6329: Global-Motion-warpte History-Akkumulation (Opt-in px.flowAA).\n"
      "kernel void px_temporal_accum_gm(texture2d<float, access::sample> cur [[texture(0)]],\n"
      "                                   texture2d<float, access::sample> hist [[texture(1)]],\n"
@@ -4104,6 +4193,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLTexture> _texDenSpatial6518, _texDenTemporalA6518, _texDenTemporalB6518; BOOL _texDenTemporalValid6518; CFAbsoluteTime _texDenTemporalLastT6518; // 6518 TIE
     id<MTLComputePipelineState> _gateMapPipe6520, _gateStatsPipe6520; id<MTLTexture> _texGateMap6520; // 6520 Auto-Gate
     id<MTLComputePipelineState> _storeNeutralPipe6523; // 6523 neutraler Store-Fast-Path
+    id<MTLComputePipelineState> _storeNeutralLumaPipeA28, _storeNeutralChromaPipeA28; // A28: Split Luma/Chroma (nur Diagnose)
     id<MTLTexture> _texPiperHP6526, _texFallbackHP6526; // 6526 HP-Detailmaps (R16F)
     uint64_t _piperHPGen6526; BOOL _piperHPValid6526; // 6526 Piper-Generation/Gueltigkeit der HP-Map
     id<MTLFXSpatialScaler> _scaler;
@@ -4302,6 +4392,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     for (int texI = 0; texI < 2; texI++) g_texDiagBuf6518[texI] = [_device newBufferWithLength:(NSUInteger)PX_TEX_CELLS6518 * 12 * 4 options:MTLResourceStorageModeShared]; // 6518
     _gateMapPipe6520 = [self pipeline:lib name:@"px_gate_map6520"]; // 6520
     _storeNeutralPipe6523 = [self pipeline:lib name:@"px_store_p010_neutral"]; // 6523
+    _storeNeutralLumaPipeA28 = [self pipeline:lib name:@"px_store_p010_neutral_luma"]; // A28
+    _storeNeutralChromaPipeA28 = [self pipeline:lib name:@"px_store_p010_neutral_chroma"]; // A28
     _gateStatsPipe6520 = [self pipeline:lib name:@"px_gate_stats6520"]; // 6520
     for (int ggI = 0; ggI < 2; ggI++) { g_gateStatsBuf6520[ggI] = [_device newBufferWithLength:(NSUInteger)PX_GATE_CELLS6520 * 4 options:MTLResourceStorageModeShared]; g_nbrStatsBuf6522[ggI] = [_device newBufferWithLength:(NSUInteger)PX_GATE_CELLS6520 * 16 options:MTLResourceStorageModeShared]; } // 6520/6522
     _yuvLinPipe = [self pipeline:lib name:@"px_yuv_to_rgba_lin"]; // 6326
@@ -7165,7 +7257,18 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
             [enc setBytes:&storeSize length:sizeof(storeSize) atIndex:0];
             if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; float satA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0f; [enc setBytes:&satA length:sizeof(satA) atIndex:3]; float tmA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.tonemap"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tonemap"] : 0.0f; [enc setBytes:&tmA length:sizeof(tmA) atIndex:4]; float afA = (_autoFactor > 0.01f) ? _autoFactor : 1.0f; [enc setBytes:&afA length:sizeof(afA) atIndex:5]; float wbRv = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbR"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbR"] : 0.93f; [enc setBytes:&wbRv length:sizeof(wbRv) atIndex:6]; float wbBv = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbB"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbB"] : 1.09f; [enc setBytes:&wbBv length:sizeof(wbBv) atIndex:7]; float lcA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookContrast"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookContrast"] : 1.0f; [enc setBytes:&lcA length:sizeof(lcA) atIndex:8]; float lpA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookPivot"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookPivot"] : 203.0f; [enc setBytes:&lpA length:sizeof(lpA) atIndex:9]; float lclA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookClarity"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookClarity"] : 0.0f; [enc setBytes:&lclA length:sizeof(lclA) atIndex:10]; float ltoeA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookToe"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookToe"] : 0.0f; [enc setBytes:&ltoeA length:sizeof(ltoeA) atIndex:11]; float lmapA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookMapStrength"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookMapStrength"] : 0.0f; [enc setBytes:&lmapA length:sizeof(lmapA) atIndex:12]; float llcA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookLocalContrast"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookLocalContrast"] : 0.0f; [enc setBytes:&llcA length:sizeof(llcA) atIndex:13]; float lrefA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookRefStrength"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookRefStrength"] : 0.0f; [enc setBytes:&lrefA length:sizeof(lrefA) atIndex:14]; float ltoneA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookRefTone"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookRefTone"] : 0.0f; [enc setBytes:&ltoneA length:sizeof(ltoneA) atIndex:15]; float paeOnA = g_paeOn6517; float paeRowA0[4] = { g_paeMat6517[0], g_paeMat6517[1], g_paeMat6517[2], 0.0f }; float paeRowA1[4] = { g_paeMat6517[3], g_paeMat6517[4], g_paeMat6517[5], 0.0f }; float paeRowA2[4] = { g_paeMat6517[6], g_paeMat6517[7], g_paeMat6517[8], 0.0f }; [enc setBytes:&paeOnA length:sizeof(paeOnA) atIndex:16]; [enc setBytes:paeRowA0 length:sizeof(paeRowA0) atIndex:17]; [enc setBytes:paeRowA1 length:sizeof(paeRowA1) atIndex:18]; [enc setBytes:paeRowA2 length:sizeof(paeRowA2) atIndex:19]; } // 6517 // 6354+6462/6489/6492/6494/6504/6513/6516
             if (!(_useLinYuv && _p010LinPipe)) { float wbRv2 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbR"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbR"] : 0.93f; [enc setBytes:&wbRv2 length:sizeof(wbRv2) atIndex:1]; float wbBv2 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbB"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbB"] : 1.09f; [enc setBytes:&wbBv2 length:sizeof(wbBv2) atIndex:2]; } // 6462 Nicht-Lin-WB
-            [self dispatch:enc pipe:(_useLinYuv && _p010LinPipe) ? PXSelectStorePipe6523(_p010LinPipe, _storeNeutralPipe6523) : _p010Pipe w:storeW h:storeH]; // 6326
+            if (_useLinYuv && _p010LinPipe) {
+            id<MTLComputePipelineState> baseSelA28 = PXSelectStorePipe6523(_p010LinPipe, _storeNeutralPipe6523);
+            BOOL splitA28 = ([[NSUserDefaults standardUserDefaults] integerForKey:@"px.storeSplitA28"] != 0) && baseSelA28 == _storeNeutralPipe6523 && _storeNeutralLumaPipeA28 != nil && _storeNeutralChromaPipeA28 != nil;
+            if (splitA28) {
+                [self dispatch:enc pipe:_storeNeutralLumaPipeA28 w:storeW h:storeH]; // A28 Luma
+                [self dispatch:enc pipe:_storeNeutralChromaPipeA28 w:(storeW + 1) / 2 h:(storeH + 1) / 2]; // A28 Chroma
+            } else {
+                [self dispatch:enc pipe:baseSelA28 w:storeW h:storeH]; // 6326
+            }
+        } else {
+            [self dispatch:enc pipe:_p010Pipe w:storeW h:storeH]; // 6326
+        }
         } else {
             [enc setTexture:storeTex atIndex:0];
             [enc setTexture:oyTex atIndex:1];
