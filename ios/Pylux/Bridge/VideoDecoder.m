@@ -8782,7 +8782,7 @@ static void PXCaptureOutMeta6476(CMVideoFormatDescriptionRef fd, CVImageBufferRe
         }
         [out appendFormat:@" | cmp: %@", [cmp componentsJoinedByString:@" "]];
         if (out.length > 1900) out = (NSMutableString *)[[out substringToIndex:1900] stringByAppendingString:@"..."];
-        g_outMeta6474 = [out copy];
+        @synchronized ([NSNull null]) { g_outMeta6474 = [out copy]; } // 6539/A12 Telemetrie-Lock
     }
 }
 static NSString *PXValDesc6473(CFTypeRef v) {
@@ -8822,7 +8822,7 @@ static void PXCaptureSrcMeta6473(CVPixelBufferRef buf, CMVideoFormatDescriptionR
             [out appendFormat:@" | buf%@: %@", mode == 0 ? @"Prop" : @"NoProp", joined];
         }
         if (out.length > 1600) out = (NSMutableString *)[[out substringToIndex:1600] stringByAppendingString:@"..."];
-        g_srcMeta6473 = [out copy];
+        @synchronized ([NSNull null]) { g_srcMeta6473 = [out copy]; } // 6539/A12 Telemetrie-Lock
     }
 }
 
@@ -9123,6 +9123,18 @@ static void PXPerfTickSample(void) {
     double s1P95_6482 = 0, s2P95_6482 = 0; // 6482 Stage-P95 aus Ringen
     { int n1 = g_s1N6482; if (n1 > 0) { double t1[240]; memcpy(t1, g_s1Ring6482, sizeof(double) * (size_t)n1); qsort(t1, (size_t)n1, sizeof(double), PXCmpD6478); s1P95_6482 = t1[(int)(0.95 * (n1 - 1))]; } int n2 = g_s2N6482; if (n2 > 0) { double t2[240]; memcpy(t2, g_s2Ring6482, sizeof(double) * (size_t)n2); qsort(t2, (size_t)n2, sizeof(double), PXCmpD6478); s2P95_6482 = t2[(int)(0.95 * (n2 - 1))]; } }
     NSDictionary *pcSnap6534 = PCSnapshot6534(); // 6534 Pass-Timing-Snapshot (EMA/P50/P95/Mean)
+    // 6539/A12: alle in der Telemetrie verwendeten ObjC-Strings unter dem Telemetrie-Lock als starke lokale Kopien sichern;
+    // Hintergrund-Writer (Enqueue-/Decoder-Thread) koennen die Globals danach nicht mehr waehrend des Dict-Baus freigeben.
+    NSString *srcMetaS6473 = @"", *pipeYS6480 = @"", *spsHexS6474 = @"", *srcMeta0S6474 = @"", *outMetaS6474 = @"", *layerGravS6474 = @"", *outMetaFirstS6475 = @"";
+    @synchronized ([NSNull null]) {
+        srcMetaS6473 = [g_srcMeta6473 copy] ?: @"";
+        pipeYS6480 = [g_pipeY6480 copy] ?: @"";
+        spsHexS6474 = [g_spsHex6474 copy] ?: @"";
+        srcMeta0S6474 = g_srcMetaInit6473 ? [g_srcMetaInit6473 copy] : @"";
+        outMetaS6474 = [g_outMeta6474 copy] ?: @"";
+        layerGravS6474 = [g_layerGrav6474 copy] ?: @"";
+        outMetaFirstS6475 = [g_outMetaFirst6475 copy] ?: @"";
+    }
     NSDictionary *d = @{
         @"tickHz":   @(g_pSecTicks / dt),
         @"presHz":   @(g_pSecPresents / dt),
@@ -9246,12 +9258,12 @@ static void PXPerfTickSample(void) {
                         : 2),
         @"noFrame":  @((double)(g_pPerfNoFrame - g_pSecLastNoFrame) / dt),
         @"t":        @([[NSDate date] timeIntervalSince1970]),
-        @"srcMeta": g_srcMeta6473.length ? g_srcMeta6473 : @"", // 6473 HDR-Quellmetadaten
+        @"srcMeta": srcMetaS6473, // 6473 HDR-Quellmetadaten (6539/A12 lokaler Snapshot)
         @"edrPot": @(g_edrPot6473), @"edrCur": @(g_edrCur6473), @"bright": @(g_bright6473), // 6473 UIScreen EDR
         @"decFps": @((double)(g_pDec6473 - g_pSecLastDec6473) / dt), @"mailboxReplace": @((double)(g_fsDrop - g_pSecLastFsDrop6473) / dt), // 6473 Transport + Mailbox-Ersetzungen
         @"uniqOffer": @((double)(g_pUniqOffer6474 - g_pSecLastUniqOffer6474) / dt), @"uniqProc": @((double)(g_pUniqProc6474 - g_pSecLastUniqProc6474) / dt), @"uniqRepl": @((double)(g_pUniqRepl6474 - g_pSecLastUniqRepl6474) / dt), @"dupOffer": @((double)(g_pDupOffer6474 - g_pSecLastDupOffer6474) / dt), @"dupRepl": @((double)(g_pDupRepl6474 - g_pSecLastDupRepl6474) / dt), @"strictFps": @((double)g_confCnt6478 / dt), // 6478 bestaetigte Duplikate/s (global+lokal)
         @"tpMode": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.hdrTestPattern"]), // 6477 Testmuster-Modus
-        @"pipeY": g_pipeY6480, // 6480 Pipeline-Ausgabe-Luma10 an Musterzentren
+        @"pipeY": pipeYS6480, // 6480 Pipeline-Ausgabe-Luma10 an Musterzentren (6539/A12 lokaler Snapshot)
         @"pipeColor": ([NSString stringWithUTF8String:g_pipeColor6503] ?: @""), @"srcColor": ([NSString stringWithUTF8String:g_srcColor6503] ?: @""), @"colorNames": ([NSString stringWithUTF8String:g_colorNames6503] ?: @""), // 6503/6511 Farbdiagnose
         @"colorDiagErr": @(g_colorDiagErr6503), // 6512
         @"ghostStats": PXGhostStats6506(), // 6506 Ghost-Energie G1..G4 (p50/p95/max in %), curNits, bgNits, n
@@ -9288,12 +9300,12 @@ static void PXPerfTickSample(void) {
         @"texEdgeFrac": @(g_texEdgeFrac6519), @"texGradMean": @(g_texGradMean6519), @"texDiagRateSet": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texDiagRate"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texDiagRate"] : 8), @"texAdaptiveDetail": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texAdaptiveDetail"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texAdaptiveDetail"] : 1), @"texAdaptiveRCAS": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texAdaptiveRCAS"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texAdaptiveRCAS"] : 1), @"texDetailFlatScale": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texDetailFlatScale"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texDetailFlatScale"] : 0.30), @"texDetailEdgeScale": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texDetailEdgeScale"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texDetailEdgeScale"] : 1.00), @"texRCASFlat": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texRCASFlat"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texRCASFlat"] : 0.05), @"texRCASEdge": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texRCASEdge"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texRCASEdge"] : 0.20), @"texGateLow": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texGateGradientLow"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texGateGradientLow"] : 0.006), @"texGateHigh": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texGateGradientHigh"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texGateGradientHigh"] : 0.030), // 6519
         @"texHF_A": @(g_texHF_A6518), @"texHF_B": @(g_texHF_B6518), @"texHF_D": @(g_texHF_D6518), @"texHF_P": @(g_texHF_P6518), @"texFlatSigma": @(g_texFlatSigma6518), @"texChromaRes": @(g_texChromaRes6518), @"texTemporalRes": @(g_texTemporalRes6518), @"texEdgePreserve": @(g_texEdgePreserve6518), @"texMotion": @(g_texMotion6518), @"texFlatFrac": @(g_texFlatFrac6518), @"texDiagN": @(g_texDiagN6518), @"texDiagUpdates": @(g_texDiagUpdates6518), @"texDiagTmp": @(g_texDiagTmp6518), @"texSpatialEnabled": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texSpatialEnabled"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texSpatialEnabled"] : 0), @"texSpatialFused": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texSpatialFused"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texSpatialFused"] : 1), // 6521 @"texSpatialStrength": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texSpatialStrength"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texSpatialStrength"] : 0.0), @"texChromaStrength": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texChromaStrength"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texChromaStrength"] : 0.0), @"texTemporalEnabled": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texTemporalEnabled"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texTemporalEnabled"] : 0), @"texTemporalMaxAlpha": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texTemporalMaxAlpha"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.texTemporalMaxAlpha"] : 0.12), // 6518 TIE
         @"spatFallback": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.spatFallback"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.spatFallback"] : 0), @"liveSnapshot": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.liveSnapshot"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.liveSnapshot"] : 0), @"perfRings": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.perfRings"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.perfRings"] : 0), // 6488
-        @"vuiOK": @(g_vui6474OK), @"vuiSig": @(g_vuiSigType6474), @"vuiFull": @(g_vuiRange6474), @"vuiColDesc": @(g_vuiColDesc6474), @"vuiPrim": @(g_vuiPrim6474), @"vuiXfer": @(g_vuiXfer6474), @"vuiMat": @(g_vuiMat6474), @"spsW": @(g_spsW6474), @"spsH": @(g_spsH6474), @"spsBit": @(g_spsBit6474), @"spsId": @(g_spsId6474), @"spsChg": @(g_spsChg6474), @"spsHex": g_spsHex6474, @"codec265": @(g_codec2656474), // 6474 Bitstream-Wahrheit
-        @"srcMeta0": g_srcMetaInit6473 ? [g_srcMetaInit6473 copy] : @"", @"outMeta": g_outMeta6474, // 6474 pristine f0-f2 + Output-FD
-        @"scrPot": @(g_scrPot6474), @"scrCur": @(g_scrCur6474), @"refMode": @(g_refMode6474), @"layerReady": @(g_layerReady6474), @"layerTb": @(g_layerTb6474), @"layerGrav": g_layerGrav6474 ?: @"", // 6474 Fenster-Screen + Layer
+        @"vuiOK": @(g_vui6474OK), @"vuiSig": @(g_vuiSigType6474), @"vuiFull": @(g_vuiRange6474), @"vuiColDesc": @(g_vuiColDesc6474), @"vuiPrim": @(g_vuiPrim6474), @"vuiXfer": @(g_vuiXfer6474), @"vuiMat": @(g_vuiMat6474), @"spsW": @(g_spsW6474), @"spsH": @(g_spsH6474), @"spsBit": @(g_spsBit6474), @"spsId": @(g_spsId6474), @"spsChg": @(g_spsChg6474), @"spsHex": spsHexS6474, @"codec265": @(g_codec2656474), // 6474 Bitstream-Wahrheit (6539/A12 lokaler Snapshot)
+        @"srcMeta0": srcMeta0S6474, @"outMeta": outMetaS6474, // 6474 pristine f0-f2 + Output-FD (6539/A12 lokale Snapshots)
+        @"scrPot": @(g_scrPot6474), @"scrCur": @(g_scrCur6474), @"refMode": @(g_refMode6474), @"layerReady": @(g_layerReady6474), @"layerTb": @(g_layerTb6474), @"layerGrav": layerGravS6474, // 6474 Fenster-Screen + Layer
         @"dupReuse": @((double)(g_pDupReuse6475 - g_pSecLastDupReuse6475) / dt), @"dupReuseImm": @((double)(g_pDupReuseImm6475 - g_pSecLastDupReuseImm6475) / dt), @"dupListMax": @(g_dupListMax6475w), @"dupQueued": @((double)(g_pDupQueued6475 - g_pSecLastDupQueued6475) / dt), @"dupDropped": @((double)(g_pDupDropped6475 - g_pSecLastDupDropped6475) / dt), @"dupOverflow": @((double)(g_pDupOverflow6475 - g_pSecLastDupOverflow6475) / dt), @"dupUnmatched": @((double)(g_pDupUnmatched6475 - g_pSecLastDupUnmatched6475) / dt), // 6475 Reuse-Buchhaltung
         @"contUniq": @((double)(g_pContUniq6479 - g_pSecLastContUniq6479) / dt), @"contDup": @((double)(g_pContDup6479 - g_pSecLastContDup6479) / dt), @"contRunMax": @(g_contRunMax6479), @"auditDeferred": @((double)(g_pAuditDeferred6479 - g_pSecLastAuditDeferred6479) / dt), // 6479 Continuity + Audit-Schutz
-        @"outMetaFirst": g_outMetaFirst6475, // 6475 erster Enqueue-Metadatensatz
+        @"outMetaFirst": outMetaFirstS6475, // 6475 erster Enqueue-Metadatensatz (6539/A12 lokaler Snapshot)
     };
     g_pSecLastBusy = g_pPerfBusy;
     g_pSecLastNoFrame = g_pPerfNoFrame;
@@ -9334,7 +9346,7 @@ static void PXPerfTickSample(void) {
             if ([scr6473 respondsToSelector:NSSelectorFromString(@"referenceDisplayModeStatus")]) { @try { g_refMode6474 = [[scr6473 valueForKey:@"referenceDisplayModeStatus"] intValue]; } @catch (NSException *e6474b) {} }
         }
         AVSampleBufferDisplayLayer *lay6474 = g_pAvLayer;
-        if (lay6474) { g_layerReady6474 = lay6474.isReadyForDisplay ? 1 : 0; g_layerGrav6474 = [lay6474.videoGravity copy] ?: @""; g_layerTb6474 = (lay6474.controlTimebase != NULL) ? 1 : 0; }
+        if (lay6474) { g_layerReady6474 = lay6474.isReadyForDisplay ? 1 : 0; NSString *gravS6474 = [lay6474.videoGravity copy] ?: @""; @synchronized ([NSNull null]) { g_layerGrav6474 = gravS6474; } g_layerTb6474 = (lay6474.controlTimebase != NULL) ? 1 : 0; }
     });
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
@@ -10762,9 +10774,14 @@ static void PXEnqueueFrameEx(AVSampleBufferDisplayLayer *layer,
                                                       NULL, NULL, fmtDesc, &timing, &sbuf);
     if (err == noErr && sbuf) { // 6476 Metadaten aller drei Schichten am selben Enqueue (erste 3 + jeder 30.)
         BOOL cap6476 = NO;
-        if (g_outMetaFirst6475.length == 0) cap6476 = YES;
-        else { g_outMetaCnt6475++; if ((g_outMetaCnt6475 % 30) == 1) cap6476 = YES; }
-        if (cap6476) { PXCaptureOutMeta6476(fmtDesc, displayBuffer, sbuf); if (g_outMetaFirst6475.length == 0) g_outMetaFirst6475 = g_outMeta6474; }
+        @synchronized ([NSNull null]) { // 6539/A12: Pruefung/Zaehler unter Telemetrie-Lock
+            if (g_outMetaFirst6475.length == 0) cap6476 = YES;
+            else { g_outMetaCnt6475++; if ((g_outMetaCnt6475 % 30) == 1) cap6476 = YES; }
+        }
+        if (cap6476) { // Formatierung ausserhalb des Locks; Zuweisung unter Lock
+            PXCaptureOutMeta6476(fmtDesc, displayBuffer, sbuf);
+            @synchronized ([NSNull null]) { if (g_outMetaFirst6475.length == 0) g_outMetaFirst6475 = g_outMeta6474; }
+        }
     }
     CFRelease(fmtDesc);
     if (err != noErr || !sbuf) { g_dbgSbufFail6467++; return; }
@@ -10885,7 +10902,7 @@ static void PXFSRSubmitOne(CVPixelBufferRef input, CMTime pts, uint64_t frameNum
                     if (CMTimeCompare(contDrain6479[ci6479], pts) > 0) { PXEnqueueFrameEx(layerStrong, (CVImageBufferRef)out, contDrain6479[ci6479], 0, 3, uid6475, g_uidSlotMap6486[uid6475 & 63]); if (contKindDrain6479[ci6479]) g_pContUniq6479++; else g_pContDup6479++; }
                 }
                 if (contDrainN6479 > g_contRunMax6479) g_contRunMax6479 = contDrainN6479;
-                { int tpm6480 = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.hdrTestPattern"]; if (tpm6480 >= 4 && tpm6480 <= 6) { g_pipeY6480 = PXSamplePatternGrid6480(out, tpm6480 - 3); } else if (tpm6480 == 12) { (void)PXSampleColorPatches6503(out); } else if (tpm6480 == 18) { PXSampleColor36_6511(out); } else if ((tpm6480 == 13 || tpm6480 == 14) && uid6475 != 0) { int ix65 = (int)(uid6475 & 63); if (g_tpUidValid6506[ix65]) { PXGhostSample6506(out, g_tpUidMode6506[ix65], g_tpUidOff6506[ix65], g_tpUidStep6506[ix65]); } } else if (tpm6480 == 15 && uid6475 != 0) { int ix67 = (int)(uid6475 & 63); if (g_tpUidValid6506[ix67]) { PXGhostOffSample6507(out, g_tpUidPhase6507[ix67]); } } else if ((tpm6480 == 16 || tpm6480 == 17) && uid6475 != 0) { int ix68 = (int)(uid6475 & 63); if (g_tpUidValid6506[ix68]) { PXGhostHudSample6508(out, g_tpUidPhase6507[ix68]); } } } // 6480/6503/6506/6507/6508 Output-Codes der Pipeline
+                { int tpm6480 = (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.hdrTestPattern"]; if (tpm6480 >= 4 && tpm6480 <= 6) { NSString *pyS6480 = PXSamplePatternGrid6480(out, tpm6480 - 3); @synchronized ([NSNull null]) { g_pipeY6480 = pyS6480; } } else if (tpm6480 == 12) { (void)PXSampleColorPatches6503(out); } else if (tpm6480 == 18) { PXSampleColor36_6511(out); } else if ((tpm6480 == 13 || tpm6480 == 14) && uid6475 != 0) { int ix65 = (int)(uid6475 & 63); if (g_tpUidValid6506[ix65]) { PXGhostSample6506(out, g_tpUidMode6506[ix65], g_tpUidOff6506[ix65], g_tpUidStep6506[ix65]); } } else if (tpm6480 == 15 && uid6475 != 0) { int ix67 = (int)(uid6475 & 63); if (g_tpUidValid6506[ix67]) { PXGhostOffSample6507(out, g_tpUidPhase6507[ix67]); } } else if ((tpm6480 == 16 || tpm6480 == 17) && uid6475 != 0) { int ix68 = (int)(uid6475 & 63); if (g_tpUidValid6506[ix68]) { PXGhostHudSample6508(out, g_tpUidPhase6507[ix68]); } } } // 6480/6503/6506/6507/6508 Output-Codes der Pipeline
                 PXUpdateOutTemporal6490(out); // 6490 Output-Temporalitaet (Unique-Output)
                 g_pPrevPts = pts; g_pPrevPtsValid = YES; // 6338
                 CVPixelBufferRelease(out);
@@ -11594,7 +11611,7 @@ static void outputCallback(void *decompressionOutputRefCon,
 #endif
         return;
     }
-    if (dec.framesDecoded < 3) { PXCaptureSrcMeta6473((CVPixelBufferRef)imageBuffer, dec.formatDesc); if (!g_srcMetaInit6473) g_srcMetaInit6473 = [NSMutableString string]; [g_srcMetaInit6473 appendFormat:@"f%llu{%@} ", (unsigned long long)dec.framesDecoded, g_srcMeta6473]; } else if ((dec.framesDecoded % 120) == 1) { PXCaptureSrcMeta6473((CVPixelBufferRef)imageBuffer, dec.formatDesc); } // 6474 f0-f2 pristine + periodisch
+    if (dec.framesDecoded < 3) { PXCaptureSrcMeta6473((CVPixelBufferRef)imageBuffer, dec.formatDesc); @synchronized ([NSNull null]) { if (!g_srcMetaInit6473) g_srcMetaInit6473 = [NSMutableString string]; [g_srcMetaInit6473 appendFormat:@"f%llu{%@} ", (unsigned long long)dec.framesDecoded, g_srcMeta6473]; } } else if ((dec.framesDecoded % 120) == 1) { PXCaptureSrcMeta6473((CVPixelBufferRef)imageBuffer, dec.formatDesc); } // 6474 f0-f2 pristine + periodisch
     g_pDec6473 += 1; // 6473 Transport-Frames/s
     dec.framesDecoded++;
     PXWriteLiveSnapshot((CVPixelBufferRef)imageBuffer);
@@ -12031,8 +12048,10 @@ static int pxparse_hevc_sps6474(const uint8_t *nal, size_t len) {
             size_t n = paramSizes[1] < 128 ? paramSizes[1] : 128;
             NSMutableString *hx = [NSMutableString stringWithCapacity:n * 2];
             for (size_t i = 0; i < n; i++) [hx appendFormat:@"%02x", params[1][i]];
-            g_spsHex6474 = [hx copy];
-            if (![g_spsPrevHex6474 isEqualToString:g_spsHex6474]) { g_spsChg6474++; g_spsPrevHex6474 = g_spsHex6474; }
+            @synchronized ([NSNull null]) { // 6539/A12 Telemetrie-Lock
+                g_spsHex6474 = [hx copy];
+                if (![g_spsPrevHex6474 isEqualToString:g_spsHex6474]) { g_spsChg6474++; g_spsPrevHex6474 = g_spsHex6474; }
+            }
             int ok = pxparse_hevc_sps6474(params[1], paramSizes[1]);
             os_log(g_vdec_log, "[6474] HEVC SPS parse=%d len=%zu vui=%d sig=%d full=%d colDesc=%d prim=%d xfer=%d mat=%d %dx%d bit=%d id=%d chg=%d", ok, paramSizes[1], g_vui6474OK, g_vuiSigType6474, g_vuiRange6474, g_vuiColDesc6474, g_vuiPrim6474, g_vuiXfer6474, g_vuiMat6474, g_spsW6474, g_spsH6474, g_spsBit6474, g_spsId6474, g_spsChg6474);
         }
