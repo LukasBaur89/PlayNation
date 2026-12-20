@@ -1188,6 +1188,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.maskPrevLegacyBlit"]; // A23 Diagnose: 0=A22-Pingpong (Default), 1=originaler MaskPrevBlit
                 } else if ([k isEqualToString:@"a23DiagReset"] || [k isEqualToString:@"px.a23DiagReset"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.a23DiagReset"]; // A23 Diagnose: Einmal-Reset von Masken-/Pending-/Temporal-Historie
+                } else if ([k isEqualToString:@"rcasReadA26"] || [k isEqualToString:@"px.rcasReadA26"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.rcasReadA26"]; // A26 Diagnose (temporaer): 1=Fallback-HP-Read-Kernel (Default), 0=Original-Sample-Kernel
                 } else if ([k isEqualToString:@"lookContrast"] || [k isEqualToString:@"px.lookContrast"]) { // 6489 Realismus-Look: Luminanz-Kontrast (1.0 = aus)
             float f = [v floatValue];
             if (f < 0.5f) f = 0.5f;
@@ -3324,6 +3326,142 @@ static NSString *PXFSRShaderSource(void) {
       "    dst.write(float4(saturate(res), 1.0), ip);\n"
       "}\n"
       "\n"
+      "// A26: Fallback-Variante von px_rcas_detail fuer direkten hpMap-Texel-Read (R16F, tsize, warp={0,0}); Piper-Pfad nutzt weiter px_rcas_detail mit Bilinear-Sample.\n"
+      "kernel void px_rcas_detail_read(texture2d<float, access::read> base [[texture(0)]],\n"
+      "                          texture2d<float, access::read> hpMap [[texture(1)]],\n"
+      "                          texture2d<float, access::write> dst [[texture(2)]],\n"
+      "                          texture2d<float, access::sample> gateMap [[texture(3)]],\n"
+      "                          constant float &sharp [[buffer(0)]],\n"
+      "                          constant uint2 &tsize [[buffer(1)]],\n"
+      "                          constant float &strength [[buffer(2)]],\n"
+      "                          constant float &floorAmt [[buffer(3)]],\n"
+      "                          constant float2 &warp [[buffer(4)]],\n"
+      "                          constant int &adaptDetail [[buffer(5)]],\n"
+      "                          constant int &adaptRcas [[buffer(6)]],\n"
+      "                          constant float &detFlatScale [[buffer(7)]],\n"
+      "                          constant float &detEdgeScale [[buffer(8)]],\n"
+      "                          constant float &rcasFlat [[buffer(9)]],\n"
+      "                          constant float &rcasEdge [[buffer(10)]],\n"
+      "                          constant float &gateLow [[buffer(11)]],\n"
+      "                          constant float &gateHigh [[buffer(12)]],\n"
+      "                          constant float &chromaMix [[buffer(13)]],\n"
+      "                          constant int &spEnable [[buffer(14)]],\n"
+      "                          constant float &spStrL [[buffer(15)]],\n"
+      "                          constant float &spStrC [[buffer(16)]],\n"
+      "                          constant float &spSigS [[buffer(17)]],\n"
+      "                          constant float &spSigR [[buffer(18)]],\n"
+      "                          constant int &nbrCorrEnable [[buffer(19)]],\n"
+      "                          constant float &nbrBeta [[buffer(20)]],\n"
+      "                          constant float &nbrSigmaR [[buffer(21)]],\n"
+      "                          uint2 ip [[thread_position_in_grid]]) {\n"
+      "    if (ip.x >= tsize.x || ip.y >= tsize.y) return;\n"
+      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+      "    float3 w3 = float3(0.2126f, 0.7152f, 0.0722f);\n"
+      "    int2 p = int2(ip); int2 mx = int2(tsize) - 1;\n"
+      "    const int2 offs[5] = { int2(0,-1), int2(-1,0), int2(0,0), int2(1,0), int2(0,1) };\n"
+      "    float2 guv = (float2(ip) + 0.5) / float2(tsize);\n"
+      "    float2 gpx = 1.0 / float2(tsize);\n"
+      "    float4 gm = gateMap.sample(s, guv);\n"
+      "    float gateL = smoothstep(gateLow, max(gateHigh, gateLow + 1e-6), gm.r);\n"
+      "    float gateG = gateL;\n"
+      "    if (chromaMix > 0.0) {\n"
+      "        float c1 = gateMap.sample(s, clamp(guv + float2(gpx.x, 0.0), float2(0.0), float2(1.0))).g;\n"
+      "        float c2 = gateMap.sample(s, clamp(guv - float2(gpx.x, 0.0), float2(0.0), float2(1.0))).g;\n"
+      "        float c3 = gateMap.sample(s, clamp(guv + float2(0.0, gpx.y), float2(0.0), float2(1.0))).g;\n"
+      "        float c4 = gateMap.sample(s, clamp(guv - float2(0.0, gpx.y), float2(0.0), float2(1.0))).g;\n"
+      "        float cMax = max(gm.g, max(max(c1, c2), max(c3, c4)));\n"
+      "        float chE = smoothstep(0.004, 0.020, cMax);\n"
+      "        gateG = max(gateG, chromaMix * chE);\n"
+      "    }\n"
+      "    float sDet = (adaptDetail != 0) ? (detFlatScale + gateG * (detEdgeScale - detFlatScale)) : 1.0;\n"
+      "    float3 eFilt = float3(0.0);\n"
+      "    float3 base9[9];\n"
+      "    int crossIdx[5] = { 1, 3, 4, 5, 7 };\n"
+      "    if (spEnable != 0) {\n"
+      "        float3 wgS = float3(0.2627, 0.6780, 0.0593);\n"
+      "        float inv2s2 = 1.0 / (2.0 * max(spSigS, 0.25) * max(spSigS, 0.25));\n"
+      "        float inv2r2 = 1.0 / (2.0 * max(spSigR, 1e-4) * max(spSigR, 1e-4));\n"
+      "        int bi = 0;\n"
+      "        for (int oy = -1; oy <= 1; oy++) {\n"
+      "            for (int ox = -1; ox <= 1; ox++) {\n"
+      "                int2 q = clamp(p + int2(ox, oy), int2(0), mx);\n"
+      "                base9[bi] = base.read(uint2(q)).rgb;\n"
+      "                bi++;\n"
+      "            }\n"
+      "        }\n"
+      "        float3 c0 = base9[4]; float y0 = dot(c0, wgS);\n"
+      "        float3 accS = float3(0.0); float wsumS = 0.0;\n"
+      "        int wi = 0;\n"
+      "        for (int oy = -1; oy <= 1; oy++) {\n"
+      "            for (int ox = -1; ox <= 1; ox++) {\n"
+      "                float3 cq = base9[wi]; wi++;\n"
+      "                float yq = dot(cq, wgS); float dd = yq - y0;\n"
+      "                float wgt = exp(-(float)(ox * ox + oy * oy) * inv2s2) * exp(-(dd * dd) * inv2r2);\n"
+      "                accS += cq * wgt; wsumS += wgt;\n"
+      "            }\n"
+      "        }\n"
+      "        float3 filtS = (wsumS > 1e-6) ? (accS / wsumS) : c0;\n"
+      "        float yfS = dot(filtS, wgS);\n"
+      "        float aLS = clamp(spStrL, 0.0, 1.0); float aCS = clamp(max(spStrL, spStrC), 0.0, 1.0);\n"
+      "        float3 curCS = c0 - float3(y0); float3 filCS = filtS - float3(yfS);\n"
+      "        eFilt = max(float3(y0 + (yfS - y0) * aLS) + curCS + (filCS - curCS) * aCS, float3(0.0));\n"
+      "        if (nbrCorrEnable != 0) {\n"
+      "            float invSrN = 1.0 / max(nbrSigmaR, 1e-4);\n"
+      "            int nbrIdx[4] = { 1, 3, 5, 7 };\n"
+      "            float3 deltaC = eFilt - c0;\n"
+      "            for (int ni = 0; ni < 4; ni++) {\n"
+      "                int biN = nbrIdx[ni];\n"
+      "                float yn = dot(base9[biN], wgS);\n"
+      "                float wn = clamp(exp(-fabs(yn - y0) * invSrN), 0.0, 1.0);\n"
+      "                base9[biN] = max(base9[biN] + (nbrBeta * wn) * deltaC, float3(0.0));\n"
+      "            }\n"
+      "        }\n"
+      "    }\n"
+      "    float3 taps[5];\n"
+      "    for (int ti = 0; ti < 5; ti++) {\n"
+      "        int2 tp = clamp(p + offs[ti], int2(0), mx);\n"
+      "        float3 h;\n"
+      "        if (spEnable != 0) { h = (ti == 2) ? eFilt : base9[crossIdx[ti]]; } else { h = base.read(uint2(tp)).rgb; }\n"
+      "        // A26: hpMap ist im Fallback R16F mit tsize-Dimensionen und warp={0,0}; Bilinear-Sample am Texelzentrum == direkter Texel-Read.\n"
+      "        float hpRaw = hpMap.read(uint2(tp)).r;\n"
+      "        float detail = hpRaw * strength;\n"
+      "        float kept = sign(detail) * fmax(fabs(detail) - floorAmt, 0.0f);\n"
+      "        kept *= sDet; // 6520 Struktur-Gate (Map): flach -> detFlatScale, Struktur -> detEdgeScale\n"
+      "        float bd6434 = min(min((float)tp.x, (float)tp.y), min((float)(mx.x - tp.x), (float)(mx.y - tp.y)));\n"
+      "        kept *= clamp(bd6434 / 32.0, 0.0, 1.0); // 6453 Fade 32px (eine Spatial-Kachel)\n"
+      "        taps[ti] = clamp(h + kept, 0.0f, 8.0f);\n"
+      "    }\n"
+      "    float3 b = taps[0]; float3 d = taps[1]; float3 e = taps[2]; float3 f = taps[3]; float3 h = taps[4];\n"
+      "    float bL = b.b * 0.5 + (b.r * 0.5 + b.g);\n"
+      "    float dL = d.b * 0.5 + (d.r * 0.5 + d.g);\n"
+      "    float eL = e.b * 0.5 + (e.r * 0.5 + e.g);\n"
+      "    float fL = f.b * 0.5 + (f.r * 0.5 + f.g);\n"
+      "    float hL = h.b * 0.5 + (h.r * 0.5 + h.g);\n"
+      "    float mn4R = min(min(b.r, d.r), min(f.r, h.r));\n"
+      "    float mn4G = min(min(b.g, d.g), min(f.g, h.g));\n"
+      "    float mn4B = min(min(b.b, d.b), min(f.b, h.b));\n"
+      "    float mx4R = max(max(b.r, d.r), max(f.r, h.r));\n"
+      "    float mx4G = max(max(b.g, d.g), max(f.g, h.g));\n"
+      "    float mx4B = max(max(b.b, d.b), max(f.b, h.b));\n"
+      "    float hitMinR = min(mn4R, e.r) / max(4.0 * mx4R, 1e-6);\n"
+      "    float hitMinG = min(mn4G, e.g) / max(4.0 * mx4G, 1e-6);\n"
+      "    float hitMinB = min(mn4B, e.b) / max(4.0 * mx4B, 1e-6);\n"
+      "    float dMaxR = min(4.0 * mn4R - 4.0, -1e-6);\n"
+      "    float dMaxG = min(4.0 * mn4G - 4.0, -1e-6);\n"
+      "    float dMaxB = min(4.0 * mn4B - 4.0, -1e-6);\n"
+      "    float hitMaxR = (1.0 - max(mx4R, e.r)) / dMaxR;\n"
+      "    float hitMaxG = (1.0 - max(mx4G, e.g)) / dMaxG;\n"
+      "    float hitMaxB = (1.0 - max(mx4B, e.b)) / dMaxB;\n"
+      "    float lobeR = max(-hitMinR, hitMaxR);\n"
+      "    float lobeG = max(-hitMinG, hitMaxG);\n"
+      "    float lobeB = max(-hitMinB, hitMaxB);\n"
+      "    float sharpEff = (adaptRcas != 0) ? exp2(-(rcasFlat + gateG * (rcasEdge - rcasFlat))) : sharp;\n"
+      "    float lobe = max(-0.1875, min(max(max(lobeR, lobeG), lobeB), 0.0)) * sharpEff;\n"
+      "    float rcpL = 1.0 / (4.0 * lobe + 1.0);\n"
+      "    float3 res = (lobe * b + lobe * d + lobe * h + lobe * f + e) * rcpL;\n"
+      "    dst.write(float4(saturate(res), 1.0), ip);\n"
+      "}\n"
+      "\n"
      "kernel void px_rcas(texture2d<float, access::read> src [[texture(0)]],\n"
      "                    texture2d<float, access::write> dst [[texture(1)]],\n"
      "                    constant float &sharp [[buffer(0)]],\n"
@@ -3935,6 +4073,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _copyHdrPipe;
     id<MTLComputePipelineState> _detailPipe;
     id<MTLComputePipelineState> _rcasDetailPipe; // 6433
+    id<MTLComputePipelineState> _rcasDetailReadPipe; // A26: Fallback-HP-Read-Variante (px_rcas_detail_read)
     id<MTLComputePipelineState> _detailMapPipe6526; // 6526 HP-Detailmap
     CVPixelBufferRef _frozen;
     void *_nisHandle;
@@ -4125,6 +4264,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _p010Pipe = [self pipeline:lib name:@"px_store_p010"];
     _rcasPipe = [self pipeline:lib name:@"px_rcas"]; // 6433 Basis
     _rcasDetailPipe = [self pipeline:lib name:@"px_rcas_detail"]; // 6433 Detail+RCAS fusioniert
+    _rcasDetailReadPipe = [self pipeline:lib name:@"px_rcas_detail_read"]; // A26: Fallback-HP-Read-Variante
     _detailMapPipe6526 = [self pipeline:lib name:@"px_detailmap"]; // 6526 HP-Detailmap
     _copyHdrPipe = [self pipeline:lib name:@"px_copy_hdr16"];
     _tmpPipe = [self pipeline:lib name:@"px_temporal_accum"]; // 6324 (nur mit px.temporalAA genutzt)
@@ -5958,6 +6098,9 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                           float spCF6518 = spFuseC6518;
                           float spSsF6518 = spFuseSigS6518;
                           float spSrF6518 = spFuseSigR6518;
+                          BOOL rcasReadA26 = [udC objectForKey:@"px.rcasReadA26"] ? ([udC integerForKey:@"px.rcasReadA26"] != 0) : YES; // A26 Diagnose: Default Read; 0 = Original-Sample
+                          BOOL hpReadA26 = (hpFromPiper6526 == NO && rcasReadA26 && _rcasDetailReadPipe != nil); // A26: nur Fallback (warp={0,0}, HP-Map==tsize); Piper immer Original
+                          id<MTLComputePipelineState> rcasPipeA26 = hpReadA26 ? _rcasDetailReadPipe : _rcasDetailPipe;
                           int nbrCorr6522 = [udC objectForKey:@"px.texFusedNeighborCorrection"] ? (int)[udC integerForKey:@"px.texFusedNeighborCorrection"] : 1;
                           float nbrBeta6522 = [udC objectForKey:@"px.texFusedNeighborBeta"] ? [udC floatForKey:@"px.texFusedNeighborBeta"] : 0.35f;
                           float nbrSigR6522 = [udC objectForKey:@"px.texFusedNeighborSigmaR"] ? [udC floatForKey:@"px.texFusedNeighborSigmaR"] : 0.012f;
@@ -5988,7 +6131,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                           [enc setBytes:&nbrCorr6522 length:sizeof(nbrCorr6522) atIndex:19];
                           [enc setBytes:&nbrBeta6522 length:sizeof(nbrBeta6522) atIndex:20];
                           [enc setBytes:&nbrSigR6522 length:sizeof(nbrSigR6522) atIndex:21];
-                          [self dispatch:enc pipe:_rcasDetailPipe w:outW h:outH]; // 6433
+                          [self dispatch:enc pipe:rcasPipeA26 w:outW h:outH]; // 6433 / A26
                           [enc endEncoding];
                           fused6433 = YES;
                       } else if (aiTex && useAmt > 0.001f && _detailPipe && _texRcas) { // 6433 Fallback: bisheriger Pfad (Detail+Blit, dann RCAS unten)
