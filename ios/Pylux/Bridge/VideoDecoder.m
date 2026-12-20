@@ -783,8 +783,6 @@ static void PXApplyLiveParams(void) {
             if (f < -0.6f) f = -0.6f;
             if (f > 1.0f) f = 1.0f;
             [ud2 setFloat:f forKey:@"px.fsr1Sharpness"];
-        } else if ([k isEqualToString:@"rcasHpSample"] || [k isEqualToString:@"px.rcasHpSample"]) { // 6537/A9 Diagnose HP-Map read/sample
-            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.rcasHpSample"];
         } else if ([k isEqualToString:@"magicLanczos"] || [k isEqualToString:@"px.magicLanczos"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.magicLanczos"];
         } else if ([k isEqualToString:@"dnOut"] || [k isEqualToString:@"px.magicDenoiseOut"]) {
@@ -3208,7 +3206,6 @@ static NSString *PXFSRShaderSource(void) {
       "                          constant int &nbrCorrEnable [[buffer(19)]],\n"
       "                          constant float &nbrBeta [[buffer(20)]],\n"
       "                          constant float &nbrSigmaR [[buffer(21)]],\n"
-      "                          constant int &hpSampleMode [[buffer(22)]],\n"
       "                          uint2 ip [[thread_position_in_grid]]) {\n"
       "    if (ip.x >= tsize.x || ip.y >= tsize.y) return;\n"
       "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -3278,9 +3275,9 @@ static NSString *PXFSRShaderSource(void) {
       "        int2 tp = clamp(p + offs[ti], int2(0), mx);\n"
       "        float3 h;\n"
       "        if (spEnable != 0) { h = (ti == 2) ? eFilt : base9[crossIdx[ti]]; } else { h = base.read(uint2(tp)).rgb; }\n"
-      "        float hpRaw;\n"
-      "        if (warp.x == 0.0f && warp.y == 0.0f && hpSampleMode == 0) { hpRaw = hpMap.read(uint2(tp)).r; } // 6537/A9: 0=Read-Pfad (A6), 1=alter bilinearer Sample-Pfad; nur bei warp==0\n"
-      "        else { float2 tuv = (float2(tp) + 0.5f) / float2(tsize); float2 auv = clamp(tuv + warp, abs(warp) * 0.5, 1.0 - abs(warp) * 0.5); hpRaw = hpMap.sample(s, auv).r; } // wie 6429\n"
+      "        float2 tuv = (float2(tp) + 0.5f) / float2(tsize);\n"
+      "        float2 auv = clamp(tuv + warp, abs(warp) * 0.5, 1.0 - abs(warp) * 0.5); // wie 6429\n"
+      "        float hpRaw = hpMap.sample(s, auv).r;\n"
       "        float detail = hpRaw * strength;\n"
       "        float kept = sign(detail) * fmax(fabs(detail) - floorAmt, 0.0f);\n"
       "        kept *= sDet; // 6520 Struktur-Gate (Map): flach -> detFlatScale, Struktur -> detEdgeScale\n"
@@ -5908,7 +5905,6 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                           int nbrCorr6522 = [udC objectForKey:@"px.texFusedNeighborCorrection"] ? (int)[udC integerForKey:@"px.texFusedNeighborCorrection"] : 1;
                           float nbrBeta6522 = [udC objectForKey:@"px.texFusedNeighborBeta"] ? [udC floatForKey:@"px.texFusedNeighborBeta"] : 0.35f;
                           float nbrSigR6522 = [udC objectForKey:@"px.texFusedNeighborSigmaR"] ? [udC floatForKey:@"px.texFusedNeighborSigmaR"] : 0.012f;
-                          int rcasHpSampleDiag6537 = ([[NSUserDefaults standardUserDefaults] integerForKey:@"px.rcasHpSample"] != 0) ? 1 : 0; // 6537/A9 Diagnose: 0=Read, 1=Sample
                           enc = PXNewCE6534(cb, pcSB2_6534, 8, 9, PCP6534_RCAS, &pcMask6534);
                           [enc setTexture:stage2Base6518 atIndex:0];
                           [enc setTexture:hpMap6526 atIndex:1];
@@ -5936,7 +5932,6 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                           [enc setBytes:&nbrCorr6522 length:sizeof(nbrCorr6522) atIndex:19];
                           [enc setBytes:&nbrBeta6522 length:sizeof(nbrBeta6522) atIndex:20];
                           [enc setBytes:&nbrSigR6522 length:sizeof(nbrSigR6522) atIndex:21];
-                          [enc setBytes:&rcasHpSampleDiag6537 length:sizeof(rcasHpSampleDiag6537) atIndex:22]; // 6537/A9
                           [self dispatch:enc pipe:_rcasDetailPipe w:outW h:outH]; // 6433
                           [enc endEncoding];
                           fused6433 = YES;
