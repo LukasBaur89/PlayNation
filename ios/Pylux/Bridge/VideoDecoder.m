@@ -1192,6 +1192,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.rcasReadA26"]; // A26 Diagnose (temporaer): 1=Fallback-HP-Read-Kernel (Default), 0=Original-Sample-Kernel
                 } else if ([k isEqualToString:@"storeSplitA28"] || [k isEqualToString:@"px.storeSplitA28"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.storeSplitA28"]; // A28 Diagnose (temporaer): 0=Original kombiniert (Default), 1=getrennter Luma/Chroma-Pass
+                } else if ([k isEqualToString:@"detailReuseCenterA30"] || [k isEqualToString:@"px.detailReuseCenterA30"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.detailReuseCenterA30"]; // A30 Diagnose: 0=Original (Default), 1=Same-Texture DetailTransfer-Kernel ohne redundantes Center-Sample
                 } else if ([k isEqualToString:@"lookContrast"] || [k isEqualToString:@"px.lookContrast"]) { // 6489 Realismus-Look: Luminanz-Kontrast (1.0 = aus)
             float f = [v floatValue];
             if (f < 0.5f) f = 0.5f;
@@ -3135,6 +3137,39 @@ static NSString *PXFSRShaderSource(void) {
 "    kept *= clamp(bd6434 / 32.0, 0.0, 1.0); // 6453 Fade 32px (eine Spatial-Kachel)\n"
      "    dst.write(float4(clamp(h + kept, 0.0f, 8.0f), 1.0f), gid); // 6337: HDR-safe statt 1.0-Clamp\n"
      "}\n"
+      "\n"
+      "// A30: Same-Texture-Variante (hdr==ai==storeTex): nutzt das zentrale h-Sample fuer al statt eines zweiten identischen ai-Samples.\n"
+      "kernel void px_detail_transfer_sameA30(texture2d<float, access::sample> hdr [[texture(0)]],\n"
+      "                               texture2d<float, access::sample> ai [[texture(1)]],\n"
+      "                               texture2d<float, access::write> dst [[texture(2)]],\n"
+      "                               constant uint2 &size [[buffer(0)]],\n"
+      "                               constant float &strength [[buffer(1)]],\n"
+      "                               constant float &floorAmt [[buffer(2)]],\n"
+      "                               uint2 gid [[thread_position_in_grid]]) {\n"
+      "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+      "    float2 uv = (float2(gid) + 0.5f) / float2(size);\n"
+      "    // 6312: Hochpass mit der AI-Textur-Aufloesung (1x- und 2x-Modus).\n"
+      "    float2 pt = 1.0f / float2((float)ai.get_width(), (float)ai.get_height());\n"
+      "    float3 h = hdr.sample(s, uv).rgb;\n"
+      "    float3 w3 = float3(0.2126f, 0.7152f, 0.0722f);\n"
+      "    float al = dot(h, w3); // A30: im aktiven Same-Texture-Aufruf identisch zu ai.sample(uv) (hdr==ai==storeTex) -> Center-Sample eingespart\n"
+      "    float blur = 0.0f;\n"
+      "    blur += dot(ai.sample(s, uv + float2(-pt.x, 0.0f)).rgb, w3);\n"
+      "    blur += dot(ai.sample(s, uv + float2( pt.x, 0.0f)).rgb, w3);\n"
+      "    blur += dot(ai.sample(s, uv + float2(0.0f, -pt.y)).rgb, w3);\n"
+      "    blur += dot(ai.sample(s, uv + float2(0.0f,  pt.y)).rgb, w3);\n"
+      "    blur *= 0.25f;\n"
+      "    float detail = (al - blur) * strength;\n"
+      "    // 6315: Rauschschwelle. Detail unterhalb der Schwelle ist Modell-\n"
+      "    // Rauschen (8-Bit); echtes Struktur-Detail bleibt erhalten.\n"
+      "    float mag = fabs(detail);\n"
+      "    float kept = sign(detail) * fmax(mag - floorAmt, 0.0f);\n"
+      "    float bd6434 = min(min((float)gid.x, (float)gid.y), min((float)(size.x - 1u - gid.x), (float)(size.y - 1u - gid.y)));\n"
+      "    kept *= clamp(bd6434 / 32.0, 0.0, 1.0); // 6453 Fade 32px (eine Spatial-Kachel)\n"
+      "    dst.write(float4(clamp(h + kept, 0.0f, 8.0f), 1.0f), gid); // 6337: HDR-safe statt 1.0-Clamp\n"
+      "}\n"
+      "\n"
      "\n"
      "inline void px_easu_set(thread float2 &dir, thread float &len, float2 pp,\n"
      "                        bool biS, bool biT, bool biU, bool biV,\n"
@@ -4161,6 +4196,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _tonemapPipe;
     id<MTLComputePipelineState> _copyHdrPipe;
     id<MTLComputePipelineState> _detailPipe;
+    id<MTLComputePipelineState> _detailSamePipeA30; // A30: Same-Texture-Variante px_detail_transfer_sameA30
     id<MTLComputePipelineState> _rcasDetailPipe; // 6433
     id<MTLComputePipelineState> _rcasDetailReadPipe; // A26: Fallback-HP-Read-Variante (px_rcas_detail_read)
     id<MTLComputePipelineState> _detailMapPipe6526; // 6526 HP-Detailmap
@@ -4415,6 +4451,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         }
     }
     _detailPipe = [self pipeline:lib name:@"px_detail_transfer"];
+    _detailSamePipeA30 = [self pipeline:lib name:@"px_detail_transfer_sameA30"]; // A30
     _detailWarpPipe = [self pipeline:lib name:@"px_detail_transfer_warp"]; // 6401
     _easuPipe = [self pipeline:lib name:@"px_easu"];
     _dnPipe = [self pipeline:lib name:@"px_denoise"];
@@ -6906,7 +6943,8 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                     [enc setBytes:&detSize length:sizeof(detSize) atIndex:0];
                     [enc setBytes:&detAmt length:sizeof(detAmt) atIndex:1];
                     [enc setBytes:&detFloor length:sizeof(detFloor) atIndex:2];
-                    [self dispatch:enc pipe:_detailPipe w:storeW h:storeH];
+                    BOOL detailSameA30 = ([[NSUserDefaults standardUserDefaults] integerForKey:@"px.detailReuseCenterA30"] != 0) && _detailSamePipeA30 != nil; // A30: hier sind hdr und ai beide storeTex
+                    [self dispatch:enc pipe:(detailSameA30 ? _detailSamePipeA30 : _detailPipe) w:storeW h:storeH];
                     [enc endEncoding];
                     storeTex = _texDetail;
                 }
