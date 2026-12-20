@@ -2721,6 +2721,7 @@ static NSString *PXFSRShaderSource(void) {
      "                             constant float &diffGain [[buffer(1)]],\n"
      "                             constant float &uiGain [[buffer(2)]],\n"
      "                             constant float &ema [[buffer(3)]], constant float &bandPx [[buffer(4)]], // 6446\n"
+     "                             constant int &debugEnabled [[buffer(5)]], // 6531 Debug-Write nur bei debugColors\n"
      "                             uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= isize.x || gid.y >= isize.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -2742,9 +2743,11 @@ static NSString *PXFSRShaderSource(void) {
      "    float mask = clamp(mix(pm, max(diffMask, uiMask), ema), 0.0, 0.9);\n"
 "    if ((float)gid.x < bandPx || (float)gid.y < bandPx || (float)gid.x + bandPx >= (float)isize.x || (float)gid.y + bandPx >= (float)isize.y) mask = 0.9f; // 6446 // 6444 Randband 28px (erste MV-Zeile abgedeckt) // 6440 Randband 16px // 6434 Rand: keine Historie\n"
      "    dst.write(float4(mask, 0.0, 0.0, 1.0), gid);\n"
-     "    float fastM = clamp((length(m) - 16.0) / 24.0, 0.0, 1.0); // 6397\n"
-     "    float flick = clamp(abs(mask - pm) * 3.0, 0.0, 1.0);\n"
-     "    debugDst.write(float4(diffMask, uiMask, fastM, flick), gid);\n"
+     "    if (debugEnabled != 0) {\n"
+     "        float fastM = clamp((length(m) - 16.0) / 24.0, 0.0, 1.0); // 6397\n"
+     "        float flick = clamp(abs(mask - pm) * 3.0, 0.0, 1.0);\n"
+     "        debugDst.write(float4(diffMask, uiMask, fastM, flick), gid);\n"
+     "    }\n"
      "}\n"
      "\n"
      "// 6378: Jitter-Kopie bilinear (echte Subpixel-Verschiebung).\n"
@@ -5455,6 +5458,8 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                         float emaF = _tResetPending ? 1.0f : ([udTS objectForKey:@"px.tempMaskEMA"] ? [udTS floatForKey:@"px.tempMaskEMA"] : 0.5f); // 6383
                                         [enc setBytes:&emaF length:sizeof(emaF) atIndex:3];
                                          float bandPx6446 = [udTS objectForKey:@"px.edgeMaskBand"] ? [udTS floatForKey:@"px.edgeMaskBand"] : 28.0f; if (bandPx6446 < 0.0f) bandPx6446 = 0.0f; [enc setBytes:&bandPx6446 length:sizeof(bandPx6446) atIndex:4]; // 6446 px.edgeMaskBand
+                                        int dbgF6531 = dbgOn0 ? 1 : 0;
+                                        [enc setBytes:&dbgF6531 length:sizeof(dbgF6531) atIndex:5]; // 6531 DebugMask-Write nur bei debugColors
                                         [self dispatch:enc pipe:_mvMaskPipe w:sw h:sh];
                                         [enc endEncoding];
                                         if (_texReactiveMask2 && _maskBlurPipe) { // 6381 Blur
