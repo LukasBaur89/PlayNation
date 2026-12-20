@@ -1196,6 +1196,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.detailReuseCenterA30"]; // A30 Diagnose: 0=Original (Default), 1=Same-Texture DetailTransfer-Kernel ohne redundantes Center-Sample
                 } else if ([k isEqualToString:@"renderScalePctA41"] || [k isEqualToString:@"px.renderScalePctA41"]) {
             int rsA41 = [v intValue]; if (rsA41 < 50) rsA41 = 50; if (rsA41 > 100) rsA41 = 100; [ud2 setInteger:rsA41 forKey:@"px.renderScalePctA41"]; // A41 Diagnose: interne Zielaufloesung in Prozent (Default 100)
+                } else if ([k isEqualToString:@"renderScaleAutoA42"] || [k isEqualToString:@"px.renderScaleAutoA42"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.renderScaleAutoA42"]; // A42: automatische DRS-Steuerung (Default 0)
                 } else if ([k isEqualToString:@"lookContrast"] || [k isEqualToString:@"px.lookContrast"]) { // 6489 Realismus-Look: Luminanz-Kontrast (1.0 = aus)
             float f = [v floatValue];
             if (f < 0.5f) f = 0.5f;
@@ -5024,6 +5026,7 @@ static uint64_t g_spike1_6441, g_spike1Reset_6441, g_spike2_6441, g_spike2Pip_64
 static uint64_t g_spikeSub0_6445, g_spikeSub1_6445, g_spikeSub2_6445, g_spikeSubFar_6445; // 6445 Sub-Buckets
 static float g_gmX6410, g_gmY6410, g_gmErr6410; // 6418: letzte GM-Schaetzung fuer perf.json
 static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfad beschrieben)
+static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; // A42 DRS-Automatik-Zustand
 
 - (void)estimateGlobalMotion6410:(CVPixelBufferRef)cur outW:(int)outW outH:(int)outH { // 6418: Methode aus 6410
     float gmPx = _prevGmX, gmPy = _prevGmY; // 6419 EMA-Altwerte
@@ -9703,6 +9706,7 @@ static void PXPerfTickSample(void) {
         @"tempResetMode": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempResetMode"]), // 6369
         @"tempRecreate": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempRecreate"]), // 6369
         @"tempOut1080": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempOut1080"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempOut1080"] : YES), // 6370
+ @"renderScalePct": @([NSUserDefaults standardUserDefaults] integerForKey:@"px.renderScaleAutoA42"] != 0 ? g_rsCurA42 : (int)[NSUserDefaults standardUserDefaults] integerForKey:@"px.renderScalePctA41"]), @"renderScaleAuto": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.renderScaleAutoA42"] != 0), // A42
         @"tempKernelMask": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempKernelMask"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempKernelMask"] : 31), // 6373/6374
         @"tempMVAlpha": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempMVAlpha"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempMVAlpha"] : 0.45), // 6376
         @"tempJitterLin": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempJitterLin"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempJitterLin"] : YES), // 6378
@@ -11234,7 +11238,20 @@ static void PXCreateFSRBufferAsync(CVPixelBufferRef src, void (^completion)(CVPi
     if (ow > 4096) { ow = 4096; }
     if (oh > 2304) { oh = 2304; }
     if (ow <= sw || oh <= sh) { ow = sw; oh = sh; }
-    { int rsPctA41 = (int)[defaults integerForKey:@"px.renderScalePctA41"]; if (rsPctA41 >= 50 && rsPctA41 < 100) { ow = (int)lround((double)ow * (double)rsPctA41 / 100.0); oh = (int)lround((double)oh * (double)rsPctA41 / 100.0); ow -= (ow & 1); oh -= (oh & 1); if (ow < sw) ow = sw; if (oh < sh) oh = sh; } } // A41 Diagnose: interne Zielaufloesung skalieren (Default 100)
+    { int rsPctA41 = (int)[defaults integerForKey:@"px.renderScalePctA41"];
+      if (rsPctA41 < 50 || rsPctA41 >= 100) {
+          if ([defaults integerForKey:@"px.renderScaleAutoA42"] != 0) {
+              if (++g_rsFrameA42 >= 20) {
+                  g_rsFrameA42 = 0;
+                  double rmsA42 = g_pSecRenderMs;
+                  if (rmsA42 > 34.0 && g_rsCurA42 > 70) { if (++g_rsBadA42 >= 2) { g_rsCurA42 -= 5; g_rsBadA42 = 0; g_rsGoodA42 = 0; } }
+                  else if (rmsA42 > 0.0 && rmsA42 < 27.0 && [NSProcessInfo processInfo].thermalState < NSProcessInfoThermalStateSerious && g_rsCurA42 < 100) { if (++g_rsGoodA42 >= 4) { g_rsCurA42 += 5; g_rsGoodA42 = 0; g_rsBadA42 = 0; } }
+                  else { g_rsBadA42 = 0; g_rsGoodA42 = 0; }
+              }
+              rsPctA41 = g_rsCurA42;
+          } else { g_rsCurA42 = 100; g_rsBadA42 = 0; g_rsGoodA42 = 0; g_rsFrameA42 = 0; }
+      }
+      if (rsPctA41 >= 50 && rsPctA41 < 100) { ow = (int)lround((double)ow * (double)rsPctA41 / 100.0); oh = (int)lround((double)oh * (double)rsPctA41 / 100.0); ow -= (ow & 1); oh -= (oh & 1); if (ow < sw) ow = sw; if (oh < sh) oh = sh; } } // A41/A42 Diagnose: interne Zielaufloesung skalieren/automatisch (Default 100)
 #ifdef PX_HAVE_LIBPLACEBO
     if ([[NSUserDefaults standardUserDefaults] integerForKey:@"px.placebo"] > 0) {
         CVPixelBufferRef placeboOut = [[PXPlaceboRenderer shared] render:src width:ow height:oh];
