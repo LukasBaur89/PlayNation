@@ -1184,6 +1184,10 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.edgeAASeparate"]; // A17 Diagnose: 0=Fusion (Default), 1=separater px_edgeaa+px_refine-Pfad
                 } else if ([k isEqualToString:@"edgeAADual"] || [k isEqualToString:@"px.edgeAADual"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.edgeAADual"]; // A17 d2 Diagnose: Same-Frame-Dual-Run Einmal-Trigger (Default 0)
+                } else if ([k isEqualToString:@"maskPrevLegacyBlit"] || [k isEqualToString:@"px.maskPrevLegacyBlit"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.maskPrevLegacyBlit"]; // A23 Diagnose: 0=A22-Pingpong (Default), 1=originaler MaskPrevBlit
+                } else if ([k isEqualToString:@"a23DiagReset"] || [k isEqualToString:@"px.a23DiagReset"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.a23DiagReset"]; // A23 Diagnose: Einmal-Reset von Masken-/Pending-/Temporal-Historie
                 } else if ([k isEqualToString:@"lookContrast"] || [k isEqualToString:@"px.lookContrast"]) { // 6489 Realismus-Look: Luminanz-Kontrast (1.0 = aus)
             float f = [v floatValue];
             if (f < 0.5f) f = 0.5f;
@@ -4001,6 +4005,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLFXTemporalScaler> _tScaler; id<MTLTexture> _texMV, _texDepthDummy; float _prevTileShifts[40][2]; int _tFrame; BOOL _tResetPending; id<MTLComputePipelineState> _mvPipe; // 6357
     id<MTLTexture> _texMVGrid, _texMVGrid2, _texJit, _texDepthFull, _texPrevIn; id<MTLTexture> _texMVGridPrev, _texMVGrid3; id<MTLTexture> _texReactiveMask; id<MTLTexture> _texReactiveMask2; id<MTLTexture> _texReactiveMaskPrev; id<MTLTexture> _texDebugMask; id<MTLTexture> _texDbgOut; MTLPixelFormat _reactiveFmt; BOOL _prevInValid; float _prevGmX, _prevGmY, _prevGmErr; id<MTLComputePipelineState> _mvEstPipe, _mvExpandPipe, _jitCopyPipe, _depthParaPipe, _mvSmoothPipe; // 6358/6361
     BOOL _reactivePrevSwapPending; // A22: MaskPrevBlit-Pingpong Pending (Default NO)
+    BOOL _a23ModeValid, _a23LastLegacy; // A23 Diagnose: Moduswechsel-Erkennung fuer MaskPrevBlit-Legacy/Pingpong (Default Pingpong)
     id<MTLTexture> _texMVRef; id<MTLComputePipelineState> _mvRefinePipe; // 6367
     id<MTLTexture> _texTempOut; BOOL _tOut1080; // 6370
     id<MTLTexture> _texSpatOut; // 6397
@@ -4834,6 +4839,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         g_pcLastWasOn6534 = pcOn6534 ? 1 : 0;
         uint64_t pcMask6534 = 0;
         BOOL a17SepAAran = NO, a17DumpFusion = NO, a17DumpSep = NO; // A17 Diagnose-Dump-Marken (kein Einfluss auf Produktionspfad)
+        int a23ModeFrame = 0; // A23 Diagnose: 0=A22-Pingpong (Default), 1=Legacy-MaskPrevBlit im aktuellen Frame (nur fuer final16.json)
         __block id<MTLBuffer> dualFusedBufA17 = nil, dualSepBufA17 = nil; // A17 d2 Same-Frame-Dual-Run: Readback-Buffer (starke Refs bis Completion-Handler)
         float dualAAStrA17 = 0.0f, dualRefAmtA17 = 0.0f; // A17 d2: gesnapshottete Uniforms fuer dual_meta.json
         int sw = (int)CVPixelBufferGetWidth(src);
@@ -5388,6 +5394,24 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                 _tResetPending = YES;
                             }
                             if (_tScaler) {
+                                // A23 Diagnose: Laufzeit-Umschalter MaskPrevLegacyBlit (0=A22-Pingpong Default, 1=originaler Blit).
+                                // Bei Moduswechsel oder Einmal-Reset px.a23DiagReset=1 werden Pending und relevante Masken-/Temporal-Historie
+                                // ueber _tResetPending zurueckgesetzt (Reactive-EMA=1 in diesem Frame + MetalFX scaler.reset=YES);
+                                // anschliessend wird das Flag in 5625 wie ueblich geloescht.
+                                BOOL a23Legacy = ([[NSUserDefaults standardUserDefaults] integerForKey:@"px.maskPrevLegacyBlit"] != 0);
+                                if ([[NSUserDefaults standardUserDefaults] integerForKey:@"px.a23DiagReset"] != 0) {
+                                    [[NSUserDefaults standardUserDefaults] setInteger:0 forKey:@"px.a23DiagReset"]; // Einmal-Reset konsumieren
+                                    _reactivePrevSwapPending = NO;
+                                    _tResetPending = YES;
+                                    _a23LastLegacy = a23Legacy; _a23ModeValid = YES;
+                                } else if (!_a23ModeValid) {
+                                    _a23LastLegacy = a23Legacy; _a23ModeValid = YES;
+                                } else if (_a23LastLegacy != a23Legacy) {
+                                    _reactivePrevSwapPending = NO;
+                                    _tResetPending = YES;
+                                    _a23LastLegacy = a23Legacy;
+                                }
+                                a23ModeFrame = a23Legacy ? 1 : 0;
                                 int gridW = ([udTS integerForKey:@"px.tempGrid"] >= 120) ? 128 : (([udTS integerForKey:@"px.tempGrid"] >= 88) ? 96 : 48); int gridH = (gridW == 128) ? 72 : ((gridW == 96) ? 54 : 27); // 6389
                                 if (!_tInitDone || !_texMV || _texMV.width != (NSUInteger)sw || _texMV.height != (NSUInteger)sh || _texMVGrid.width != (NSUInteger)gridW || _texMVGrid.height != (NSUInteger)gridH) { // 6360/6388
                                     _texMV = nil;
@@ -5576,11 +5600,13 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                     reactiveOn = [udTS objectForKey:@"px.tempReactive"] ? [udTS boolForKey:@"px.tempReactive"] : NO; // 6380
                                     BOOL dbgOn0 = [udTS objectForKey:@"px.debugColors"] ? [udTS boolForKey:@"px.debugColors"] : NO; // 6385
                                     if ((reactiveOn || dbgOn0) && _texReactiveMask && _texDebugMask && _mvMaskPipe) { // 6380/6385
-                                        // A22: MaskPrevBlit-Pingpong. Tausch erst hier (Beginn des naechsten reactive-Blocks),
-                                        // damit _texReactiveMask2 im laufenden Frame fuer MetalFX(5617) und TIE(5778) die AKTUELLE
-                                        // Blur-Maske bleibt. Pending bestaetigt einen zuvor erfolgreich encodierten Blur; fuer den
-                                        // Tausch reichen die beiden Texturen. Fehlt eine, bleibt Pending erhalten (Reset via Cleanup/Init).
-                                        if (_reactivePrevSwapPending && _texReactiveMask2 && _texReactiveMaskPrev) {
+                                        if (a23Legacy) {
+                                            // A23 Mode A (Original 6543): kein Pingpong; Prev wird nach dem Blur per PXNewBlt6534 kopiert.
+                                            _reactivePrevSwapPending = NO;
+                                        } else if (_reactivePrevSwapPending && _texReactiveMask2 && _texReactiveMaskPrev) {
+                                            // A22/A23 Mode B (Default): Pointer-Tausch am Anfang des naechsten reactive-Blocks,
+                                            // damit _texReactiveMask2 im laufenden Frame fuer MetalFX(5617) und TIE(5778) die AKTUELLE
+                                            // Blur-Maske bleibt. Fehlt eine Textur, bleibt Pending erhalten (Reset via Cleanup/Init).
                                             id<MTLTexture> prevSwapA22 = _texReactiveMask2;
                                             _texReactiveMask2 = _texReactiveMaskPrev;
                                             _texReactiveMaskPrev = prevSwapA22;
@@ -5612,9 +5638,18 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                             [enc setBytes:&isz length:sizeof(isz) atIndex:0];
                                             [self dispatch:enc pipe:_maskBlurPipe w:sw h:sh];
                                             [enc endEncoding];
-                                            // A22: MaskPrevBlit (PXNewBlt6534/PCP6534_MPREV) entfernt; die geblurrte Maske wird im
-                                            // naechsten reactive-Block per Pointer-Tausch als _texReactiveMaskPrev verfuegbar.
-                                            if (_texReactiveMaskPrev) _reactivePrevSwapPending = YES;
+                                            if (!a23Legacy) {
+                                                // A22/A23 Mode B: Pingpong-Pending setzen; Prev wird am Anfang des naechsten reactive-Blocks getauscht.
+                                                if (_texReactiveMaskPrev) _reactivePrevSwapPending = YES;
+                                            }
+                                        }
+                                        if (a23Legacy) {
+                                            // A23 Mode A (Original 6543): Prev nach dem Blur per Blit aus Mask2 fortschreiben (exakt urspruengliche Semantik/Reihenfolge).
+                                            if (_texReactiveMask2 && _texReactiveMaskPrev) {
+                                                id<MTLBlitCommandEncoder> blitM = PXNewBlt6534(cb, pcSB1_6534, 8, 9, PCP6534_MPREV, &pcMask6534); // A23 Legacy-MaskPrevBlit
+                                                [blitM copyFromTexture:_texReactiveMask2 sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(sw, sh, 1) toTexture:_texReactiveMaskPrev destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                                                [blitM endEncoding];
+                                            }
                                         }
                                     }
                                     // 6371: Depth aus fused Expand (kein eigener Depth-Encoder mehr)
@@ -6963,6 +6998,20 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
           }
         }
         if (ptOn6525) { PXPT6525Commit6525(cb, 6); cb = [_queue commandBuffer]; } // 6525 Split CB7 PAE/TIE-Diag -> CB8 Store
+        // A23: einmaliger Diagnose-Dump der FINALEN RGBA16F-Ausgabe (storeTex, Eingang des Store-Encoders; 8 B/Px, 4x half).
+        // Nur bei expliziter shotflag-Anforderung (g_pWantShot) UND eingefrorenem Quellframe (px.freeze=1);
+        // im normalen Rendering-Pfad keine Allokation/Blit/Dateioperation.
+        __block id<MTLBuffer> final16BufA23 = nil;
+        size_t final16PitchA23 = 0;
+        if (g_pWantShot && fz && _intermediateFormat == MTLPixelFormatRGBA16Float && storeTex) {
+            final16PitchA23 = (size_t)storeW * 8;
+            final16BufA23 = [_device newBufferWithLength:final16PitchA23 * (size_t)storeH options:MTLResourceStorageModeShared];
+            if (final16BufA23) {
+                id<MTLBlitCommandEncoder> blitF23 = [cb blitCommandEncoder];
+                [blitF23 copyFromTexture:storeTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake((NSUInteger)storeW, (NSUInteger)storeH, 1) toBuffer:final16BufA23 destinationOffset:0 destinationBytesPerRow:final16PitchA23 destinationBytesPerImage:final16PitchA23 * (size_t)storeH];
+                [blitF23 endEncoding];
+            }
+        }
         // 4. Store
         uint32_t storeSize[2] = { (uint32_t)storeW, (uint32_t)storeH };
         enc = PXNewCE6534(cb, pcSB2_6534, 20, 21, PCP6534_STORE, &pcMask6534);
@@ -7079,6 +7128,19 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                 }
                 aaDumpBufA17 = nil;
             }
+            if (final16BufA23 && !doneCb.error) {
+                NSString *docsF23 = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+                if (docsF23.length) {
+                    NSData *rawF23 = [NSData dataWithBytes:final16BufA23.contents length:final16PitchA23 * (size_t)storeH];
+                    [rawF23 writeToFile:[docsF23 stringByAppendingPathComponent:@"final16.raw"] atomically:YES];
+                    NSDictionary *metaF23 = @{ @"w": @(storeW), @"h": @(storeH), @"pitch": @(final16PitchA23), @"bytesPerPixel": @(8),
+                                               @"format": @"RGBA16F", @"layout": @"RGBA_half_native_le", @"stage": @"final_pre_store",
+                                               @"frozen": @(YES), @"legacyBlit": @(a23ModeFrame) };
+                    NSData *mjF23 = [NSJSONSerialization dataWithJSONObject:metaF23 options:0 error:nil];
+                    [mjF23 writeToFile:[docsF23 stringByAppendingPathComponent:@"final16.json"] atomically:YES];
+                }
+            }
+            final16BufA23 = nil;
             if (dualFusedBufA17 && dualSepBufA17 && !doneCb.error) {
                 NSString *docsD17 = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
                 if (docsD17.length) {
