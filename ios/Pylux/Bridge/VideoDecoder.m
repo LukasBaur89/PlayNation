@@ -7027,20 +7027,35 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                         if (a > 0 && b >= a) { double ms = (double)(b - a) / 1e6; if (ms >= 0.0 && ms < 1000.0) { vals[i] = ms; have[i] = YES; } else ok = NO; }
                         else ok = NO;
                     }
-                    if (ok) {
-                        int eIdx = (emask6534 & (1ULL << PCP6534_MPREV)) ? 9 : 7;
-                        if (t1[0] > 0 && t1[eIdx] >= t1[0]) {
-                            double incl = cb1ms - (double)(t1[eIdx] - t1[0]) / 1e6;
+                    if (ok) { // 6536/A7: Stage1-Bracket Start=erster, Ende=letzter tatsaechlich ausge fuehrter direkter CB1-Pass (statt fest MaskPrev/MaskBlur)
+                        int s1 = -1, e1 = -1;
+                        for (int i = 0; i < PCP6534_COUNT; i++) {
+                            if (i == PCP6534_TEMPORAL || i == PCP6534_SPATIAL) continue;
+                            if (kPCBuf6534[i] != 0 || !(emask6534 & (1ULL << i))) continue;
+                            int si = kPCS6534[i], ei = kPCE6534[i];
+                            if (s1 < 0 || si < s1) s1 = si;
+                            if (ei > e1) e1 = ei;
+                        }
+                        if (s1 >= 0 && e1 > 0 && t1[s1] > 0 && t1[e1] >= t1[s1]) {
+                            double incl = cb1ms - (double)(t1[e1] - t1[s1]) / 1e6;
                             if (incl > -0.25 && incl < 1000.0) { vals[PCP6534_TEMPORAL] = (incl > 0.0 ? incl : 0.0); have[PCP6534_TEMPORAL] = YES; } else ok = NO;
                         } else ok = NO;
                     }
-                    if (ok) {
-                        if (t2[2] > 0 && t2[21] >= t2[2]) {
-                            double incl = cb2ms - (double)(t2[21] - t2[2]) / 1e6;
+                    if (ok) { // 6536/A7: Stage2-Bracket-Intervall (keine reine MetalFX-Zeit): Start=erster ausgefuehrter direkter Stage2-Pass, Ende=Store-Ende
+                        int s2 = -1, e2 = -1;
+                        for (int i = 0; i < PCP6534_COUNT; i++) {
+                            if (i == PCP6534_TEMPORAL || i == PCP6534_SPATIAL) continue;
+                            if (kPCBuf6534[i] != 1 || !(emask6534 & (1ULL << i))) continue;
+                            int si = kPCS6534[i], ei = kPCE6534[i];
+                            if (s2 < 0 || si < s2) s2 = si;
+                            if (ei > e2) e2 = ei;
+                        }
+                        if (s2 >= 0 && e2 > 0 && t2[s2] > 0 && t2[e2] >= t2[s2]) {
+                            double incl = cb2ms - (double)(t2[e2] - t2[s2]) / 1e6;
                             if (incl > -0.25 && incl < 1000.0) { vals[PCP6534_SPATIAL] = (incl > 0.0 ? incl : 0.0); have[PCP6534_SPATIAL] = YES; } else ok = NO;
                         } else ok = NO;
                     }
-                    if (ok && (!have[PCP6534_YUV] || !have[PCP6534_SPATIALDEN] || !have[PCP6534_RCAS] || !have[PCP6534_EDGEAA] || !have[PCP6534_DETAILXFER] || !have[PCP6534_STORE])) ok = NO;
+                    if (ok && (!have[PCP6534_YUV] || !have[PCP6534_RCAS] || !have[PCP6534_STORE])) ok = NO; // 6536/A7: nur Kern-Pflicht; optionale Passe werden ueber Maske/Timestamps geprueft
                 }
                 @synchronized ([NSNull null]) {
                     if (ok) {
