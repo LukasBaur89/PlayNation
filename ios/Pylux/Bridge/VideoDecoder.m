@@ -1195,6 +1195,14 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.storeSplitA28"]; // A28 Diagnose (temporaer): 0=Original kombiniert (Default), 1=getrennter Luma/Chroma-Pass
                 } else if ([k isEqualToString:@"detailReuseCenterA30"] || [k isEqualToString:@"px.detailReuseCenterA30"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.detailReuseCenterA30"]; // A30 Diagnose: 0=Original (Default), 1=Same-Texture DetailTransfer-Kernel ohne redundantes Center-Sample
+                } else if ([k isEqualToString:@"a45EdgeAABypass"] || [k isEqualToString:@"px.a45EdgeAABypass"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.a45EdgeAABypass"]; // A45 Diagnose v1: 0=Original (Default), 1=EdgeAA-Mischung aus (Refine bleibt eigenstaendig)
+                } else if ([k isEqualToString:@"a45RefineBypass"] || [k isEqualToString:@"px.a45RefineBypass"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.a45RefineBypass"]; // A45 Diagnose v2: 0=Original (Default), 1=Refine aus (EdgeAA bleibt)
+                } else if ([k isEqualToString:@"a45DetailFlatGateBypass"] || [k isEqualToString:@"px.a45DetailFlatGateBypass"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.a45DetailFlatGateBypass"]; // A45 Diagnose v3: 0=Original (Default), 1=Detail-Flat-Drosselung aus (sDet=1+gateG*(detEdge-1), GateMap/Chroma bleiben)
+                } else if ([k isEqualToString:@"a45TempAutoExp"] || [k isEqualToString:@"px.a45TempAutoExp"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.a45TempAutoExp"]; // A45 Diagnose v4: 0=Original (px.tempAutoExp, Default), 1=Temporal-AutoExposure an + Scaler-Neubau/History-Reset
                 } else if ([k isEqualToString:@"renderScalePctA41"] || [k isEqualToString:@"px.renderScalePctA41"]) {
             int rsA41 = [v intValue]; if (rsA41 < 50) rsA41 = 50; if (rsA41 > 100) rsA41 = 100; [ud2 setInteger:rsA41 forKey:@"px.renderScalePctA41"]; // A41 Diagnose: interne Zielaufloesung in Prozent (Default 100)
                 } else if ([k isEqualToString:@"renderScaleAutoA42"] || [k isEqualToString:@"px.renderScaleAutoA42"]) {
@@ -4945,6 +4953,10 @@ static PXOut6486 g_outRing6486[256]; static int g_outIdx6486 = 0, g_outCount6486
 static long long g_lastRawSlot6485 = -1; static int g_lastMonotonicFixed6485 = 0; static long long g_uidSlotMap6486[64]; // 6486 Slot-Map UID->Unique-Slot
 static uint64_t g_pShed6487 = 0, g_pSecLastShed6487 = 0; static int g_shedLast6487 = 0; // 6487 Stage-2-Shedding unter Druck
 static int g_shedFrame6487 = 0; // 6487 Frame-Flag fuer RCAS-Pass ausserhalb des inneren Blocks
+// A45 Diagnose: vier Einzelvarianten (EdgeAA-Bypass, Refine-Bypass, Detail-Flat-Gate-Bypass, Temporal AutoExposure). Default alle 0 = Originalpfad.
+// Bei mehr als einer aktiven Variante: Konflikt -> Originalpfad, keine Variante wird ausgefuehrt.
+static uint64_t g_a45ConflictFramesA45 = 0; static int g_a45ModeLastA45 = 0; static int g_a45ConflictLogStateA45 = 0; // Modus je Frame: 0=Original,1=v1,2=v2,3=v3,4=v4,-1=Konflikt
+static int g_a45TALastBuiltA45 = 0; // A45 v4: AutoExposure-Flag des zuletzt gebauten Temporal-Scalers
 // 6490 Temporale Stabilitaet: 32x18-Luma-Gitter Input (unique) vs Output (unique) ueber Zeit
 static uint8_t g_prevInGrid6490[32*18], g_prevOutGrid6490[32*18]; static BOOL g_prevInValid6490 = NO, g_prevOutValid6490 = NO;
 static double g_tInMeanSum6490 = 0, g_tOutMeanSum6490 = 0, g_tInFracSum6490 = 0, g_tOutFracSum6490 = 0; static uint64_t g_tInNw6490 = 0, g_tOutNw6490 = 0; static int g_tInP95Max6490 = 0, g_tOutP95Max6490 = 0;
@@ -5111,6 +5123,19 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
         if (ptOn6525 && !g_ptLastWasOn6525) { for (int pi6525 = 0; pi6525 < 8; pi6525++) g_ptPhaseMs6525[pi6525] = 0.0; g_ptPhaseMask6525 = 0; g_ptUpdates6525 = 0; g_ptCpu1Ms6525 = 0.0; g_ptCpu2Ms6525 = 0.0; }
         g_ptLastWasOn6525 = ptOn6525 ? 1 : 0; g_ptEnabledLast6525 = ptOn6525 ? 1 : 0;
         g_texHPMode6526 = 0; // 6526 HP-Detailmap-Modus je Frame
+        // A45 Diagnose: Einzelvarianten-Schalter (Default alle 0 = Original). >1 aktiv -> Konflikt, Originalpfad.
+        int a45EdgeByp = 0, a45RefByp = 0, a45DetFlatByp = 0, a45TempAutoExp = 0;
+        { NSUserDefaults *udA45 = [NSUserDefaults standardUserDefaults];
+          int e45 = ([udA45 integerForKey:@"px.a45EdgeAABypass"] != 0) ? 1 : 0;
+          int r45 = ([udA45 integerForKey:@"px.a45RefineBypass"] != 0) ? 1 : 0;
+          int d45 = ([udA45 integerForKey:@"px.a45DetailFlatGateBypass"] != 0) ? 1 : 0;
+          int t45 = ([udA45 integerForKey:@"px.a45TempAutoExp"] != 0) ? 1 : 0;
+          int c45 = e45 + r45 + d45 + t45;
+          if (c45 > 1) { g_a45ConflictFramesA45++; g_a45ModeLastA45 = -1; if (!g_a45ConflictLogStateA45) { g_a45ConflictLogStateA45 = 1; os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[A45] Konflikt: %{public}d Varianten aktiv -> Originalpfad", c45); } }
+          else { if (g_a45ConflictLogStateA45) { g_a45ConflictLogStateA45 = 0; os_log(g_vdec_log, "[A45] Konflikt beendet -> Original/Variante"); }
+                 a45EdgeByp = e45; a45RefByp = r45; a45DetFlatByp = d45; a45TempAutoExp = t45;
+                 g_a45ModeLastA45 = e45 ? 1 : (r45 ? 2 : (d45 ? 3 : (t45 ? 4 : 0))); }
+        }
         BOOL pcOn6534 = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.perfPassTiming"];
         id<MTLCounterSampleBuffer> pcSB1_6534 = nil, pcSB2_6534 = nil;
         if (pcOn6534 && g_pcCounterOK6534 && _pcSB6534[0]) { int ps6534 = _pcSBIdx6534 & 3; pcSB1_6534 = _pcSB6534[ps6534]; pcSB2_6534 = _pcSB6534[(ps6534 + 1) & 3]; _pcSBIdx6534 += 2; }
@@ -5653,6 +5678,8 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
                         if (_tResetCd > 0) _tResetCd--; // 6360
                         int tRecreate = [udTS integerForKey:@"px.tempRecreate"]; // 6369, 0=aus
                         if (tRecreate > 0 && _tScaler && _tFrame > 0 && (_tFrame % tRecreate) == 0) _tScaler = nil; // 6369
+                        // A45 v4: AutoExposure-Variante -> Scaler bei Moduswechsel neu erzeugen, History sauber zuruecksetzen (reset via _tResetPending)
+                        if (_tScaler && g_a45TALastBuiltA45 != a45TempAutoExp) { _tScaler = nil; _reactivePrevSwapPending = NO; _tResetPending = YES; }
                         if (tsOn && ![udTS boolForKey:@"px.flowAA"]) [self estimateGlobalMotion6410:src outW:outW outH:outH]; // 6418 aus 6410: _prevGmX/Y/Err auch ohne flowAA
                         if (tsOn && !_tFailed && _mvPipe && srcTex && _texRcas) {
                             if (!_tScaler && @available(iOS 16.0, *)) {
@@ -5664,12 +5691,13 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
                                 tdesc.depthTextureFormat = MTLPixelFormatR32Float; // 6358: Parallaxen-Tiefe als R32
                                 tdesc.motionTextureFormat = MTLPixelFormatRG16Float;
                                 tdesc.outputTextureFormat = _intermediateFormat;
-                                tdesc.autoExposureEnabled = [udTS objectForKey:@"px.tempAutoExp"] ? [udTS boolForKey:@"px.tempAutoExp"] : YES; // 6369 (6358 Basis)
+                                tdesc.autoExposureEnabled = a45TempAutoExp ? YES : ([udTS objectForKey:@"px.tempAutoExp"] ? [udTS boolForKey:@"px.tempAutoExp"] : YES); // 6369 (6358 Basis) + A45 v4
                                 BOOL reactiveDescOn = [udTS objectForKey:@"px.tempReactive"] ? [udTS boolForKey:@"px.tempReactive"] : NO; // 6380
                                 tdesc.reactiveMaskTextureEnabled = reactiveDescOn;
                                 if (reactiveDescOn) { MTLPixelFormat rfmt = tdesc.reactiveMaskTextureFormat; if (rfmt == MTLPixelFormatInvalid) rfmt = MTLPixelFormatR8Unorm; _reactiveFmt = rfmt; tdesc.reactiveMaskTextureFormat = rfmt; [udTS setInteger:(NSInteger)rfmt forKey:@"px.reactiveFmt"]; } // 6380
                                 if ([MTLFXTemporalScalerDescriptor supportsDevice:_device]) _tScaler = [tdesc newTemporalScalerWithDevice:_device];
                                 [udTS setBool:(_tScaler != nil) forKey:@"px.tempScalerOK"];
+                                if (_tScaler) g_a45TALastBuiltA45 = a45TempAutoExp; // A45 v4: gebautes AutoExposure-Flag merken
                                 if (!_tScaler) _tFailed = YES; // 6360
                                 _tResetPending = YES;
                             }
@@ -6227,6 +6255,7 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
                           int adDet6519 = [udC objectForKey:@"px.texAdaptiveDetail"] ? (int)[udC integerForKey:@"px.texAdaptiveDetail"] : 1;
                           int adRcas6519 = [udC objectForKey:@"px.texAdaptiveRCAS"] ? (int)[udC integerForKey:@"px.texAdaptiveRCAS"] : 1;
                           float detFlat6519 = [udC objectForKey:@"px.texDetailFlatScale"] ? [udC floatForKey:@"px.texDetailFlatScale"] : 0.30f;
+                          if (a45DetFlatByp) detFlat6519 = 1.0f; // A45 v3: sDet = 1.0 + gateG*(detEdge-1.0) (gleicher Kernel/Unterstuetzung; GateMap/Chroma/RCAS unveraendert)
                           float detEdge6519 = [udC objectForKey:@"px.texDetailEdgeScale"] ? [udC floatForKey:@"px.texDetailEdgeScale"] : 1.10f;
                           float rcasFlat6519 = [udC objectForKey:@"px.texRCASFlat"] ? [udC floatForKey:@"px.texRCASFlat"] : 0.80f;
                           float rcasEdge6519 = [udC objectForKey:@"px.texRCASEdge"] ? [udC floatForKey:@"px.texRCASEdge"] : 0.10f;
@@ -6608,6 +6637,7 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
         smaaOn = smaaOn && _smaaReady;
         BOOL aaOn = [[NSUserDefaults standardUserDefaults] integerForKey:@"px.edgeAA"] != 0;
         if (smaaOn) aaOn = NO; // nicht doppelt glaetten
+        if (a45EdgeByp) aaOn = NO; // A45 v1: EdgeAA-Mischung aus, Refine bleibt eigenstaendig auf storeTex (px_refine)
         float aaStr = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.aaStrength"]
                     ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.aaStrength"] : 0.55f;
         if (aaStr < 0.0f) aaStr = 0.0f;
@@ -6620,6 +6650,7 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
         // 6527: EdgeAA+Refine nur fusionieren, wenn beide aktiv und keine Zwischenpasses (SMAA/adaptiveSharp) laufen.
         float rfAmtFuse6527 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.refine"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.refine"] : 0.0f;
         if (rfAmtFuse6527 < 0.0f) rfAmtFuse6527 = 0.0f; if (rfAmtFuse6527 > 1.0f) rfAmtFuse6527 = 1.0f;
+        if (a45RefByp) rfAmtFuse6527 = 0.0f; // A45 v2: Refine aus, EdgeAA bleibt (eigener px_edgeaa-Pass)
         float adFuse6527 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveSharp"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.adaptiveSharp"] : 0.0f;
         if (adFuse6527 < 0.0f) adFuse6527 = 0.0f; if (adFuse6527 > 1.0f) adFuse6527 = 1.0f;
         BOOL edgeAASepA17 = ([[NSUserDefaults standardUserDefaults] integerForKey:@"px.edgeAASeparate"] != 0); // A17 Diagnose: 0=Fusion (Default), 1=separater Pfad
@@ -6751,6 +6782,7 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
                     ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.refine"] : 0.0f;
         if (rfAmt < 0.0f) rfAmt = 0.0f;
         if (rfAmt > 1.0f) rfAmt = 1.0f;
+        if (a45RefByp) rfAmt = 0.0f; // A45 v2: Refine aus (auch separater Pfad)
         if (fusedEdgeRefine6527) { // 6527: px_edgeaa_refine ein Pass storeTex -> _texRefine (Half-Rundung intern)
             if (!_texRefine || _refineW != storeW || _refineH != storeH) {
                 _texRefine = nil;
@@ -9802,6 +9834,7 @@ static void PXPerfTickSample(void) {
         @"paeOn": @(g_paeOn6517), @"paeN": @(g_paeN6517), @"paeConf": @(g_paeConf6517), @"paeStrength": @(g_paeStrength6517), @"paeTarget": @(g_paeTargetStr6517), @"paeValid": @(g_paeValid6517), @"paeWsX": @(g_paeWsX6517), @"paeWsY": @(g_paeWsY6517), @"paeMeasX": @(g_paeMeasX6517), @"paeMeasY": @(g_paeMeasY6517), @"paeDxy": @(g_paeDxyFull6517), @"paeSpread": @(g_paeSpread6517), @"paeGainR": @(g_paeGainR6517), @"paeGainB": @(g_paeGainB6517), @"paeP10": @(g_paeP10_6517), @"paeP50": @(g_paeP50_6517), @"paeP90": @(g_paeP90_6517), @"paeP99": @(g_paeP99_6517), @"paeChroma": @(g_paeChroma6517), @"paeVeg": @(g_paeVeg6517), @"paeSky": @(g_paeSky6517), @"paeSkin": @(g_paeSkin6517), @"paeNeutralFrac": @(g_paeNeutralFrac6517), @"paeCut": @(g_paeCut6517), @"paeUpdates": @(g_paeUpdates6517), // 6517 PAE
         @"ptEnabled": @(g_ptEnabledLast6525), @"ptValid": @(PXPT6525ValidCount()), @"ptPhaseMask": @(g_ptPhaseMask6525), @"ptUpdates": @((double)g_ptUpdates6525), @"ptPreMs": @(g_ptPhaseMs6525[0]), @"ptPostMs": @(g_ptPhaseMs6525[1]), @"ptTemporalMs": @(g_ptPhaseMs6525[2]), @"ptSpatialMs": @(g_ptPhaseMs6525[3]), @"ptFilterMs": @(g_ptPhaseMs6525[4]), @"ptDetailMs": @(g_ptPhaseMs6525[5]), @"ptAnalysisMs": @(g_ptPhaseMs6525[6]), @"ptStoreMs": @(g_ptPhaseMs6525[7]), @"ptTotalGpuMs": @(PXPT6525Total()), @"ptS1CpuMs": @(g_ptCpu1Ms6525), @"ptS2CpuMs": @(g_ptCpu2Ms6525), // 6525 Diagnose-Split-Timing
         @"texHPMode": @(g_texHPMode6526), @"texHPBuildN": @((double)g_texHPBuilds6526), @"texHPFallbackN": @(g_texHPFallback6526), // 6526 Unified Detail/RCAS HP-Map
+        @"a45Mode": @(g_a45ModeLastA45), @"a45ConflictFrames": @((double)g_a45ConflictFramesA45), @"a45EdgeAABypass": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.a45EdgeAABypass"]), @"a45RefineBypass": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.a45RefineBypass"]), @"a45DetailFlatGateBypass": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.a45DetailFlatGateBypass"]), @"a45TempAutoExp": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.a45TempAutoExp"]), // A45 Diagnose
         @"pcEnabled": @(g_pcEnabledLast6534), @"pcCounterOK": @(g_pcCounterOK6534), @"pcValid": @(g_pcValidLast6534), @"pcUpdates": pcSnap6534[@"framesValid"], @"pcDropped": pcSnap6534[@"framesDropped"], @"pcCb1Ms": pcSnap6534[@"cb1Ms"], @"pcCb2Ms": pcSnap6534[@"cb2Ms"], @"pcTemporalInclMs": pcSnap6534[@"temporalInclEmaMs"], @"pcSpatialInclMs": pcSnap6534[@"spatialInclEmaMs"], @"pcStage1PassSumMs": pcSnap6534[@"stage1PassSumMs"], @"pcStage2PassSumMs": pcSnap6534[@"stage2PassSumMs"], @"pcStage1ResidualMs": pcSnap6534[@"stage1ResidualMs"], @"pcStage2ResidualMs": pcSnap6534[@"stage2ResidualMs"], @"pcYuvMs": pcSnap6534[@"yuvEmaMs"], @"pcStoreMs": pcSnap6534[@"storeEmaMs"], @"pcSumMs": @([pcSnap6534[@"yuvEmaMs"] doubleValue] + [pcSnap6534[@"storeEmaMs"] doubleValue]), @"pcPasses": pcSnap6534[@"passes"], // 6534 Pass-Timing-Inventur
         @"storeNeutral": @(g_storeNeutralSel6523), @"storeNeutralFast": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.storeNeutralFast"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.storeNeutralFast"] : 1), @"texNbrDiag": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texNbrDiag"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texNbrDiag"] : 0), // 6523
         @"texGateTL": @(g_gateLowUse6520), @"texGateTH": @(g_gateHighUse6520), @"texGateAuto": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texAutoGate"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texAutoGate"] : 1), @"texGateTLema": @(g_gateTL6520), @"texGateTHema": @(g_gateTH6520), @"texG50": @(g_gateG50_6520), @"texG85": @(g_gateG85_6520), @"texGateMean": @(g_gateMean6520), @"texGateP25": @(g_gateP25_6520), @"texGateP50": @(g_gateP50_6520), @"texGateP75": @(g_gateP75_6520), @"texGateOpen": @(g_gateOpenFrac6520), @"texGateUpdates": @(g_gateUpdates6520), @"texGateRate": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texGateUpdateRate"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texGateUpdateRate"] : 8), // 6520
