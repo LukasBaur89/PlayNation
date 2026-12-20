@@ -1194,8 +1194,6 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.storeSplitA28"]; // A28 Diagnose (temporaer): 0=Original kombiniert (Default), 1=getrennter Luma/Chroma-Pass
                 } else if ([k isEqualToString:@"detailReuseCenterA30"] || [k isEqualToString:@"px.detailReuseCenterA30"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.detailReuseCenterA30"]; // A30 Diagnose: 0=Original (Default), 1=Same-Texture DetailTransfer-Kernel ohne redundantes Center-Sample
-                } else if ([k isEqualToString:@"gateMapNoCenterA32"] || [k isEqualToString:@"px.gateMapNoCenterA32"]) {
-            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.gateMapNoCenterA32"]; // A32 Diagnose: 0=Original GateMap (Default), 1=ohne ungenutzte k=0-Iteration
                 } else if ([k isEqualToString:@"lookContrast"] || [k isEqualToString:@"px.lookContrast"]) { // 6489 Realismus-Look: Luminanz-Kontrast (1.0 = aus)
             float f = [v floatValue];
             if (f < 0.5f) f = 0.5f;
@@ -2180,43 +2178,6 @@ static NSString *PXFSRShaderSource(void) {
       "    float gChroma = sqrt(dot(cx, cx) + dot(cy, cy));\n"
       "    dst.write(float4(gStruct, gChroma, 0.0, 1.0), gid);\n"
       "}\n"
-      "\n"
-      "// A32: GateMap ohne ungenutzte Zentrums-Iteration k=0 (nur k=1..4 werden fuer ys/cs-Differenzen gelesen); sonst identisch zu px_gate_map6520.\n"
-      "kernel void px_gate_map_noCenterA32(texture2d<float, access::sample> base [[texture(0)]],\n"
-      "                            texture2d<float, access::write> dst [[texture(1)]],\n"
-      "                            constant uint2 &bsize [[buffer(0)]],\n"
-      "                            uint2 gid [[thread_position_in_grid]]) {\n"
-      "    if (gid.x >= 320u || gid.y >= 180u) return;\n"
-      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
-      "    float3 wg = float3(0.2627, 0.6780, 0.0593);\n"
-      "    float2 bs = float2((float)bsize.x, (float)bsize.y);\n"
-      "    float2 gsz = float2(320.0, 180.0);\n"
-      "    float2 cell = bs / gsz;\n"
-      "    float2 uv = (float2(gid) + 0.5) / gsz;\n"
-      "    float2 px = 1.0 / bs;\n"
-      "    float2 offs[5] = { float2(0.0, 0.0), float2(cell.x, 0.0), float2(-cell.x, 0.0), float2(0.0, cell.y), float2(0.0, -cell.y) };\n"
-      "    float ys[5]; float3 cs[5];\n"
-      "    for (int k = 1; k < 5; k++) { // A32: k=0 (Zentrum) wird nie gelesen (nur ys[1..4]/cs[1..4]); 5 bilineare Samples gespart\n"
-      "        float2 p0 = clamp(uv + offs[k] / bs, float2(0.0), float2(1.0));\n"
-      "        float3 c0 = base.sample(s, p0).rgb;\n"
-      "        float3 acc = c0 * 0.4; float3 accC = (c0 - float3(dot(c0, wg))) * 0.4;\n"
-      "        float3 cl = base.sample(s, clamp(p0 + float2(-px.x, 0.0), float2(0.0), float2(1.0))).rgb;\n"
-      "        float3 cr = base.sample(s, clamp(p0 + float2(px.x, 0.0), float2(0.0), float2(1.0))).rgb;\n"
-      "        float3 cu = base.sample(s, clamp(p0 + float2(0.0, -px.y), float2(0.0), float2(1.0))).rgb;\n"
-      "        float3 cd = base.sample(s, clamp(p0 + float2(0.0, px.y), float2(0.0), float2(1.0))).rgb;\n"
-      "        acc += (cl + cr + cu + cd) * 0.15;\n"
-      "        accC += ((cl - float3(dot(cl, wg))) + (cr - float3(dot(cr, wg))) + (cu - float3(dot(cu, wg))) + (cd - float3(dot(cd, wg)))) * 0.15;\n"
-      "        ys[k] = dot(acc, wg); cs[k] = accC;\n"
-      "    }\n"
-      "    float gx = 0.5 * (ys[1] - ys[2]) / max(cell.x, 1.0);\n"
-      "    float gy = 0.5 * (ys[3] - ys[4]) / max(cell.y, 1.0);\n"
-      "    float gStruct = sqrt(gx * gx + gy * gy);\n"
-      "    float3 cx = 0.5 * (cs[1] - cs[2]) / max(cell.x, 1.0);\n"
-      "    float3 cy = 0.5 * (cs[3] - cs[4]) / max(cell.y, 1.0);\n"
-      "    float gChroma = sqrt(dot(cx, cx) + dot(cy, cy));\n"
-      "    dst.write(float4(gStruct, gChroma, 0.0, 1.0), gid);\n"
-      "}\n"
-      "\n"
       "kernel void px_gate_stats6520(texture2d<float, access::sample> gateMap [[texture(0)]],\n"
       "                              texture2d<float, access::sample> base [[texture(1)]],\n"
       "                              device float *out [[buffer(0)]],\n"
@@ -4267,7 +4228,6 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _texDiagPipe6518, _texDenSpatPipe6518, _texDenTempPipe6518; // 6518 TIE
     id<MTLTexture> _texDenSpatial6518, _texDenTemporalA6518, _texDenTemporalB6518; BOOL _texDenTemporalValid6518; CFAbsoluteTime _texDenTemporalLastT6518; // 6518 TIE
     id<MTLComputePipelineState> _gateMapPipe6520, _gateStatsPipe6520; id<MTLTexture> _texGateMap6520; // 6520 Auto-Gate
-    id<MTLComputePipelineState> _gateMapNoCenterPipeA32; // A32: GateMap ohne k=0-Iteration
     id<MTLComputePipelineState> _storeNeutralPipe6523; // 6523 neutraler Store-Fast-Path
     id<MTLComputePipelineState> _storeNeutralLumaPipeA28, _storeNeutralChromaPipeA28; // A28: Split Luma/Chroma (nur Diagnose)
     id<MTLTexture> _texPiperHP6526, _texFallbackHP6526; // 6526 HP-Detailmaps (R16F)
@@ -4467,7 +4427,6 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _texDenTempPipe6518 = [self pipeline:lib name:@"px_tex_denoise_temporal6518"]; // 6518
     for (int texI = 0; texI < 2; texI++) g_texDiagBuf6518[texI] = [_device newBufferWithLength:(NSUInteger)PX_TEX_CELLS6518 * 12 * 4 options:MTLResourceStorageModeShared]; // 6518
     _gateMapPipe6520 = [self pipeline:lib name:@"px_gate_map6520"]; // 6520
-    _gateMapNoCenterPipeA32 = [self pipeline:lib name:@"px_gate_map_noCenterA32"]; // A32
     _storeNeutralPipe6523 = [self pipeline:lib name:@"px_store_p010_neutral"]; // 6523
     _storeNeutralLumaPipeA28 = [self pipeline:lib name:@"px_store_p010_neutral_luma"]; // A28
     _storeNeutralChromaPipeA28 = [self pipeline:lib name:@"px_store_p010_neutral_chroma"]; // A28
@@ -6185,8 +6144,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                 [enc setTexture:stage2Base6518 atIndex:0];
                                 [enc setTexture:_texGateMap6520 atIndex:1];
                                 [enc setBytes:&gb20 length:sizeof(gb20) atIndex:0];
-                                BOOL gateNoCenterA32 = ([[NSUserDefaults standardUserDefaults] integerForKey:@"px.gateMapNoCenterA32"] != 0) && _gateMapNoCenterPipeA32 != nil;
-                                [self dispatch:enc pipe:(gateNoCenterA32 ? _gateMapNoCenterPipeA32 : _gateMapPipe6520) w:320 h:180];
+                                [self dispatch:enc pipe:_gateMapPipe6520 w:320 h:180];
                                 [enc endEncoding];
                                 if (gSlot20 >= 0 && g_gateStatsBuf6520[gSlot20] && g_nbrStatsBuf6522[gSlot20] && _gateStatsPipe6520) {
                                     float nStrL6522 = spFuse6518 ? spFuseL6518 : 0.0f;
