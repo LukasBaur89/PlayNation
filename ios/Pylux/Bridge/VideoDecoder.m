@@ -4000,6 +4000,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _directPipe; // 6356
     id<MTLFXTemporalScaler> _tScaler; id<MTLTexture> _texMV, _texDepthDummy; float _prevTileShifts[40][2]; int _tFrame; BOOL _tResetPending; id<MTLComputePipelineState> _mvPipe; // 6357
     id<MTLTexture> _texMVGrid, _texMVGrid2, _texJit, _texDepthFull, _texPrevIn; id<MTLTexture> _texMVGridPrev, _texMVGrid3; id<MTLTexture> _texReactiveMask; id<MTLTexture> _texReactiveMask2; id<MTLTexture> _texReactiveMaskPrev; id<MTLTexture> _texDebugMask; id<MTLTexture> _texDbgOut; MTLPixelFormat _reactiveFmt; BOOL _prevInValid; float _prevGmX, _prevGmY, _prevGmErr; id<MTLComputePipelineState> _mvEstPipe, _mvExpandPipe, _jitCopyPipe, _depthParaPipe, _mvSmoothPipe; // 6358/6361
+    BOOL _reactivePrevSwapPending; // A22: MaskPrevBlit-Pingpong Pending (Default NO)
     id<MTLTexture> _texMVRef; id<MTLComputePipelineState> _mvRefinePipe; // 6367
     id<MTLTexture> _texTempOut; BOOL _tOut1080; // 6370
     id<MTLTexture> _texSpatOut; // 6397
@@ -5361,8 +5362,8 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                     {
                         NSUserDefaults *udTS = [NSUserDefaults standardUserDefaults];
                         BOOL tsOn = [udTS objectForKey:@"px.tempScaler"] ? [udTS boolForKey:@"px.tempScaler"] : NO;
-                        if (!tsOn && (_tScaler || _tFailed)) { _tScaler = nil; _texMV = nil; _texMVGrid = nil; _texJit = nil; _texDepthFull = nil; _texDepthDummy = nil; _texMVGrid2 = nil; _texMVRef = nil; _texTempOut = nil; _texSpatOut = nil; _texMVGridPrev = nil; _texMVGrid3 = nil; _texReactiveMask = nil; _texReactiveMask2 = nil; _texReactiveMaskPrev = nil; _texDebugMask = nil; _texPrevIn = nil; _prevInValid = NO; _tInitDone = NO; _tFailed = NO; _tFrame = 0; _tResetCd = 0; } // 6360: Release bei Aus
-                        if (tsOn && (_tFrame % 20) == 0 && os_proc_available_memory() < (size_t)1800 * 1024 * 1024) { _tScaler = nil; _texMV = nil; _texMVGrid = nil; _texJit = nil; _texDepthFull = nil; _texDepthDummy = nil; _texMVGrid2 = nil; _texMVRef = nil; _texTempOut = nil; _texSpatOut = nil; _texMVGridPrev = nil; _texMVGrid3 = nil; _texReactiveMask = nil; _texReactiveMask2 = nil; _texReactiveMaskPrev = nil; _texDebugMask = nil; _texPrevIn = nil; _prevInValid = NO; _tInitDone = NO; _tFailed = NO; _tFrame = 0; _tResetCd = 0; _tFailed = YES; [udTS setBool:NO forKey:@"px.tempScaler"]; tsOn = NO; } // 6360: Watchdog
+                        if (!tsOn && (_tScaler || _tFailed)) { _tScaler = nil; _texMV = nil; _texMVGrid = nil; _texJit = nil; _texDepthFull = nil; _texDepthDummy = nil; _texMVGrid2 = nil; _texMVRef = nil; _texTempOut = nil; _texSpatOut = nil; _texMVGridPrev = nil; _texMVGrid3 = nil; _texReactiveMask = nil; _texReactiveMask2 = nil; _texReactiveMaskPrev = nil; _reactivePrevSwapPending = NO; _texDebugMask = nil; _texPrevIn = nil; _prevInValid = NO; _tInitDone = NO; _tFailed = NO; _tFrame = 0; _tResetCd = 0; } // 6360: Release bei Aus
+                        if (tsOn && (_tFrame % 20) == 0 && os_proc_available_memory() < (size_t)1800 * 1024 * 1024) { _tScaler = nil; _texMV = nil; _texMVGrid = nil; _texJit = nil; _texDepthFull = nil; _texDepthDummy = nil; _texMVGrid2 = nil; _texMVRef = nil; _texTempOut = nil; _texSpatOut = nil; _texMVGridPrev = nil; _texMVGrid3 = nil; _texReactiveMask = nil; _texReactiveMask2 = nil; _texReactiveMaskPrev = nil; _reactivePrevSwapPending = NO; _texDebugMask = nil; _texPrevIn = nil; _prevInValid = NO; _tInitDone = NO; _tFailed = NO; _tFrame = 0; _tResetCd = 0; _tFailed = YES; [udTS setBool:NO forKey:@"px.tempScaler"]; tsOn = NO; } // 6360: Watchdog
                         if (_tResetCd > 0) _tResetCd--; // 6360
                         int tRecreate = [udTS integerForKey:@"px.tempRecreate"]; // 6369, 0=aus
                         if (tRecreate > 0 && _tScaler && _tFrame > 0 && (_tFrame % tRecreate) == 0) _tScaler = nil; // 6369
@@ -5429,6 +5430,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                     _texTempOut = [_device newTextureWithDescriptor:jd]; // 6370
                                     { MTLTextureDescriptor *sd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_intermediateFormat width:outW height:outH mipmapped:NO]; sd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; sd.storageMode = MTLStorageModePrivate; _texSpatOut = [_device newTextureWithDescriptor:sd]; } // 6397
                                     _prevInValid = NO;
+                                    _reactivePrevSwapPending = NO; // A22: neue Texturen -> kein offener Pingpong-Tausch
                                     _visionConverted = NO; _visionFresh = NO; // 6413 aus 6410: neue Texturen -> Conv einmalig nachholen
                                     _tInitDone = YES; // 6360
                                     if (!_texMV || !_texMVGrid || !_texMVGrid2 || !_texJit || !_texDepthFull || !_texPrevIn || !_texMVRef || !_texTempOut || !_texMVGridPrev || !_texMVGrid3) _tFailed = YES; // 6360/6376
@@ -5574,6 +5576,16 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                     reactiveOn = [udTS objectForKey:@"px.tempReactive"] ? [udTS boolForKey:@"px.tempReactive"] : NO; // 6380
                                     BOOL dbgOn0 = [udTS objectForKey:@"px.debugColors"] ? [udTS boolForKey:@"px.debugColors"] : NO; // 6385
                                     if ((reactiveOn || dbgOn0) && _texReactiveMask && _texDebugMask && _mvMaskPipe) { // 6380/6385
+                                        // A22: MaskPrevBlit-Pingpong. Tausch erst hier (Beginn des naechsten reactive-Blocks),
+                                        // damit _texReactiveMask2 im laufenden Frame fuer MetalFX(5617) und TIE(5778) die AKTUELLE
+                                        // Blur-Maske bleibt. Pending bestaetigt einen zuvor erfolgreich encodierten Blur; fuer den
+                                        // Tausch reichen die beiden Texturen. Fehlt eine, bleibt Pending erhalten (Reset via Cleanup/Init).
+                                        if (_reactivePrevSwapPending && _texReactiveMask2 && _texReactiveMaskPrev) {
+                                            id<MTLTexture> prevSwapA22 = _texReactiveMask2;
+                                            _texReactiveMask2 = _texReactiveMaskPrev;
+                                            _texReactiveMaskPrev = prevSwapA22;
+                                            _reactivePrevSwapPending = NO;
+                                        }
                                         float amtF = [udTS objectForKey:@"px.tempReactiveAmt"] ? [udTS floatForKey:@"px.tempReactiveAmt"] : 2.5f;
                                         float uiF = [udTS objectForKey:@"px.tempReactiveUI"] ? [udTS floatForKey:@"px.tempReactiveUI"] : 0.8f;
                                         enc = PXNewCE6534(cb, pcSB1_6534, 4, 5, PCP6534_RMASK, &pcMask6534);
@@ -5600,11 +5612,9 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                             [enc setBytes:&isz length:sizeof(isz) atIndex:0];
                                             [self dispatch:enc pipe:_maskBlurPipe w:sw h:sh];
                                             [enc endEncoding];
-                                        }
-                                        if (_texReactiveMask2 && _texReactiveMaskPrev) { // 6383 Prev fortschreiben
-                                            id<MTLBlitCommandEncoder> blitM = PXNewBlt6534(cb, pcSB1_6534, 8, 9, PCP6534_MPREV, &pcMask6534); // 6534 Blit-Attachment
-                                            [blitM copyFromTexture:_texReactiveMask2 sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(sw, sh, 1) toTexture:_texReactiveMaskPrev destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
-                                            [blitM endEncoding];
+                                            // A22: MaskPrevBlit (PXNewBlt6534/PCP6534_MPREV) entfernt; die geblurrte Maske wird im
+                                            // naechsten reactive-Block per Pointer-Tausch als _texReactiveMaskPrev verfuegbar.
+                                            if (_texReactiveMaskPrev) _reactivePrevSwapPending = YES;
                                         }
                                     }
                                     // 6371: Depth aus fused Expand (kein eigener Depth-Encoder mehr)
