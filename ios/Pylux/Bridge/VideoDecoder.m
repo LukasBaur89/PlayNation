@@ -9706,7 +9706,7 @@ static void PXPerfTickSample(void) {
         @"tempResetMode": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempResetMode"]), // 6369
         @"tempRecreate": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempRecreate"]), // 6369
         @"tempOut1080": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempOut1080"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempOut1080"] : YES), // 6370
- @"renderScalePct": @([NSUserDefaults standardUserDefaults] integerForKey:@"px.renderScaleAutoA42"] != 0 ? g_rsCurA42 : (int)[NSUserDefaults standardUserDefaults] integerForKey:@"px.renderScalePctA41"]), @"renderScaleAuto": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.renderScaleAutoA42"] != 0), // A42
+        @"renderScalePct": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.renderScaleAutoA42"] != 0 ? g_rsCurA42 : (int)[[NSUserDefaults standardUserDefaults] integerForKey:@"px.renderScalePctA41"]), @"renderScaleAuto": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.renderScaleAutoA42"] != 0), // A42
         @"tempKernelMask": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempKernelMask"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.tempKernelMask"] : 31), // 6373/6374
         @"tempMVAlpha": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempMVAlpha"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tempMVAlpha"] : 0.45), // 6376
         @"tempJitterLin": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tempJitterLin"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.tempJitterLin"] : YES), // 6378
