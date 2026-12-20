@@ -1182,6 +1182,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.perfPassTiming"]; // 6525 Diagnose-Split-Timing (Default 0)
                 } else if ([k isEqualToString:@"edgeAASeparate"] || [k isEqualToString:@"px.edgeAASeparate"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.edgeAASeparate"]; // A17 Diagnose: 0=Fusion (Default), 1=separater px_edgeaa+px_refine-Pfad
+                } else if ([k isEqualToString:@"edgeAADual"] || [k isEqualToString:@"px.edgeAADual"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.edgeAADual"]; // A17 d2 Diagnose: Same-Frame-Dual-Run Einmal-Trigger (Default 0)
                 } else if ([k isEqualToString:@"lookContrast"] || [k isEqualToString:@"px.lookContrast"]) { // 6489 Realismus-Look: Luminanz-Kontrast (1.0 = aus)
             float f = [v floatValue];
             if (f < 0.5f) f = 0.5f;
@@ -4036,6 +4038,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLTexture> _texDnOut2;
     id<MTLTexture> _texAA;
     int _aaW, _aaH;
+    id<MTLTexture> _texDualSepA17; // A17 d2: zweites Ausgabeziel Same-Frame-Dual-Run (nur Diagnose, nie Produktionsausgabe)
+    int _dualAW17, _dualAH17;
     int _dnOutW, _dnOutH;
     id<MTLTexture> _texMagView;
     int _magViewW;
@@ -4278,6 +4282,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _postW = _postH = 0;
     _texAA = nil;
     _aaW = _aaH = 0;
+    _texDualSepA17 = nil;
+    _dualAW17 = _dualAH17 = 0;
     _mvTex = nil;
     _depthTex = nil;
     _tempW = _tempH = 0;
@@ -4827,6 +4833,8 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         g_pcLastWasOn6534 = pcOn6534 ? 1 : 0;
         uint64_t pcMask6534 = 0;
         BOOL a17SepAAran = NO, a17DumpFusion = NO, a17DumpSep = NO; // A17 Diagnose-Dump-Marken (kein Einfluss auf Produktionspfad)
+        __block id<MTLBuffer> dualFusedBufA17 = nil, dualSepBufA17 = nil; // A17 d2 Same-Frame-Dual-Run: Readback-Buffer (starke Refs bis Completion-Handler)
+        float dualAAStrA17 = 0.0f, dualRefAmtA17 = 0.0f; // A17 d2: gesnapshottete Uniforms fuer dual_meta.json
         int sw = (int)CVPixelBufferGetWidth(src);
         int sh = (int)CVPixelBufferGetHeight(src);
         if (sw <= 0 || sh <= 0) { if (completion) completion(nil); return nil; } // 6428
@@ -6438,6 +6446,78 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                 [enc setBytes:&rfAmtF6527 length:sizeof(rfAmtF6527) atIndex:2];
                 [self dispatch:enc pipe:_edgeAARefinePipe6527 w:storeW h:storeH];
                 [enc endEncoding];
+                // A17 d2: Same-Frame-Dual-Run (nur Diagnose; Einmal-Trigger px.edgeAADual=1, wird hier auf 0 zurueckgesetzt).
+                // Normaler Ausgabepfad bleibt die Fusion storeTex -> _texRefine. Zusaetzlich laufen separater EdgeAA+Refine
+                // auf exakt derselben storeTex-Instanz und denselben gesnapshotteten Uniforms (aaStrF6527, rfAmtF6527, rsz)
+                // in getrennte Ziele storeTex -> _texAA -> _texDualSepA17; danach Readback beider Ergebnisse in Shared-Buffer.
+                // Nur RGBA16F, edgeAASeparate==0, _aaPipe/_refinePipe vorhanden, perfPassTiming==0 (pcOn6534==NO).
+                // Bei jeglichem Fehlschlag (Pipe/Textur/Buffer nil) wird der Dual-Teil uebersprungen; die Fusion bleibt unbeeinflusst.
+                BOOL dualWantA17 = ([[NSUserDefaults standardUserDefaults] integerForKey:@"px.edgeAADual"] != 0);
+                if (dualWantA17 && !pcOn6534 && !edgeAASepA17 && _intermediateFormat == MTLPixelFormatRGBA16Float && _aaPipe && _refinePipe) {
+                    [[NSUserDefaults standardUserDefaults] setInteger:0 forKey:@"px.edgeAADual"]; // Einmal-Trigger konsumieren (kein Dauer-Dual-Run)
+                    if (!_texAA || _aaW != storeW || _aaH != storeH) {
+                        _texAA = nil;
+                        MTLTextureDescriptor *tdA17 = [MTLTextureDescriptor
+                            texture2DDescriptorWithPixelFormat:_intermediateFormat
+                                                         width:storeW height:storeH mipmapped:NO];
+                        tdA17.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                        tdA17.storageMode = MTLStorageModePrivate;
+                        _texAA = [_device newTextureWithDescriptor:tdA17];
+                        _aaW = storeW; _aaH = storeH;
+                    }
+                    if (!_texDualSepA17 || _dualAW17 != storeW || _dualAH17 != storeH) {
+                        _texDualSepA17 = nil;
+                        MTLTextureDescriptor *tdD17 = [MTLTextureDescriptor
+                            texture2DDescriptorWithPixelFormat:_intermediateFormat
+                                                         width:storeW height:storeH mipmapped:NO];
+                        tdD17.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                        tdD17.storageMode = MTLStorageModePrivate;
+                        _texDualSepA17 = [_device newTextureWithDescriptor:tdD17];
+                        _dualAW17 = storeW; _dualAH17 = storeH;
+                    }
+                    size_t dualPitch17 = (size_t)storeW * 8; // RGBA16F = 8 B/Px, unveraendert roh
+                    NSUInteger dualLen17 = dualPitch17 * (size_t)storeH;
+                    id<MTLBuffer> dFused17 = nil;
+                    id<MTLBuffer> dSep17 = nil;
+                    if (_texAA && _texDualSepA17) {
+                        dFused17 = [_device newBufferWithLength:dualLen17 options:MTLResourceStorageModeShared];
+                        dSep17 = [_device newBufferWithLength:dualLen17 options:MTLResourceStorageModeShared];
+                    }
+                    if (dFused17 && dSep17) {
+                        id<MTLComputeCommandEncoder> encD17a = [cb computeCommandEncoder];
+                        [encD17a setTexture:storeTex atIndex:0];
+                        [encD17a setTexture:_texAA atIndex:1];
+                        [encD17a setBytes:&rsz length:sizeof(rsz) atIndex:0];
+                        [encD17a setBytes:&aaStrF6527 length:sizeof(aaStrF6527) atIndex:1];
+                        [self dispatch:encD17a pipe:_aaPipe w:storeW h:storeH];
+                        [encD17a endEncoding];
+                        id<MTLComputeCommandEncoder> encD17b = [cb computeCommandEncoder];
+                        [encD17b setTexture:_texAA atIndex:0];
+                        [encD17b setTexture:_texDualSepA17 atIndex:1];
+                        [encD17b setBytes:&rsz length:sizeof(rsz) atIndex:0];
+                        [encD17b setBytes:&rfAmtF6527 length:sizeof(rfAmtF6527) atIndex:1]; // identischer Refine-Wert wie Fusion (nicht rfAmt neu lesen)
+                        [self dispatch:encD17b pipe:_refinePipe w:storeW h:storeH];
+                        [encD17b endEncoding];
+                        id<MTLBlitCommandEncoder> blitD17a = [cb blitCommandEncoder];
+                        [blitD17a copyFromTexture:_texRefine sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                                        sourceSize:MTLSizeMake((NSUInteger)storeW, (NSUInteger)storeH, 1)
+                                          toBuffer:dFused17 destinationOffset:0
+                           destinationBytesPerRow:dualPitch17
+                         destinationBytesPerImage:dualPitch17 * (size_t)storeH];
+                        [blitD17a endEncoding];
+                        id<MTLBlitCommandEncoder> blitD17b = [cb blitCommandEncoder];
+                        [blitD17b copyFromTexture:_texDualSepA17 sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                                        sourceSize:MTLSizeMake((NSUInteger)storeW, (NSUInteger)storeH, 1)
+                                          toBuffer:dSep17 destinationOffset:0
+                           destinationBytesPerRow:dualPitch17
+                         destinationBytesPerImage:dualPitch17 * (size_t)storeH];
+                        [blitD17b endEncoding];
+                        dualFusedBufA17 = dFused17;
+                        dualSepBufA17 = dSep17;
+                        dualAAStrA17 = aaStrF6527;
+                        dualRefAmtA17 = rfAmtF6527;
+                    }
+                }
                 storeTex = _texRefine;
                 a17DumpFusion = YES;
             }
@@ -6989,6 +7069,26 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                 }
                 aaDumpBufA17 = nil;
             }
+            if (dualFusedBufA17 && dualSepBufA17 && !doneCb.error) {
+                NSString *docsD17 = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+                if (docsD17.length) {
+                    size_t dualPitchD17 = (size_t)storeW * 8;
+                    NSData *rawFD17 = [NSData dataWithBytes:dualFusedBufA17.contents length:dualPitchD17 * (size_t)storeH];
+                    [rawFD17 writeToFile:[docsD17 stringByAppendingPathComponent:@"dual_fused.raw"] atomically:YES];
+                    NSData *rawSD17 = [NSData dataWithBytes:dualSepBufA17.contents length:dualPitchD17 * (size_t)storeH];
+                    [rawSD17 writeToFile:[docsD17 stringByAppendingPathComponent:@"dual_sep.raw"] atomically:YES];
+                    NSDictionary *metaD17 = @{ @"w": @(storeW), @"h": @(storeH), @"pitch": @(dualPitchD17), @"bytesPerPixel": @(8),
+                                               @"format": @"RGBA16F", @"layout": @"RGBA_half_native_le",
+                                               @"mode": @"same_frame_dual_run", @"fused": @"fused_edgeaa_refine",
+                                               @"separate": @"separate_edgeaa_refine", @"edgeAASeparate": @(0),
+                                               @"aaStrength": @(dualAAStrA17), @"refineAmount": @(dualRefAmtA17),
+                                               @"perfPassTiming": @(0) };
+                    NSData *mjD17 = [NSJSONSerialization dataWithJSONObject:metaD17 options:0 error:nil];
+                    [mjD17 writeToFile:[docsD17 stringByAppendingPathComponent:@"dual_meta.json"] atomically:YES];
+                }
+            }
+            dualFusedBufA17 = nil;
+            dualSepBufA17 = nil;
             if (doneCb.error) {
                 if (!_loggedError) {
                     _loggedError = YES;
