@@ -1194,6 +1194,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.storeSplitA28"]; // A28 Diagnose (temporaer): 0=Original kombiniert (Default), 1=getrennter Luma/Chroma-Pass
                 } else if ([k isEqualToString:@"detailReuseCenterA30"] || [k isEqualToString:@"px.detailReuseCenterA30"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.detailReuseCenterA30"]; // A30 Diagnose: 0=Original (Default), 1=Same-Texture DetailTransfer-Kernel ohne redundantes Center-Sample
+                } else if ([k isEqualToString:@"renderScalePctA41"] || [k isEqualToString:@"px.renderScalePctA41"]) {
+            int rsA41 = [v intValue]; if (rsA41 < 50) rsA41 = 50; if (rsA41 > 100) rsA41 = 100; [ud2 setInteger:rsA41 forKey:@"px.renderScalePctA41"]; // A41 Diagnose: interne Zielaufloesung in Prozent (Default 100)
                 } else if ([k isEqualToString:@"lookContrast"] || [k isEqualToString:@"px.lookContrast"]) { // 6489 Realismus-Look: Luminanz-Kontrast (1.0 = aus)
             float f = [v floatValue];
             if (f < 0.5f) f = 0.5f;
@@ -11232,6 +11234,7 @@ static void PXCreateFSRBufferAsync(CVPixelBufferRef src, void (^completion)(CVPi
     if (ow > 4096) { ow = 4096; }
     if (oh > 2304) { oh = 2304; }
     if (ow <= sw || oh <= sh) { ow = sw; oh = sh; }
+    { int rsPctA41 = (int)[defaults integerForKey:@"px.renderScalePctA41"]; if (rsPctA41 >= 50 && rsPctA41 < 100) { ow = (int)lround((double)ow * (double)rsPctA41 / 100.0); oh = (int)lround((double)oh * (double)rsPctA41 / 100.0); ow -= (ow & 1); oh -= (oh & 1); if (ow < sw) ow = sw; if (oh < sh) oh = sh; } } // A41 Diagnose: interne Zielaufloesung skalieren (Default 100)
 #ifdef PX_HAVE_LIBPLACEBO
     if ([[NSUserDefaults standardUserDefaults] integerForKey:@"px.placebo"] > 0) {
         CVPixelBufferRef placeboOut = [[PXPlaceboRenderer shared] render:src width:ow height:oh];
