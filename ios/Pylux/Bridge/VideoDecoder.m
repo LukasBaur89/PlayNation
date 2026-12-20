@@ -603,12 +603,12 @@ enum {
     PCP6534_TEMPORAL, PCP6534_PIPERFEED, PCP6534_SPATIAL, PCP6534_SPATIALDEN,
     PCP6534_GATEMAP, PCP6534_GATESTATS, PCP6534_RCAS, PCP6534_EDGEAA,
     PCP6534_DENOISEOUT, PCP6534_DETAILXFER, PCP6534_PAE, PCP6534_TIEDIAG,
-    PCP6534_STORE, PCP6534_COUNT
+    PCP6534_STORE, PCP6534_EDGEAA_SEP, PCP6534_REFINE_SEP, PCP6534_COUNT
 };
-static const int kPCBuf6534[PCP6534_COUNT] = { 0,0,0,0,0, -1, 1,-1, 1,1,1,1,1,1,1,1,1,1 };
-static const int kPCS6534[PCP6534_COUNT]   = { 0,2,4,6,8, -1, 0,-1, 2,4,6,8,10,12,14,16,18,20 };
-static const int kPCE6534[PCP6534_COUNT]   = { 1,3,5,7,9, -1, 1,-1, 3,5,7,9,11,13,15,17,19,21 };
-static const char *kPCName6534[PCP6534_COUNT] = { "Yuv","VisionConv","ReactiveMask","MaskBlur","MaskPrevBlit","TemporalIncl","PiperFeed","SpatialIncl","SpatialDenoise","GateMap","GateStats","Rcas","EdgeAARefine","DenoiseOut","DetailTransfer","Pae","TieDiag","Store" };
+static const int kPCBuf6534[PCP6534_COUNT] = { 0,0,0,0,0, -1, 1,-1, 1,1,1,1,1,1,1,1,1,1, 1,1 }; // A17: +EdgeAASep,+RefineSep (CB2)
+static const int kPCS6534[PCP6534_COUNT]   = { 0,2,4,6,8, -1, 0,-1, 2,4,6,8,10,12,14,16,18,20, 10,22 }; // A17: EdgeAASep 10 (exklusiv zu Fusion 10), RefineSep 22
+static const int kPCE6534[PCP6534_COUNT]   = { 1,3,5,7,9, -1, 1,-1, 3,5,7,9,11,13,15,17,19,21, 11,23 };
+static const char *kPCName6534[PCP6534_COUNT] = { "Yuv","VisionConv","ReactiveMask","MaskBlur","MaskPrevBlit","TemporalIncl","PiperFeed","SpatialIncl","SpatialDenoise","GateMap","GateStats","Rcas","EdgeAARefine","DenoiseOut","DetailTransfer","Pae","TieDiag","Store","EdgeAASep","RefineSep" };
 static double g_pcMsRing6534[PCP6534_COUNT][192];
 static int g_pcMsIdx6534[PCP6534_COUNT], g_pcMsN6534[PCP6534_COUNT];
 static unsigned long long g_pcCount6534[PCP6534_COUNT], g_pcDrop6534[PCP6534_COUNT];
@@ -1180,6 +1180,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.texNbrDiag"]; // 6523 Nbr-Probe-Telemetrie nur bei Diagnose (Default 0)
                 } else if ([k isEqualToString:@"perfPassTiming"] || [k isEqualToString:@"px.perfPassTiming"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.perfPassTiming"]; // 6525 Diagnose-Split-Timing (Default 0)
+                } else if ([k isEqualToString:@"edgeAASeparate"] || [k isEqualToString:@"px.edgeAASeparate"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.edgeAASeparate"]; // A17 Diagnose: 0=Fusion (Default), 1=separater px_edgeaa+px_refine-Pfad
                 } else if ([k isEqualToString:@"lookContrast"] || [k isEqualToString:@"px.lookContrast"]) { // 6489 Realismus-Look: Luminanz-Kontrast (1.0 = aus)
             float f = [v floatValue];
             if (f < 0.5f) f = 0.5f;
@@ -4824,6 +4826,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         if (pcOn6534 && !g_pcLastWasOn6534) { g_pcFramesValid6534 = 0; g_pcFramesDrop6534 = 0; g_pcValidLast6534 = 0; g_pcCb1Ema6534 = 0.0; g_pcCb2Ema6534 = 0.0; for (int pi = 0; pi < PCP6534_COUNT; pi++) { g_pcMsIdx6534[pi] = 0; g_pcMsN6534[pi] = 0; g_pcCount6534[pi] = 0; g_pcDrop6534[pi] = 0; g_pcEma6534[pi] = 0.0; g_pcLast6534[pi] = 0.0; } }
         g_pcLastWasOn6534 = pcOn6534 ? 1 : 0;
         uint64_t pcMask6534 = 0;
+        BOOL a17SepAAran = NO, a17DumpFusion = NO, a17DumpSep = NO; // A17 Diagnose-Dump-Marken (kein Einfluss auf Produktionspfad)
         int sw = (int)CVPixelBufferGetWidth(src);
         int sh = (int)CVPixelBufferGetHeight(src);
         if (sw <= 0 || sh <= 0) { if (completion) completion(nil); return nil; } // 6428
@@ -6283,7 +6286,8 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         if (rfAmtFuse6527 < 0.0f) rfAmtFuse6527 = 0.0f; if (rfAmtFuse6527 > 1.0f) rfAmtFuse6527 = 1.0f;
         float adFuse6527 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveSharp"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.adaptiveSharp"] : 0.0f;
         if (adFuse6527 < 0.0f) adFuse6527 = 0.0f; if (adFuse6527 > 1.0f) adFuse6527 = 1.0f;
-        BOOL fusedEdgeRefine6527 = (aaOn && _aaPipe && aaFmtOK && rfAmtFuse6527 > 0.005f && _refinePipe && _edgeAARefinePipe6527 && !smaaOn && adFuse6527 <= 0.005f);
+        BOOL edgeAASepA17 = ([[NSUserDefaults standardUserDefaults] integerForKey:@"px.edgeAASeparate"] != 0); // A17 Diagnose: 0=Fusion (Default), 1=separater Pfad
+        BOOL fusedEdgeRefine6527 = (aaOn && _aaPipe && aaFmtOK && rfAmtFuse6527 > 0.005f && _refinePipe && _edgeAARefinePipe6527 && !smaaOn && adFuse6527 <= 0.005f && !edgeAASepA17);
         if (aaOn && _aaPipe && aaFmtOK && !fusedEdgeRefine6527) {
             if (!_texAA || _aaW != storeW || _aaH != storeH) {
                 _texAA = nil;
@@ -6298,7 +6302,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
             }
             if (_texAA) {
                 uint32_t aaSize[2] = { (uint32_t)storeW, (uint32_t)storeH };
-                enc = [cb computeCommandEncoder];
+                enc = PXNewCE6534(cb, pcSB2_6534, 10, 11, PCP6534_EDGEAA_SEP, &pcMask6534); // A17: separater EdgeAA-Pass, Timing symmetrisch (Slots 10/11 exklusiv zur Fusion)
                 [enc setTexture:storeTex atIndex:0];
                 [enc setTexture:_texAA atIndex:1];
                 [enc setBytes:&aaSize length:sizeof(aaSize) atIndex:0];
@@ -6306,6 +6310,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                 [self dispatch:enc pipe:_aaPipe w:storeW h:storeH];
                 [enc endEncoding];
                 storeTex = _texAA;
+                a17SepAAran = YES;
             }
         }
 
@@ -6434,6 +6439,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                 [self dispatch:enc pipe:_edgeAARefinePipe6527 w:storeW h:storeH];
                 [enc endEncoding];
                 storeTex = _texRefine;
+                a17DumpFusion = YES;
             }
         } else if (rfAmt > 0.005f && _refinePipe) {
             if (!_texRefine || _refineW != storeW || _refineH != storeH) {
@@ -6448,13 +6454,14 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
             }
             if (_texRefine) {
                 uint32_t rsz[2] = { (uint32_t)storeW, (uint32_t)storeH };
-                enc = [cb computeCommandEncoder];
+                enc = PXNewCE6534(cb, pcSB2_6534, 22, 23, PCP6534_REFINE_SEP, &pcMask6534); // A17: separater Refine-Pass, Timing symmetrisch (Slots 22/23)
                 [enc setTexture:storeTex atIndex:0];
                 [enc setTexture:_texRefine atIndex:1];
                 [enc setBytes:&rsz length:sizeof(rsz) atIndex:0];
                 [enc setBytes:&rfAmt length:sizeof(rfAmt) atIndex:1];
                 [self dispatch:enc pipe:_refinePipe w:storeW h:storeH];
                 [enc endEncoding];
+                if (a17SepAAran && storeTex == _texAA) a17DumpSep = YES; // A17: separater Pfad EdgeAA->Refine lief in diesem Frame
                 storeTex = _texRefine;
             }
         }
@@ -6906,6 +6913,26 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         __block id<MTLBuffer> shotBuf = nil; // 6428 (Handler schreibt)
         __block BOOL dumpP010 = NO; // 6453 finales Signal dumpen
         size_t shotPitch = 0;
+        // A17: einmaliger Diagnose-Dump der EdgeAA+Refine-Ausgabe (_texRefine, RGBA16F roh, 8 B/Px, 4x half)
+        // Nur bei expliziter shotflag-Anforderung (g_pWantShot) UND eingefrorenem Quellframe (px.freeze=1);
+        // im normalen Rendering-Pfad keine Allokation/Blit/Dateioperation.
+        __block id<MTLBuffer> aaDumpBufA17 = nil;
+        size_t aaDumpPitchA17 = 0;
+        int aaDumpModeA17 = a17DumpSep ? 1 : (a17DumpFusion ? 0 : -1);
+        if (g_pWantShot && fz && aaDumpModeA17 >= 0 && _intermediateFormat == MTLPixelFormatRGBA16Float && _texRefine) {
+            aaDumpPitchA17 = (size_t)storeW * 8;
+            aaDumpBufA17 = [_device newBufferWithLength:aaDumpPitchA17 * (size_t)storeH options:MTLResourceStorageModeShared];
+            if (aaDumpBufA17) {
+                id<MTLBlitCommandEncoder> blitA17 = [cb blitCommandEncoder];
+                [blitA17 copyFromTexture:_texRefine
+                            sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                             sourceSize:MTLSizeMake((NSUInteger)storeW, (NSUInteger)storeH, 1)
+                               toBuffer:aaDumpBufA17 destinationOffset:0
+                      destinationBytesPerRow:aaDumpPitchA17
+                    destinationBytesPerImage:aaDumpPitchA17 * (size_t)storeH];
+                [blitA17 endEncoding];
+            }
+        }
         if (g_pWantShot && _intermediateFormat != MTLPixelFormatRGBA16Float) {
             g_pWantShot = NO;
             shotPitch = (size_t)storeW * 4;
@@ -6948,6 +6975,19 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                     [mj writeToFile:[docs stringByAppendingPathComponent:@"shot.json"] atomically:YES];
                 }
                 shotBuf = nil;
+            }
+            if (aaDumpBufA17) {
+                NSString *docsA17 = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+                if (docsA17.length) {
+                    NSData *rawA17 = [NSData dataWithBytes:aaDumpBufA17.contents length:aaDumpPitchA17 * (size_t)storeH];
+                    [rawA17 writeToFile:[docsA17 stringByAppendingPathComponent:@"aa_refine.raw"] atomically:YES];
+                    NSDictionary *metaA17 = @{ @"w": @(storeW), @"h": @(storeH), @"pitch": @(aaDumpPitchA17), @"bytesPerPixel": @(8),
+                                               @"format": @"RGBA16F", @"layout": @"RGBA_half_native_le", @"modeId": @(aaDumpModeA17),
+                                               @"path": (aaDumpModeA17 == 1 ? @"separate_edgeaa_refine" : @"fused_edgeaa_refine"), @"frozen": @(YES) };
+                    NSData *mjA17 = [NSJSONSerialization dataWithJSONObject:metaA17 options:0 error:nil];
+                    [mjA17 writeToFile:[docsA17 stringByAppendingPathComponent:@"aa_refine.json"] atomically:YES];
+                }
+                aaDumpBufA17 = nil;
             }
             if (doneCb.error) {
                 if (!_loggedError) {
@@ -7046,10 +7086,11 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                         for (int i = 0; i < PCP6534_COUNT; i++) {
                             if (i == PCP6534_TEMPORAL || i == PCP6534_SPATIAL) continue;
                             if (kPCBuf6534[i] != 1 || !(emask6534 & (1ULL << i))) continue;
-                            int si = kPCS6534[i], ei = kPCE6534[i];
-                            if (s2 < 0 || si < s2) s2 = si;
-                            if (ei > e2) e2 = ei;
+                            int si = kPCS6534[i];
+                            if (s2 < 0 || si < s2) s2 = si; // Start=min Startindex der aktiven CB2-Passe (durch Slotordnung = fruehester Pass)
                         }
+                        // A17: Ende zwingend Store-Ende (nicht max Slot-Endindex), da optionale neue Passe (RefineSep 22/23) hoehere Slots haben, aber zeitlich vor Store laufen
+                        if (emask6534 & (1ULL << PCP6534_STORE)) e2 = kPCE6534[PCP6534_STORE];
                         if (s2 >= 0 && e2 > 0 && t2[s2] > 0 && t2[e2] >= t2[s2]) {
                             double incl = cb2ms - (double)(t2[e2] - t2[s2]) / 1e6;
                             if (incl > -0.25 && incl < 1000.0) { vals[PCP6534_SPATIAL] = (incl > 0.0 ? incl : 0.0); have[PCP6534_SPATIAL] = YES; } else ok = NO;
