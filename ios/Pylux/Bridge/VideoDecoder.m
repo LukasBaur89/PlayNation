@@ -603,12 +603,12 @@ enum {
     PCP6534_TEMPORAL, PCP6534_PIPERFEED, PCP6534_SPATIAL, PCP6534_SPATIALDEN,
     PCP6534_GATEMAP, PCP6534_GATESTATS, PCP6534_RCAS, PCP6534_EDGEAA,
     PCP6534_DENOISEOUT, PCP6534_DETAILXFER, PCP6534_PAE, PCP6534_TIEDIAG,
-    PCP6534_STORE, PCP6534_EDGEAA_SEP, PCP6534_REFINE_SEP, PCP6534_COUNT
+    PCP6534_STORE, PCP6534_EDGEAA_SEP, PCP6534_REFINE_SEP, PCP6534_DETAILMAP, PCP6534_COUNT
 };
-static const int kPCBuf6534[PCP6534_COUNT] = { 0,0,0,0,0, -1, 1,-1, 1,1,1,1,1,1,1,1,1,1, 1,1 }; // A17: +EdgeAASep,+RefineSep (CB2)
-static const int kPCS6534[PCP6534_COUNT]   = { 0,2,4,6,8, -1, 0,-1, 2,4,6,8,10,12,14,16,18,20, 10,22 }; // A17: EdgeAASep 10 (exklusiv zu Fusion 10), RefineSep 22
-static const int kPCE6534[PCP6534_COUNT]   = { 1,3,5,7,9, -1, 1,-1, 3,5,7,9,11,13,15,17,19,21, 11,23 };
-static const char *kPCName6534[PCP6534_COUNT] = { "Yuv","VisionConv","ReactiveMask","MaskBlur","MaskPrevBlit","TemporalIncl","PiperFeed","SpatialIncl","SpatialDenoise","GateMap","GateStats","Rcas","EdgeAARefine","DenoiseOut","DetailTransfer","Pae","TieDiag","Store","EdgeAASep","RefineSep" };
+static const int kPCBuf6534[PCP6534_COUNT] = { 0,0,0,0,0, -1, 1,-1, 1,1,1,1,1,1,1,1,1,1, 1,1, 1 }; // A17: +EdgeAASep,+RefineSep (CB2); A33: +DetailMap (CB2)
+static const int kPCS6534[PCP6534_COUNT]   = { 0,2,4,6,8, -1, 0,-1, 2,4,6,8,10,12,14,16,18,20, 10,22, 24 }; // A17: EdgeAASep 10 (exklusiv zu Fusion 10), RefineSep 22; A33: DetailMap 24
+static const int kPCE6534[PCP6534_COUNT]   = { 1,3,5,7,9, -1, 1,-1, 3,5,7,9,11,13,15,17,19,21, 11,23, 25 };
+static const char *kPCName6534[PCP6534_COUNT] = { "Yuv","VisionConv","ReactiveMask","MaskBlur","MaskPrevBlit","TemporalIncl","PiperFeed","SpatialIncl","SpatialDenoise","GateMap","GateStats","Rcas","EdgeAARefine","DenoiseOut","DetailTransfer","Pae","TieDiag","Store","EdgeAASep","RefineSep","DetailMap" };
 static double g_pcMsRing6534[PCP6534_COUNT][192];
 static int g_pcMsIdx6534[PCP6534_COUNT], g_pcMsN6534[PCP6534_COUNT];
 static unsigned long long g_pcCount6534[PCP6534_COUNT], g_pcDrop6534[PCP6534_COUNT];
@@ -6193,7 +6193,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                               uint64_t pg6526 = PXPiperGen();
                               if (!_texPiperHP6526 || _texPiperHP6526.width != aiTex.width || _texPiperHP6526.height != aiTex.height) { _texPiperHP6526 = PXMakeHP6526(_device, aiTex.width, aiTex.height); _piperHPValid6526 = NO; }
                               if (_texPiperHP6526 && (!_piperHPValid6526 || pg6526 != _piperHPGen6526)) {
-                                  enc = [cb computeCommandEncoder]; [enc setTexture:aiTex atIndex:0]; [enc setTexture:_texPiperHP6526 atIndex:1]; [self dispatch:enc pipe:_detailMapPipe6526 w:(int)aiTex.width h:(int)aiTex.height]; [enc endEncoding]; // 6526 HP-Map aus Piper (nur neue Generation)
+                                  enc = PXNewCE6534(cb, pcSB2_6534, 24, 25, PCP6534_DETAILMAP, &pcMask6534); [enc setTexture:aiTex atIndex:0]; [enc setTexture:_texPiperHP6526 atIndex:1]; [self dispatch:enc pipe:_detailMapPipe6526 w:(int)aiTex.width h:(int)aiTex.height]; [enc endEncoding]; // A33: eigener pcTiming-Slot DetailMap // 6526 HP-Map aus Piper (nur neue Generation)
                                   _piperHPGen6526 = pg6526; _piperHPValid6526 = YES; hpBuilt6526 = YES; g_texHPBuilds6526++; g_texHPMode6526 = 2;
                               }
                               if (_texPiperHP6526) { hpMap6526 = _texPiperHP6526; hpFromPiper6526 = YES; if (!hpBuilt6526) g_texHPMode6526 = 1; }
@@ -6201,7 +6201,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                           if (!hpMap6526 && fallbackReady6526) {
                               if (!_texFallbackHP6526 || _texFallbackHP6526.width != (NSUInteger)outW || _texFallbackHP6526.height != (NSUInteger)outH) { _texFallbackHP6526 = PXMakeHP6526(_device, (NSUInteger)outW, (NSUInteger)outH); }
                               if (_texFallbackHP6526) {
-                                  enc = [cb computeCommandEncoder]; [enc setTexture:_texRcas atIndex:0]; [enc setTexture:_texFallbackHP6526 atIndex:1]; [self dispatch:enc pipe:_detailMapPipe6526 w:outW h:outH]; [enc endEncoding]; // 6526 HP-Map Fallback aus _texRcas (Spatial-Output vor Bilateral)
+                                  enc = PXNewCE6534(cb, pcSB2_6534, 24, 25, PCP6534_DETAILMAP, &pcMask6534); [enc setTexture:_texRcas atIndex:0]; [enc setTexture:_texFallbackHP6526 atIndex:1]; [self dispatch:enc pipe:_detailMapPipe6526 w:outW h:outH]; [enc endEncoding]; // A33: eigener pcTiming-Slot DetailMap // 6526 HP-Map Fallback aus _texRcas (Spatial-Output vor Bilateral)
                                   hpMap6526 = _texFallbackHP6526; hpBuilt6526 = YES; g_texHPBuilds6526++; g_texHPFallback6526++; g_texHPMode6526 = 3;
                               }
                           }
