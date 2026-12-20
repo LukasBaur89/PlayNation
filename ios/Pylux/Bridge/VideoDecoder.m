@@ -24,6 +24,7 @@ extern void px_nis_destroy(void *handle);
 #import <CoreVideo/CVMetalTextureCache.h> // 6328
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 #import <os/log.h>
+#import <os/lock.h> // A42 geschuetzter Render-Snapshot
 #include <math.h>
 #include <stdatomic.h>
 #include <mach/mach.h>
@@ -4747,6 +4748,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         d3.storageMode = MTLStorageModePrivate;
         _texFinal = [_device newTextureWithDescriptor:d3];
         _outW = ow; _outH = oh;
+        _tInitDone = NO; // A42: DRS-Resize -> alle Temporal-/SpatOut-Texturen im selben Frame mit neuer Groesse neu erzeugen (saubere History, _tResetPending wird dort gesetzt)
         if (!magic && @available(iOS 16.0, *)) {
             MTLFXSpatialScalerDescriptor *desc = [[MTLFXSpatialScalerDescriptor alloc] init];
             desc.inputWidth = sw;
@@ -4930,6 +4932,10 @@ static int g_presWins6502 = 0; // 6502: aufeinanderfolgende belastete 1s-Fenster
 static double g_winRend6483[128]; static int g_winRendN6483 = 0;
 static int g_over33RunW6483 = 0, g_over33RunMaxW6483 = 0;
 static double g_lastRenderTotal6483 = 0, g_lastS1_6483 = 0, g_lastS2_6483 = 0;
+static uint64_t g_lastRenderFrameID6483 = 0; // A42: Completion-Generation zu g_lastRenderTotal6483
+static os_unfair_lock g_renderSnapshotLockA42 = OS_UNFAIR_LOCK_INIT; // A42: Wert+ID nur gemeinsam unter Lock lesen/schreiben
+static void PXPublishRenderSnapshotA42(double v6483) { os_unfair_lock_lock(&g_renderSnapshotLockA42); g_lastRenderTotal6483 = v6483; g_lastRenderFrameID6483++; os_unfair_lock_unlock(&g_renderSnapshotLockA42); }
+static void PXReadRenderSnapshotA42(double *v6483, uint64_t *id6483) { os_unfair_lock_lock(&g_renderSnapshotLockA42); *v6483 = g_lastRenderTotal6483; *id6483 = g_lastRenderFrameID6483; os_unfair_lock_unlock(&g_renderSnapshotLockA42); }
 typedef struct { uint64_t uid; double ptsMs; double tEvt; float renderMs, s1, s2, flowMs; int flags; int cont; int pend; int pip; } PXEv6483;
 static PXEv6483 g_evRing6483[256]; static int g_evIdx6483 = 0, g_evCount6483 = 0;
 static BOOL g_piperSlowResume6484 = NO; // 6484 erster Piper-Submit nach Druckende erst nach >=1500 ms
@@ -5026,7 +5032,7 @@ static uint64_t g_spike1_6441, g_spike1Reset_6441, g_spike2_6441, g_spike2Pip_64
 static uint64_t g_spikeSub0_6445, g_spikeSub1_6445, g_spikeSub2_6445, g_spikeSubFar_6445; // 6445 Sub-Buckets
 static float g_gmX6410, g_gmY6410, g_gmErr6410; // 6418: letzte GM-Schaetzung fuer perf.json
 static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfad beschrieben)
-static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; // A42 DRS-Automatik-Zustand
+static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; static uint64_t g_rsSeenFrameIDA42 = 0; // A42 DRS-Automatik-Zustand (+ zuletzt gezaehlte Completion-Generation)
 
 - (void)estimateGlobalMotion6410:(CVPixelBufferRef)cur outW:(int)outW outH:(int)outH { // 6418: Methode aus 6410
     float gmPx = _prevGmX, gmPy = _prevGmY; // 6419 EMA-Altwerte
@@ -7390,7 +7396,7 @@ static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; 
         } // 6525 CPU Encode
         { double cpuMs = (CFAbsoluteTimeGetCurrent() - rendT0) * 1000.0; if (cpuMs > 0 && cpuMs < 1000) g_rendCpuMs = cpuMs; } // 6413 aus 6412
         [cb addCompletedHandler:^(id<MTLCommandBuffer> doneCb) { // 6428 async statt waitUntilCompleted (serielle Queue = Reihenfolge sicher)
-            { double g1 = rendCb1 ? (rendCb1.GPUEndTime - rendCb1.GPUStartTime) * 1000.0 : 0; double g2 = (doneCb.GPUEndTime - doneCb.GPUStartTime) * 1000.0; if (g1 > 0 && g1 < 1000) { g_rendStage1Ms = g1; g_lastStage1Ms6458 = g1; } if (g2 > 0 && g2 < 1000) g_rendStage2Ms = g2; if (g1 > 0 && g1 < 1000) { g_s1Ring6482[g_s1Idx6482] = g1; g_s1Idx6482 = (g_s1Idx6482 + 1) % 240; if (g_s1N6482 < 240) g_s1N6482++; } if (g2 > 0 && g2 < 1000) { g_s2Ring6482[g_s2Idx6482] = g2; g_s2Idx6482 = (g_s2Idx6482 + 1) % 240; if (g_s2N6482 < 240) g_s2N6482++; } double gTot = rendCb1 ? g1 + g2 : g2; if (gTot > 0 && gTot < 1000) { g_pSecRenderMs = gTot; g_rendRing6478[g_rendRingIdx6478] = gTot; g_rendRingIdx6478 = (g_rendRingIdx6478 + 1) % 240; if (g_rendRingN6478 < 240) g_rendRingN6478++; if (gTot > 33.3) g_rendOver33W6478++; if (gTot > 40.0) g_rendOver40W6478++; if (gTot > 50.0) g_rendOver50W6478++; } g_lastRenderTotal6483 = gTot; g_lastS1_6483 = g1; g_lastS2_6483 = g2; if (gTot > 0 && gTot < 1000 && g_winRendN6483 < 128) { g_winRend6483[g_winRendN6483++] = gTot; if (gTot > 33.3) { g_over33RunW6483++; if (g_over33RunW6483 > g_over33RunMaxW6483) g_over33RunMaxW6483 = g_over33RunW6483; } else g_over33RunW6483 = 0; } if (g1 > 25.0) { g_spike1_6441++; if (_tScaler && _tScaler.reset) g_spike1Reset_6441++; int64_t dFr6445 = (int64_t)_tFrame - g_lastFlowSubmitFrame_6445; if (dFr6445 == 0) g_spikeSub0_6445++; else if (dFr6445 == 1) g_spikeSub1_6445++; else if (dFr6445 == 2) g_spikeSub2_6445++; else g_spikeSubFar_6445++; } if (g2 > 35.0) { g_spike2_6441++; if (CFAbsoluteTimeGetCurrent() - _piperLastSubmitT < 0.05) g_spike2Pip_6441++; } } // 6413 aus 6412 + 6441 Spitzen
+            { double g1 = rendCb1 ? (rendCb1.GPUEndTime - rendCb1.GPUStartTime) * 1000.0 : 0; double g2 = (doneCb.GPUEndTime - doneCb.GPUStartTime) * 1000.0; if (g1 > 0 && g1 < 1000) { g_rendStage1Ms = g1; g_lastStage1Ms6458 = g1; } if (g2 > 0 && g2 < 1000) g_rendStage2Ms = g2; if (g1 > 0 && g1 < 1000) { g_s1Ring6482[g_s1Idx6482] = g1; g_s1Idx6482 = (g_s1Idx6482 + 1) % 240; if (g_s1N6482 < 240) g_s1N6482++; } if (g2 > 0 && g2 < 1000) { g_s2Ring6482[g_s2Idx6482] = g2; g_s2Idx6482 = (g_s2Idx6482 + 1) % 240; if (g_s2N6482 < 240) g_s2N6482++; } double gTot = rendCb1 ? g1 + g2 : g2; if (gTot > 0 && gTot < 1000) { g_pSecRenderMs = gTot; g_rendRing6478[g_rendRingIdx6478] = gTot; g_rendRingIdx6478 = (g_rendRingIdx6478 + 1) % 240; if (g_rendRingN6478 < 240) g_rendRingN6478++; if (gTot > 33.3) g_rendOver33W6478++; if (gTot > 40.0) g_rendOver40W6478++; if (gTot > 50.0) g_rendOver50W6478++; } PXPublishRenderSnapshotA42(gTot); g_lastS1_6483 = g1; g_lastS2_6483 = g2; if (gTot > 0 && gTot < 1000 && g_winRendN6483 < 128) { g_winRend6483[g_winRendN6483++] = gTot; if (gTot > 33.3) { g_over33RunW6483++; if (g_over33RunW6483 > g_over33RunMaxW6483) g_over33RunMaxW6483 = g_over33RunW6483; } else g_over33RunW6483 = 0; } if (g1 > 25.0) { g_spike1_6441++; if (_tScaler && _tScaler.reset) g_spike1Reset_6441++; int64_t dFr6445 = (int64_t)_tFrame - g_lastFlowSubmitFrame_6445; if (dFr6445 == 0) g_spikeSub0_6445++; else if (dFr6445 == 1) g_spikeSub1_6445++; else if (dFr6445 == 2) g_spikeSub2_6445++; else g_spikeSubFar_6445++; } if (g2 > 35.0) { g_spike2_6441++; if (CFAbsoluteTimeGetCurrent() - _piperLastSubmitT < 0.05) g_spike2Pip_6441++; } } // 6413 aus 6412 + 6441 Spitzen
             if (shotBuf) {
                 NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
                 if (docs.length) {
@@ -11243,13 +11249,16 @@ static void PXCreateFSRBufferAsync(CVPixelBufferRef src, void (^completion)(CVPi
           if ([defaults integerForKey:@"px.renderScaleAutoA42"] != 0) {
               if (++g_rsFrameA42 >= 20) {
                   g_rsFrameA42 = 0;
-                  double rmsA42 = g_pSecRenderMs;
+                  uint64_t fidA42 = 0; double rmsA42 = 0; PXReadRenderSnapshotA42(&rmsA42, &fidA42); // A42: Wert+Generation als konsistenter Snapshot (echte GPU-Gesamtzeit, nicht der sekündlich genullte g_pSecRenderMs)
+                  if (fidA42 == g_rsSeenFrameIDA42 || fidA42 == 0) { /* A42: kein neuer abgeschlossener Frame seit letzter Auswertung -> nicht erneut zaehlen */ }
+                  else { g_rsSeenFrameIDA42 = fidA42;
                   if (rmsA42 > 34.0 && g_rsCurA42 > 70) { if (++g_rsBadA42 >= 2) { g_rsCurA42 -= 5; g_rsBadA42 = 0; g_rsGoodA42 = 0; } }
                   else if (rmsA42 > 0.0 && rmsA42 < 27.0 && [NSProcessInfo processInfo].thermalState < NSProcessInfoThermalStateSerious && g_rsCurA42 < 100) { if (++g_rsGoodA42 >= 4) { g_rsCurA42 += 5; g_rsGoodA42 = 0; g_rsBadA42 = 0; } }
                   else { g_rsBadA42 = 0; g_rsGoodA42 = 0; }
+                  }
               }
               rsPctA41 = g_rsCurA42;
-          } else { g_rsCurA42 = 100; g_rsBadA42 = 0; g_rsGoodA42 = 0; g_rsFrameA42 = 0; }
+          } else { g_rsCurA42 = 100; g_rsBadA42 = 0; g_rsGoodA42 = 0; g_rsFrameA42 = 0; { double rsVtmpA42 = 0; PXReadRenderSnapshotA42(&rsVtmpA42, &g_rsSeenFrameIDA42); } }
       }
       if (rsPctA41 >= 50 && rsPctA41 < 100) { ow = (int)lround((double)ow * (double)rsPctA41 / 100.0); oh = (int)lround((double)oh * (double)rsPctA41 / 100.0); ow -= (ow & 1); oh -= (oh & 1); if (ow < sw) ow = sw; if (oh < sh) oh = sh; } } // A41/A42 Diagnose: interne Zielaufloesung skalieren/automatisch (Default 100)
 #ifdef PX_HAVE_LIBPLACEBO
@@ -11435,8 +11444,9 @@ static void PXFSRSubmitOne(CVPixelBufferRef input, CMTime pts, uint64_t frameNum
             }
             { // 6483 Event-Ring (letzte 256 Unique-Frames inkl. Continuity/Spitzen-Flags)
                 PXEv6483 ev6483; ev6483.uid = uid6475; ev6483.ptsMs = (CMTIME_IS_NUMERIC(pts) ? CMTimeGetSeconds(pts) : 0.0) * 1000.0; ev6483.tEvt = CFAbsoluteTimeGetCurrent();
-                ev6483.renderMs = (float)g_lastRenderTotal6483; ev6483.s1 = (float)g_lastS1_6483; ev6483.s2 = (float)g_lastS2_6483; ev6483.flowMs = (float)[[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"];
-                int fl6483 = 0; if (contDrainN6479 > 0) fl6483 |= 1; if (g_lastRenderTotal6483 > 33.3) fl6483 |= 2; if (g_lastRenderTotal6483 > 40.0) fl6483 |= 4; if (g_lastRenderTotal6483 > 50.0) fl6483 |= 8; if (drained.n > 0) fl6483 |= 16;
+                double rsnapA42 = 0; uint64_t rsidA42 = 0; PXReadRenderSnapshotA42(&rsnapA42, &rsidA42); // A42: konsistenter Snapshot statt ungeschütztem Zugriff
+                ev6483.renderMs = (float)rsnapA42; ev6483.s1 = (float)g_lastS1_6483; ev6483.s2 = (float)g_lastS2_6483; ev6483.flowMs = (float)[[NSUserDefaults standardUserDefaults] doubleForKey:@"px.flowMsAvg"];
+                int fl6483 = 0; if (contDrainN6479 > 0) fl6483 |= 1; if (rsnapA42 > 33.3) fl6483 |= 2; if (rsnapA42 > 40.0) fl6483 |= 4; if (rsnapA42 > 50.0) fl6483 |= 8; if (drained.n > 0) fl6483 |= 16;
                 ev6483.flags = fl6483; ev6483.cont = contDrainN6479; ev6483.pend = g_hasPendingUnique6482 ? 1 : 0; ev6483.pip = PXPiperBusy();
                 @synchronized ([NSNull null]) { g_evRing6483[g_evIdx6483] = ev6483; g_evIdx6483 = (g_evIdx6483 + 1) % 256; if (g_evCount6483 < 256) g_evCount6483++; }
             }
