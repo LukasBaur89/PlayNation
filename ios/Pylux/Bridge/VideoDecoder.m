@@ -596,18 +596,20 @@ static void PXPT6525Commit6525(id<MTLCommandBuffer> cb, int phase) {
 static double PXPT6525Total(void) { double s = 0.0; for (int i = 0; i < 8; i++) s += g_ptPhaseMs6525[i]; return s; }
 
 // 6533 Pass-Timing Counter-Test (nur bei px.perfPassTiming=1): Sample-Buffer via
-// MTLCommandBufferDescriptor.sampleBufferAttachments an CB1+CB2 binden; minimale 4 Samples
-// (YUV-Encoder Start/Ende, Store-Encoder Start/Ende), Resolve asynchron im Completion-Handler.
+// MTLComputePassDescriptor.sampleBufferAttachments an die beiden bestehenden Compute-Encoder
+// (YUV in CB1, Store in CB2) binden; automatische Samples Start/Ende (Indices 0/1), Resolve
+// asynchron im Stage2-Completion-Handler. Minimaler Test vor der vollstaendigen Inventur.
 static int g_pcCounterOK6533 = 0, g_pcEnabledLast6533 = 0, g_pcLastWasOn6533 = 0, g_pcValidLast6533 = 0;
 static unsigned long long g_pcUpdates6533 = 0, g_pcDropped6533 = 0;
 static double g_pcYuvMs6533 = 0.0, g_pcStoreMs6533 = 0.0, g_pcCb1Ms6533 = 0.0, g_pcCb2Ms6533 = 0.0;
 static double g_pcYuvLast6533 = 0.0, g_pcStoreLast6533 = 0.0;
-static id<MTLCommandBuffer> PXNewCB6533(id<MTLCommandQueue> q, id<MTLCounterSampleBuffer> sb) {
-    if (!sb) return [q commandBuffer];
-    MTLCommandBufferDescriptor *d = [[MTLCommandBufferDescriptor alloc] init];
-    d.retainedReferences = YES;
-    d.sampleBufferAttachments[0].sampleBuffer = sb;
-    return [q commandBufferWithDescriptor:d];
+static id<MTLComputeCommandEncoder> PXNewCE6533(id<MTLCommandBuffer> cb, id<MTLCounterSampleBuffer> sb, NSUInteger startIdx, NSUInteger endIdx) {
+    if (!sb) return [cb computeCommandEncoder];
+    MTLComputePassDescriptor *pd = [MTLComputePassDescriptor computePassDescriptor];
+    pd.sampleBufferAttachments[0].sampleBuffer = sb;
+    pd.sampleBufferAttachments[0].startOfEncoderSampleIndex = startIdx;
+    pd.sampleBufferAttachments[0].endOfEncoderSampleIndex = endIdx;
+    return [cb computeCommandEncoderWithDescriptor:pd];
 }
 
 static void PXApplyLiveParams(void) {
@@ -4840,9 +4842,8 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
             { if (completion) completion(nil); return nil; } // 6428
         }
 
-        id<MTLCommandBuffer> cb = PXNewCB6533(_queue, pcSB1_6533);
-        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
-        if (pcSB1_6533) [enc sampleCountersInBuffer:pcSB1_6533 atSampleIndex:0 withBarrier:YES]; // 6533 Sample 0: YUV-Encoder Start
+        id<MTLCommandBuffer> cb = [_queue commandBuffer];
+        id<MTLComputeCommandEncoder> enc = PXNewCE6533(cb, pcSB1_6533, 0, 1); // 6533 YUV-Encoder mit Counter-Attachment (Samples 0/1)
 
         // 1. YCbCr -> RGB
         [enc setTexture:yTex atIndex:0];
@@ -4875,7 +4876,6 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         [enc setBytes:&jitEarly length:sizeof(jitEarly) atIndex:((_useLinYuv && _yuvLinPipe) ? 5 : 4)]; // 6453
         if (_useLinYuv && _yuvLinPipe) { float gl = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.hdrLinGain"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 1.0f; [enc setBytes:&gl length:sizeof(gl) atIndex:4]; } // 6327 + 6464 Default 1.0 (absolute Nits)
         [self dispatch:enc pipe:(_useLinYuv && _yuvLinPipe) ? _yuvLinPipe : _yuvPipe w:sw h:sh]; // 6326
-        if (pcSB1_6533) [enc sampleCountersInBuffer:pcSB1_6533 atSampleIndex:1 withBarrier:YES]; // 6533 Sample 1: YUV-Encoder Ende
 
         [enc endEncoding];
 
@@ -5538,7 +5538,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
                                     if (_mvStatsPipe6496 && _mvStatsBuf6496 && [[NSUserDefaults standardUserDefaults] boolForKey:@"px.perfRings"]) { id<MTLTexture> mvSt6496 = denseOn ? _texMVRef : _texMV; if (mvSt6496) { id<MTLComputeCommandEncoder> menc6496 = [cb computeCommandEncoder]; [menc6496 setTexture:mvSt6496 atIndex:0]; [menc6496 setBuffer:_mvStatsBuf6496 offset:0 atIndex:0]; uint32_t ssz6496[2] = { 64, 36 }; [menc6496 setBytes:&ssz6496 length:sizeof(ssz6496) atIndex:1]; [self dispatch:menc6496 pipe:_mvStatsPipe6496 w:64 h:36]; [menc6496 endEncoding]; id<MTLBuffer> bufC6496 = _mvStatsBuf6496; int dFlag6496 = denseOn ? 1 : 0; int tw6496 = sw, th6496 = sh; [cb addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull cbuf6496) { (void)cbuf6496; PXMeasureMVStats6496(bufC6496, dFlag6496, tw6496, th6496); }]; } } // 6496 MV-Diagnose
                                     _texPrevIn = srcTex; // 6421 Pingpong statt Blit-Kopie (Vorframe-Textur direkt, gleiche Pixel)
                                     useTemp = YES;
-                                    if (ptOn6525) { ptT1_6525 = CFAbsoluteTimeGetCurrent(); PXPT6525Commit6525(cb, 2); rendCb1 = cb; cb = PXNewCB6533(_queue, pcSB6533); } else { rendCb1 = cb; [cb commit]; cb = PXNewCB6533(_queue, pcSB6533); } // 6413 aus 6412: Stufen-Split Temporal|Spatial (6533 Counter-CB)
+                                    if (ptOn6525) { ptT1_6525 = CFAbsoluteTimeGetCurrent(); PXPT6525Commit6525(cb, 2); rendCb1 = cb; cb = [_queue commandBuffer]; } else { rendCb1 = cb; [cb commit]; cb = [_queue commandBuffer]; } // 6413 aus 6412: Stufen-Split Temporal|Spatial (6525 diag)
                                                                     }
                             }
                         }
@@ -6788,8 +6788,7 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
         if (ptOn6525) { PXPT6525Commit6525(cb, 6); cb = [_queue commandBuffer]; } // 6525 Split CB7 PAE/TIE-Diag -> CB8 Store
         // 4. Store
         uint32_t storeSize[2] = { (uint32_t)storeW, (uint32_t)storeH };
-        enc = [cb computeCommandEncoder];
-        if (pcSB6533) [enc sampleCountersInBuffer:pcSB6533 atSampleIndex:0 withBarrier:YES]; // 6533 Sample 0: Store-Encoder Start
+        enc = PXNewCE6533(cb, pcSB6533, 0, 1); // 6533 Store-Encoder mit Counter-Attachment (Samples 0/1)
         if (tenBit) {
             [enc setTexture:storeTex atIndex:0];
             [enc setTexture:oyTex atIndex:1];
@@ -6798,7 +6797,6 @@ static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfa
             if (_useLinYuv && _p010LinPipe) { float shL = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0f; [enc setBytes:&shL length:sizeof(shL) atIndex:1]; float pwA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0f; [enc setBytes:&pwA length:sizeof(pwA) atIndex:2]; float satA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0f; [enc setBytes:&satA length:sizeof(satA) atIndex:3]; float tmA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.tonemap"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tonemap"] : 0.0f; [enc setBytes:&tmA length:sizeof(tmA) atIndex:4]; float afA = (_autoFactor > 0.01f) ? _autoFactor : 1.0f; [enc setBytes:&afA length:sizeof(afA) atIndex:5]; float wbRv = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbR"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbR"] : 0.93f; [enc setBytes:&wbRv length:sizeof(wbRv) atIndex:6]; float wbBv = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbB"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbB"] : 1.09f; [enc setBytes:&wbBv length:sizeof(wbBv) atIndex:7]; float lcA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookContrast"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookContrast"] : 1.0f; [enc setBytes:&lcA length:sizeof(lcA) atIndex:8]; float lpA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookPivot"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookPivot"] : 203.0f; [enc setBytes:&lpA length:sizeof(lpA) atIndex:9]; float lclA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookClarity"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookClarity"] : 0.0f; [enc setBytes:&lclA length:sizeof(lclA) atIndex:10]; float ltoeA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookToe"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookToe"] : 0.0f; [enc setBytes:&ltoeA length:sizeof(ltoeA) atIndex:11]; float lmapA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookMapStrength"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookMapStrength"] : 0.0f; [enc setBytes:&lmapA length:sizeof(lmapA) atIndex:12]; float llcA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookLocalContrast"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookLocalContrast"] : 0.0f; [enc setBytes:&llcA length:sizeof(llcA) atIndex:13]; float lrefA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookRefStrength"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookRefStrength"] : 0.0f; [enc setBytes:&lrefA length:sizeof(lrefA) atIndex:14]; float ltoneA = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.lookRefTone"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.lookRefTone"] : 0.0f; [enc setBytes:&ltoneA length:sizeof(ltoneA) atIndex:15]; float paeOnA = g_paeOn6517; float paeRowA0[4] = { g_paeMat6517[0], g_paeMat6517[1], g_paeMat6517[2], 0.0f }; float paeRowA1[4] = { g_paeMat6517[3], g_paeMat6517[4], g_paeMat6517[5], 0.0f }; float paeRowA2[4] = { g_paeMat6517[6], g_paeMat6517[7], g_paeMat6517[8], 0.0f }; [enc setBytes:&paeOnA length:sizeof(paeOnA) atIndex:16]; [enc setBytes:paeRowA0 length:sizeof(paeRowA0) atIndex:17]; [enc setBytes:paeRowA1 length:sizeof(paeRowA1) atIndex:18]; [enc setBytes:paeRowA2 length:sizeof(paeRowA2) atIndex:19]; } // 6517 // 6354+6462/6489/6492/6494/6504/6513/6516
             if (!(_useLinYuv && _p010LinPipe)) { float wbRv2 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbR"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbR"] : 0.93f; [enc setBytes:&wbRv2 length:sizeof(wbRv2) atIndex:1]; float wbBv2 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbB"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbB"] : 1.09f; [enc setBytes:&wbBv2 length:sizeof(wbBv2) atIndex:2]; } // 6462 Nicht-Lin-WB
             [self dispatch:enc pipe:(_useLinYuv && _p010LinPipe) ? PXSelectStorePipe6523(_p010LinPipe, _storeNeutralPipe6523) : _p010Pipe w:storeW h:storeH]; // 6326
-            if (pcSB6533) [enc sampleCountersInBuffer:pcSB6533 atSampleIndex:1 withBarrier:YES]; // 6533 Sample 1: Store-Encoder Ende
         } else {
             [enc setTexture:storeTex atIndex:0];
             [enc setTexture:oyTex atIndex:1];
