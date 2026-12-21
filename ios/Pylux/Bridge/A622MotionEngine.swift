@@ -549,11 +549,13 @@ private func a622gridStats(_ px: [Float], w: Int = a622L2W, h: Int = a622L2H) ->
         }
     }
     guard n > 0 else { return [:] }
+    let confM = sc / n
+    let sadM = ssad / n
     return ["n": Int(n),
             "meanX": a622san(sx / n), "meanY": a622san(sy / n),
             "meanMag": a622san(sm / n), "p50Mag": a622san(a622pct(mags, 0.5)), "p95Mag": a622san(a622pct(mags, 0.95)),
-            "confMean": a622san(sc / n), "sadMean": a622san(ssad / n), "invalidFrac": a622san(inv / n),
-            "cut": (ssad / n) > 0.05]
+            "confMean": a622san(confM), "sadMean": a622san(sadM), "invalidFrac": a622san(inv / n),
+            "cut": (sadM > 0.03) || (confM < 0.45)]
 }
 
 // Fehler gegen bekannten Soll-Flow (full-res px, cur->prev)
@@ -729,8 +731,8 @@ private func a622run(prev: CVPixelBuffer, cur: CVPixelBuffer, outW: Int, outH: I
     let ud = UserDefaults.standard
     let accuracy = ud.object(forKey: "px.tempVisionAcc") != nil ? ud.integer(forKey: "px.tempVisionAcc") : 1
     out["visionAccuracy"] = accuracy
-    out["engine"] = ["levels": "L0 60x34 r4 -> L1 120x68 r2 -> L2 240x135 r2 -> LK 240x135 x2 -> smooth; out full-res px cur->prev",
-                     "search": "5x5 SAD, L0 radius 4, L1/L2 radius 2", "post": "px_mv_blend(alpha 0.45) + px_mv_expand_depth(mvsign +1)"]
+    out["engine"] = ["levels": "L0 60x34 r4 (+penalty 0.02) -> L1 120x68 r3 -> L2 240x135 r2 -> LK 240x135 x2 -> smooth; out full-res px cur->prev",
+                     "search": "5x5 SAD; L0-Penalty 0.02/px", "post": "px_mv_blend(alpha 0.45) + px_mv_expand_depth(mvsign +1)"]
     a622progress("start")
     guard let eng = A622Engine() else { out["err"] = "engine init failed"; return out }
     a622progress("engine init ok")
