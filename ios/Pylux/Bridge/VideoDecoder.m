@@ -7115,6 +7115,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.magicDenoiseOut"] : 0.0f;
         if (dnOut < 0.0f) dnOut = 0.0f;
         if (dnOut > 2.0f) dnOut = 2.0f;
+        // A58: HDR-Linearpfad ueberspringt den kompletten DenoiseOut-Pass (2732x1537 RGBA16F + 2 PQ-OETF/Pixel).
+        // A51 hatte bei geaenderter Flatness keinen sichtbaren Nutzen gezeigt; SDR und Pre-AI-Denoise bleiben unveraendert.
+        if (tenBit && _useLinYuv && _p010LinPipe) dnOut = 0.0f;
         // 6294: dnOut auch im 10-Bit-HDR-Pfad. Der Denoiser arbeitet auf
         // float4 und die Zieltextur uebernimmt das Zwischenformat.
         BOOL dnFmtOK = (_intermediateFormat == MTLPixelFormatRGBA8Unorm ||
