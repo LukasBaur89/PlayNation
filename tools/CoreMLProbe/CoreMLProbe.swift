@@ -519,13 +519,15 @@ private func runMetalSection() -> [String: Any] {
         let inZero = inNoCopy != nil
         res["zeroCopyInput"] = inZero
         res["outWrapOk"] = 0; res["outWrapFallback"] = 0
+        // Provider einmal anlegen; MLMultiArray-Inhalt wird pro Frame per Metal-Pre ueberschrieben (wie ein festes Feature-Backing)
+        let e2eProv = try MLDictionaryFeatureProvider(dictionary: ["input": inMA])
+        res["providerReused"] = true
 
         // Warm-up 15 Runden kompletter Pfad (Pipeline/ANE/GPU einschwingen)
         for iter in 0..<15 {
             _ = mtl.runPre(outBuf: inBuf)
             if !inZero { memcpy(inMA.dataPointer, inBuf.contents(), A64_BUF_BYTES) }
-            let prov = try MLDictionaryFeatureProvider(dictionary: ["input": inMA])
-            let o = try mainModel.prediction(from: prov)
+            let o = try mainModel.prediction(from: e2eProv)
             guard let ma = o.featureValue(for: "output")?.multiArrayValue, ma.dataType == .float16, ma.count == 5 * A64_LOW_PLANE else {
                 res["outErr"] = "main output missing/wrong shape"; break
             }
@@ -545,9 +547,8 @@ private func runMetalSection() -> [String: Any] {
             if !inZero { memcpy(inMA.dataPointer, inBuf.contents(), A64_BUF_BYTES) }
             let c0 = CACurrentMediaTime()
             let p0 = CACurrentMediaTime()
-            let prov = try MLDictionaryFeatureProvider(dictionary: ["input": inMA])
-            let p1 = CACurrentMediaTime()
-            let o = try mainModel.prediction(from: prov)
+            let p1 = p0
+            let o = try mainModel.prediction(from: e2eProv)
             let p2 = CACurrentMediaTime()
             guard let ma = o.featureValue(for: "output")?.multiArrayValue, ma.dataType == .float16, ma.count == 5 * A64_LOW_PLANE else {
                 throw NSError(domain: "A64Probe", code: 2, userInfo: [NSLocalizedDescriptionKey: "bad output"])
