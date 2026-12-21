@@ -36,6 +36,12 @@ und den ersten Kandidaten `A64ResidualV0.mlpackage`.
 - Build: `ci/build_coremlprobe.sh` via `playnation.yml` Job `probe` (`build_num=probe`), swiftc +
   coremlcompiler (main + zero), kein Xcode-Projekt/Shipping-Target.
 
+## Datengrenze (Update A64.3)
+- **dataset3 ist Holdout und für Training gesperrt**: Herkunft aus GTA-6-Screenshots nicht
+  ausgeschlossen; außerdem 1920×1080 SDR-8-Bit-H.264-Paare gleicher Auflösung (kein echtes
+  4K→1080p, kein PQ/HDR). Keine Trainingsnutzung. Alle Altlasten bleiben unangetastet
+  (Manifest `out/a64/inventory.json`).
+
 ## Datenquellen (A64.0, geplant; Lizenzen zu dokumentieren)
 - Singularity (Blender Studio, CC BY 4.0) - 4K-HDR-Referenz.
 - Big Buck Bunny (Blender Foundation, CC BY 3.0) - Bewegung/Textur (SDR, nicht als HDR-Referenz behandeln).
