@@ -6,7 +6,7 @@
    "source_sequence": "02c3ffe518d2a7511077ca2c1221b236",
    "source_dataset": "Beyond8Bits (Crowd / UGC-HDR partition; S3 mirror of UGC-HDR crowd content)",
    "source_url": "https://ugchdrmturk.s3.us-east-2.amazonaws.com/videos/02c3ffe518d2a7511077ca2c1221b236.mp4",
-   "license": "CC BY 4.0 (Beyond8Bits repository LICENSE; attribution UT Austin LIVE / Saini et al. 2026)",
+   "license": "Non-commercial research only: Beyond8Bits Crowd VIDEO FILES are separately distributed for non-commercial research; commercial use/training excluded. Dataset CSV/metadata/website are CC BY 4.0, but that does NOT relicense Crowd videos.",
    "color_space": "BT.2020 non-constant luminance (bt2020nc)",
    "transfer_function": "SMPTE ST 2084 (PQ10)",
    "bit_depth": 10,
@@ -17,16 +17,18 @@
    "source_frames": 120,
    "frame_mapping": "exact source frame index n (every 10th frame extracted for smoke run: 0,10,...)",
    "split": "train",
-   "usage": "smoke-train",
+   "usage": "quarantined non-commercial smoke only; NOT for production weights",
    "bytes": 12037896,
    "sha256": "8a95e7102eb78ab4f8c7fbd1826307d810dc9f7eb26980a3fe6336ebea5b40b2",
-   "downloaded": true
+   "downloaded": true,
+   "license_scope": "Crowd video files (not CSV/metadata)",
+   "commercial_training_allowed": false
   },
   {
    "source_sequence": "09fbab74b767d864bfcee81b03fcc2c5",
    "source_dataset": "Beyond8Bits (Crowd / UGC-HDR partition; S3 mirror of UGC-HDR crowd content)",
    "source_url": "https://ugchdrmturk.s3.us-east-2.amazonaws.com/videos/09fbab74b767d864bfcee81b03fcc2c5.mp4",
-   "license": "CC BY 4.0 (Beyond8Bits repository LICENSE; attribution UT Austin LIVE / Saini et al. 2026)",
+   "license": "Non-commercial research only: Beyond8Bits Crowd VIDEO FILES are separately distributed for non-commercial research; commercial use/training excluded. Dataset CSV/metadata/website are CC BY 4.0, but that does NOT relicense Crowd videos.",
    "color_space": "BT.2020 non-constant luminance (bt2020nc)",
    "transfer_function": "SMPTE ST 2084 (PQ10)",
    "bit_depth": 10,
@@ -37,16 +39,18 @@
    "source_frames": 180,
    "frame_mapping": "exact source frame index n (every 10th frame extracted for smoke run: 0,10,...)",
    "split": "train",
-   "usage": "smoke-train",
+   "usage": "quarantined non-commercial smoke only; NOT for production weights",
    "bytes": 18359213,
    "sha256": "111eae984ee6713617c49df806404a682d13e708e256e411ff809e258deea337",
-   "downloaded": true
+   "downloaded": true,
+   "license_scope": "Crowd video files (not CSV/metadata)",
+   "commercial_training_allowed": false
   },
   {
    "source_sequence": "0b9d7294500a05f0a5bd79bce9e7ff89",
    "source_dataset": "Beyond8Bits (Crowd / UGC-HDR partition; S3 mirror of UGC-HDR crowd content)",
    "source_url": "https://ugchdrmturk.s3.us-east-2.amazonaws.com/videos/0b9d7294500a05f0a5bd79bce9e7ff89.mp4",
-   "license": "CC BY 4.0 (Beyond8Bits repository LICENSE; attribution UT Austin LIVE / Saini et al. 2026)",
+   "license": "Non-commercial research only: Beyond8Bits Crowd VIDEO FILES are separately distributed for non-commercial research; commercial use/training excluded. Dataset CSV/metadata/website are CC BY 4.0, but that does NOT relicense Crowd videos.",
    "color_space": "BT.2020 non-constant luminance (bt2020nc)",
    "transfer_function": "SMPTE ST 2084 (PQ10)",
    "bit_depth": 10,
@@ -57,16 +61,18 @@
    "source_frames": 300,
    "frame_mapping": "exact source frame index n (every 10th frame extracted for smoke run: 0,10,...)",
    "split": "val",
-   "usage": "smoke/test-only",
+   "usage": "quarantined non-commercial smoke only; NOT for production weights",
    "bytes": 30741618,
    "sha256": "837e1fcc56b4888f28521aa3cd7d0d80cb9cc454aab6cdf1f3ca2cfebfd6674c",
-   "downloaded": true
+   "downloaded": true,
+   "license_scope": "Crowd video files (not CSV/metadata)",
+   "commercial_training_allowed": false
   },
   {
    "source_sequence": "05e02d3fc5f0ebd75a1afeb7714798ed",
    "source_dataset": "Beyond8Bits (Crowd / UGC-HDR partition; S3 mirror of UGC-HDR crowd content)",
    "source_url": "https://ugchdrmturk.s3.us-east-2.amazonaws.com/videos/05e02d3fc5f0ebd75a1afeb7714798ed.mp4",
-   "license": "CC BY 4.0 (Beyond8Bits repository LICENSE; attribution UT Austin LIVE / Saini et al. 2026)",
+   "license": "Non-commercial research only: Beyond8Bits Crowd VIDEO FILES are separately distributed for non-commercial research; commercial use/training excluded. Dataset CSV/metadata/website are CC BY 4.0, but that does NOT relicense Crowd videos.",
    "color_space": "BT.2020 non-constant luminance (bt2020nc)",
    "transfer_function": "SMPTE ST 2084 (PQ10)",
    "bit_depth": 10,
@@ -77,16 +83,18 @@
    "source_frames": 210,
    "frame_mapping": "exact source frame index n (every 10th frame extracted for smoke run: 0,10,...)",
    "split": "test",
-   "usage": "smoke/test-only",
+   "usage": "quarantined non-commercial smoke only; NOT for production weights",
    "bytes": 21394581,
    "sha256": "415eb2d05f2317b70ccacfd2df3ad89109bdaa71438fea6e347489943b105c2d",
-   "downloaded": true
+   "downloaded": true,
+   "license_scope": "Crowd video files (not CSV/metadata)",
+   "commercial_training_allowed": false
   },
   {
    "source_sequence": "1668ba9cc79d833566b62caa7d9adc0d",
    "source_dataset": "Beyond8Bits (Crowd / UGC-HDR partition; S3 mirror of UGC-HDR crowd content)",
    "source_url": "https://ugchdrmturk.s3.us-east-2.amazonaws.com/videos/1668ba9cc79d833566b62caa7d9adc0d.mp4",
-   "license": "CC BY 4.0 (Beyond8Bits repository LICENSE; attribution UT Austin LIVE / Saini et al. 2026)",
+   "license": "Non-commercial research only: Beyond8Bits Crowd VIDEO FILES are separately distributed for non-commercial research; commercial use/training excluded. Dataset CSV/metadata/website are CC BY 4.0, but that does NOT relicense Crowd videos.",
    "color_space": "BT.2020 non-constant luminance (bt2020nc)",
    "transfer_function": "SMPTE ST 2084 (PQ10)",
    "bit_depth": 10,
@@ -97,16 +105,18 @@
    "source_frames": 210,
    "frame_mapping": "exact source frame index n (every 10th frame extracted for smoke run: 0,10,...)",
    "split": "test",
-   "usage": "smoke/test-only",
+   "usage": "quarantined non-commercial smoke only; NOT for production weights",
    "bytes": 21399930,
    "sha256": "797ad40524265b4c1653ca94a73e1386007480d9b060c18d0d59b7b9551449fc",
-   "downloaded": true
+   "downloaded": true,
+   "license_scope": "Crowd video files (not CSV/metadata)",
+   "commercial_training_allowed": false
   },
   {
    "source_sequence": "1766ab561a0a41a431fd0b0a37cd1ea4",
    "source_dataset": "Beyond8Bits (Crowd / UGC-HDR partition; S3 mirror of UGC-HDR crowd content)",
    "source_url": "https://ugchdrmturk.s3.us-east-2.amazonaws.com/videos/1766ab561a0a41a431fd0b0a37cd1ea4.mp4",
-   "license": "CC BY 4.0 (Beyond8Bits repository LICENSE; attribution UT Austin LIVE / Saini et al. 2026)",
+   "license": "Non-commercial research only: Beyond8Bits Crowd VIDEO FILES are separately distributed for non-commercial research; commercial use/training excluded. Dataset CSV/metadata/website are CC BY 4.0, but that does NOT relicense Crowd videos.",
    "color_space": "BT.2020 non-constant luminance (bt2020nc)",
    "transfer_function": "SMPTE ST 2084 (PQ10)",
    "bit_depth": 10,
@@ -117,16 +127,18 @@
    "source_frames": 300,
    "frame_mapping": "exact source frame index n (every 10th frame extracted for smoke run: 0,10,...)",
    "split": "test",
-   "usage": "smoke/test-only",
+   "usage": "quarantined non-commercial smoke only; NOT for production weights",
    "bytes": 30673225,
    "sha256": "0c12d58ece178b56b7b3c3cb9440d687a65d75663fd72ce3770642c8105db167",
-   "downloaded": true
+   "downloaded": true,
+   "license_scope": "Crowd video files (not CSV/metadata)",
+   "commercial_training_allowed": false
   },
   {
    "source_sequence": "1b64f50ca507dd5353775d41e2186482",
    "source_dataset": "Beyond8Bits (Crowd / UGC-HDR partition; S3 mirror of UGC-HDR crowd content)",
    "source_url": "https://ugchdrmturk.s3.us-east-2.amazonaws.com/videos/1b64f50ca507dd5353775d41e2186482.mp4",
-   "license": "CC BY 4.0 (Beyond8Bits repository LICENSE; attribution UT Austin LIVE / Saini et al. 2026)",
+   "license": "Non-commercial research only: Beyond8Bits Crowd VIDEO FILES are separately distributed for non-commercial research; commercial use/training excluded. Dataset CSV/metadata/website are CC BY 4.0, but that does NOT relicense Crowd videos.",
    "color_space": "BT.2020 non-constant luminance (bt2020nc)",
    "transfer_function": "SMPTE ST 2084 (PQ10)",
    "bit_depth": 10,
@@ -137,16 +149,18 @@
    "source_frames": 120,
    "frame_mapping": "exact source frame index n (every 10th frame extracted for smoke run: 0,10,...)",
    "split": "test",
-   "usage": "smoke/test-only",
+   "usage": "quarantined non-commercial smoke only; NOT for production weights",
    "bytes": 12053810,
    "sha256": "723444eaf01ca76635962882be909f13e6c536eb8b59a21de5c8a80d298945da",
-   "downloaded": true
+   "downloaded": true,
+   "license_scope": "Crowd video files (not CSV/metadata)",
+   "commercial_training_allowed": false
   },
   {
    "source_sequence": "02e2755059dc617666f7bc494c822171",
    "source_dataset": "Beyond8Bits (Crowd / UGC-HDR partition; S3 mirror of UGC-HDR crowd content)",
    "source_url": "https://ugchdrmturk.s3.us-east-2.amazonaws.com/videos/02e2755059dc617666f7bc494c822171.mp4",
-   "license": "CC BY 4.0 (Beyond8Bits repository LICENSE; attribution UT Austin LIVE / Saini et al. 2026)",
+   "license": "Non-commercial research only: Beyond8Bits Crowd VIDEO FILES are separately distributed for non-commercial research; commercial use/training excluded. Dataset CSV/metadata/website are CC BY 4.0, but that does NOT relicense Crowd videos.",
    "color_space": "BT.2020 non-constant luminance (bt2020nc)",
    "transfer_function": "SMPTE ST 2084 (PQ10)",
    "bit_depth": 10,
@@ -160,7 +174,9 @@
    "usage": "excluded (portrait; pipeline profile mismatch)",
    "bytes": 18332259,
    "sha256": "95d1ade7757bf061f5e72594eae73ad7d05de29c83594364d045047e84c151be",
-   "downloaded": true
+   "downloaded": true,
+   "license_scope": "Crowd video files (not CSV/metadata)",
+   "commercial_training_allowed": false
   }
  ],
  "gated_approved_sources": [
@@ -230,5 +246,10 @@
    "license": "unidentified/uncleared",
    "status": "excluded_uncleared"
   }
- ]
+ ],
+ "license_correction": {
+  "date": "2026-12-21 21:57:43",
+  "reason": "Beyond8Bits official license distinguishes CSV/metadata (CC BY 4.0) from Crowd video files (non-commercial research only).",
+  "action": "7 downloaded Crowd clips kept; license corrected; smoke checkpoint quarantined as non-commercial only; no commercial model weights from these files."
+ }
 }
