@@ -266,6 +266,8 @@ xcodebuild -project ios/Pylux.xcodeproj -scheme Pylux -sdk iphoneos -configurati
 step "IPA packen"
 APP="ios/build-derived/Build/Products/Release-iphoneos/PlayNation.app"
 test -d "$APP"
+# A62.2: keine PiperSR-Diagnoseassets im App-Bundle (auch aus gecachtem DerivedData entfernen)
+rm -rf "$APP/PiperSR_2x.mlmodelc" "$APP/PiperSR_2x_video_720p.mlmodelc" "$APP/PiperSR_2x_raw.mlpackage"
 mkdir -p out/Payload
 cp -R "$APP" out/Payload/
 cd out
