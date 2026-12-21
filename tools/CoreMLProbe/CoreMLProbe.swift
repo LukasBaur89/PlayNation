@@ -35,7 +35,7 @@ kernel void a64_build_spatial(texture2d<float, access::sample> luma [[texture(0)
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5) / float2(2732.0, 1537.0);
     float y = luma.sample(s, uv).r;
-    spatial.write(float4(y, y, y, 1.0), gid);
+    spatial.write(float4(y, 0.123 + 0.5 * y, 0.456 + 0.25 * y, 0.75), gid);
 }
 
 kernel void a64_pre(texture2d<float, access::read> luma [[texture(0)]],
@@ -60,38 +60,60 @@ kernel void a64_pre(texture2d<float, access::read> luma [[texture(0)]],
     outBuf[4 * plane + o] = half(g);
 }
 
-kernel void a64_shuffle(const device half *inBuf [[buffer(0)]],
-                        texture2d<float, access::write> resTex [[texture(0)]],
-                        texture2d<float, access::write> maskTex [[texture(1)]],
-                        uint2 gid [[thread_position_in_grid]]) {
-    if (gid.x >= 1920 || gid.y >= 1080) return;
+inline float a64_res_at(const device half *inBuf, int ix, int iy) {
     const int plane = 960 * 540;
-    int lx = int(gid.x) >> 1;
-    int ly = int(gid.y) >> 1;
-    int ch = ((int(gid.y) & 1) << 1) | (int(gid.x) & 1);
-    float r = float(inBuf[ch * plane + ly * 960 + lx]);
-    resTex.write(float4(r, 0.0, 0.0, 1.0), gid);
-    if (((gid.x & 1) == 0) && ((gid.y & 1) == 0)) {
-        float m = float(inBuf[4 * plane + ly * 960 + lx]);
-        maskTex.write(float4(m, 0.0, 0.0, 1.0), uint2(lx, ly));
-    }
+    ix = max(0, min(1919, ix));
+    iy = max(0, min(1079, iy));
+    int lx = ix >> 1;
+    int ly = iy >> 1;
+    int ch = ((iy & 1) << 1) | (ix & 1);
+    return float(inBuf[ch * plane + ly * 960 + lx]);
 }
 
-kernel void a64_post(texture2d<float, access::sample> resTex [[texture(0)]],
-                     texture2d<float, access::sample> maskTex [[texture(1)]],
-                     texture2d<float, access::sample> spatialIn [[texture(2)]],
-                     texture2d<float, access::write> spatialOut [[texture(3)]],
-                     constant float &resScale [[buffer(0)]],
+inline float a64_low_at(const device half *inBuf, int ch, int lx, int ly) {
+    const int plane = 960 * 540;
+    lx = max(0, min(959, lx));
+    ly = max(0, min(539, ly));
+    return float(inBuf[ch * plane + ly * 960 + lx]);
+}
+
+kernel void a64_post(const device half *inBuf [[buffer(0)]],
+                     texture2d<float, access::sample> spatialIn [[texture(0)]],
+                     texture2d<float, access::write> spatialOut [[texture(1)]],
+                     constant float &resScale [[buffer(1)]],
                      uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 2732 || gid.y >= 1537) return;
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5) / float2(2732.0, 1537.0);
-    float r = resTex.sample(s, uv).r;
-    float m = clamp(maskTex.sample(s, uv).r, 0.0, 1.0);
-    float base = spatialIn.sample(s, uv).r;
+    // Residual: 4 Low-Res-Kanaele -> Pixel-Shuffle auf 1920x1080 -> bilinear auf 2732x1537
+    float2 f = uv * float2(1920.0, 1080.0) - 0.5;
+    int x0 = max(0, min(1918, int(floor(f.x))));
+    int y0 = max(0, min(1078, int(floor(f.y))));
+    int x1 = x0 + 1, y1 = y0 + 1;
+    float wx = clamp(f.x - float(x0), 0.0, 1.0);
+    float wy = clamp(f.y - float(y0), 0.0, 1.0);
+    float r00 = a64_res_at(inBuf, x0, y0);
+    float r10 = a64_res_at(inBuf, x1, y0);
+    float r01 = a64_res_at(inBuf, x0, y1);
+    float r11 = a64_res_at(inBuf, x1, y1);
+    float r = mix(mix(r00, r10, wx), mix(r01, r11, wx), wy);
+    // Maske: Low-Res bilinear
+    float2 mf = uv * float2(960.0, 540.0) - 0.5;
+    int mx0 = max(0, min(958, int(floor(mf.x))));
+    int my0 = max(0, min(538, int(floor(mf.y))));
+    int mx1 = mx0 + 1, my1 = my0 + 1;
+    float mwx = clamp(mf.x - float(mx0), 0.0, 1.0);
+    float mwy = clamp(mf.y - float(my0), 0.0, 1.0);
+    float m00 = a64_low_at(inBuf, 4, mx0, my0);
+    float m10 = a64_low_at(inBuf, 4, mx1, my0);
+    float m01 = a64_low_at(inBuf, 4, mx0, my1);
+    float m11 = a64_low_at(inBuf, 4, mx1, my1);
+    float mask = clamp(mix(mix(m00, m10, mwx), mix(m01, m11, mwx), mwy), 0.0, 1.0);
+    float4 base = spatialIn.sample(s, uv);
     float rr = clamp(r, -resScale, resScale);
-    float outp = base + m * rr;
-    spatialOut.write(float4(outp, 0.0, 0.0, 1.0), gid);
+    float outp = base.r + mask * rr;
+    // Nur Luma (R) aendern; G/B/A (Chroma/Alpha) bleiben unveraendert.
+    spatialOut.write(float4(outp, base.g, base.b, base.a), gid);
 }
 """
 
@@ -182,6 +204,23 @@ private func mkTex(_ dev: MTLDevice, _ w: Int, _ h: Int, _ fmt: MTLPixelFormat, 
     d.storageMode = storage
     return dev.makeTexture(descriptor: d)
 }
+private func readRGBAHalfNonR(_ tex: MTLTexture) -> [Float] {
+    let w = tex.width, h = tex.height
+    var raw = [UInt16](repeating: 0, count: w * h * 4)
+    raw.withUnsafeMutableBytes { buf in
+        if let p = buf.baseAddress {
+            tex.getBytes(p, bytesPerRow: w * 8, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        }
+    }
+    var out = [Float](repeating: 0, count: w * h * 3)
+    for i in 0..<(w * h) {
+        out[i * 3 + 0] = Float(Float16(bitPattern: raw[i * 4 + 1]))
+        out[i * 3 + 1] = Float(Float16(bitPattern: raw[i * 4 + 2]))
+        out[i * 3 + 2] = Float(Float16(bitPattern: raw[i * 4 + 3]))
+    }
+    return out
+}
+
 private func readRGBAHalfR(_ tex: MTLTexture) -> [Float] {
     let w = tex.width, h = tex.height
     var raw = [UInt16](repeating: 0, count: w * h * 4)
@@ -201,14 +240,11 @@ private final class A64Metal {
     let queue: MTLCommandQueue
     let pBuild: MTLComputePipelineState
     let pPre: MTLComputePipelineState
-    let pShuffle: MTLComputePipelineState
     let pPost: MTLComputePipelineState
     let luma: MTLTexture
     let synLuma: MTLTexture
     let spatialIn: MTLTexture
     let spatialOut: MTLTexture
-    let resTex: MTLTexture
-    let maskTex: MTLTexture
     let preBuf: MTLBuffer
     let postBuf: MTLBuffer
     let luma8: [UInt8]
@@ -219,22 +255,18 @@ private final class A64Metal {
         guard let lib = try? d.makeLibrary(source: a64MSL, options: nil),
               let fBuild = lib.makeFunction(name: "a64_build_spatial"),
               let fPre = lib.makeFunction(name: "a64_pre"),
-              let fShuffle = lib.makeFunction(name: "a64_shuffle"),
               let fPost = lib.makeFunction(name: "a64_post"),
               let pb = try? d.makeComputePipelineState(function: fBuild),
               let pp = try? d.makeComputePipelineState(function: fPre),
-              let psh = try? d.makeComputePipelineState(function: fShuffle),
               let ps = try? d.makeComputePipelineState(function: fPost) else { return nil }
         guard let lt = mkTex(d, A64_FULL_W, A64_FULL_H, .r16Unorm, [.shaderRead]),
               let st = mkTex(d, A64_FULL_W, A64_FULL_H, .r16Unorm, [.shaderRead]),
               let si = mkTex(d, A64_OUT_W, A64_OUT_H, .rgba16Float, [.shaderRead, .shaderWrite]),
               let so = mkTex(d, A64_OUT_W, A64_OUT_H, .rgba16Float, [.shaderRead, .shaderWrite]),
-              let rt = mkTex(d, A64_FULL_W, A64_FULL_H, .r16Float, [.shaderRead, .shaderWrite], .private),
-              let mt = mkTex(d, A64_LOW_W, A64_LOW_H, .r16Float, [.shaderRead, .shaderWrite], .private),
               let b1 = d.makeBuffer(length: A64_BUF_BYTES, options: .storageModeShared),
               let b2 = d.makeBuffer(length: A64_BUF_BYTES, options: .storageModeShared) else { return nil }
-        self.dev = d; self.queue = q; self.pBuild = pb; self.pPre = pp; self.pShuffle = psh; self.pPost = ps
-        self.luma = lt; self.synLuma = st; self.spatialIn = si; self.spatialOut = so; self.resTex = rt; self.maskTex = mt
+        self.dev = d; self.queue = q; self.pBuild = pb; self.pPre = pp; self.pPost = ps
+        self.luma = lt; self.synLuma = st; self.spatialIn = si; self.spatialOut = so
         self.preBuf = b1; self.postBuf = b2
 
         // Echtes 1920x1080-Luma (grau, 8 Bit) aus dem Bundle -> 10-Bit-limited P010-Code in r16Unorm (MSB-aligned)
@@ -307,17 +339,11 @@ private final class A64Metal {
         guard let cb = queue.makeCommandBuffer() else { return (-1, -1) }
         let t0 = CACurrentMediaTime()
         var s = scale
-        dispatch(cb, pShuffle, A64_FULL_W, A64_FULL_H) { e in
-            e.setBuffer(buf, offset: 0, index: 0)
-            e.setTexture(self.resTex, index: 0)
-            e.setTexture(self.maskTex, index: 1)
-        }
         dispatch(cb, pPost, A64_OUT_W, A64_OUT_H) { e in
-            e.setTexture(self.resTex, index: 0)
-            e.setTexture(self.maskTex, index: 1)
-            e.setTexture(self.spatialIn, index: 2)
-            e.setTexture(self.spatialOut, index: 3)
-            e.setBytes(&s, length: 4, index: 0)
+            e.setBuffer(buf, offset: 0, index: 0)
+            e.setTexture(self.spatialIn, index: 0)
+            e.setTexture(self.spatialOut, index: 1)
+            e.setBytes(&s, length: 4, index: 1)
         }
         cb.commit(); cb.waitUntilCompleted()
         return ((cb.gpuEndTime - cb.gpuStartTime) * 1000.0, (CACurrentMediaTime() - t0) * 1000.0)
@@ -391,6 +417,7 @@ private func runMetalSection() -> [String: Any] {
 
     // ---- 3) Post: Residual-Injektion (Konstante, Impuls, Muster)
     let base = readRGBAHalfR(mtl.spatialIn)
+    let baseChroma = readRGBAHalfNonR(mtl.spatialIn)
     let postPtr = mtl.postBuf.contents().bindMemory(to: UInt16.self, capacity: 5 * A64_LOW_PLANE)
 
     // 3a) Maske links 1 / rechts 0, alle 4 Residuen +0.05
@@ -567,16 +594,22 @@ private func runMetalSection() -> [String: Any] {
         let zeroMaskMean = sumMask / Double(A64_LOW_PLANE)
         _ = mtl.runPost(buf: mtl.postBuf, scale: 0.12)
         let idOut = readRGBAHalfR(mtl.spatialOut)
-        var idMax = 0.0, idChanged = 0
+        let idChroma = readRGBAHalfNonR(mtl.spatialOut)
+        var idMax = 0.0, idChanged = 0, chromaMax = 0.0
         for i in 0..<idOut.count {
             let d = abs(Double(idOut[i] - base[i]))
             if d > idMax { idMax = d }
             if d > 1e-4 { idChanged += 1 }
         }
-        res["identity"] = ["desc": "Null-Modell (tail=0): Residuum=0, Maske=0.5 -> Post-Ausgang muss Spatial unveraendert lassen",
+        for i in 0..<idChroma.count {
+            let d = abs(Double(idChroma[i] - baseChroma[i]))
+            if d > chromaMax { chromaMax = d }
+        }
+        res["identity"] = ["desc": "Null-Modell (tail=0): Residuum=0, Maske=0.5 -> Post-Ausgang muss Spatial unveraendert lassen (R=Y, G/B/A=Chroma/Alpha)",
                            "outputResidualMaxAbs": san(maxResOut), "outputMaskMean": san(zeroMaskMean),
-                           "spatialMaxAbsDiff": san(idMax), "spatialChangedPixels": idChanged, "pixels": idOut.count,
-                           "passed": maxResOut == 0.0 && abs(zeroMaskMean - 0.5) < 0.001 && idMax < 1e-4]
+                           "spatialMaxAbsDiff": san(idMax), "spatialChangedPixels": idChanged,
+                           "chromaMaxAbsDiff": san(chromaMax), "pixels": idOut.count,
+                           "passed": maxResOut == 0.0 && abs(zeroMaskMean - 0.5) < 0.001 && idMax < 1e-4 && chromaMax == 0.0]
     } catch {
         res["err"] = "e2e: \(error)"
     }
