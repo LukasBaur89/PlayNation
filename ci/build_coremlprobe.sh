@@ -17,6 +17,11 @@ rm -rf "$OUT"
 mkdir -p "$OUT/Payload/CoreMLProbe.app"
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 echo "=== SDK: $SDK"
+echo "=== CoreML interface diagnostics"
+SI="$(find "$SDK/System/Library/Frameworks/CoreML.framework/Modules" -name '*.swiftinterface' 2>/dev/null | head -1)"
+echo "SI=$SI"
+if [ -n "$SI" ]; then grep -n "func prediction" "$SI" | head -30; fi
+grep -n "predictionFromFeatures" "$SDK/System/Library/Frameworks/CoreML.framework/Headers/MLModel.h" | head -20
 echo "=== CoreMLProbe"
 xcrun --sdk iphoneos swiftc -parse-as-library -target arm64-apple-ios18.4 -sdk "$SDK" -O \
   tools/CoreMLProbe/CoreMLProbe.swift -o "$OUT/Payload/CoreMLProbe.app/CoreMLProbe" \
