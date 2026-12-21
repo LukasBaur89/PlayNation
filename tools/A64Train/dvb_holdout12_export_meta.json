@@ -1,0 +1,60 @@
+{
+ "ok": true,
+ "done": 1797891703.4070039,
+ "y_min_per_frame": [
+  63,
+  71,
+  72,
+  71,
+  64,
+  73,
+  70,
+  75,
+  69,
+  77,
+  77,
+  72
+ ],
+ "config": "shipping-default BGR10A2Unorm/HDR 1920x1080->2732x1537",
+ "frame_count": 12,
+ "channel_selftest": {
+  "expected_hex": [
+   "0xC00003FF",
+   "0xC00FFC00",
+   "0xFFF00000",
+   "0xC0000000"
+  ],
+  "raw_hex": [
+   "0xC00003FF",
+   "0xC00FFC00",
+   "0xFFF00000",
+   "0xC0000000"
+  ],
+  "passed": true,
+  "note": "logical RGBA write to BGR10A2Unorm -> texture.read -> packed R|G<<10|B<<20|A<<30"
+ },
+ "device": "Apple M1 GPU",
+ "frame_bytes_out": 16796336,
+ "frames_written": 12,
+ "width": 2732,
+ "y_max_per_frame": [
+  734,
+  733,
+  738,
+  738,
+  743,
+  753,
+  733,
+  757,
+  738,
+  728,
+  731,
+  734
+ ],
+ "bytes": 201556032,
+ "t": 1797891703.067411,
+ "input": "Documents/A64Stream60.yuv",
+ "frame_bytes_in": 6220800,
+ "height": 1537,
+ "file": "spatial_base_rgb10_60.bin"
+}
