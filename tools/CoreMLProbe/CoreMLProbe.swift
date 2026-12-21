@@ -1,4 +1,4 @@
-﻿// A64.2 CoreMLProbe: eigenstaendige Diagnose-App (NICHT im Shipping-Target).
+// A64.2 CoreMLProbe: eigenstaendige Diagnose-App (NICHT im Shipping-Target).
 // Vollstaendiger Probe-Pfad auf echten Frame-Inhalten:
 //   P010-nahe Luma (r16Unorm, 1920x1080, 10-Bit limited code) + Spatial-Basis (rgba16Float 2732x1537)
 //   -> Metal-Pre: 2x2-Pixel-Unshuffle in 4 Kanaele + Spatial-Guidance (960x540)
@@ -86,6 +86,12 @@ kernel void a64_post(const device half *inBuf [[buffer(0)]],
     if (gid.x >= 2732 || gid.y >= 1537) return;
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5) / float2(2732.0, 1537.0);
+    if (resScale <= 0.0) {
+        // Deadline-/Fehler-Fallback: Original-Spatial unveraendert (kein Zugriff auf Residual-Buffer)
+        float4 base = spatialIn.sample(s, uv);
+        spatialOut.write(base, gid);
+        return;
+    }
     // Residual: 4 Low-Res-Kanaele -> Pixel-Shuffle auf 1920x1080 -> bilinear auf 2732x1537
     float2 f = uv * float2(1920.0, 1080.0) - 0.5;
     int x0 = max(0, min(1918, int(floor(f.x))));
@@ -682,13 +688,24 @@ private func runModelBench(modelURL: URL, inputMA: MLMultiArray, configs: [(Stri
                 if i >= 25 && (CACurrentMediaTime() - b0) > 8.0 { break }
                 let x0 = CACurrentMediaTime()
                 do {
-                    let o = try m.prediction(from: provider)
-                    if i == 0 {
-                        r["outNames"] = Array(o.featureNames).sorted()
-                        if let fv = o.featureValue(for: "output"), let ma = fv.multiArrayValue {
-                            r["outShape"] = ma.shape.map { $0.intValue }
-                            r["outDataTypeRaw"] = ma.dataType.rawValue
+                    var shapes: ([Int], Int, [String])? = nil
+                    try autoreleasepool {
+                        let o = try m.prediction(from: provider)
+                        if i == 0 {
+                            let names = Array(o.featureNames).sorted()
+                            var shp: [Int] = []
+                            var dt = -1
+                            if let fv = o.featureValue(for: "output"), let ma = fv.multiArrayValue {
+                                shp = ma.shape.map { $0.intValue }
+                                dt = Int(ma.dataType.rawValue)
+                            }
+                            shapes = (shp, dt, names)
                         }
+                    }
+                    if i == 0, let sh = shapes {
+                        r["outNames"] = sh.2
+                        r["outShape"] = sh.0
+                        r["outDataTypeRaw"] = sh.1
                     }
                 } catch { r["predErr"] = "\(error)"; break }
                 times.append((CACurrentMediaTime() - x0) * 1000.0)
@@ -704,8 +721,53 @@ private func runModelBench(modelURL: URL, inputMA: MLMultiArray, configs: [(Stri
 }
 
 // ============================================================================
-// A64.3: Zwei-Slot Async-ANE-Pipeline (Metal-Pre/Spatial -> CoreML async -> Post)
+// A64.4a: Speicher/Pool + CB-Timing + Async-vs-Sync (CoreMLProbe, kein Shipping)
 // ============================================================================
+
+private enum A64PredMode {
+    case asyncTask
+    case syncWorker
+}
+
+private struct A64CBStats {
+    var encode: Double = -1.0
+    var kernelSched: Double = -1.0
+    var queueWait: Double = -1.0
+    var gpuExec: Double = -1.0
+    var callbackLat: Double = -1.0
+    var commitToCb: Double = -1.0
+}
+
+private func a64CBStats(_ cb: MTLCommandBuffer, encodeStart: Double, commitHost: Double, callbackEntry: Double) -> A64CBStats {
+    var s = A64CBStats()
+    s.encode = (commitHost - encodeStart) * 1000.0
+    s.commitToCb = (callbackEntry - commitHost) * 1000.0
+    let ks = cb.kernelStartTime, ke = cb.kernelEndTime, gs = cb.gpuStartTime, ge = cb.gpuEndTime
+    if ks > 0.0 && ke >= ks && gs >= ke && ge >= gs {
+        s.kernelSched = (ke - ks) * 1000.0
+        s.queueWait = (gs - ke) * 1000.0
+        s.gpuExec = (ge - gs) * 1000.0
+        s.callbackLat = (callbackEntry - ge) * 1000.0
+    } else if gs > 0.0 && ge >= gs {
+        s.queueWait = (gs - commitHost) * 1000.0
+        s.gpuExec = (ge - gs) * 1000.0
+        s.callbackLat = (callbackEntry - ge) * 1000.0
+    }
+    return s
+}
+
+private func a64Pct(_ a: [Double], _ p: Double) -> Double {
+    if a.isEmpty { return -1.0 }
+    let s = a.sorted()
+    let idx = min(s.count - 1, max(0, Int((Double(s.count - 1) * p).rounded())))
+    return s[idx]
+}
+private func a64Dist(_ a: [Double]) -> [String: Any] {
+    if a.isEmpty { return ["n": 0, "p50": -1.0, "p95": -1.0, "p99": -1.0, "min": -1.0, "max": -1.0, "mean": -1.0] }
+    let mean = a.reduce(0.0, +) / Double(a.count)
+    return ["n": a.count, "p50": san(a64Pct(a, 0.5)), "p95": san(a64Pct(a, 0.95)),
+            "p99": san(a64Pct(a, 0.99)), "min": san(a.min() ?? -1.0), "max": san(a.max() ?? -1.0), "mean": san(mean)]
+}
 
 private final class A64Slot {
     let index: Int
@@ -716,12 +778,11 @@ private final class A64Slot {
     let spatialBase: MTLTexture
     let spatialFinal: MTLTexture
     let scaler: any MTLFXSpatialScaler
-    let postCopyBuf: MTLBuffer
     var busy = false
     var frameID = -1
     var generation = 0
 
-    init?(index: Int, dev: MTLDevice, luma: MTLTexture) {
+    init?(index: Int, dev: MTLDevice) {
         self.index = index
         let shape: [NSNumber] = [1, NSNumber(value: 5), NSNumber(value: A64_LOW_H), NSNumber(value: A64_LOW_W)]
         guard let ma = try? MLMultiArray(shape: shape, dataType: .float16),
@@ -730,11 +791,10 @@ private final class A64Slot {
               let ss = mkTex(dev, A64_FULL_W, A64_FULL_H, .rgba16Float, [.shaderRead, .shaderWrite], .private),
               let sb = mkTex(dev, A64_OUT_W, A64_OUT_H, .rgba16Float, [.shaderRead, .shaderWrite, .renderTarget], .private),
               let sf = mkTex(dev, A64_OUT_W, A64_OUT_H, .rgba16Float, [.shaderRead, .shaderWrite], .private),
-              let sc = A64Pipeline.makeScaler(dev: dev),
-              let pcb = dev.makeBuffer(length: A64_BUF_BYTES, options: .storageModeShared) else { return nil }
+              let sc = A64Pipeline.makeScaler(dev: dev) else { return nil }
         self.inputMA = ma; self.inputBuf = ib; self.provider = prov
         self.spatialSrc = ss; self.spatialBase = sb; self.spatialFinal = sf
-        self.scaler = sc; self.postCopyBuf = pcb
+        self.scaler = sc
     }
 }
 
@@ -743,6 +803,7 @@ private final class A64Phase {
     let deadlineMs: Double
     let lock = NSLock()
     let done = DispatchGroup()
+    var modeName = ""
     var startWall = 0.0
     var endWall = 0.0
     var framesScheduled = 0
@@ -760,6 +821,7 @@ private final class A64Phase {
     var staleResiduals = 0
     var modelErrors = 0
     var totalLat: [Double] = []
+    var schedDelay: [Double] = []
     var preChain: [Double] = []
     var inferLat: [Double] = []
     var postChain: [Double] = []
@@ -767,6 +829,18 @@ private final class A64Phase {
     var postGpu: [Double] = []
     var frameIntervals: [Double] = []
     var lastArrival = -1.0
+    var preEncode: [Double] = []
+    var preKernelSched: [Double] = []
+    var preQueueWait: [Double] = []
+    var preGpuExec: [Double] = []
+    var preCallbackLat: [Double] = []
+    var preCommitToCb: [Double] = []
+    var postEncode: [Double] = []
+    var postKernelSched: [Double] = []
+    var postQueueWait: [Double] = []
+    var postGpuExec: [Double] = []
+    var postCallbackLat: [Double] = []
+    var postCommitToCb: [Double] = []
     var memStart = 0.0
     var memMax = 0.0
     var memEnd = 0.0
@@ -779,21 +853,7 @@ private final class A64Phase {
     }
 }
 
-private func a64Pct(_ a: [Double], _ p: Double) -> Double {
-    if a.isEmpty { return -1.0 }
-    let s = a.sorted()
-    let idx = min(s.count - 1, max(0, Int((Double(s.count - 1) * p).rounded())))
-    return s[idx]
-}
-private func a64Dist(_ a: [Double]) -> [String: Any] {
-    if a.isEmpty { return ["n": 0, "p50": -1.0, "p95": -1.0, "p99": -1.0, "min": -1.0, "max": -1.0, "mean": -1.0] }
-    let mean = a.reduce(0.0, +) / Double(a.count)
-    return ["n": a.count, "p50": san(a64Pct(a, 0.5)), "p95": san(a64Pct(a, 0.95)),
-            "p99": san(a64Pct(a, 0.99)), "min": san(a.min() ?? -1.0), "max": san(a.max() ?? -1.0), "mean": san(mean)]
-}
-
 private final class A64Pipeline {
-    let mtl: A64Metal
     let dev: MTLDevice
     let queue: MTLCommandQueue
     let model: MLModel
@@ -802,15 +862,13 @@ private final class A64Pipeline {
     let pPre: MTLComputePipelineState
     let pPost: MTLComputePipelineState
     let pValidate: MTLComputePipelineState
+    let luma: MTLTexture
     var slots: [A64Slot] = []
-    let fallbackSrc: MTLTexture
-    let fallbackBase: MTLTexture
-    let fallbackFinal: MTLTexture
-    let fallbackScaler: any MTLFXSpatialScaler
-    let fallbackCopyBuf: MTLBuffer
-    var fallbackBusy = false
     let validateBuf: MTLBuffer
+    let dummyBuf: MTLBuffer
     let lock = NSLock()
+    let syncQueue = DispatchQueue(label: "a64.sync.worker", qos: .userInitiated)
+    var predMode: A64PredMode = .asyncTask
 
     static func makeScaler(dev: MTLDevice) -> (any MTLFXSpatialScaler)? {
         let d = MTLFXSpatialScalerDescriptor()
@@ -824,159 +882,202 @@ private final class A64Pipeline {
         return d.makeSpatialScaler(device: dev)
     }
 
-    init?(mtl: A64Metal, modelURL: URL) {
-        self.mtl = mtl
-        self.dev = mtl.dev
-        self.queue = mtl.queue
-        let cfg = MLModelConfiguration(); cfg.computeUnits = .cpuAndNeuralEngine
-        guard let m = try? MLModel(contentsOf: modelURL, configuration: cfg),
-              let lib = try? mtl.dev.makeLibrary(source: a64MSL, options: nil),
+    init?(modelURL: URL) {
+        guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue(),
+              let lib = try? d.makeLibrary(source: a64MSL, options: nil),
               let fFill = lib.makeFunction(name: "a64_fill_src"),
+              let fPre = lib.makeFunction(name: "a64_pre"),
+              let fPost = lib.makeFunction(name: "a64_post"),
               let fVal = lib.makeFunction(name: "a64_validate"),
-              let pf = try? mtl.dev.makeComputePipelineState(function: fFill),
-              let pv = try? mtl.dev.makeComputePipelineState(function: fVal),
-              let fs = mkTex(mtl.dev, A64_FULL_W, A64_FULL_H, .rgba16Float, [.shaderRead, .shaderWrite], .private),
-              let fb = mkTex(mtl.dev, A64_OUT_W, A64_OUT_H, .rgba16Float, [.shaderRead, .shaderWrite, .renderTarget], .private),
-              let ff = mkTex(mtl.dev, A64_OUT_W, A64_OUT_H, .rgba16Float, [.shaderRead, .shaderWrite], .private),
-              let fsc = A64Pipeline.makeScaler(dev: mtl.dev),
-              let fcb = mtl.dev.makeBuffer(length: A64_BUF_BYTES, options: .storageModeShared),
-              let vb = mtl.dev.makeBuffer(length: 4, options: .storageModeShared) else { return nil }
-        self.model = m
-        self.pFill = pf; self.pValidate = pv
-        self.pPre = mtl.pPre; self.pPost = mtl.pPost
-        self.fallbackSrc = fs; self.fallbackBase = fb; self.fallbackFinal = ff
-        self.fallbackScaler = fsc; self.fallbackCopyBuf = fcb
-        self.validateBuf = vb
+              let pf = try? d.makeComputePipelineState(function: fFill),
+              let pp = try? d.makeComputePipelineState(function: fPre),
+              let psh = try? d.makeComputePipelineState(function: fPost),
+              let pv = try? d.makeComputePipelineState(function: fVal),
+              let lt = mkTex(d, A64_FULL_W, A64_FULL_H, .r16Unorm, [.shaderRead], .shared),
+              let vb = d.makeBuffer(length: 4, options: .storageModeShared),
+              let db = d.makeBuffer(length: 4, options: .storageModeShared) else { return nil }
+        let cfg = MLModelConfiguration(); cfg.computeUnits = .cpuAndNeuralEngine
+        guard let m = try? MLModel(contentsOf: modelURL, configuration: cfg) else { return nil }
+        self.dev = d; self.queue = q; self.model = m
+        self.pFill = pf; self.pPre = pp; self.pPost = psh; self.pValidate = pv
+        self.luma = lt; self.validateBuf = vb; self.dummyBuf = db
+        // Echtes Luma in 10-Bit-limited P010-Code (r16Unorm, MSB-aligned)
+        var gray = [UInt8](repeating: 0, count: A64_FULL_W * A64_FULL_H)
+        if let p = Bundle.main.path(forResource: "A64RealLuma1920x1080", ofType: "raw"),
+           let data = try? Data(contentsOf: URL(fileURLWithPath: p)), data.count == gray.count {
+            data.copyBytes(to: &gray, count: gray.count)
+        }
+        var u16 = [UInt16](repeating: 0, count: gray.count)
+        for i in 0..<gray.count {
+            let c = UInt16(64.0 + 876.0 * Double(gray[i]) / 255.0 + 0.5)
+            u16[i] = c << 6
+        }
+        u16.withUnsafeBytes { raw in
+            if let p = raw.baseAddress { lt.replace(region: MTLRegionMake2D(0, 0, A64_FULL_W, A64_FULL_H), mipmapLevel: 0, withBytes: p, bytesPerRow: A64_FULL_W * 2) }
+        }
         for i in 0..<2 {
-            guard let s = A64Slot(index: i, dev: mtl.dev, luma: mtl.luma) else { return nil }
+            guard let s = A64Slot(index: i, dev: d) else { return nil }
             slots.append(s)
         }
-        // Quelltexturen der Slots/Fallback einmalig mit echtem Luma + unterschiedlichem Chroma-Tint fuellen
-        let tints: [Float] = [0.0, 0.28, 0.56]
-        let texs: [MTLTexture] = [slots[0].spatialSrc, slots[1].spatialSrc, fallbackSrc]
-        guard let cb = queue.makeCommandBuffer() else { return nil }
-        for i in 0..<3 {
+        guard let cb = q.makeCommandBuffer() else { return nil }
+        let tints: [Float] = [0.0, 0.28]
+        for i in 0..<2 {
             var t = tints[i]
-            mtl.dispatch(cb, pFill, A64_FULL_W, A64_FULL_H) { e in
-                e.setTexture(mtl.luma, index: 0)
-                e.setTexture(texs[i], index: 1)
+            dispatch(cb, pf, A64_FULL_W, A64_FULL_H) { e in
+                e.setTexture(lt, index: 0)
+                e.setTexture(self.slots[i].spatialSrc, index: 1)
                 e.setBytes(&t, length: 4, index: 0)
             }
         }
         cb.commit(); cb.waitUntilCompleted()
-        memset(validateBuf.contents(), 0, 4)
+        memset(vb.contents(), 0, 4)
+    }
+
+    func dispatch(_ cb: MTLCommandBuffer, _ pipe: MTLComputePipelineState, _ w: Int, _ h: Int, _ cfg: (MTLComputeCommandEncoder) -> Void) {
+        guard let enc = cb.makeComputeCommandEncoder() else { return }
+        enc.setComputePipelineState(pipe)
+        cfg(enc)
+        let tw = max(1, min(pipe.threadExecutionWidth, w))
+        let th = max(1, min(pipe.maxTotalThreadsPerThreadgroup / tw, h))
+        enc.dispatchThreads(MTLSize(width: w, height: h, depth: 1), threadsPerThreadgroup: MTLSize(width: tw, height: th, depth: 1))
+        enc.endEncoding()
     }
 
     func validationErrors() -> UInt32 {
         validateBuf.contents().load(as: UInt32.self)
     }
-    func resetValidation() {
-        memset(validateBuf.contents(), 0, 4)
-    }
-
     func isSlotFree(_ idx: Int) -> Bool {
         lock.lock(); let v = !slots[idx].busy; lock.unlock(); return v
     }
 
-    private func encodePost(slot: A64Slot, output: MLFeatureProvider?, scale: Float, phase: A64Phase, arrival: Double, tPredStart: Double, tPredDone: Double, preGpuMs: Double) {
+    private func encodePost(slot: A64Slot, output: MLFeatureProvider?, scale: Float, phase: A64Phase, arrival: Double, tPredStart: Double, tPredDone: Double) {
+        let encodeStart = CACurrentMediaTime()
+        var sc = scale
+        var buf: MTLBuffer = dummyBuf
+        var outputKeep: MLFeatureProvider? = nil
+        if sc > 0.0 {
+            if let o = output, let ma = o.featureValue(for: "output")?.multiArrayValue,
+               ma.dataType == .float16, ma.count == 5 * A64_LOW_PLANE,
+               let nb = dev.makeBuffer(bytesNoCopy: ma.dataPointer, length: A64_BUF_BYTES, options: .storageModeShared, deallocator: nil) {
+                buf = nb
+                outputKeep = o
+            } else {
+                // Ungueltige Ausgabe -> sicherer Fallback auf Original-Spatial
+                sc = 0.0
+                buf = dummyBuf
+            }
+        }
         guard let cb = queue.makeCommandBuffer() else {
             lock.lock(); slot.busy = false; lock.unlock()
-            phase.lock.lock(); phase.framesCompleted += 1; phase.inFlight -= 1; phase.lock.unlock()
+            phase.lock.lock(); phase.framesCompleted += 1; phase.inFlight = max(0, phase.inFlight - 1); phase.modelErrors += 1; phase.lock.unlock()
             phase.done.leave(); return
         }
-        var sc = scale
-        var buf: MTLBuffer = slot.postCopyBuf
-        var outputKeep: MLFeatureProvider? = output
-        if sc > 0.0, let o = output, let ma = o.featureValue(for: "output")?.multiArrayValue,
-           ma.dataType == .float16, ma.count == 5 * A64_LOW_PLANE,
-           let nb = dev.makeBuffer(bytesNoCopy: ma.dataPointer, length: A64_BUF_BYTES, options: .storageModeShared, deallocator: nil) {
-            buf = nb
-        } else if sc > 0.0 {
-            // Output unerwartet ungueltig -> sicherer Fallback: reines Spatial
-            sc = 0.0
-            outputKeep = nil
-        }
-        mtl.dispatch(cb, pPost, A64_OUT_W, A64_OUT_H) { e in
+        dispatch(cb, pPost, A64_OUT_W, A64_OUT_H) { e in
             e.setBuffer(buf, offset: 0, index: 0)
             e.setTexture(slot.spatialBase, index: 0)
             e.setTexture(slot.spatialFinal, index: 1)
             e.setBytes(&sc, length: 4, index: 1)
         }
         var tag = UInt32(truncatingIfNeeded: slot.frameID)
-        mtl.dispatch(cb, pValidate, 16, 1) { e in
+        dispatch(cb, pValidate, 16, 1) { e in
             e.setTexture(slot.spatialBase, index: 0)
             e.setTexture(slot.spatialFinal, index: 1)
             e.setBuffer(self.validateBuf, offset: 0, index: 0)
             e.setBytes(&tag, length: 4, index: 1)
         }
+        let commitHost = CACurrentMediaTime()
         cb.addCompletedHandler { [weak self, weak phase] cbuf in
-            let tDone = CACurrentMediaTime()
-            let gpu = (cbuf.gpuEndTime - cbuf.gpuStartTime) * 1000.0
+            let callbackEntry = CACurrentMediaTime()
+            let st = a64CBStats(cbuf, encodeStart: encodeStart, commitHost: commitHost, callbackEntry: callbackEntry)
             withExtendedLifetime(outputKeep) { }
+            withExtendedLifetime(buf) { }
             guard let self, let phase else { return }
             let mem = probeFootprintMB()
             phase.lock.lock()
             phase.framesCompleted += 1
             phase.inFlight = max(0, phase.inFlight - 1)
-            phase.totalLat.append((tDone - arrival) * 1000.0)
-            if tPredDone > 0 { phase.postChain.append((tDone - tPredDone) * 1000.0) }
-            phase.postGpu.append(gpu)
+            phase.totalLat.append((callbackEntry - arrival) * 1000.0)
+            if tPredDone > 0.0 { phase.postChain.append((callbackEntry - tPredDone) * 1000.0) }
+            phase.postGpu.append(st.gpuExec >= 0.0 ? st.gpuExec : max(0.0, (cbuf.gpuEndTime - cbuf.gpuStartTime) * 1000.0))
+            phase.postEncode.append(st.encode); phase.postKernelSched.append(st.kernelSched)
+            phase.postQueueWait.append(st.queueWait); phase.postGpuExec.append(st.gpuExec)
+            phase.postCallbackLat.append(st.callbackLat); phase.postCommitToCb.append(st.commitToCb)
             if mem > phase.memMax { phase.memMax = mem }
             phase.lock.unlock()
-            // Slot erst freigeben, nachdem der In-Flight-Zaehler dekrementiert ist.
             self.lock.lock(); slot.busy = false; self.lock.unlock()
             phase.done.leave()
         }
         cb.commit()
     }
 
-    private func startPrediction(slot: A64Slot, id: Int, gen: Int, phase: A64Phase, arrival: Double, preGpuMs: Double) {
+    private func completePrediction(slot: A64Slot, id: Int, gen: Int, phase: A64Phase, arrival: Double, t0: Double, t1: Double, output: MLFeatureProvider?, error: Error?) {
+        phase.lock.lock()
+        phase.predsInFlight = max(0, phase.predsInFlight - 1)
+        phase.lock.unlock()
+        lock.lock()
+        let valid = slot.busy && slot.frameID == id && slot.generation == gen
+        lock.unlock()
+        if !valid {
+            phase.lock.lock()
+            phase.staleResiduals += 1
+            phase.framesCompleted += 1
+            phase.inFlight = max(0, phase.inFlight - 1)
+            phase.lock.unlock()
+            phase.done.leave()
+            return
+        }
+        phase.lock.lock()
+        phase.inferLat.append((t1 - t0) * 1000.0)
+        let late = ((t1 - arrival) * 1000.0) > phase.deadlineMs
+        if late { phase.lateCallbacks += 1; phase.bypassFrames += 1 }
+        if error != nil { phase.modelErrors += 1; phase.bypassFrames += 1 }
+        phase.lock.unlock()
+        if error != nil || output == nil || late {
+            encodePost(slot: slot, output: nil, scale: 0.0, phase: phase, arrival: arrival, tPredStart: t0, tPredDone: t1)
+        } else {
+            encodePost(slot: slot, output: output, scale: 0.12, phase: phase, arrival: arrival, tPredStart: t0, tPredDone: t1)
+        }
+    }
+
+    private func startPrediction(slot: A64Slot, id: Int, gen: Int, phase: A64Phase, arrival: Double) {
         let t0 = CACurrentMediaTime()
         phase.lock.lock()
         phase.predsInFlight += 1
         if phase.predsInFlight > phase.maxPredsInFlight { phase.maxPredsInFlight = phase.predsInFlight }
         phase.lock.unlock()
         let opts = self.predOpts
-        Task.detached(priority: .userInitiated) { [self] in
-            var output: MLFeatureProvider? = nil
-            var predError: Error? = nil
-            do {
-                output = try await self.model.prediction(from: slot.provider, options: opts)
-            } catch {
-                predError = error
+        let mode = self.predMode
+        if mode == .syncWorker {
+            // Synchrones Prediction auf dediziertem seriellen Worker; Frame-/Main-Thread bleibt frei.
+            syncQueue.async { [self] in
+                var output: MLFeatureProvider? = nil
+                var err: Error? = nil
+                autoreleasepool {
+                    do { output = try self.model.prediction(from: slot.provider, options: opts) } catch { err = error }
+                }
+                let t1 = CACurrentMediaTime()
+                autoreleasepool {
+                    self.completePrediction(slot: slot, id: id, gen: gen, phase: phase, arrival: arrival, t0: t0, t1: t1, output: output, error: err)
+                }
             }
-            let t1 = CACurrentMediaTime()
-            phase.lock.lock()
-            phase.predsInFlight = max(0, phase.predsInFlight - 1)
-            phase.lock.unlock()
-            self.lock.lock()
-            let valid = slot.busy && slot.frameID == id && slot.generation == gen
-            self.lock.unlock()
-            if !valid {
-                phase.lock.lock()
-                phase.staleResiduals += 1
-                phase.framesCompleted += 1
-                phase.inFlight = max(0, phase.inFlight - 1)
-                phase.lock.unlock()
-                phase.done.leave()
-                return
-            }
-            phase.lock.lock()
-            phase.inferLat.append((t1 - t0) * 1000.0)
-            let late = ((t1 - arrival) * 1000.0) > phase.deadlineMs
-            if late { phase.lateCallbacks += 1; phase.bypassFrames += 1 }
-            if predError != nil { phase.modelErrors += 1; phase.bypassFrames += 1 }
-            phase.lock.unlock()
-            if predError != nil || output == nil || late {
-                // Deadline-Verfehlung/Fehler: niemals Residuum anwenden -> Original-Spatial
-                self.encodePost(slot: slot, output: nil, scale: 0.0, phase: phase, arrival: arrival, tPredStart: t0, tPredDone: t1, preGpuMs: preGpuMs)
-            } else {
-                self.encodePost(slot: slot, output: output, scale: 0.12, phase: phase, arrival: arrival, tPredStart: t0, tPredDone: t1, preGpuMs: preGpuMs)
+        } else {
+            Task.detached(priority: .userInitiated) { [self] in
+                var output: MLFeatureProvider? = nil
+                var err: Error? = nil
+                do {
+                    output = try await self.model.prediction(from: slot.provider, options: opts)
+                } catch {
+                    err = error
+                }
+                let t1 = CACurrentMediaTime()
+                autoreleasepool {
+                    self.completePrediction(slot: slot, id: id, gen: gen, phase: phase, arrival: arrival, t0: t0, t1: t1, output: output, error: err)
+                }
             }
         }
     }
 
-    private func scheduleSlot(id: Int, slotIdx: Int, phase: A64Phase, arrival: Double) {
+    private func scheduleSlot(id: Int, slotIdx: Int, phase: A64Phase, arrival: Double, skipPrediction: Bool, forcedSkip: Bool) {
         let slot = slots[slotIdx]
         phase.done.enter()
         lock.lock()
@@ -996,6 +1097,7 @@ private final class A64Pipeline {
         let gen = slot.generation
         lock.unlock()
 
+        let encodeStart = CACurrentMediaTime()
         phase.lock.lock()
         phase.framesScheduled += 1
         phase.inFlight += 1
@@ -1003,101 +1105,48 @@ private final class A64Pipeline {
         if phase.predsInFlight > 0 { phase.overlapSchedules += 1 }
         if phase.lastArrival >= 0 { phase.frameIntervals.append((arrival - phase.lastArrival) * 1000.0) }
         phase.lastArrival = arrival
+        phase.schedDelay.append((encodeStart - arrival) * 1000.0)
+        if forcedSkip { phase.forcedMisses += 1; phase.bypassFrames += 1 }
+        else if skipPrediction { phase.bypassFrames += 1 }
         phase.lock.unlock()
 
         guard let cb = queue.makeCommandBuffer() else {
             lock.lock(); slot.busy = false; lock.unlock()
-            phase.lock.lock(); phase.framesCompleted += 1; phase.inFlight -= 1; phase.modelErrors += 1; phase.lock.unlock()
+            phase.lock.lock(); phase.framesCompleted += 1; phase.inFlight = max(0, phase.inFlight - 1); phase.modelErrors += 1; phase.lock.unlock()
             phase.done.leave(); return
         }
         slot.scaler.colorTexture = slot.spatialSrc
         slot.scaler.outputTexture = slot.spatialBase
         slot.scaler.encode(commandBuffer: cb)
-        mtl.dispatch(cb, pPre, A64_LOW_W, A64_LOW_H) { e in
-            e.setTexture(self.mtl.luma, index: 0)
+        dispatch(cb, pPre, A64_LOW_W, A64_LOW_H) { e in
+            e.setTexture(self.luma, index: 0)
             e.setTexture(slot.spatialBase, index: 1)
             e.setBuffer(slot.inputBuf, offset: 0, index: 0)
         }
+        let commitHost = CACurrentMediaTime()
         cb.addCompletedHandler { [weak self, weak phase] cbuf in
-            let tPreDone = CACurrentMediaTime()
-            let gpu = (cbuf.gpuEndTime - cbuf.gpuStartTime) * 1000.0
+            let callbackEntry = CACurrentMediaTime()
+            let st = a64CBStats(cbuf, encodeStart: encodeStart, commitHost: commitHost, callbackEntry: callbackEntry)
             guard let self, let phase else { return }
             phase.lock.lock()
-            phase.preChain.append((tPreDone - arrival) * 1000.0)
-            phase.spatialPreGpu.append(gpu)
+            phase.preChain.append((callbackEntry - arrival) * 1000.0)
+            phase.spatialPreGpu.append(st.gpuExec >= 0.0 ? st.gpuExec : max(0.0, (cbuf.gpuEndTime - cbuf.gpuStartTime) * 1000.0))
+            phase.preEncode.append(st.encode); phase.preKernelSched.append(st.kernelSched)
+            phase.preQueueWait.append(st.queueWait); phase.preGpuExec.append(st.gpuExec)
+            phase.preCallbackLat.append(st.callbackLat); phase.preCommitToCb.append(st.commitToCb)
             phase.lock.unlock()
-            self.startPrediction(slot: slot, id: id, gen: gen, phase: phase, arrival: arrival, preGpuMs: gpu)
-        }
-        cb.commit()
-    }
-
-    private func scheduleFallback(id: Int, phase: A64Phase, arrival: Double, forced: Bool) {
-        phase.done.enter()
-        lock.lock()
-        if fallbackBusy {
-            lock.unlock()
-            phase.lock.lock()
-            phase.framesScheduled += 1; phase.inFlight += 1
-            if phase.inFlight > phase.maxInFlight { phase.maxInFlight = phase.inFlight }
-            phase.framesCompleted += 1; phase.inFlight -= 1; phase.fallbackDrops += 1
-            if forced { phase.forcedMisses += 1; phase.bypassFrames += 1 }
-            phase.lock.unlock()
-            phase.done.leave()
-            return
-        }
-        fallbackBusy = true
-        lock.unlock()
-        phase.lock.lock()
-        phase.framesScheduled += 1
-        phase.inFlight += 1
-        if phase.inFlight > phase.maxInFlight { phase.maxInFlight = phase.inFlight }
-        if phase.lastArrival >= 0 { phase.frameIntervals.append((arrival - phase.lastArrival) * 1000.0) }
-        phase.lastArrival = arrival
-        if forced { phase.forcedMisses += 1 }
-        phase.bypassFrames += 1
-        phase.lock.unlock()
-
-        guard let cb = queue.makeCommandBuffer() else {
-            lock.lock(); fallbackBusy = false; lock.unlock()
-            phase.lock.lock(); phase.framesCompleted += 1; phase.inFlight -= 1; phase.lock.unlock(); phase.done.leave(); return
-        }
-        fallbackScaler.colorTexture = fallbackSrc
-        fallbackScaler.outputTexture = fallbackBase
-        fallbackScaler.encode(commandBuffer: cb)
-        var sc: Float = 0.0
-        mtl.dispatch(cb, pPost, A64_OUT_W, A64_OUT_H) { e in
-            e.setBuffer(self.fallbackCopyBuf, offset: 0, index: 0)
-            e.setTexture(self.fallbackBase, index: 0)
-            e.setTexture(self.fallbackFinal, index: 1)
-            e.setBytes(&sc, length: 4, index: 1)
-        }
-        var tag = UInt32(truncatingIfNeeded: id)
-        mtl.dispatch(cb, pValidate, 16, 1) { e in
-            e.setTexture(self.fallbackBase, index: 0)
-            e.setTexture(self.fallbackFinal, index: 1)
-            e.setBuffer(self.validateBuf, offset: 0, index: 0)
-            e.setBytes(&tag, length: 4, index: 1)
-        }
-        cb.addCompletedHandler { [weak self, weak phase] cbuf in
-            let tDone = CACurrentMediaTime()
-            let gpu = (cbuf.gpuEndTime - cbuf.gpuStartTime) * 1000.0
-            guard let self, let phase else { return }
-            let mem = probeFootprintMB()
-            phase.lock.lock()
-            phase.framesCompleted += 1
-            phase.inFlight = max(0, phase.inFlight - 1)
-            phase.totalLat.append((tDone - arrival) * 1000.0)
-            phase.postGpu.append(gpu)
-            if mem > phase.memMax { phase.memMax = mem }
-            phase.lock.unlock()
-            self.lock.lock(); self.fallbackBusy = false; self.lock.unlock()
-            phase.done.leave()
+            if skipPrediction {
+                self.encodePost(slot: slot, output: nil, scale: 0.0, phase: phase, arrival: arrival, tPredStart: 0.0, tPredDone: 0.0)
+            } else {
+                self.startPrediction(slot: slot, id: id, gen: gen, phase: phase, arrival: arrival)
+            }
         }
         cb.commit()
     }
 
     func runPhase(name: String, frames: Int, paced: Bool, forcedSkipID: Int? = nil) -> [String: Any] {
         let phase = A64Phase(name: name, deadlineMs: 33.3)
+        phase.modeName = (predMode == .syncWorker) ? "syncWorker" : "asyncTask"
         phase.validateErrStart = validationErrors()
         let mem0 = probeFootprintMB()
         phase.memStart = mem0; phase.memMax = mem0
@@ -1109,31 +1158,27 @@ private final class A64Pipeline {
         let startTicks = mach_absolute_time()
         var id = 0
         while id < frames {
-            if paced {
-                let target = start + Double(id) / 30.0
-                // Praezises absolutes Warten (usleep schlaf auf iOS ~5-6 ms zu lang -> Messartefakt)
-                let deadline = startTicks + UInt64((Double(id) / 30.0 * ticksPerSec).rounded())
-                _ = mach_wait_until(deadline)
-                let arrival = target
-                if forcedSkipID == id {
-                    scheduleFallback(id: id, phase: phase, arrival: arrival, forced: true)
+            autoreleasepool {
+                if paced {
+                    let target = start + Double(id) / 30.0
+                    let deadline = startTicks + UInt64((Double(id) / 30.0 * ticksPerSec).rounded())
+                    _ = mach_wait_until(deadline)
+                    let arrival = target
+                    let s = id % 2
+                    var skip = (forcedSkipID == id)
+                    let forced = skip
+                    if !isSlotFree(s) {
+                        phase.lock.lock(); phase.slotBusyFallbacks += 1; phase.lock.unlock()
+                        while !isSlotFree(s) { usleep(100) }
+                        skip = true
+                    }
+                    scheduleSlot(id: id, slotIdx: s, phase: phase, arrival: arrival, skipPrediction: skip, forcedSkip: forced)
                 } else {
                     let s = id % 2
-                    if isSlotFree(s) {
-                        scheduleSlot(id: id, slotIdx: s, phase: phase, arrival: arrival)
-                    } else {
-                        phase.lock.lock(); phase.slotBusyFallbacks += 1; phase.lock.unlock()
-                        scheduleFallback(id: id, phase: phase, arrival: arrival, forced: false)
-                    }
-                }
-            } else {
-                let s = id % 2
-                while !isSlotFree(s) { usleep(100) }
-                let arrival = CACurrentMediaTime()
-                if forcedSkipID == id {
-                    scheduleFallback(id: id, phase: phase, arrival: arrival, forced: true)
-                } else {
-                    scheduleSlot(id: id, slotIdx: s, phase: phase, arrival: arrival)
+                    while !isSlotFree(s) { usleep(100) }
+                    let arrival = CACurrentMediaTime()
+                    let skip = (forcedSkipID == id)
+                    scheduleSlot(id: id, slotIdx: s, phase: phase, arrival: arrival, skipPrediction: skip, forcedSkip: skip)
                 }
             }
             id += 1
@@ -1149,7 +1194,16 @@ private final class A64Pipeline {
         let wall = max(0.001, phase.endWall - phase.startWall)
         let deadlineMisses = phase.lateCallbacks + phase.forcedMisses + phase.slotBusyFallbacks + phase.modelErrors
         let pathGate = p95 <= 30.0 && p99 <= 33.3 && phase.staleResiduals == 0 && errDelta == 0
-        return ["name": name, "paced": paced, "targetFps": paced ? 30 : -1,
+        let preCB: [String: Any] = [
+            "schedDelayMs": a64Dist(phase.schedDelay), "encodeMs": a64Dist(phase.preEncode),
+            "kernelSchedMs": a64Dist(phase.preKernelSched), "queueWaitMs": a64Dist(phase.preQueueWait),
+            "gpuExecMs": a64Dist(phase.preGpuExec), "callbackLatMs": a64Dist(phase.preCallbackLat),
+            "commitToCbMs": a64Dist(phase.preCommitToCb)]
+        let postCB: [String: Any] = [
+            "encodeMs": a64Dist(phase.postEncode), "kernelSchedMs": a64Dist(phase.postKernelSched),
+            "queueWaitMs": a64Dist(phase.postQueueWait), "gpuExecMs": a64Dist(phase.postGpuExec),
+            "callbackLatMs": a64Dist(phase.postCallbackLat), "commitToCbMs": a64Dist(phase.postCommitToCb)]
+        return ["name": name, "predMode": phase.modeName, "paced": paced, "targetFps": paced ? 30 : -1,
                 "framesRequested": frames, "framesScheduled": phase.framesScheduled, "framesCompleted": phase.framesCompleted,
                 "wallSeconds": san(wall), "effectiveFps": san(Double(phase.framesCompleted) / wall),
                 "maxInFlight": phase.maxInFlight, "maxPredictionsInFlight": phase.maxPredsInFlight,
@@ -1161,24 +1215,27 @@ private final class A64Pipeline {
                 "staleResiduals": phase.staleResiduals, "validationErrors": errDelta,
                 "memoryMB": ["start": san(phase.memStart), "max": san(phase.memMax), "end": san(phase.memEnd),
                              "growth": san(phase.memEnd - phase.memStart)],
+                "memoryTargets": ["persistentUnder300MB": phase.memEnd < 300.0,
+                                  "peakUnder350MB": phase.memMax < 350.0,
+                                  "growthUnder1MB": abs(phase.memEnd - phase.memStart) < 1.0],
                 "latencyTotalMs": totalD,
                 "preChainMs": a64Dist(phase.preChain), "inferMs": a64Dist(phase.inferLat),
                 "postChainMs": a64Dist(phase.postChain), "spatialPreGpuMs": a64Dist(phase.spatialPreGpu),
                 "postGpuMs": a64Dist(phase.postGpu), "frameIntervalMs": a64Dist(phase.frameIntervals),
+                "preCBTimingMs": preCB, "postCBTimingMs": postCB,
                 "pathGateP95_30_P99_33_3_noStale": pathGate]
     }
 }
 
 private func runPipelineSection(modelURL: URL) -> [String: Any] {
-    guard let mtl = A64Metal() else { return ["err": "metal init failed"] }
-    guard let pipe = A64Pipeline(mtl: mtl, modelURL: modelURL) else { return ["err": "pipeline init failed"] }
+    guard let pipe = A64Pipeline(modelURL: modelURL) else { return ["err": "pipeline init failed"] }
     var out: [String: Any] = [:]
-    out["note"] = "A64.3 Zwei-Slot Async-ANE-Pipeline; jede Frame: MetalFX Spatial(2732x1537) + Metal-Pre -> async CoreML -> Post+Validierung; keine waitUntilCompleted im Framepfad"
-    out["burst"] = pipe.runPhase(name: "burst600", frames: 600, paced: false)
+    out["note"] = "A64.4a: Leichtgewichtige Pipeline (nur 2 Slots, kein Fallback-Textursatz), CB-Timing (Encode/Scheduling/GPU/Callback), Async-Task vs Sync-Worker, Speichermessung; 600 Frames @30Hz je Modus"
+    pipe.predMode = .asyncTask
+    out["pacedAsync600"] = pipe.runPhase(name: "pacedAsync600_30Hz", frames: 600, paced: true, forcedSkipID: 123)
     writeDocJSON("a64_pipeline_progress.json", out)
-    out["paced600"] = pipe.runPhase(name: "paced600_30Hz", frames: 600, paced: true, forcedSkipID: 123)
-    writeDocJSON("a64_pipeline_progress.json", out)
-    out["long5min"] = pipe.runPhase(name: "long5min_30Hz", frames: 9000, paced: true)
+    pipe.predMode = .syncWorker
+    out["pacedSync600"] = pipe.runPhase(name: "pacedSync600_30Hz", frames: 600, paced: true, forcedSkipID: 123)
     writeDocJSON("a64_pipeline_progress.json", out)
     return out
 }
@@ -1210,14 +1267,16 @@ private func runProbe(label: UILabel?) {
         }
     }
     let configs: [(String, MLComputeUnits)] = [("cpuAndNeuralEngine", .cpuAndNeuralEngine), ("all", .all), ("cpuOnly", .cpuOnly)]
-    out["configs"] = runModelBench(modelURL: modelURL, inputMA: inputMA, configs: configs)
-    DispatchQueue.main.async { label?.text = "CoreML fertig, Metal..." }
-    out["metal"] = runMetalSection()
+    out["configs"] = autoreleasepool { runModelBench(modelURL: modelURL, inputMA: inputMA, configs: configs) }
+    DispatchQueue.main.async { label?.text = "CoreML fertig, A64.4a Pipeline..." }
     out["pipelinePending"] = true
     writeProbeJSON(out)
-    DispatchQueue.main.async { label?.text = "A64.3 Pipeline: burst600 + 600@30Hz + 5 min @30Hz..." }
-    out["pipeline"] = runPipelineSection(modelURL: modelURL)
+    out["pipeline"] = autoreleasepool { runPipelineSection(modelURL: modelURL) }
     out.removeValue(forKey: "pipelinePending")
+    out["memAfterPipelineMB"] = san(probeFootprintMB())
+    writeProbeJSON(out)
+    DispatchQueue.main.async { label?.text = "A64.4a Pipeline fertig, Metal-Funktionstests..." }
+    out["metal"] = autoreleasepool { runMetalSection() }
     out["memEndMB"] = san(probeFootprintMB())
     out["thermalEnd"] = ProcessInfo.processInfo.thermalState.rawValue
     out["done"] = Date().timeIntervalSince1970
