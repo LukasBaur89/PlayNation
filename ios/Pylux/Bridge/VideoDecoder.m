@@ -5019,6 +5019,9 @@ extern void *PXVisionSnapshotRetain(uint64_t *divisor, uint64_t *generation, int
 extern void PXVisionInvalidateSession(void); // A57.1: Session-/Epoch-Invalidierung bei Vision-Aus
 static _Atomic uint64_t g_visionConvFailedGenA57 = 0; // A57.1: CB-Fehler einer Konvertierungs-Generation (Handler-Thread) -> Render-Queue invalidiert
 static const int32_t kPXMaxVisionAgeFramesA57 = 12; // A57.1: max. Alter eines Vision-Ergebnisses in Render-Frames (~400 ms bei ~30 unique/s)
+extern void PXA62ProbeRun(CVPixelBufferRef prevPB, CVPixelBufferRef curPB, int32_t outW, int32_t outH); // A62: diagnostischer VTFrameProcessor-Probe (Optical Flow + Low-Latency SR), kein Renderpfad-Einfluss
+static CVPixelBufferRef g_a62PrevSrc = NULL; // A62: voriges Quellframe (retained) fuer den Paar-Probe-Lauf
+static int g_a62StateA62 = 0; // A62: 0=idle/armbar, 1=Probe laeuft
 
 static int64_t g_lastFlowSubmitFrame_6445 = -1000; // 6445 (vor submitVisionFlow deklariert)
 static double g_lastStage1Ms6458 = 0; // 6458 Mirror fuer Submit-Gate
@@ -5269,6 +5272,22 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                        fmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange);
         int dnHdrA51 = (tenBit && _useLinYuv && _p010LinPipe) ? 1 : 0; // A51: HDR-Flag fuer px_denoise (PQ-Flatness; SDR unveraendert)
         BOOL a61MinA61 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.a61Minimal"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.a61Minimal"] : NO; // A61: isolierter Minimal-Rekonstruktionspfad (Prototyp)
+        // A62: rein diagnostischer Feature-Probe (VTFrameProcessor Optical Flow + Low-Latency SR); veraendert den Renderpfad nicht.
+        if (g_a62StateA62 == 0) {
+            BOOL a62ProbeOn = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.a62Probe"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.a62Probe"] : NO;
+            if (a62ProbeOn) {
+                if (g_a62PrevSrc) {
+                    CVPixelBufferRef prevA62 = g_a62PrevSrc; g_a62PrevSrc = NULL;
+                    g_a62StateA62 = 1;
+                    PXA62ProbeRun(prevA62, src, (int32_t)outW, (int32_t)outH);
+                    CVPixelBufferRelease(prevA62);
+                } else {
+                    g_a62PrevSrc = (CVPixelBufferRef)CVPixelBufferRetain(src);
+                }
+            } else if (g_a62PrevSrc) {
+                CVPixelBufferRelease(g_a62PrevSrc); g_a62PrevSrc = NULL;
+            }
+        }
         // 6275: MagicSR kann nur 8-Bit-LDR. Bei HDR-Quellen (PQ/BT.2020) wuerde
         // es die 10-Bit-PQ-Werte quantisieren und die Farben verschieben.
         // Automatisch auf den 10-Bit-MetalFX-Pfad wechseln; abschaltbar.
