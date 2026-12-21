@@ -933,9 +933,15 @@ private final class A64Pipeline {
         if phase.predsInFlight > phase.maxPredsInFlight { phase.maxPredsInFlight = phase.predsInFlight }
         phase.lock.unlock()
         let opts = self.predOpts
-        model.prediction(from: slot.provider, options: opts, completionHandler: { [weak self] output, error in
+        Task.detached(priority: .userInitiated) { [self] in
+            var output: MLFeatureProvider? = nil
+            var predError: Error? = nil
+            do {
+                output = try await self.model.prediction(from: slot.provider, options: opts)
+            } catch {
+                predError = error
+            }
             let t1 = CACurrentMediaTime()
-            guard let self else { return }
             phase.lock.lock()
             phase.predsInFlight = max(0, phase.predsInFlight - 1)
             phase.lock.unlock()
@@ -955,15 +961,15 @@ private final class A64Pipeline {
             phase.inferLat.append((t1 - t0) * 1000.0)
             let late = ((t1 - arrival) * 1000.0) > phase.deadlineMs
             if late { phase.lateCallbacks += 1; phase.bypassFrames += 1 }
-            if error != nil { phase.modelErrors += 1; phase.bypassFrames += 1 }
+            if predError != nil { phase.modelErrors += 1; phase.bypassFrames += 1 }
             phase.lock.unlock()
-            if error != nil || output == nil || late {
+            if predError != nil || output == nil || late {
                 // Deadline-Verfehlung/Fehler: niemals Residuum anwenden -> Original-Spatial
                 self.encodePost(slot: slot, output: nil, scale: 0.0, phase: phase, arrival: arrival, tPredStart: t0, tPredDone: t1, preGpuMs: preGpuMs)
             } else {
                 self.encodePost(slot: slot, output: output, scale: 0.12, phase: phase, arrival: arrival, tPredStart: t0, tPredDone: t1, preGpuMs: preGpuMs)
             }
-        })
+        }
     }
 
     private func scheduleSlot(id: Int, slotIdx: Int, phase: A64Phase, arrival: Double) {
