@@ -6,7 +6,6 @@ import Foundation
 import VideoToolbox
 import CoreVideo
 import CoreMedia
-import UIKit
 import QuartzCore
 
 private func a62fourcc(_ v: OSType) -> String {
@@ -499,7 +498,7 @@ private func a62lsrSection(src: CVPixelBuffer, outW: Int, outH: Int) async -> [S
 private func a62run(prev: CVPixelBuffer, cur: CVPixelBuffer, outW: Int, outH: Int, accuracy: Int) async -> [String: Any] {
     var out: [String: Any] = [:]
     out["t"] = Date().timeIntervalSince1970
-    out["ios"] = UIDevice.current.systemVersion
+    out["ios"] = ProcessInfo.processInfo.operatingSystemVersionString
     out["outW"] = outW
     out["outH"] = outH
     out["thermalStart"] = ProcessInfo.processInfo.thermalState.rawValue
@@ -585,20 +584,14 @@ private func a62launch(prev: CVPixelBuffer, cur: CVPixelBuffer, outW: Int, outH:
     Task.detached(priority: .utility) {
         let res = await a62run(prev: prev, cur: cur, outW: outW, outH: outH, accuracy: accuracy)
         a62writeJSON(res)
-        CVPixelBufferRelease(prev)
-        CVPixelBufferRelease(cur)
     }
 }
 
 @_cdecl("PXA62ProbeRun")
 public func PXA62ProbeRun(_ prevPB: CVPixelBuffer, _ curPB: CVPixelBuffer, _ outW: Int32, _ outH: Int32) {
-    _ = CVPixelBufferRetain(prevPB)
-    _ = CVPixelBufferRetain(curPB)
     if #available(iOS 26.0, *) {
         a62launch(prev: prevPB, cur: curPB, outW: Int(outW), outH: Int(outH))
     } else {
         a62writeJSON(["t": Date().timeIntervalSince1970, "status": "unsupported_os"])
-        CVPixelBufferRelease(prevPB)
-        CVPixelBufferRelease(curPB)
     }
 }
