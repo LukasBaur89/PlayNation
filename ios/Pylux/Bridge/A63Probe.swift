@@ -339,7 +339,7 @@ private func a63tileFullFrame(model: MLModel, inName: String, outName: String, b
                 let ox = i * step
                 let oy = j * step
                 let t0 = CACurrentMediaTime()
-                guard let tilePB = a63cropClamped(base, x: ox - overlap, y: oy - overlap, w: tile, h: tile) else { errMsg = "crop failed"; stop = true; break }
+                guard let tilePB = a63cropClamped(base, x0: ox - overlap, y0: oy - overlap, w: tile, h: tile) else { errMsg = "crop failed"; stop = true; break }
                 prepMs += (CACurrentMediaTime() - t0) * 1000.0
                 let tp0 = CACurrentMediaTime()
                 var r: CVPixelBuffer? = nil
@@ -544,7 +544,7 @@ private func a63run(prev: CVPixelBuffer, cur: CVPixelBuffer, outW: Int, outH: In
         tileRes["computePlan"] = plans
         a63progress("tile computePlan done")
 
-        guard let tilePB = a63cropClamped(base, x: 640, y: 360, w: 128, h: 128) else { tileRes["err"] = "tile crop failed"; out["tile"] = tileRes; return out }
+        guard let tilePB = a63cropClamped(base, x0: 640, y0: 360, w: 128, h: 128) else { tileRes["err"] = "tile crop failed"; out["tile"] = tileRes; return out }
         var staticRes: [String: Any] = [:]
         var savedOut: CVPixelBuffer? = nil
         for (uname, u) in units {
@@ -587,7 +587,7 @@ private func a63run(prev: CVPixelBuffer, cur: CVPixelBuffer, outW: Int, outH: In
             var dyn: [String: Any] = [:]
             do {
                 let c0 = CACurrentMediaTime()
-                let compiled = try MLModel.compileModel(at: raw)
+                let compiled = try await MLModel.compileModel(at: raw)
                 dyn["compileMs"] = a63san((CACurrentMediaTime() - c0) * 1000.0)
                 dyn["compiledName"] = compiled.lastPathComponent
                 for (uname, u) in [("cpuAndNeuralEngine", MLComputeUnits.cpuAndNeuralEngine), ("all", MLComputeUnits.all), ("cpuOnly", MLComputeUnits.cpuOnly)] {
