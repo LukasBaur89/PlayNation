@@ -10,7 +10,7 @@ import QuartzCore
 private let W = 1920, H = 1080, OW = 2732, OH = 1537
 private let kWY = W * H * 2
 private let kWC = (W / 2) * (H / 2) * 2
-private let kFrameBytes = kWY * 3 // Y + U + V (u16 planes)
+private let kFrameBytes = kWY + 2 * kWC // Y + U + V (u16 planes)
 
 private let msl = """
 #include <metal_stdlib>
