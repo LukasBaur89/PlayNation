@@ -1,0 +1,113 @@
+{
+ "run_id": "20261221_225638",
+ "passed": true,
+ "checks_total": 619,
+ "checks_failed": [],
+ "duration_sec": 47.95,
+ "frames_processed": 60,
+ "frames_expected": 60,
+ "alignment_pass": 60,
+ "all_checks_green": true,
+ "checks": [
+  {
+   "check": "profile_schema",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "check": "addendum_present",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "check": "tensor_shapes",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "check": "dtypes_fp16",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "check": "source_exists_stream_yuv",
+   "ok": true,
+   "detail": "/mnt/f/a64data/pairs/dvb60/stream60_comp.yuv"
+  },
+  {
+   "check": "source_exists_reference_rgb48",
+   "ok": true,
+   "detail": "/mnt/f/a64data/pairs/dvb60/ref2732_60.rgb"
+  },
+  {
+   "check": "source_exists_spatial_rgb10",
+   "ok": true,
+   "detail": "/mnt/f/a64data/pairs/dvb60/spatial_base_rgb10_60.bin"
+  },
+  {
+   "check": "source_exists_export_meta",
+   "ok": true,
+   "detail": "/mnt/f/a64data/pairs/dvb60/export_meta.json"
+  },
+  {
+   "check": "sizes_stream",
+   "ok": true,
+   "detail": "373248000"
+  },
+  {
+   "check": "sizes_ref",
+   "ok": true,
+   "detail": "1511670240"
+  },
+  {
+   "check": "sizes_spatial",
+   "ok": true,
+   "detail": "1007780160"
+  },
+  {
+   "check": "spatial_export_frames",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "check": "spatial_channel_selftest",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "check": "spatial_config_shipping",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "check": "frame_read_000",
+   "ok": true,
+   "detail": "short stream read"
+  },
+  {
+   "check": "yuv10_range_000",
+   "ok": true,
+   "detail": "10-bit overflow"
+  },
+  {
+   "check": "stream_finite_000",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "check": "ref_finite_000",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "check": "spatial_finite_000",
+   "ok": true,
+   "detail": "alpha=(3, 3)"
+  },
+  {
+   "check": "input_shape_000",
+   "ok": true,
+   "detail": ""
+  }
+ ]
+}
