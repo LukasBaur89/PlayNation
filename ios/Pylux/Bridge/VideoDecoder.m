@@ -1408,6 +1408,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.a61Minimal"];
         } else if ([k isEqualToString:@"a62Probe"] || [k isEqualToString:@"px.a62Probe"]) { // A62: diagnostischer VTFrameProcessor-Probe (Optical Flow + Low-Latency SR), kein Renderpfad-Einfluss
             [ud2 setBool:([v intValue] != 0) forKey:@"px.a62Probe"];
+        } else if ([k isEqualToString:@"streamDiag"] || [k isEqualToString:@"px.streamDiag"]) { // A64.7c: nur Metadaten-Diagnose, Default aus, kein Verhaltenseinfluss
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.streamDiag"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
             [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
         } else if ([k isEqualToString:@"flowScale"] || [k isEqualToString:@"px.flowScale"]) { // 6331
@@ -9558,6 +9560,56 @@ static double g_scrPot6474 = -1, g_scrCur6474 = -1; static int g_refMode6474 = -
 static int g_vui6474OK = 0, g_vuiSigType6474 = -1, g_vuiRange6474 = -1, g_vuiColDesc6474 = -1, g_vuiPrim6474 = -1, g_vuiXfer6474 = -1, g_vuiMat6474 = -1;
 static int g_spsW6474 = 0, g_spsH6474 = 0, g_spsBit6474 = 0, g_spsId6474 = -1, g_spsChg6474 = 0, g_codec2656474 = 0;
 static NSString *g_spsHex6474 = @"", *g_spsPrevHex6474 = @"";
+// A64.7c: Strom-Diagnose (nur Metadaten, pref px.streamDiag Default AUS, kein Bild-/Bitstream-Export)
+static uint64_t g_sdFrames = 0, g_sdBytes = 0, g_sdKey = 0, g_sdLost = 0, g_sdOutFrames = 0, g_sdPtsNonMono = 0;
+static double g_sdFirst = 0, g_sdLast = 0, g_sdFirstPts = 0, g_sdLastPts = 0, g_sdMinPts = 0, g_sdMaxPts = 0;
+static uint64_t g_sdGopLast = 0, g_sdGopN = 0, g_sdGopSum = 0, g_sdGopMin = 0, g_sdGopMax = 0;
+#define PXSD_WIN 512
+static uint64_t g_sdWinBytes[PXSD_WIN]; static uint32_t g_sdWinN = 0;
+static inline BOOL PXStreamDiagOn(void) { return [[NSUserDefaults standardUserDefaults] boolForKey:@"px.streamDiag"]; }
+static void PXStreamDiagPacket(size_t bytes, BOOL key, int32_t lost) {
+    if (!PXStreamDiagOn()) return;
+    double now = CACurrentMediaTime();
+    if (g_sdFrames == 0) { g_sdFirst = now; g_sdGopLast = 0; }
+    if (lost > 0) g_sdLost += (uint64_t)lost;
+    g_sdFrames++; g_sdBytes += (uint64_t)bytes; g_sdLast = now;
+    uint32_t sec = (uint32_t)(now - g_sdFirst);
+    if (g_sdWinN == 0 || (uint32_t)((g_sdWinBytes[g_sdWinN-1] >> 56) & 0xFFu) != sec) { // obere 8 Bit = Sekundenindex (Bytes/Frame < 2^56)
+        if (g_sdWinN < PXSD_WIN) { g_sdWinBytes[g_sdWinN] = ((uint64_t)(sec & 0xFFu) << 56); g_sdWinN++; }
+    }
+    if (g_sdWinN > 0 && (uint32_t)((g_sdWinBytes[g_sdWinN-1] >> 56) & 0xFFu) == sec) g_sdWinBytes[g_sdWinN-1] += (uint64_t)bytes;
+    if (key) { g_sdKey++; if (g_sdGopLast > 0) { uint64_t g = g_sdFrames - g_sdGopLast; if (g_sdGopN == 0 || g < g_sdGopMin) g_sdGopMin = g; if (g > g_sdGopMax) g_sdGopMax = g; g_sdGopSum += g; g_sdGopN++; } g_sdGopLast = g_sdFrames; }
+}
+static void PXStreamDiagOutPts(CMTime pts) {
+    if (!PXStreamDiagOn()) return;
+    double p = CMTIME_IS_NUMERIC(pts) ? CMTimeGetSeconds(pts) : 0.0;
+    if (!isfinite(p) || p <= 0.0) return;
+    if (g_sdOutFrames == 0) { g_sdFirstPts = g_sdMinPts = g_sdMaxPts = p; }
+    else { if (p < g_sdLastPts) g_sdPtsNonMono++; if (p < g_sdMinPts) g_sdMinPts = p; if (p > g_sdMaxPts) g_sdMaxPts = p; }
+    g_sdLastPts = p; g_sdOutFrames++;
+}
+static double PXSDByteWindow(uint64_t v) { return (double)(v & 0x00FFFFFFFFFFFFFFULL) * 8.0 / 1e6; }
+static NSDictionary *PXStreamDiagSnapshot(void) {
+    if (!PXStreamDiagOn() || g_sdFrames == 0) return @{@"enabled": @(PXStreamDiagOn()), @"frames": @(0)};
+    double dur = g_sdLast - g_sdFirst; if (dur < 0.001) dur = 0.001;
+    double avg = (double)g_sdBytes * 8.0 / dur / 1e6;
+    double p95 = 0.0;
+    if (g_sdWinN > 0) {
+        double vals[PXSD_WIN];
+        for (uint32_t i = 0; i < g_sdWinN; i++) vals[i] = PXSDByteWindow(g_sdWinBytes[i]);
+        for (uint32_t i = 1; i < g_sdWinN; i++) { double x = vals[i]; int j = (int)i - 1; while (j >= 0 && vals[j] > x) { vals[j+1] = vals[j]; j--; } vals[j+1] = x; }
+        uint32_t k = (uint32_t)(0.95 * (double)(g_sdWinN - 1) + 0.5); if (k >= g_sdWinN) k = g_sdWinN - 1; p95 = vals[k];
+    }
+    double ptsSpan = (g_sdOutFrames > 1) ? (g_sdMaxPts - g_sdMinPts) : 0.0;
+    return @{@"enabled": @YES, @"frames": @(g_sdFrames), @"bytes": @(g_sdBytes), @"durationSec": @(dur),
+             @"avgBitrateMbps": @(avg), @"p95_1sBitrateMbps": @(p95), @"p95Windows": @(g_sdWinN),
+             @"keyframes": @(g_sdKey), @"gopAvg": @(g_sdGopN ? (double)g_sdGopSum / (double)g_sdGopN : 0.0),
+             @"gopMin": @(g_sdGopN ? g_sdGopMin : 0), @"gopMax": @(g_sdGopN ? g_sdGopMax : 0),
+             @"framesLostSum": @(g_sdLost), @"outFrames": @(g_sdOutFrames), @"ptsSpanSec": @(ptsSpan),
+             @"ptsNonMonotonic": @(g_sdPtsNonMono), @"ptsSource": @"host-clock (Chiaki-Callback liefert keine Stream-PTS/DTS)",
+             @"bytesSemantics": @"Access-Unit-Groesse in feedSample (Annex-B inkl. Parameter-NALs), keine Container-/Netzwerkpakete",
+             @"bitrateWindowSemantics": @"1-s-Fenster nach monotoner Host-Ankunftszeit; keine Medien-PTS-Dauer"};
+}
 // 6475 Duplikat-Reuse-Zustand (vor PXPerfTickSample deklariert)
 typedef struct { uint64_t uid; int n; CMTime pts[8]; } PXDupRec6475;
 static CVPixelBufferRef g_mboxPB = NULL; static CMTime g_mboxPts; static uint64_t g_mboxNum; static AVSampleBufferDisplayLayer *g_mboxLayer; static uint64_t g_mboxUid6475 = 0; static BOOL g_fsrBusy6431 = NO;
@@ -10183,6 +10235,7 @@ static void PXPerfTickSample(void) {
         @"dupReuse": @((double)(g_pDupReuse6475 - g_pSecLastDupReuse6475) / dt), @"dupReuseImm": @((double)(g_pDupReuseImm6475 - g_pSecLastDupReuseImm6475) / dt), @"dupListMax": @(g_dupListMax6475w), @"dupQueued": @((double)(g_pDupQueued6475 - g_pSecLastDupQueued6475) / dt), @"dupDropped": @((double)(g_pDupDropped6475 - g_pSecLastDupDropped6475) / dt), @"dupOverflow": @((double)(g_pDupOverflow6475 - g_pSecLastDupOverflow6475) / dt), @"dupUnmatched": @((double)(g_pDupUnmatched6475 - g_pSecLastDupUnmatched6475) / dt), // 6475 Reuse-Buchhaltung
         @"contUniq": @((double)(g_pContUniq6479 - g_pSecLastContUniq6479) / dt), @"contDup": @((double)(g_pContDup6479 - g_pSecLastContDup6479) / dt), @"contRunMax": @(g_contRunMax6479), @"auditDeferred": @((double)(g_pAuditDeferred6479 - g_pSecLastAuditDeferred6479) / dt), // 6479 Continuity + Audit-Schutz
         @"outMetaFirst": outMetaFirstS6475, // 6475 erster Enqueue-Metadatensatz (6539/A12 lokaler Snapshot)
+        @"streamDiag": PXStreamDiagSnapshot(), // A64.7c nur Metadaten (pref px.streamDiag Default aus)
     };
     g_pSecLastBusy = g_pPerfBusy;
     g_pSecLastNoFrame = g_pPerfNoFrame;
@@ -12510,6 +12563,7 @@ static void outputCallback(void *decompressionOutputRefCon,
     if (dec.framesDecoded < 3) { PXCaptureSrcMeta6473((CVPixelBufferRef)imageBuffer, dec.formatDesc); @synchronized ([NSNull null]) { if (!g_srcMetaInit6473) g_srcMetaInit6473 = [NSMutableString string]; [g_srcMetaInit6473 appendFormat:@"f%llu{%@} ", (unsigned long long)dec.framesDecoded, g_srcMeta6473]; } } else if ((dec.framesDecoded % 120) == 1) { PXCaptureSrcMeta6473((CVPixelBufferRef)imageBuffer, dec.formatDesc); } // 6474 f0-f2 pristine + periodisch
     g_pDec6473 += 1; // 6473 Transport-Frames/s
     dec.framesDecoded++;
+    PXStreamDiagOutPts(presentationTimeStamp); // A64.7c
     PXWriteLiveSnapshot((CVPixelBufferRef)imageBuffer);
     if (!dec.loggedFirstFrame) {
         dec.loggedFirstFrame = YES;
@@ -13038,6 +13092,7 @@ static int pxparse_hevc_sps6474(const uint8_t *nal, size_t len) {
     size_t off = 0;
     size_t start, len;
     BOOL hasSlice = NO;
+    BOOL hasKey = NO; // A64.7c
     BOOL needsFormatUpdate = NO;  // Track if we have param NALs; update format once per buffer
     while (findNextNAL(buf + off, bufSize - off, &start, &len)) {
         const uint8_t *nal = buf + off + start;
@@ -13046,12 +13101,12 @@ static int pxparse_hevc_sps6474(const uint8_t *nal, size_t len) {
             if (type == 32 || type == 33 || type == 34) {
                 needsFormatUpdate = YES;
             } else if (type <= 31) {
-                hasSlice = YES;
+                hasSlice = YES; if (type >= 16 && type <= 21) hasKey = YES;
             }
         } else {
             if (type == 7 || type == 8) {
                 needsFormatUpdate = YES;
-            } else if (type == 5 || type == 1) hasSlice = YES;
+            } else if (type == 5 || type == 1) { hasSlice = YES; if (type == 5) hasKey = YES; }
         }
         off += start + len;
     }
@@ -13063,6 +13118,7 @@ static int pxparse_hevc_sps6474(const uint8_t *nal, size_t len) {
         if (s_callbackCount <= 5) os_log(g_vdec_log, "[feedSample] header-only size=%zu, ack", bufSize);
         return YES;
     }
+    PXStreamDiagPacket(bufSize, hasKey, framesLost); // A64.7c nur Metadaten
     if (!self.formatDesc && ![self updateFormatFromAnnexB:buf size:bufSize]) {
         os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR,
                          "[feedSample] No format description (codec=%{public}s, buf=%zu, lost=%d, recovered=%{public}s)",
