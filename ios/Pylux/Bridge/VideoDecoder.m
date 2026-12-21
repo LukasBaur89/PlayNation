@@ -24,6 +24,20 @@ extern void px_nis_destroy(void *handle);
 #import <CoreVideo/CVMetalTextureCache.h> // 6328
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 #import <os/log.h>
+
+// A62.3: Swift-Klasse (A622MotionEngine.swift) fuer die Live-Metal-Motion-Engine (px.motionEngine)
+@interface PXA622LiveEngine : NSObject
+- (BOOL)isReady;
+- (id<MTLTexture> _Nullable)motionTexture;
+- (id<MTLTexture> _Nullable)depthTexture;
+- (double)lastConf;
+- (double)lastSad;
+- (double)lastInv;
+- (int32_t)lastCut;
+- (void)resetState;
+- (BOOL)consumePendingCut;
+- (BOOL)stepWithPrev:(CVPixelBufferRef _Nullable)prev cur:(CVPixelBufferRef _Nonnull)cur commandBuffer:(id<MTLCommandBuffer> _Nonnull)cb alpha:(float)alpha;
+@end
 #import <os/lock.h> // A42 geschuetzter Render-Snapshot
 #include <math.h>
 #include <stdatomic.h>
@@ -1407,6 +1421,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.a62Probe"];
         } else if ([k isEqualToString:@"a622Probe"] || [k isEqualToString:@"px.a622Probe"]) { // A62.2: diagnostische hierarchische Metal-Motion-Engine, kein Live-Pfad
             [ud2 setBool:([v intValue] != 0) forKey:@"px.a622Probe"];
+        } else if ([k isEqualToString:@"motionEngine"] || [k isEqualToString:@"px.motionEngine"]) { // A62.3: Live-A/B Vision(0) <-> Metal-Motion-Engine(1)
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.motionEngine"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
             [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
         } else if ([k isEqualToString:@"flowScale"] || [k isEqualToString:@"px.flowScale"]) { // 6331
@@ -4410,6 +4426,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _visionConvPipe; id _visionBridge; // 6396fix; A57: kein dauerhafter _visionFlowBuf mehr (Snapshot + Completion-Handler)
     id<MTLComputePipelineState> _fillOnePipe; // 6420
     BOOL _visionConverted; uint64_t _visionConvGen; uint64_t _visionFailedGenA57; int32_t _visionConvFrameNo; float _visionConvGmX, _visionConvGmY; BOOL _visionWasOnA57; // A57.1: Generation/Frame/GM der zuletzt erfolgreich konvertierten Vision-MV/-Depth; Failed-Gen; Session-Uebergang
+    id _motionEngA622; CVPixelBufferRef _motionPrevPB; int _motionEngState; // A62.3: Metal-Motion-Engine Live-A/B (px.motionEngine)
     BOOL _tInitDone, _tFailed; int _tResetCd; // 6360
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
     id<MTLTexture> _texLC; int _lcW, _lcH; MTLPixelFormat _lcFmt; // 6353
@@ -5162,6 +5179,7 @@ static PXIn6484 g_inRing6484[256]; static int g_inIdx6484 = 0, g_inCount6484 = 0
 static uint64_t g_spike1_6441, g_spike1Reset_6441, g_spike2_6441, g_spike2Pip_6441; // 6441 Spitzen-Ursachen
 static uint64_t g_spikeSub0_6445, g_spikeSub1_6445, g_spikeSub2_6445, g_spikeSubFar_6445; // 6445 Sub-Buckets
 static float g_gmX6410, g_gmY6410, g_gmErr6410; // 6418: letzte GM-Schaetzung fuer perf.json
+static double g_motionConfLast = 0.0, g_motionSadLast = 0.0, g_motionInvLast = 0.0; static int32_t g_motionCutLast = 0, g_motionActiveLast = 0; // A62.3: Live-Motion-Engine-Telemetrie
 static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfad beschrieben)
 static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; static uint64_t g_rsSeenFrameIDA42 = 0; // A42 DRS-Automatik-Zustand (+ zuletzt gezaehlte Completion-Generation)
 static BOOL PXAutoDRSOnA46(void) { NSNumber *n = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.renderScaleAutoA42"]; return n ? ([n integerValue] != 0) : YES; } // A47 (aus A46): Auto-DRS Default AN; explizit px.renderScaleAutoA42=0 = aus
@@ -5961,7 +5979,40 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                         [blit0 endEncoding];
                                         _prevInValid = YES; _tResetPending = YES;
                                     }
-                                    BOOL visionOn = [udTS objectForKey:@"px.tempVisionFlow"] ? [udTS boolForKey:@"px.tempVisionFlow"] : NO; // 6396
+                                    // A62.3: Live-A/B-Umschaltung Vision(0) <-> eigene Metal-Motion-Engine(1), zur Laufzeit ohne Neustart
+                                    BOOL motionPrefOn = [udTS objectForKey:@"px.motionEngine"] ? ([udTS integerForKey:@"px.motionEngine"] != 0) : NO;
+                                    BOOL motionEngOn = motionPrefOn;
+                                    if (!motionPrefOn) { if (_motionEngState == 1) _tResetPending = YES; _motionEngState = 0; g_motionActiveLast = 0; }
+                                    if (motionEngOn) {
+                                        if (sw != 1920 || sh != 1080) {
+                                            motionEngOn = NO; // Engine ist auf 1920x1080 ausgelegt; anderer Pfad -> Vision
+                                        } else {
+                                            if (!_motionEngA622) {
+                                                PXA622LiveEngine *meNew = [[PXA622LiveEngine alloc] init];
+                                                if (meNew && [meNew isReady]) _motionEngA622 = meNew;
+                                                else { _motionEngA622 = nil; _motionEngState = 2; g_motionActiveLast = 0; }
+                                            }
+                                            if (_motionEngA622 && ![(PXA622LiveEngine *)_motionEngA622 isReady]) { _motionEngA622 = nil; _motionEngState = 2; g_motionActiveLast = 0; }
+                                            if (_motionEngState == 2) motionEngOn = NO; // Fault -> Vision-Fallback bis Pref-Wechsel
+                                        }
+                                    }
+                                    if (motionEngOn) {
+                                        if (_motionEngState != 1) { // Umschaltung Vision -> Engine
+                                            _motionEngState = 1; _tResetPending = YES;
+                                            PXVisionInvalidateSession(); _visionWasOnA57 = NO; _visionConverted = NO; _visionConvGen = 0; _visionConvFrameNo = 0; _visionFailedGenA57 = 0;
+                                            if (_motionPrevPB) { CVPixelBufferRelease(_motionPrevPB); _motionPrevPB = NULL; }
+                                            if (_motionEngA622) [(PXA622LiveEngine *)_motionEngA622 resetState];
+                                            os_log(g_vdec_log, "[A62.3] MotionEngine AN (Vision aus)");
+                                        }
+                                    } else if (_motionEngState == 1) { // Umschaltung Engine -> Vision (Pref aus oder Fault)
+                                        _motionEngState = motionPrefOn ? 2 : 0;
+                                        _tResetPending = YES;
+                                        if (_motionPrevPB) { CVPixelBufferRelease(_motionPrevPB); _motionPrevPB = NULL; }
+                                        PXVisionInvalidateSession(); _visionWasOnA57 = NO; _visionConverted = NO; _visionConvGen = 0; _visionConvFrameNo = 0; _visionFailedGenA57 = 0;
+                                        g_motionActiveLast = 0;
+                                        os_log(g_vdec_log, "[A62.3] MotionEngine AUS -> Vision");
+                                    }
+                                    BOOL visionOn = ([udTS objectForKey:@"px.tempVisionFlow"] ? [udTS boolForKey:@"px.tempVisionFlow"] : NO) && !motionEngOn; // 6396
                                     if (visionOn) [self submitVisionFlow:src]; // 6396
                                     if (!visionOn) {
                                         _visionConverted = NO; _visionConvGen = 0; _visionConvFrameNo = 0; _visionFailedGenA57 = 0; // A57.1: Rendererzustand verwerfen
@@ -5972,8 +6023,26 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     BOOL denseOn = NO; BOOL jitOn = NO; float jitSignF = 1.0f; float mvSignF2 = -1.0f; BOOL reactiveOn = NO; // 6369fix: Deklarationen ausserhalb kernelsOn
                                     BOOL kernelsOn = [udTS objectForKey:@"px.tempKernels"] ? [udTS boolForKey:@"px.tempKernels"] : YES; // 6369
                                     int tMask = [udTS objectForKey:@"px.tempKernelMask"] ? [udTS integerForKey:@"px.tempKernelMask"] : 31; // 6373
+                                    BOOL engineMV = NO; id<MTLTexture> motionMVLocal = nil, motionDepthLocal = nil; // A62.3 Live-Motion-Engine
                                     if (kernelsOn) {
                                     BOOL visionMV = NO; // 6396
+                                    if (motionEngOn && _motionEngState == 1 && _motionEngA622) { // A62.3: eigene Metal-Motion-Engine in den Decoder-cb
+                                        PXA622LiveEngine *me = (PXA622LiveEngine *)_motionEngA622;
+                                        BOOL cutPending = [me consumePendingCut];
+                                        BOOL stepOK = [me stepWithPrev:_motionPrevPB cur:src commandBuffer:cb alpha:0.45f];
+                                        if (stepOK && [me motionTexture] && [me depthTexture]) {
+                                            engineMV = YES;
+                                            motionMVLocal = [me motionTexture];
+                                            motionDepthLocal = [me depthTexture];
+                                            if (cutPending) _tResetPending = YES; // A62.3: Scene-Cut -> MetalFX resetHistory
+                                            g_motionConfLast = [me lastConf]; g_motionSadLast = [me lastSad]; g_motionInvLast = [me lastInv]; g_motionCutLast = [me lastCut];
+                                            g_motionActiveLast = 1;
+                                        } else {
+                                            _motionEngState = 2; g_motionActiveLast = 0; // ungueltig -> Vision-Fallback ab naechstem Frame; dieser Frame K2-Fallback
+                                        }
+                                        if (_motionPrevPB) CVPixelBufferRelease(_motionPrevPB);
+                                        _motionPrevPB = (CVPixelBufferRef)CVPixelBufferRetain(src);
+                                    }
                                     if (visionOn) { // A57.1: EIN atomarer Snapshot statt getrennter Latest/Divisor/Gen-Abfragen
                                         // A57.1: CB-Fehler einer Generation (vom Completion-Handler atomar gemeldet) -> diese Generation nicht wiederverwenden
                                         uint64_t failedGenA57 = atomic_load(&g_visionConvFailedGenA57);
@@ -6044,7 +6113,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                         }
                                         if (vPB) { CVPixelBufferRelease(vPB); vPB = NULL; } // Reuse- oder Fehlerframe: +1-Ref sofort freigeben
                                     }
-                                    if (!visionMV) {
+                                    if (!visionMV && !engineMV) {
                                     if (tMask & 1) { // 6373 est
                                     enc = [cb computeCommandEncoder];
                                     [enc setTexture:_texPrevIn atIndex:0];
@@ -6177,8 +6246,13 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     } // 6369 kernelsOn-Ende
                                     _tScaler.colorTexture = srcTex; // 6453 (YUV-Jitter; Offset am Scaler unveraendert) // 6361
                                     int tDepthMode = [udTS objectForKey:@"px.tempDepthMode"] ? [udTS integerForKey:@"px.tempDepthMode"] : 0; // 6369
-                                    _tScaler.depthTexture = (tDepthMode == 1) ? _texDepthDummy : _texDepthFull; // 6369
-                                    _tScaler.motionTexture = denseOn ? _texMVRef : _texMV; // 6367
+                                    if (engineMV && motionMVLocal && motionDepthLocal) { // A62.3: eigene Metal-Motion-Engine (nicht mit K2/ Vision mischen)
+                                        _tScaler.depthTexture = motionDepthLocal;
+                                        _tScaler.motionTexture = motionMVLocal;
+                                    } else {
+                                        _tScaler.depthTexture = (tDepthMode == 1) ? _texDepthDummy : _texDepthFull; // 6369
+                                        _tScaler.motionTexture = denseOn ? _texMVRef : _texMV; // 6367
+                                    }
                                     _tScaler.outputTexture = _tOut1080 ? _texTempOut : _texRcas; // 6370
                                     _tScaler.reactiveMaskTexture = reactiveOn ? (_texReactiveMask2 ? _texReactiveMask2 : _texReactiveMask) : nil; // 6381
                                     float jitScaleF = [udTS objectForKey:@"px.tempJitterScale"] ? [udTS floatForKey:@"px.tempJitterScale"] : 1.0f; // 6379
@@ -10175,6 +10249,7 @@ static void PXPerfTickSample(void) {
         @"texHPMode": @(g_texHPMode6526), @"texHPBuildN": @((double)g_texHPBuilds6526), @"texHPFallbackN": @(g_texHPFallback6526), // 6526 Unified Detail/RCAS HP-Map
         @"a45Mode": @(g_a45ModeLastA45), @"a45ConflictFrames": @((double)g_a45ConflictFramesA45), @"a45EdgeAABypass": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.a45EdgeAABypass"]), @"a45RefineBypass": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.a45RefineBypass"]), @"a45DetailFlatGateBypass": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.a45DetailFlatGateBypass"]), @"a45TempAutoExp": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.a45TempAutoExp"]), // A45 Diagnose
         @"rcasMode": @(g_rcasA47Mode), @"gateFresh": @(g_gateMapFreshA46), @"piperOn": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.piperOnA46"]), // A47 Reset: Scharfstufe (1=RCAS-A46 adaptiv, 0=Fallback px_rcas), GateMap-Frische, Piper-Schalter
+        @"motionEnginePref": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.motionEngine"]), @"motionActive": @(g_motionActiveLast), @"motionCut": @(g_motionCutLast), @"motionConf": @(g_motionConfLast), @"motionSad": @(g_motionSadLast), @"motionInv": @(g_motionInvLast), // A62.3 Live-Motion-Engine
         @"pcEnabled": @(g_pcEnabledLast6534), @"pcCounterOK": @(g_pcCounterOK6534), @"pcValid": @(g_pcValidLast6534), @"pcUpdates": pcSnap6534[@"framesValid"], @"pcDropped": pcSnap6534[@"framesDropped"], @"pcCb1Ms": pcSnap6534[@"cb1Ms"], @"pcCb2Ms": pcSnap6534[@"cb2Ms"], @"pcTemporalInclMs": pcSnap6534[@"temporalInclEmaMs"], @"pcSpatialInclMs": pcSnap6534[@"spatialInclEmaMs"], @"pcStage1PassSumMs": pcSnap6534[@"stage1PassSumMs"], @"pcStage2PassSumMs": pcSnap6534[@"stage2PassSumMs"], @"pcStage1ResidualMs": pcSnap6534[@"stage1ResidualMs"], @"pcStage2ResidualMs": pcSnap6534[@"stage2ResidualMs"], @"pcYuvMs": pcSnap6534[@"yuvEmaMs"], @"pcStoreMs": pcSnap6534[@"storeEmaMs"], @"pcSumMs": @([pcSnap6534[@"yuvEmaMs"] doubleValue] + [pcSnap6534[@"storeEmaMs"] doubleValue]), @"pcPasses": pcSnap6534[@"passes"], // 6534 Pass-Timing-Inventur
         @"storeNeutral": @(g_storeNeutralSel6523), @"storeNeutralFast": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.storeNeutralFast"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.storeNeutralFast"] : 1), @"texNbrDiag": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texNbrDiag"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texNbrDiag"] : 0), // 6523
         @"texGateTL": @(g_gateLowUse6520), @"texGateTH": @(g_gateHighUse6520), @"texGateAuto": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texAutoGate"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texAutoGate"] : 1), @"texGateTLema": @(g_gateTL6520), @"texGateTHema": @(g_gateTH6520), @"texG50": @(g_gateG50_6520), @"texG85": @(g_gateG85_6520), @"texGateMean": @(g_gateMean6520), @"texGateP25": @(g_gateP25_6520), @"texGateP50": @(g_gateP50_6520), @"texGateP75": @(g_gateP75_6520), @"texGateOpen": @(g_gateOpenFrac6520), @"texGateUpdates": @(g_gateUpdates6520), @"texGateRate": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.texGateUpdateRate"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.texGateUpdateRate"] : 8), // 6520

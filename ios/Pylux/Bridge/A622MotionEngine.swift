@@ -286,6 +286,23 @@ kernel void px_mv_expand_depth(texture2d<float, access::sample> grid [[texture(0
     float d = mix(1.0, clamp(0.8 / (rel * 2.0 + 0.8), 0.0, 1.0), depthMix);
     depthOut.write(float4(d, 0.0, 0.0, 1.0), gid);
 }
+
+// A62.3: Reduktion fuer Live-Telemetrie/Scene-Cut (SAD-Summe, Konfidenz-Summe, Invalid-Zaehler) in 16-Byte-Buffer.
+kernel void a622_reduce(texture2d<float, access::read> gridIn [[texture(0)]],
+                        device atomic_uint *out [[buffer(0)]],
+                        constant uint2 &gsize [[buffer(1)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= gsize.x || gid.y >= gsize.y) return;
+    float4 g = gridIn.read(gid);
+    float sad = clamp(g.a, 0.0, 1.0);
+    float conf = clamp(g.b, 0.0, 1.0);
+    uint s = uint(sad * 100000.0);
+    uint c = uint(conf * 10000.0);
+    uint inv = (g.b < 0.02) ? 1u : 0u;
+    atomic_fetch_add_explicit(out + 0, s, memory_order_relaxed);
+    atomic_fetch_add_explicit(out + 1, c, memory_order_relaxed);
+    atomic_fetch_add_explicit(out + 2, inv, memory_order_relaxed);
+}
 """
 
 private func a622san(_ d: Double) -> Double { d.isFinite ? d : -1.0 }
@@ -330,6 +347,10 @@ final class A622Engine {
     let pSmooth: MTLComputePipelineState
     let pBlend: MTLComputePipelineState
     let pExpand: MTLComputePipelineState
+    let pReduce: MTLComputePipelineState
+    let redBufs: [MTLBuffer]
+    var redIdx = 0
+    var lastRedIdx = 0
     // Luma-Pyramide (r32Float)
     let prevL2, curL2, prevL1, curL1, prevL0, curL0: MTLTexture
     // Flow (rg32Float)
@@ -356,10 +377,16 @@ final class A622Engine {
         guard let pp0 = pipe("a622_pyr_l2"), let pd = pipe("a622_down2"), let ps0 = pipe("a622_search0"),
               let ps1 = pipe("a622_search1"), let ps2 = pipe("a622_search2"), let plk = pipe("a622_lk"),
               let pfo = pipe("a622_flowout"), let psm = pipe("a622_smooth"), let pbl = pipe("px_mv_blend"),
-              let pex = pipe("px_mv_expand_depth") else { return nil }
+              let pex = pipe("px_mv_expand_depth"), let pred = pipe("a622_reduce") else { return nil }
         self.dev = dev; self.queue = q
         self.pPyrL2 = pp0; self.pDown2 = pd; self.pSearch0 = ps0; self.pSearch1 = ps1; self.pSearch2 = ps2
-        self.pLK = plk; self.pFlowOut = pfo; self.pSmooth = psm; self.pBlend = pbl; self.pExpand = pex
+        self.pLK = plk; self.pFlowOut = pfo; self.pSmooth = psm; self.pBlend = pbl; self.pExpand = pex; self.pReduce = pred
+        var rbufs: [MTLBuffer] = []
+        for _ in 0..<3 {
+            guard let b = dev.makeBuffer(length: 16, options: .storageModeShared) else { return nil }
+            rbufs.append(b)
+        }
+        self.redBufs = rbufs
         var cache: CVMetalTextureCache?
         CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, dev, nil, &cache)
         guard let tc = cache else { return nil }
@@ -512,6 +539,109 @@ final class A622Engine {
             }
         }
         return buf
+    }
+
+    // A62.3 Live: Core + Telemetrie-Reduktion + Post (px_mv_blend + px_mv_expand_depth + Prev-Blit) in EINEN CommandBuffer.
+    func encodeLive(_ cb: MTLCommandBuffer, prevY: MTLTexture, curY: MTLTexture, alpha: Float) -> Bool {
+        encodeCore(cb, prevY: prevY, curY: curY)
+        let idx = redIdx
+        redIdx = (redIdx + 1) % redBufs.count
+        lastRedIdx = idx
+        let buf = redBufs[idx]
+        let p = buf.contents().bindMemory(to: UInt32.self, capacity: 4)
+        p[0] = 0; p[1] = 0; p[2] = 0; p[3] = 0
+        var g2 = SIMD2<UInt32>(UInt32(a622L2W), UInt32(a622L2H))
+        ck(cb, pReduce, a622L2W, a622L2H) { e in
+            e.setTexture(self.gridPost, index: 0)
+            e.setBuffer(buf, offset: 0, index: 0)
+            e.setBytes(&g2, length: 8, index: 1)
+        }
+        encodePost(cb, alpha: alpha)
+        return true
+    }
+
+    func readReduce(_ idx: Int) -> (conf: Double, sad: Double, inv: Double) {
+        guard idx >= 0 && idx < redBufs.count else { return (0.0, 1.0, 1.0) }
+        let p = redBufs[idx].contents().bindMemory(to: UInt32.self, capacity: 4)
+        let n = Double(a622L2W * a622L2H)
+        let sad = Double(p[0]) / 100000.0 / n
+        let conf = Double(p[1]) / 10000.0 / n
+        let inv = Double(p[2]) / n
+        return (conf, sad, inv)
+    }
+}
+
+// A62.3: Live-Engine fuer den Decoder (Umschaltung px.motionEngine 0=Vision / 1=Metal-Engine).
+// Encodet in den CommandBuffer des Decoders; Telemetrie/Scene-Cut wird im Completion-Handler reduziert.
+@objc(PXA622LiveEngine)
+public final class PXA622LiveEngine: NSObject {
+    private let eng: A622Engine?
+    private let lock = NSLock()
+    private var failed = false
+    private var pendingCut = false
+    private var statConf = 0.0
+    private var statSad = 0.0
+    private var statInv = 0.0
+    private var statCut: Int = 0
+
+    public override init() {
+        self.eng = A622Engine()
+        super.init()
+    }
+
+    @objc public var isReady: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return eng != nil && !failed
+    }
+
+    @objc public var motionTexture: MTLTexture? { eng?.mvDense }
+    @objc public var depthTexture: MTLTexture? { eng?.depthDense }
+
+    @objc public var lastConf: Double { lock.lock(); defer { lock.unlock() }; return statConf }
+    @objc public var lastSad: Double { lock.lock(); defer { lock.unlock() }; return statSad }
+    @objc public var lastInv: Double { lock.lock(); defer { lock.unlock() }; return statInv }
+    @objc public var lastCut: Int32 { lock.lock(); defer { lock.unlock() }; return Int32(statCut) }
+
+    @objc public func resetState() {
+        lock.lock()
+        pendingCut = false
+        statCut = 0
+        lock.unlock()
+    }
+
+    @objc public func consumePendingCut() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let c = pendingCut
+        pendingCut = false
+        return c
+    }
+
+    @objc(stepWithPrev:cur:commandBuffer:alpha:)
+    public func step(prev: CVPixelBuffer?, cur: CVPixelBuffer, commandBuffer cb: MTLCommandBuffer, alpha: Float) -> Bool {
+        guard let eng = eng else { return false }
+        lock.lock(); let bad = failed; lock.unlock()
+        if bad { return false }
+        guard let lp = eng.lumaTexture(prev ?? cur), let lc = eng.lumaTexture(cur) else { return false }
+        guard eng.encodeLive(cb, prevY: lp.1, curY: lc.1, alpha: alpha) else { return false }
+        let bidx = eng.lastRedIdx
+        cb.addCompletedHandler { [weak self] cbuf in
+            guard let self = self else { return }
+            if cbuf.status == .error {
+                self.lock.lock(); self.failed = true; self.lock.unlock()
+                return
+            }
+            let st = eng.readReduce(bidx)
+            let cut = (st.sad > 0.03) || (st.conf < 0.45)
+            self.lock.lock()
+            self.statConf = st.conf
+            self.statSad = st.sad
+            self.statInv = st.inv
+            self.statCut = cut ? 1 : 0
+            if cut { self.pendingCut = true }
+            self.lock.unlock()
+            _ = lp; _ = lc // CVMetalTexture-Refs bis zum GPU-Abschluss halten
+        }
+        return true
     }
 }
 
