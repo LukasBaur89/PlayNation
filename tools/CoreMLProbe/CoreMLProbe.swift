@@ -821,6 +821,7 @@ private final class A64Phase {
     var staleResiduals = 0
     var modelErrors = 0
     var totalLat: [Double] = []
+    var wakeDelay: [Double] = []
     var schedDelay: [Double] = []
     var preChain: [Double] = []
     var inferLat: [Double] = []
@@ -857,6 +858,7 @@ private final class A64Pipeline {
     let dev: MTLDevice
     let queue: MTLCommandQueue
     let model: MLModel
+    let modelName: String
     let predOpts = MLPredictionOptions()
     let pFill: MTLComputePipelineState
     let pPre: MTLComputePipelineState
@@ -882,7 +884,7 @@ private final class A64Pipeline {
         return d.makeSpatialScaler(device: dev)
     }
 
-    init?(modelURL: URL) {
+    init?(modelURL: URL, modelName: String = "A64ResidualV0") {
         guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue(),
               let lib = try? d.makeLibrary(source: a64MSL, options: nil),
               let fFill = lib.makeFunction(name: "a64_fill_src"),
@@ -898,7 +900,7 @@ private final class A64Pipeline {
               let db = d.makeBuffer(length: 4, options: .storageModeShared) else { return nil }
         let cfg = MLModelConfiguration(); cfg.computeUnits = .cpuAndNeuralEngine
         guard let m = try? MLModel(contentsOf: modelURL, configuration: cfg) else { return nil }
-        self.dev = d; self.queue = q; self.model = m
+        self.dev = d; self.queue = q; self.model = m; self.modelName = modelName
         self.pFill = pf; self.pPre = pp; self.pPost = psh; self.pValidate = pv
         self.luma = lt; self.validateBuf = vb; self.dummyBuf = db
         // Echtes Luma in 10-Bit-limited P010-Code (r16Unorm, MSB-aligned)
@@ -1160,10 +1162,15 @@ private final class A64Pipeline {
         while id < frames {
             autoreleasepool {
                 if paced {
-                    let target = start + Double(id) / 30.0
+                    let planned = start + Double(id) / 30.0
                     let deadline = startTicks + UInt64((Double(id) / 30.0 * ticksPerSec).rounded())
                     _ = mach_wait_until(deadline)
-                    let arrival = target
+                    // A64.5: Ankunft = tatsaechlicher Thread-Wake; geplante Zeit separat als Wake-Delay
+                    let actualArrival = CACurrentMediaTime()
+                    phase.lock.lock()
+                    phase.wakeDelay.append((actualArrival - planned) * 1000.0)
+                    phase.lock.unlock()
+                    let arrival = actualArrival
                     let s = id % 2
                     var skip = (forcedSkipID == id)
                     let forced = skip
@@ -1191,9 +1198,11 @@ private final class A64Pipeline {
         let totalD = a64Dist(phase.totalLat)
         let p95 = (totalD["p95"] as? Double) ?? -1.0
         let p99 = (totalD["p99"] as? Double) ?? -1.0
+        let inferP95 = a64Pct(phase.inferLat, 0.95)
         let wall = max(0.001, phase.endWall - phase.startWall)
         let deadlineMisses = phase.lateCallbacks + phase.forcedMisses + phase.slotBusyFallbacks + phase.modelErrors
         let pathGate = p95 <= 30.0 && p99 <= 33.3 && phase.staleResiduals == 0 && errDelta == 0
+        let inferGate = inferP95 <= 15.0 && inferP95 > 0.0
         let preCB: [String: Any] = [
             "schedDelayMs": a64Dist(phase.schedDelay), "encodeMs": a64Dist(phase.preEncode),
             "kernelSchedMs": a64Dist(phase.preKernelSched), "queueWaitMs": a64Dist(phase.preQueueWait),
@@ -1203,8 +1212,9 @@ private final class A64Pipeline {
             "encodeMs": a64Dist(phase.postEncode), "kernelSchedMs": a64Dist(phase.postKernelSched),
             "queueWaitMs": a64Dist(phase.postQueueWait), "gpuExecMs": a64Dist(phase.postGpuExec),
             "callbackLatMs": a64Dist(phase.postCallbackLat), "commitToCbMs": a64Dist(phase.postCommitToCb)]
-        return ["name": name, "predMode": phase.modeName, "paced": paced, "targetFps": paced ? 30 : -1,
-                "framesRequested": frames, "framesScheduled": phase.framesScheduled, "framesCompleted": phase.framesCompleted,
+        return ["name": name, "model": modelName, "predMode": phase.modeName, "paced": paced, "targetFps": paced ? 30 : -1,
+                "latencyMeasuredFrom": "actualThreadWake", "framesRequested": frames,
+                "framesScheduled": phase.framesScheduled, "framesCompleted": phase.framesCompleted,
                 "wallSeconds": san(wall), "effectiveFps": san(Double(phase.framesCompleted) / wall),
                 "maxInFlight": phase.maxInFlight, "maxPredictionsInFlight": phase.maxPredsInFlight,
                 "overlapSchedules": phase.overlapSchedules,
@@ -1219,24 +1229,33 @@ private final class A64Pipeline {
                                   "peakUnder350MB": phase.memMax < 350.0,
                                   "growthUnder1MB": abs(phase.memEnd - phase.memStart) < 1.0],
                 "latencyTotalMs": totalD,
+                "wakeDelayMs": a64Dist(phase.wakeDelay),
                 "preChainMs": a64Dist(phase.preChain), "inferMs": a64Dist(phase.inferLat),
                 "postChainMs": a64Dist(phase.postChain), "spatialPreGpuMs": a64Dist(phase.spatialPreGpu),
                 "postGpuMs": a64Dist(phase.postGpu), "frameIntervalMs": a64Dist(phase.frameIntervals),
                 "preCBTimingMs": preCB, "postCBTimingMs": postCB,
+                "inferTargetP95_15": inferGate,
                 "pathGateP95_30_P99_33_3_noStale": pathGate]
     }
 }
 
-private func runPipelineSection(modelURL: URL) -> [String: Any] {
-    guard let pipe = A64Pipeline(modelURL: modelURL) else { return ["err": "pipeline init failed"] }
+private func runPipelineSection(modelURL: URL, v1URL: URL?) -> [String: Any] {
     var out: [String: Any] = [:]
-    out["note"] = "A64.4a: Leichtgewichtige Pipeline (nur 2 Slots, kein Fallback-Textursatz), CB-Timing (Encode/Scheduling/GPU/Callback), Async-Task vs Sync-Worker, Speichermessung; 600 Frames @30Hz je Modus"
-    pipe.predMode = .asyncTask
-    out["pacedAsync600"] = pipe.runPhase(name: "pacedAsync600_30Hz", frames: 600, paced: true, forcedSkipID: 123)
+    out["note"] = "A64.5: kleinerer Kandidat A64ResidualV1 (C=24) vs V0 (C=36), identischer Pre/Post-Pfad, Sync-Worker, 600 Frames @30Hz; Latenz ab tatsaechlichem Thread-Wake, Wake-Delay separat"
+    out["v0Sync600"] = autoreleasepool { () -> [String: Any] in
+        guard let p = A64Pipeline(modelURL: modelURL, modelName: "A64ResidualV0_C36") else { return ["err": "v0 init failed"] }
+        p.predMode = .syncWorker
+        return p.runPhase(name: "v0Sync600_30Hz", frames: 600, paced: true, forcedSkipID: 123)
+    }
     writeDocJSON("a64_pipeline_progress.json", out)
-    pipe.predMode = .syncWorker
-    out["pacedSync600"] = pipe.runPhase(name: "pacedSync600_30Hz", frames: 600, paced: true, forcedSkipID: 123)
-    writeDocJSON("a64_pipeline_progress.json", out)
+    if let v1 = v1URL {
+        out["v1Sync600"] = autoreleasepool { () -> [String: Any] in
+            guard let p = A64Pipeline(modelURL: v1, modelName: "A64ResidualV1_C24") else { return ["err": "v1 init failed"] }
+            p.predMode = .syncWorker
+            return p.runPhase(name: "v1Sync600_30Hz", frames: 600, paced: true, forcedSkipID: 123)
+        }
+        writeDocJSON("a64_pipeline_progress.json", out)
+    }
     return out
 }
 
@@ -1253,6 +1272,8 @@ private func runProbe(label: UILabel?) {
         return
     }
     out["modelURL"] = modelURL.lastPathComponent
+    let v1URL = Bundle.main.url(forResource: "A64ResidualV1", withExtension: "mlmodelc")
+    out["v1ModelURL"] = v1URL?.lastPathComponent ?? "missing"
     // CoreML-Benchmark mit synthetischem [1,5,540,960]-Input (unabhaengig vom Metal-Teil)
     guard let inputMA = try? MLMultiArray(shape: [1, NSNumber(value: 5), NSNumber(value: A64_LOW_H), NSNumber(value: A64_LOW_W)], dataType: .float16) else {
         out["err"] = "input alloc failed"; writeProbeJSON(out); return
@@ -1268,14 +1289,17 @@ private func runProbe(label: UILabel?) {
     }
     let configs: [(String, MLComputeUnits)] = [("cpuAndNeuralEngine", .cpuAndNeuralEngine), ("all", .all), ("cpuOnly", .cpuOnly)]
     out["configs"] = autoreleasepool { runModelBench(modelURL: modelURL, inputMA: inputMA, configs: configs) }
-    DispatchQueue.main.async { label?.text = "CoreML fertig, A64.4a Pipeline..." }
+    if let v1 = v1URL {
+        out["configsV1"] = autoreleasepool { runModelBench(modelURL: v1, inputMA: inputMA, configs: [("cpuAndNeuralEngine", .cpuAndNeuralEngine)]) }
+    }
+    DispatchQueue.main.async { label?.text = "CoreML fertig, A64.5 V0/V1 Pipeline..." }
     out["pipelinePending"] = true
     writeProbeJSON(out)
-    out["pipeline"] = autoreleasepool { runPipelineSection(modelURL: modelURL) }
+    out["pipeline"] = autoreleasepool { runPipelineSection(modelURL: modelURL, v1URL: v1URL) }
     out.removeValue(forKey: "pipelinePending")
     out["memAfterPipelineMB"] = san(probeFootprintMB())
     writeProbeJSON(out)
-    DispatchQueue.main.async { label?.text = "A64.4a Pipeline fertig, Metal-Funktionstests..." }
+    DispatchQueue.main.async { label?.text = "A64.5 Pipeline fertig, Metal-Funktionstests..." }
     out["metal"] = autoreleasepool { runMetalSection() }
     out["memEndMB"] = san(probeFootprintMB())
     out["thermalEnd"] = ProcessInfo.processInfo.thermalState.rawValue
