@@ -40,7 +40,6 @@
 		A1000140 /* ChiakiAudioOutputIOS.m in Sources */ = {isa = PBXBuildFile; fileRef = A1000142 /* ChiakiAudioOutputIOS.m */; };
 		C9100001 /* NISBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9100002 /* NISBridge.swift */; };
 		F6396001 /* VisionFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6396002 /* VisionFlow.swift */; }; // 6396
-		F6399201 /* A622MotionEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6399202 /* A622MotionEngine.swift */; }; // A62.2
 		F6397001 /* A62Probe.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6397002 /* A62Probe.swift */; }; // A62
 		F6425001 /* ScreenRec.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6425002 /* ScreenRec.swift */; }; // 6425
 		A1000145 /* PyluxAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000146 /* PyluxAppDelegate.swift */; };
@@ -151,7 +150,6 @@
 		B7000002 /* magic_sr_gpu_params.bin */ = {isa = PBXFileReference; lastKnownFileType = file; path = magic_sr_gpu_params.bin; sourceTree = "<group>"; };
 		C9100002 /* NISBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NISBridge.swift; sourceTree = "<group>"; };
 		F6396002 /* VisionFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionFlow.swift; sourceTree = "<group>"; }; // 6396
-		F6399202 /* A622MotionEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = A622MotionEngine.swift; sourceTree = "<group>"; }; // A62.2
 		F6397002 /* A62Probe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = A62Probe.swift; sourceTree = "<group>"; }; // A62
 		F6425002 /* ScreenRec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenRec.swift; sourceTree = "<group>"; }; // 6425
 		C9000003 /* smaa-area.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "smaa-area.png"; sourceTree = "<group>"; };
@@ -249,7 +247,6 @@
 				A1000142 /* ChiakiAudioOutputIOS.m */,
 				C9100002 /* NISBridge.swift */,
 				F6396002 /* VisionFlow.swift */, // 6396
-				F6399202 /* A622MotionEngine.swift */, // A62.2
 				F6397002 /* A62Probe.swift */, // A62
 				F6425002 /* ScreenRec.swift */, // 6425
 				A1000190 /* PyluxChiakiLog.h */,
@@ -425,7 +422,6 @@
 				A1000140 /* ChiakiAudioOutputIOS.m in Sources */,
 				C9100001 /* NISBridge.swift in Sources */,
 				F6396001 /* VisionFlow.swift in Sources */, // 6396
-				F6399201 /* A622MotionEngine.swift in Sources */, // A62.2
 				F6397001 /* A62Probe.swift in Sources */, // A62
 				F6425001 /* ScreenRec.swift in Sources */, // 6425
 				A1000007 /* VideoDecoder.m in Sources */,
