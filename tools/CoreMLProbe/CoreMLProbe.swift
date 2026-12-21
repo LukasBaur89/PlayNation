@@ -1,4 +1,4 @@
-// A64.2 CoreMLProbe: eigenstaendige Diagnose-App (NICHT im Shipping-Target).
+﻿// A64.2 CoreMLProbe: eigenstaendige Diagnose-App (NICHT im Shipping-Target).
 // Vollstaendiger Probe-Pfad auf echten Frame-Inhalten:
 //   P010-nahe Luma (r16Unorm, 1920x1080, 10-Bit limited code) + Spatial-Basis (rgba16Float 2732x1537)
 //   -> Metal-Pre: 2x2-Pixel-Unshuffle in 4 Kanaele + Spatial-Guidance (960x540)
@@ -267,7 +267,7 @@ private final class A64Metal {
         self.luma8 = gray
         self.lumaCodes = codes
         u16.withUnsafeBytes { raw in
-            if let p = raw.baseAddress { lt.replaceRegion(MTLRegionMake2D(0, 0, A64_FULL_W, A64_FULL_H), mipmapLevel: 0, withBytes: p, bytesPerRow: A64_FULL_W * 2) }
+            if let p = raw.baseAddress { lt.replace(region: MTLRegionMake2D(0, 0, A64_FULL_W, A64_FULL_H), mipmapLevel: 0, withBytes: p, bytesPerRow: A64_FULL_W * 2) }
         }
         // Synthetisches Testbild: Impuls (2x2), Kante, Feinmuster
         var syn = [UInt16](repeating: UInt16(64 << 6), count: gray.count)
@@ -278,7 +278,7 @@ private final class A64Metal {
         for y in 380..<421 { for x in 100..<1800 { setPx(x, y, x < 960 ? 200 : 800) } }
         for y in 600..<680 { for x in 600..<760 { setPx(x, y, ((x + y) & 1) == 0 ? 900 : 100) } }
         syn.withUnsafeBytes { raw in
-            if let p = raw.baseAddress { st.replaceRegion(MTLRegionMake2D(0, 0, A64_FULL_W, A64_FULL_H), mipmapLevel: 0, withBytes: p, bytesPerRow: A64_FULL_W * 2) }
+            if let p = raw.baseAddress { st.replace(region: MTLRegionMake2D(0, 0, A64_FULL_W, A64_FULL_H), mipmapLevel: 0, withBytes: p, bytesPerRow: A64_FULL_W * 2) }
         }
         // Spatial-Basis aus echtem Luma-Inhalt aufbauen (RGBA16Float 2732x1537)
         buildSpatial()
