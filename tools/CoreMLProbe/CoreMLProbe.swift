@@ -914,7 +914,6 @@ private final class A64Pipeline {
             let gpu = (cbuf.gpuEndTime - cbuf.gpuStartTime) * 1000.0
             withExtendedLifetime(outputKeep) { }
             guard let self, let phase else { return }
-            self.lock.lock(); slot.busy = false; self.lock.unlock()
             let mem = probeFootprintMB()
             phase.lock.lock()
             phase.framesCompleted += 1
@@ -924,6 +923,8 @@ private final class A64Pipeline {
             phase.postGpu.append(gpu)
             if mem > phase.memMax { phase.memMax = mem }
             phase.lock.unlock()
+            // Slot erst freigeben, nachdem der In-Flight-Zaehler dekrementiert ist.
+            self.lock.lock(); slot.busy = false; self.lock.unlock()
             phase.done.leave()
         }
         cb.commit()
@@ -1081,7 +1082,6 @@ private final class A64Pipeline {
             let tDone = CACurrentMediaTime()
             let gpu = (cbuf.gpuEndTime - cbuf.gpuStartTime) * 1000.0
             guard let self, let phase else { return }
-            self.lock.lock(); self.fallbackBusy = false; self.lock.unlock()
             let mem = probeFootprintMB()
             phase.lock.lock()
             phase.framesCompleted += 1
@@ -1090,6 +1090,7 @@ private final class A64Pipeline {
             phase.postGpu.append(gpu)
             if mem > phase.memMax { phase.memMax = mem }
             phase.lock.unlock()
+            self.lock.lock(); self.fallbackBusy = false; self.lock.unlock()
             phase.done.leave()
         }
         cb.commit()
@@ -1102,15 +1103,17 @@ private final class A64Pipeline {
         phase.memStart = mem0; phase.memMax = mem0
         phase.startWall = CACurrentMediaTime()
         let start = phase.startWall
+        var timebase = mach_timebase_info_data_t()
+        mach_timebase_info(&timebase)
+        let ticksPerSec = 1_000_000_000.0 * Double(timebase.denom) / Double(max(1, timebase.numer))
+        let startTicks = mach_absolute_time()
         var id = 0
         while id < frames {
             if paced {
                 let target = start + Double(id) / 30.0
-                let now0 = CACurrentMediaTime()
-                if target > now0 {
-                    let us = UInt32(min(1_000_000.0, (target - now0) * 1_000_000.0))
-                    if us > 0 { usleep(us) }
-                }
+                // Praezises absolutes Warten (usleep schlaf auf iOS ~5-6 ms zu lang -> Messartefakt)
+                let deadline = startTicks + UInt64((Double(id) / 30.0 * ticksPerSec).rounded())
+                _ = mach_wait_until(deadline)
                 let arrival = target
                 if forcedSkipID == id {
                     scheduleFallback(id: id, phase: phase, arrival: arrival, forced: true)
