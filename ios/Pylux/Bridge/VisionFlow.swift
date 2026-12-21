@@ -91,33 +91,31 @@ public func PXVisionSubmit(_ src: CVPixelBuffer, _ acc: Int32, _ frameNo: Int32)
     }
 }
 
-@_cdecl("PXVisionLatest")
-public func PXVisionLatest() -> CVPixelBuffer? {
-    if #available(iOS 18.0, *) { return sharedVisionBridge?.latestPixelBuffer }
+@_cdecl("PXVisionSnapshotRetain") // A57.1: atomarer Snapshot (PixelBuffer +1 retained, divisor, generation, frameNo, valid); Max-Age anhand frameNo
+public func PXVisionSnapshotRetain(_ divisor: UnsafeMutablePointer<UInt64>?, _ generation: UnsafeMutablePointer<UInt64>?, _ frameNo: UnsafeMutablePointer<Int32>?, _ valid: UnsafeMutablePointer<Int32>?, _ currentFrameNo: Int32, _ maxAgeFrames: Int32) -> UnsafeMutableRawPointer? {
+    if #available(iOS 18.0, *), let bridge = sharedVisionBridge {
+        return bridge.snapshotRetained(divisor: divisor, generation: generation, frameNo: frameNo, valid: valid, currentFrameNo: currentFrameNo, maxAgeFrames: maxAgeFrames)
+    }
+    valid?.pointee = 0
     return nil
 }
 
-@_cdecl("PXVisionDivisor")
-public func PXVisionDivisor() -> UInt64 {
-    if #available(iOS 18.0, *) { return sharedVisionBridge?.latestDivisor ?? 1 }
-    return 1
+@_cdecl("PXVisionInvalidateSession") // A57.1: Bridge-Session bei Vision-Deaktivierung invalidieren (nur Zustandsuebergang)
+public func PXVisionInvalidateSession() {
+    if #available(iOS 18.0, *), let bridge = sharedVisionBridge {
+        bridge.invalidateSession()
+    }
 }
 
 @_cdecl("PXVisionOK")
 public func PXVisionOK() -> Int32 {
-    if #available(iOS 18.0, *) { return (sharedVisionBridge?.ok ?? false) ? 1 : 0 }
+    if #available(iOS 18.0, *), let bridge = sharedVisionBridge { return bridge.currentOK() ? 1 : 0 }
     return 0
 }
 
 @_cdecl("PXVisionFmt")
 public func PXVisionFmt() -> UInt32 {
-    if #available(iOS 18.0, *) { return sharedVisionBridge?.chosenFormat ?? 0 }
-    return 0
-}
-
-@_cdecl("PXVisionGen") // 6413 aus 6410
-public func PXVisionGen() -> UInt64 {
-    if #available(iOS 18.0, *) { return sharedVisionBridge?.latestGen ?? 0 }
+    if #available(iOS 18.0, *), let bridge = sharedVisionBridge { return bridge.currentFormat() }
     return 0
 }
 
@@ -362,39 +360,106 @@ public func PXPiperInH() -> Int32 {
     private var tracker: VisionFlowTracker?
     private var queue = DispatchQueue(label: "px.visionflow", qos: .userInitiated)
     private var busy = false
-    private var lastGen: UInt64 = 0
     private var lastCompletedFrameNo: Int? = nil // 6451
     private var gen: UInt64 = 0
-
-    @objc public var latestPixelBuffer: CVPixelBuffer?
-    @objc public var latestDivisor: UInt64 = 1
-    @objc public var latestGen: UInt64 = 0 // 6413 aus 6410
-    @objc public var chosenFormat: OSType = 0
-    @objc public var ok: Bool = false
+    private var session: UInt64 = 0 // A57.1: Epoche gegen Ergebnisse aus einer alten Aktivierungsphase
+    // A57: gemeinsamer Lock fuer Publizieren (main) und Snapshot (Render-Queue) -> keine zerrissenen Einzelabfragen mehr
+    private let stateLock = NSLock()
+    private var latestPixelBuffer: CVPixelBuffer?
+    private var latestDivisor: UInt64 = 1
+    private var latestGen: UInt64 = 0
+    private var latestFrameNo: Int32 = 0
+    private var chosenFormat: OSType = 0
+    private var ok: Bool = false
 
     @objc public func submit(_ pixelBuffer: CVPixelBuffer, accuracy: Int, frameNo: Int) { // 6451
-        guard !busy else { return }
+        stateLock.lock()
+        guard !busy else { stateLock.unlock(); return } // busy-verworfener Submit invalidiert nichts
         busy = true
         gen &+= 1
         let myGen = gen
+        let mySession = session
+        stateLock.unlock()
         queue.async { [weak self] in
             guard let self else { return }
             if self.tracker == nil { self.tracker = VisionFlowTracker() }
             let pb = self.tracker?.flow(from: pixelBuffer, accuracy: accuracy)
+            let fmt = self.tracker?.chosenFormat ?? 0
             DispatchQueue.main.async {
-                if let pb {
-                    if self.latestPixelBuffer != nil { self.latestPixelBuffer = nil }
-                    self.latestPixelBuffer = pb
-                    let div: UInt64 = self.lastCompletedFrameNo.map { UInt64(max(1, frameNo - $0)) } ?? 1 // 6451 Frame-Abstand statt Gen-Abstand
-                    self.latestDivisor = div
-                    self.lastGen = myGen
-                    self.lastCompletedFrameNo = frameNo // 6451
-                    self.latestGen = myGen // 6413 aus 6410
-                    self.chosenFormat = self.tracker?.chosenFormat ?? 0
-                    self.ok = true
-                }
+                var oldPB: CVPixelBuffer? = nil
+                self.stateLock.lock()
+                if self.session == mySession {
+                    oldPB = self.latestPixelBuffer
+                    if let pb {
+                        self.latestPixelBuffer = pb
+                        let div: UInt64 = self.lastCompletedFrameNo.map { UInt64(max(1, frameNo - $0)) } ?? 1 // 6451 Frame-Abstand statt Gen-Abstand
+                        self.latestDivisor = div
+                        self.lastCompletedFrameNo = frameNo
+                        self.latestGen = myGen
+                        self.latestFrameNo = Int32(frameNo)
+                        self.chosenFormat = fmt
+                        self.ok = true
+                    } else {
+                        // A57.1: abgeschlossener, fehlgeschlagener Request invalidiert den zuletzt publizierten Flow (kein unbegrenztes Reuse)
+                        self.latestPixelBuffer = nil
+                        self.latestGen = myGen
+                        self.latestFrameNo = Int32(frameNo)
+                        self.latestDivisor = 1
+                        self.chosenFormat = fmt
+                        self.ok = false
+                    }
+                } // else: Ergebnis einer alten Session -> verwerfen, nichts publizieren
                 self.busy = false
+                self.stateLock.unlock()
+                _ = oldPB // ARC gibt den alten Buffer ausserhalb des Locks frei
             }
         }
+    }
+
+    // A57.1: ein Atomarer Snapshot; liefert +1 retained PixelBuffer (Unmanaged.passRetained) oder nil.
+    // maxAgeFrames: maximale Gueltigkeitsdauer anhand der Render-Frame-Nummer (frameNo); negative/zu alte Ergebnisse sind ungueltig.
+    public func snapshotRetained(divisor: UnsafeMutablePointer<UInt64>?, generation: UnsafeMutablePointer<UInt64>?, frameNo: UnsafeMutablePointer<Int32>?, valid: UnsafeMutablePointer<Int32>?, currentFrameNo: Int32, maxAgeFrames: Int32) -> UnsafeMutableRawPointer? {
+        stateLock.lock()
+        divisor?.pointee = latestDivisor
+        generation?.pointee = latestGen
+        frameNo?.pointee = latestFrameNo
+        if ok, latestGen != 0, let pb = latestPixelBuffer {
+            let age = Int64(currentFrameNo) - Int64(latestFrameNo)
+            if maxAgeFrames > 0, age >= 0, age <= Int64(maxAgeFrames) {
+                valid?.pointee = 1
+                let raw = Unmanaged.passRetained(pb).toOpaque()
+                stateLock.unlock()
+                return raw
+            }
+        }
+        valid?.pointee = 0
+        stateLock.unlock()
+        return nil
+    }
+
+    // A57.1: Session wechseln und letzten Flow verwerfen; ein laufender Request einer alten Session wird beim Abschluss verworfen.
+    public func invalidateSession() {
+        stateLock.lock()
+        session &+= 1
+        let oldPB = latestPixelBuffer
+        latestPixelBuffer = nil
+        latestGen = 0
+        latestDivisor = 1
+        latestFrameNo = 0
+        chosenFormat = 0
+        ok = false
+        lastCompletedFrameNo = nil
+        stateLock.unlock()
+        _ = oldPB // Freigabe ausserhalb des Locks
+    }
+
+    public func currentOK() -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return ok
+    }
+
+    public func currentFormat() -> OSType {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return chosenFormat
     }
 }

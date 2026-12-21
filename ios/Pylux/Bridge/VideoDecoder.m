@@ -4401,9 +4401,9 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _maskBlurPipe; // 6381
     id<MTLComputePipelineState> _dbgOverlayPipe; // 6385
     id<MTLComputePipelineState> _detailWarpPipe; // 6401
-    id<MTLComputePipelineState> _visionConvPipe; id _visionBridge; CVPixelBufferRef _visionFlowBuf; uint64_t _visionFlowDiv; // 6396fix
+    id<MTLComputePipelineState> _visionConvPipe; id _visionBridge; // 6396fix; A57: kein dauerhafter _visionFlowBuf mehr (Snapshot + Completion-Handler)
     id<MTLComputePipelineState> _fillOnePipe; // 6420
-    BOOL _visionFresh, _visionConverted; uint64_t _visionSeenGen; // 6413 aus 6410: Conv/Depth nur bei frischem Flow
+    BOOL _visionConverted; uint64_t _visionConvGen; uint64_t _visionFailedGenA57; int32_t _visionConvFrameNo; float _visionConvGmX, _visionConvGmY; BOOL _visionWasOnA57; // A57.1: Generation/Frame/GM der zuletzt erfolgreich konvertierten Vision-MV/-Depth; Failed-Gen; Session-Uebergang
     BOOL _tInitDone, _tFailed; int _tResetCd; // 6360
     id<MTLTexture> _texDetail; int _detW, _detH; MTLPixelFormat _detFmt; // 6337
     id<MTLTexture> _texLC; int _lcW, _lcH; MTLPixelFormat _lcFmt; // 6353
@@ -5011,11 +5011,12 @@ extern double PXPiperMs(void);
 extern int32_t PXPiperInW(void);
 extern int32_t PXPiperInH(void);
 extern int32_t PXPiperBusy(void); // 6482 Single-Flight-Abfrage
-extern CVPixelBufferRef PXVisionLatest(void);
-extern uint64_t PXVisionDivisor(void);
 extern int32_t PXVisionOK(void);
 extern uint32_t PXVisionFmt(void);
-extern uint64_t PXVisionGen(void); // 6413 aus 6410
+extern void *PXVisionSnapshotRetain(uint64_t *divisor, uint64_t *generation, int32_t *frameNo, int32_t *valid, int32_t currentFrameNo, int32_t maxAgeFrames); // A57.1: atomarer Snapshot (PixelBuffer +1 retained) inkl. Max-Age
+extern void PXVisionInvalidateSession(void); // A57.1: Session-/Epoch-Invalidierung bei Vision-Aus
+static _Atomic uint64_t g_visionConvFailedGenA57 = 0; // A57.1: CB-Fehler einer Konvertierungs-Generation (Handler-Thread) -> Render-Queue invalidiert
+static const int32_t kPXMaxVisionAgeFramesA57 = 12; // A57.1: max. Alter eines Vision-Ergebnisses in Render-Frames (~400 ms bei ~30 unique/s)
 
 static int64_t g_lastFlowSubmitFrame_6445 = -1000; // 6445 (vor submitVisionFlow deklariert)
 static double g_lastStage1Ms6458 = 0; // 6458 Mirror fuer Submit-Gate
@@ -5885,7 +5886,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     { MTLTextureDescriptor *sd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_intermediateFormat width:outW height:outH mipmapped:NO]; sd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; sd.storageMode = MTLStorageModePrivate; _texSpatOut = [_device newTextureWithDescriptor:sd]; } // 6397
                                     _prevInValid = NO;
                                     _reactivePrevSwapPending = NO; // A22: neue Texturen -> kein offener Pingpong-Tausch
-                                    _visionConverted = NO; _visionFresh = NO; // 6413 aus 6410: neue Texturen -> Conv einmalig nachholen
+                                    _visionConverted = NO; _visionConvGen = 0; _visionConvFrameNo = 0; _visionFailedGenA57 = 0; // A57.1: neue Texturen -> Konvertierung erzwingen, alten Fehlerzustand vergessen
                                     _tInitDone = YES; // 6360
                                     if (!_texMV || !_texMVGrid || !_texMVGrid2 || !_texJit || !_texDepthFull || !_texPrevIn || !_texMVRef || !_texTempOut || !_texMVGridPrev || !_texMVGrid3) _tFailed = YES; // 6360/6376
                                     _tResetPending = YES;
@@ -5908,51 +5909,86 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     }
                                     BOOL visionOn = [udTS objectForKey:@"px.tempVisionFlow"] ? [udTS boolForKey:@"px.tempVisionFlow"] : NO; // 6396
                                     if (visionOn) [self submitVisionFlow:src]; // 6396
+                                    if (!visionOn) {
+                                        _visionConverted = NO; _visionConvGen = 0; _visionConvFrameNo = 0; _visionFailedGenA57 = 0; // A57.1: Rendererzustand verwerfen
+                                        if (_visionWasOnA57) { PXVisionInvalidateSession(); _visionWasOnA57 = NO; } // A57.1: Bridge-Session nur beim Uebergang an->aus invalidieren (verwirft auch laufende Alt-Requests)
+                                    } else {
+                                        _visionWasOnA57 = YES;
+                                    }
                                     BOOL denseOn = NO; BOOL jitOn = NO; float jitSignF = 1.0f; float mvSignF2 = -1.0f; BOOL reactiveOn = NO; // 6369fix: Deklarationen ausserhalb kernelsOn
                                     BOOL kernelsOn = [udTS objectForKey:@"px.tempKernels"] ? [udTS boolForKey:@"px.tempKernels"] : YES; // 6369
                                     int tMask = [udTS objectForKey:@"px.tempKernelMask"] ? [udTS integerForKey:@"px.tempKernelMask"] : 31; // 6373
                                     if (kernelsOn) {
                                     BOOL visionMV = NO; // 6396
-                                    if (visionOn) { // 6396fix8: Ergebnis aus C-Bridge
-                                        CVPixelBufferRef pb = PXVisionLatest();
-                                        if (pb) {
-                                            CVPixelBufferRef oldB = _visionFlowBuf;
-                                            _visionFlowBuf = pb;
-                                            CVPixelBufferRetain(_visionFlowBuf);
-                                            if (oldB) CVPixelBufferRelease(oldB);
-                                            _visionFlowDiv = PXVisionDivisor();
-                                            PXMeasureVisionFlow6496(_visionFlowBuf, _visionFlowDiv); // 6496 MV-Diagnose
+                                    if (visionOn) { // A57.1: EIN atomarer Snapshot statt getrennter Latest/Divisor/Gen-Abfragen
+                                        // A57.1: CB-Fehler einer Generation (vom Completion-Handler atomar gemeldet) -> diese Generation nicht wiederverwenden
+                                        uint64_t failedGenA57 = atomic_load(&g_visionConvFailedGenA57);
+                                        if (failedGenA57 != 0 && _visionConvGen != 0 && failedGenA57 == _visionConvGen) {
+                                            _visionConverted = NO; _visionFailedGenA57 = failedGenA57;
                                         }
-                                        { uint64_t vg = PXVisionGen(); if (vg != _visionSeenGen) { _visionSeenGen = vg; _visionFresh = YES; } } // 6413 aus 6410
-                                        OSType vf = (OSType)PXVisionFmt();
-                                        if (vf) [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)vf forKey:@"px.visionFmt"];
-                                        [[NSUserDefaults standardUserDefaults] setBool:(PXVisionOK() != 0) forKey:@"px.visionOK"];
-                                    }
-                                    if (visionOn && _visionFlowBuf && _visionConvPipe) { // 6414: Gen-Skip ENTFERNT (Verdacht stale MVs -> Wisch); Conv wie 6409 jeden Frame
-                                        CVMetalTextureRef flowRef = NULL;
-                                        size_t bppF = CVPixelBufferGetWidth(_visionFlowBuf) ? (CVPixelBufferGetBytesPerRow(_visionFlowBuf) / CVPixelBufferGetWidth(_visionFlowBuf)) : 0; // 6396fix2
-                                        MTLPixelFormat mf = (bppF == 8) ? MTLPixelFormatRG32Float : (bppF == 16) ? MTLPixelFormatRGBA32Float : MTLPixelFormatInvalid;
-                                        if (mf != MTLPixelFormatInvalid && CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, _visionFlowBuf, NULL, mf, CVPixelBufferGetWidth(_visionFlowBuf), CVPixelBufferGetHeight(_visionFlowBuf), 0, &flowRef) == kCVReturnSuccess) {
-                                            id<MTLTexture> flowTex = CVMetalTextureGetTexture(flowRef);
-                                            float vSign = [udTS objectForKey:@"px.tempVisionSign"] ? [udTS floatForKey:@"px.tempVisionSign"] : 1.0f; // 6499: +1 = Vision-Vektor ist bereits cur->prev (Screen)
-                                            float vScale = [udTS objectForKey:@"px.tempVisionScale"] ? [udTS floatForKey:@"px.tempVisionScale"] : 1.0f; // 6396
-                                            float vDivF6499 = (float)(_visionFlowDiv > 0 ? _visionFlowDiv : 1); // 6499
-                                            float mvS[2] = { vSign * vScale * ((float)sw / 343.0f) / vDivF6499, vSign * vScale * ((float)sh / 210.0f) / vDivF6499 }; // 6499 Kalibrierung 1920x1080: 16px -> 2.906(X)/3.158(Y)
-                                            float gmvNeg2[2] = { -_prevGmX, -_prevGmY }; // 6421 fused depthPara-gmv (MetalFX-Konvention)
-                                            enc = PXNewCE6534(cb, pcSB1_6534, 2, 3, PCP6534_VISION, &pcMask6534); // 6421 fusioniert Conv+Depth
-                                            [enc setTexture:flowTex atIndex:0];
-                                            [enc setTexture:_texMV atIndex:1];
-                                            [enc setTexture:_texDepthFull atIndex:2];
-                                            [enc setBytes:&isz length:sizeof(isz) atIndex:0];
-                                            [enc setBytes:&mvS length:sizeof(mvS) atIndex:1];
-                                            [enc setBytes:&gmvNeg2 length:sizeof(gmvNeg2) atIndex:2];
-                                             float bandW6446 = [udTS objectForKey:@"px.edgeMvBand"] ? [udTS floatForKey:@"px.edgeMvBand"] : 32.0f; if (bandW6446 < 1.0f) bandW6446 = 1.0f; [enc setBytes:&bandW6446 length:sizeof(bandW6446) atIndex:3]; // 6446 px.edgeMvBand
-                                            [self dispatch:enc pipe:_visionConvPipe w:sw h:sh];
-                                            [enc endEncoding];
-                                            visionMV = YES;
-                                            _visionFresh = NO; _visionConverted = YES; // 6413 aus 6410
-                                            CFRelease(flowRef);
+                                        uint64_t vDiv = 1, vGen = 0; int32_t vFrameNo = 0, vValid = 0;
+                                        CVPixelBufferRef vPB = (CVPixelBufferRef)PXVisionSnapshotRetain(&vDiv, &vGen, &vFrameNo, &vValid, (int32_t)_tFrame, kPXMaxVisionAgeFramesA57); // +1 retained; Max-Age per frameNo
+                                        if (vPB && vValid != 0 && vGen != 0) {
+                                            BOOL haveConvertedA57 = (_visionConverted && _visionConvGen == vGen && _texMV && _texDepthFull);
+                                            BOOL needConvA57 = !haveConvertedA57 && (vGen != _visionFailedGenA57); // A57.1: nie eine als fehlerhaft markierte Generation erneut konvertieren
+                                            if (needConvA57) {
+                                                OSType vf = (OSType)PXVisionFmt();
+                                                if (vf) [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)vf forKey:@"px.visionFmt"];
+                                                [[NSUserDefaults standardUserDefaults] setBool:(PXVisionOK() != 0) forKey:@"px.visionOK"];
+                                                PXMeasureVisionFlow6496(vPB, vDiv); // A57.1: nur bei neuer Generation; letzter gueltiger Telemetriewert bleibt auf Reuse-Frames stehen
+                                                if (_visionConvPipe) {
+                                                    CVMetalTextureRef flowRef = NULL;
+                                                    size_t bppF = CVPixelBufferGetWidth(vPB) ? (CVPixelBufferGetBytesPerRow(vPB) / CVPixelBufferGetWidth(vPB)) : 0; // 6396fix2
+                                                    MTLPixelFormat mf = (bppF == 8) ? MTLPixelFormatRG32Float : (bppF == 16) ? MTLPixelFormatRGBA32Float : MTLPixelFormatInvalid;
+                                                    if (mf != MTLPixelFormatInvalid && CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, vPB, NULL, mf, CVPixelBufferGetWidth(vPB), CVPixelBufferGetHeight(vPB), 0, &flowRef) == kCVReturnSuccess) {
+                                                        id<MTLTexture> flowTex = flowRef ? CVMetalTextureGetTexture(flowRef) : nil;
+                                                        if (flowTex) {
+                                                            float vSign = [udTS objectForKey:@"px.tempVisionSign"] ? [udTS floatForKey:@"px.tempVisionSign"] : 1.0f; // 6499: +1 = Vision-Vektor ist bereits cur->prev (Screen)
+                                                            float vScale = [udTS objectForKey:@"px.tempVisionScale"] ? [udTS floatForKey:@"px.tempVisionScale"] : 1.0f; // 6396
+                                                            float vDivF6499 = (float)(vDiv > 0 ? vDiv : 1); // 6499
+                                                            float mvS[2] = { vSign * vScale * ((float)sw / 343.0f) / vDivF6499, vSign * vScale * ((float)sh / 210.0f) / vDivF6499 }; // 6499 Kalibrierung 1920x1080: 16px -> 2.906(X)/3.158(Y)
+                                                            float gmvNeg2[2] = { -_prevGmX, -_prevGmY }; // 6421 fused depthPara-gmv (MetalFX-Konvention)
+                                                            enc = PXNewCE6534(cb, pcSB1_6534, 2, 3, PCP6534_VISION, &pcMask6534); // 6421 fusioniert Conv+Depth
+                                                            if (enc) {
+                                                                [enc setTexture:flowTex atIndex:0];
+                                                                [enc setTexture:_texMV atIndex:1];
+                                                                [enc setTexture:_texDepthFull atIndex:2];
+                                                                [enc setBytes:&isz length:sizeof(isz) atIndex:0];
+                                                                [enc setBytes:&mvS length:sizeof(mvS) atIndex:1];
+                                                                [enc setBytes:&gmvNeg2 length:sizeof(gmvNeg2) atIndex:2];
+                                                                float bandW6446 = [udTS objectForKey:@"px.edgeMvBand"] ? [udTS floatForKey:@"px.edgeMvBand"] : 32.0f; if (bandW6446 < 1.0f) bandW6446 = 1.0f; [enc setBytes:&bandW6446 length:sizeof(bandW6446) atIndex:3]; // 6446 px.edgeMvBand
+                                                                [self dispatch:enc pipe:_visionConvPipe w:sw h:sh];
+                                                                [enc endEncoding];
+                                                                visionMV = YES;
+                                                                // A57.1: GM-Stand der Konvertierung dokumentiert; gmv wirkt auf das 32px-Rand-Fade der MV UND BILDWEIT auf die Depth-Heuristik d=mix(1,0.8/(2|mv-gmv|+0.8),0.5). Reuse behaelt beides bis zur naechsten Generation (keine GM-Schwelle).
+                                                                _visionConverted = YES; _visionConvGen = vGen; _visionConvFrameNo = vFrameNo; _visionConvGmX = _prevGmX; _visionConvGmY = _prevGmY; _visionFailedGenA57 = 0;
+                                                                // A57.1: PixelBuffer + CVMetalTextureRef bis zum GPU-Abschluss der Konvertierung halten (keine Freigabe nur wegen endEncoding)
+                                                                CVPixelBufferRef holdPB = vPB; CVMetalTextureRef holdRef = flowRef; uint64_t holdGen = vGen;
+                                                                [cb addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull cbufA57) {
+                                                                    if (cbufA57.status == MTLCommandBufferStatusError) {
+                                                                        // A57.1: Fehler atomar an die Render-Queue melden (kein Datenrennen mit Renderer-State); hoechste fehlgeschlagene Generation gewinnt
+                                                                        uint64_t prev = atomic_load(&g_visionConvFailedGenA57);
+                                                                        while (holdGen > prev && !atomic_compare_exchange_weak(&g_visionConvFailedGenA57, &prev, holdGen)) { }
+                                                                    }
+                                                                    if (holdRef) CFRelease(holdRef);
+                                                                    if (holdPB) CVPixelBufferRelease(holdPB);
+                                                                }];
+                                                                vPB = NULL; flowRef = NULL; // Ownership an den Completion-Handler uebergeben
+                                                            }
+                                                        }
+                                                    }
+                                                    if (flowRef) { CFRelease(flowRef); flowRef = NULL; }
+                                                }
+                                                // Fehlerpfad: _visionConvGen/_visionConverted unveraendert -> naechstes Frame erneut; visionMV bleibt NO -> Fallback
+                                            } else if (haveConvertedA57) {
+                                                // A57.1: Generation unveraendert -> _texMV/_texDepthFull gemeinsam wiederverwenden.
+                                                // GM-Hinweis: gmv (_prevGmX/Y) beeinflusst (a) das Rand-Fade der MV (32px) und (b) BILDWEIT die Depth-Heuristik d=mix(1,0.8/(2|mv-gmv|+0.8),0.5);
+                                                // beides bleibt bis zur naechsten erfolgreichen Konvertierung auf dem dokumentierten GM-Stand _visionConvGmX/Y (Generation _visionConvGen).
+                                                visionMV = YES;
+                                            }
+                                            // sonst: vGen == _visionFailedGenA57 (GPU-Fehler oder fehlgeschlagene Generation) -> visionMV bleibt NO -> Fallback
                                         }
+                                        if (vPB) { CVPixelBufferRelease(vPB); vPB = NULL; } // Reuse- oder Fehlerframe: +1-Ref sofort freigeben
                                     }
                                     if (!visionMV) {
                                     if (tMask & 1) { // 6373 est
