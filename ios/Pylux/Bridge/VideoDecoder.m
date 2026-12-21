@@ -1403,6 +1403,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.tempOut1080"];
         } else if ([k isEqualToString:@"a61Minimal"] || [k isEqualToString:@"px.a61Minimal"]) { // A61: isolierter Minimal-Rekonstruktionspfad (Temporal direkt auf outW x outH, kein Spatial/Detail/RCAS)
             [ud2 setBool:([v intValue] != 0) forKey:@"px.a61Minimal"];
+        } else if ([k isEqualToString:@"a62Probe"] || [k isEqualToString:@"px.a62Probe"]) { // A62: diagnostischer VTFrameProcessor-Probe (Optical Flow + Low-Latency SR), kein Renderpfad-Einfluss
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.a62Probe"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
             [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
         } else if ([k isEqualToString:@"flowScale"] || [k isEqualToString:@"px.flowScale"]) { // 6331
