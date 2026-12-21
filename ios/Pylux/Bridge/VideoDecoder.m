@@ -1405,8 +1405,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.a61Minimal"];
         } else if ([k isEqualToString:@"a62Probe"] || [k isEqualToString:@"px.a62Probe"]) { // A62: diagnostischer VTFrameProcessor-Probe (Optical Flow + Low-Latency SR), kein Renderpfad-Einfluss
             [ud2 setBool:([v intValue] != 0) forKey:@"px.a62Probe"];
-        } else if ([k isEqualToString:@"a63Probe"] || [k isEqualToString:@"px.a63Probe"]) { // A63.1: diagnostischer PiperSR-Benchmark (M1), kein Live-Pfad
-            [ud2 setBool:([v intValue] != 0) forKey:@"px.a63Probe"];
+        } else if ([k isEqualToString:@"a622Probe"] || [k isEqualToString:@"px.a622Probe"]) { // A62.2: diagnostische hierarchische Metal-Motion-Engine, kein Live-Pfad
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.a622Probe"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
             [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
         } else if ([k isEqualToString:@"flowScale"] || [k isEqualToString:@"px.flowScale"]) { // 6331
@@ -5026,9 +5026,9 @@ static const int32_t kPXMaxVisionAgeFramesA57 = 12; // A57.1: max. Alter eines V
 extern void PXA62ProbeRun(CVPixelBufferRef prevPB, CVPixelBufferRef curPB, int32_t outW, int32_t outH); // A62: diagnostischer VTFrameProcessor-Probe (Optical Flow + Low-Latency SR), kein Renderpfad-Einfluss
 static CVPixelBufferRef g_a62PrevSrc = NULL; // A62: voriges Quellframe (retained) fuer den Paar-Probe-Lauf
 static int g_a62StateA62 = 0; // A62: 0=idle/armbar, 1=Probe laeuft
-extern void PXA63ProbeRun(CVPixelBufferRef prevPB, CVPixelBufferRef curPB, int32_t outW, int32_t outH); // A63.1: diagnostischer PiperSR-Benchmark (M1), kein Renderpfad-Einfluss
-static CVPixelBufferRef g_a63PrevSrc = NULL; // A63.1: voriges Quellframe (retained) fuer den Paar-Probe-Lauf
-static int g_a63StateA63 = 0; // A63.1: 0=idle/armbar, 1=Probe laeuft
+extern void PXA622ProbeRun(CVPixelBufferRef prevPB, CVPixelBufferRef curPB, int32_t outW, int32_t outH); // A62.2: diagnostische hierarchische Metal-Motion-Engine, kein Renderpfad-Einfluss
+static CVPixelBufferRef g_a622PrevSrc = NULL; // A62.2: voriges Quellframe (retained) fuer den Paar-Probe-Lauf
+static int g_a622StateA622 = 0; // A62.2: 0=idle/armbar, 1=Probe laeuft
 
 static int64_t g_lastFlowSubmitFrame_6445 = -1000; // 6445 (vor submitVisionFlow deklariert)
 static double g_lastStage1Ms6458 = 0; // 6458 Mirror fuer Submit-Gate
@@ -5295,20 +5295,20 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 CVPixelBufferRelease(g_a62PrevSrc); g_a62PrevSrc = NULL;
             }
         }
-        // A63.1: rein diagnostischer PiperSR-Benchmark (M1); veraendert den Renderpfad nicht.
-        if (g_a63StateA63 == 0) {
-            BOOL a63ProbeOn = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.a63Probe"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.a63Probe"] : NO;
-            if (a63ProbeOn) {
-                if (g_a63PrevSrc) {
-                    CVPixelBufferRef prevA63 = g_a63PrevSrc; g_a63PrevSrc = NULL;
-                    g_a63StateA63 = 1;
-                    PXA63ProbeRun(prevA63, src, (int32_t)outW, (int32_t)outH);
-                    CVPixelBufferRelease(prevA63);
+        // A62.2: rein diagnostische hierarchische Metal-Motion-Engine (L0/L1/L2 + LK, K2-Post); veraendert den Renderpfad nicht.
+        if (g_a622StateA622 == 0) {
+            BOOL a622ProbeOn = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.a622Probe"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.a622Probe"] : NO;
+            if (a622ProbeOn) {
+                if (g_a622PrevSrc) {
+                    CVPixelBufferRef prevA622 = g_a622PrevSrc; g_a622PrevSrc = NULL;
+                    g_a622StateA622 = 1;
+                    PXA622ProbeRun(prevA622, src, (int32_t)outW, (int32_t)outH);
+                    CVPixelBufferRelease(prevA622);
                 } else {
-                    g_a63PrevSrc = (CVPixelBufferRef)CVPixelBufferRetain(src);
+                    g_a622PrevSrc = (CVPixelBufferRef)CVPixelBufferRetain(src);
                 }
-            } else if (g_a63PrevSrc) {
-                CVPixelBufferRelease(g_a63PrevSrc); g_a63PrevSrc = NULL;
+            } else if (g_a622PrevSrc) {
+                CVPixelBufferRelease(g_a622PrevSrc); g_a622PrevSrc = NULL;
             }
         }
         // 6275: MagicSR kann nur 8-Bit-LDR. Bei HDR-Quellen (PQ/BT.2020) wuerde

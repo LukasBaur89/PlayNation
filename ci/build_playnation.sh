@@ -266,10 +266,6 @@ xcodebuild -project ios/Pylux.xcodeproj -scheme Pylux -sdk iphoneos -configurati
 step "IPA packen"
 APP="ios/build-derived/Build/Products/Release-iphoneos/PlayNation.app"
 test -d "$APP"
-# A63.1: Roh-Modell (mlpackage) fuer den dynamischen Compile-Vergleich mit in den Bundle legen
-if [ -d ios/Pylux/Bridge/PiperSR_2x.mlpackage ]; then
-  cp -R ios/Pylux/Bridge/PiperSR_2x.mlpackage "$APP/PiperSR_2x_raw.mlpackage"
-fi
 mkdir -p out/Payload
 cp -R "$APP" out/Payload/
 cd out
