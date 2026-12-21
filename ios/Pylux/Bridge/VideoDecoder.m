@@ -1401,6 +1401,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.debugColors"];
         } else if ([k isEqualToString:@"tempOut1080"] || [k isEqualToString:@"px.tempOut1080"]) { // 6370
             [ud2 setBool:([v intValue] != 0) forKey:@"px.tempOut1080"];
+        } else if ([k isEqualToString:@"a61Minimal"] || [k isEqualToString:@"px.a61Minimal"]) { // A61: isolierter Minimal-Rekonstruktionspfad (Temporal direkt auf outW x outH, kein Spatial/Detail/RCAS)
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.a61Minimal"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
             [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
         } else if ([k isEqualToString:@"flowScale"] || [k isEqualToString:@"px.flowScale"]) { // 6331
@@ -5266,6 +5268,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
         BOOL tenBit = (fmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
                        fmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange);
         int dnHdrA51 = (tenBit && _useLinYuv && _p010LinPipe) ? 1 : 0; // A51: HDR-Flag fuer px_denoise (PQ-Flatness; SDR unveraendert)
+        BOOL a61MinA61 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.a61Minimal"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.a61Minimal"] : NO; // A61: isolierter Minimal-Rekonstruktionspfad (Prototyp)
         // 6275: MagicSR kann nur 8-Bit-LDR. Bei HDR-Quellen (PQ/BT.2020) wuerde
         // es die 10-Bit-PQ-Werte quantisieren und die Farben verschieben.
         // Automatisch auf den 10-Bit-MetalFX-Pfad wechseln; abschaltbar.
@@ -5799,6 +5802,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         // damit Descriptor-Ausgabegroesse, outputTexture und _tOut1080 konsistent bleiben.
                         {
                             BOOL wantOut1080A47 = [udTS objectForKey:@"px.tempOut1080"] ? [udTS boolForKey:@"px.tempOut1080"] : YES; // A48: Default 1 (Temporal 1080p + MetalFX Spatial -> Panel/DRS); A47-Default 0 zurueckgenommen
+                            if (a61MinA61) wantOut1080A47 = NO; // A61: MetalFX Temporal direkt von 1080p auf outW x outH (Display/DRS); Spatial-Pass entfaellt
                             _tOut1080 = wantOut1080A47;
                             if (_tScaler && g_a47TOutBuilt != (wantOut1080A47 ? 1 : 0)) { _tScaler = nil; _reactivePrevSwapPending = NO; _tResetPending = YES; }
                         }
@@ -5815,12 +5819,14 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 tdesc.outputTextureFormat = _intermediateFormat;
                                 tdesc.autoExposureEnabled = a45TempAutoExp ? YES : ([udTS objectForKey:@"px.tempAutoExp"] ? [udTS boolForKey:@"px.tempAutoExp"] : YES); // 6369 (6358 Basis) + A45 v4
                                 BOOL reactiveDescOn = [udTS objectForKey:@"px.tempReactive"] ? [udTS boolForKey:@"px.tempReactive"] : NO; // 6380
+                                if (a61MinA61) reactiveDescOn = NO; // A61: Minimalpfad ohne Reactive-Maske
                                 tdesc.reactiveMaskTextureEnabled = reactiveDescOn;
                                 if (reactiveDescOn) { MTLPixelFormat rfmt = tdesc.reactiveMaskTextureFormat; if (rfmt == MTLPixelFormatInvalid) rfmt = MTLPixelFormatR8Unorm; _reactiveFmt = rfmt; tdesc.reactiveMaskTextureFormat = rfmt; [udTS setInteger:(NSInteger)rfmt forKey:@"px.reactiveFmt"]; } // 6380
                                 if ([MTLFXTemporalScalerDescriptor supportsDevice:_device]) _tScaler = [tdesc newTemporalScalerWithDevice:_device];
                                 [udTS setBool:(_tScaler != nil) forKey:@"px.tempScalerOK"];
                                 if (_tScaler) g_a45TALastBuiltA45 = a45TempAutoExp; // A45 v4: gebautes AutoExposure-Flag merken
                                 if (_tScaler) g_a47TOutBuilt = _tOut1080 ? 1 : 0; // A47: gebaute Temporal-Ausgabegroesse merken
+                                if (_tScaler) { [udTS setInteger:sw forKey:@"px.a61TInW"]; [udTS setInteger:sh forKey:@"px.a61TInH"]; [udTS setInteger:(_tOut1080 ? sw : outW) forKey:@"px.a61TOutW"]; [udTS setInteger:(_tOut1080 ? sh : outH) forKey:@"px.a61TOutH"]; } // A61: Laufzeit-Gate Input-/Output-Dimensionen des Temporal-Scalers
                                 if (!_tScaler) _tFailed = YES; // 6360
                                 _tResetPending = YES;
                             }
@@ -6064,6 +6070,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     jitSignF = [udTS objectForKey:@"px.jitSign"] ? [udTS floatForKey:@"px.jitSign"] : 1.0f; // 6366/6369fix
                                     // 6453: Jitter steckt im YUV-Sampling (ein Pfad); Copy-Pass entfaellt
                                     reactiveOn = [udTS objectForKey:@"px.tempReactive"] ? [udTS boolForKey:@"px.tempReactive"] : NO; // 6380
+                                    if (a61MinA61) reactiveOn = NO; // A61: keine Reactive-Paesse im Minimalpfad
                                     BOOL dbgOn0 = [udTS objectForKey:@"px.debugColors"] ? [udTS boolForKey:@"px.debugColors"] : NO; // 6385
                                     if ((reactiveOn || dbgOn0) && _texReactiveMask && _texDebugMask && _mvMaskPipe) { // 6380/6385
                                         if (a23Legacy) {
@@ -6129,8 +6136,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     float jitScaleF = [udTS objectForKey:@"px.tempJitterScale"] ? [udTS floatForKey:@"px.tempJitterScale"] : 1.0f; // 6379
                                     _tScaler.jitterOffsetX = jitOn ? jx * jitSignF * jitScaleF : 0.0f; // 6379
                                     _tScaler.jitterOffsetY = jitOn ? jy * jitSignF * jitScaleF : 0.0f; // 6379
-                                    _tScaler.motionVectorScaleX = 1.0f;
-                                    _tScaler.motionVectorScaleY = 1.0f;
+                                    _tScaler.motionVectorScaleX = 1.0f; // A61: MV bleiben in 1080p-Eingabekoordinaten (colorTexture sw x sh, MV-Textur sw x sh); KEINE Skalierung mit outW/sw
+                                    _tScaler.motionVectorScaleY = 1.0f; // A61: Apple-Semantik = vorherige Position in colorTexture; outputWidth aendert die MV-Einheit nicht
                                     int tResetMode = [udTS objectForKey:@"px.tempResetMode"] ? [udTS integerForKey:@"px.tempResetMode"] : 0; // 6369
                                     _tScaler.reset = (tResetMode == 2) ? YES : (_tResetPending || (tResetMode == 0 && (_prevGmErr > 15.0f) && (_tResetCd <= 0))); // 6369
                                     _tResetPending = NO;
@@ -6386,7 +6393,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         g_gateLowUse6520 = gateLowUse6520; g_gateHighUse6520 = gateHighUse6520; g_gateChromaMix6520 = chromaMix6520;
                       }
                       if (ptOn6525) { PXPT6525Commit6525(cb, 4); cb = [_queue commandBuffer]; } // 6525 Split CB5 Filter/Gate -> CB6 Detail/RCAS
-                      float rcasPrefF6433 = 0.2f; { NSNumber *rcasNumF = [udC objectForKey:@"px.fsr1Sharpness"]; if (rcasNumF) rcasPrefF6433 = [rcasNumF floatValue]; if (rcasPrefF6433 < -0.6f) rcasPrefF6433 = -0.6f; if (rcasPrefF6433 > 1.0f) rcasPrefF6433 = 1.0f; } if (shed6487) rcasPrefF6433 = 1.0f; // 6433/6487
+                      float rcasPrefF6433 = 0.2f; { NSNumber *rcasNumF = [udC objectForKey:@"px.fsr1Sharpness"]; if (rcasNumF) rcasPrefF6433 = [rcasNumF floatValue]; if (rcasPrefF6433 < -0.6f) rcasPrefF6433 = -0.6f; if (rcasPrefF6433 > 1.0f) rcasPrefF6433 = 1.0f; } if (shed6487) rcasPrefF6433 = 1.0f; if (a61MinA61) rcasPrefF6433 = 1.0f; // A61: Minimalpfad ohne Detailmap/Detail/RCAS-Fusion // 6433/6487
                       // 6526 Unified Detail/RCAS: Detailquelle = Piper (frisch) oder Fallback _texRcas (Spatial-Output), HP-Map R16F; Detail/RCAS laeuft immer.
                       BOOL piperFresh6526 = (aiTex && useAmt > 0.001f);
                       BOOL fallbackReady6526 = (!piperFresh6526 && pipAmt > 0.001f);
@@ -6507,6 +6514,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
         if (rcasPref < -0.6f) rcasPref = -0.6f;
         if (rcasPref > 1.0f) rcasPref = 1.0f;
         if (g_shedFrame6487 != 0) rcasPref = 1.0f; // 6487 RCAS unter Druck aus
+        if (a61MinA61) rcasPref = 1.0f; // A61: Minimalpfad ohne separate RCAS-Stufe (Store direkt aus Temporary-/Temporal-Output)
         id<MTLTexture> storeTex = preSharpTex;
         if (fused6433) storeTex = _texFinal; // 6433
         if (rcasPref < 0.999f && !fused6433) { // 6433
