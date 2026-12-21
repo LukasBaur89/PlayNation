@@ -223,12 +223,15 @@ private func computePlan(url: URL, units: MLComputeUnits) -> [String: Any] {
     _ = sem.wait(timeout: .now() + 45)
     return res
 }
-private func writeProbeJSON(_ obj: [String: Any]) {
+private func writeDocJSON(_ name: String, _ obj: [String: Any]) {
     guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-    let url = dir.appendingPathComponent("a64_probe.json")
+    let url = dir.appendingPathComponent(name)
     if let d = try? JSONSerialization.data(withJSONObject: obj, options: []) {
         try? d.write(to: url, options: .atomic)
     }
+}
+private func writeProbeJSON(_ obj: [String: Any]) {
+    writeDocJSON("a64_probe.json", obj)
 }
 
 private func mkTex(_ dev: MTLDevice, _ w: Int, _ h: Int, _ fmt: MTLPixelFormat, _ usage: MTLTextureUsage, _ storage: MTLStorageMode = .shared) -> MTLTexture? {
@@ -1169,8 +1172,11 @@ private func runPipelineSection(modelURL: URL) -> [String: Any] {
     var out: [String: Any] = [:]
     out["note"] = "A64.3 Zwei-Slot Async-ANE-Pipeline; jede Frame: MetalFX Spatial(2732x1537) + Metal-Pre -> async CoreML -> Post+Validierung; keine waitUntilCompleted im Framepfad"
     out["burst"] = pipe.runPhase(name: "burst600", frames: 600, paced: false)
+    writeDocJSON("a64_pipeline_progress.json", out)
     out["paced600"] = pipe.runPhase(name: "paced600_30Hz", frames: 600, paced: true, forcedSkipID: 123)
+    writeDocJSON("a64_pipeline_progress.json", out)
     out["long5min"] = pipe.runPhase(name: "long5min_30Hz", frames: 9000, paced: true)
+    writeDocJSON("a64_pipeline_progress.json", out)
     return out
 }
 
@@ -1204,8 +1210,11 @@ private func runProbe(label: UILabel?) {
     out["configs"] = runModelBench(modelURL: modelURL, inputMA: inputMA, configs: configs)
     DispatchQueue.main.async { label?.text = "CoreML fertig, Metal..." }
     out["metal"] = runMetalSection()
+    out["pipelinePending"] = true
+    writeProbeJSON(out)
     DispatchQueue.main.async { label?.text = "A64.3 Pipeline: burst600 + 600@30Hz + 5 min @30Hz..." }
     out["pipeline"] = runPipelineSection(modelURL: modelURL)
+    out.removeValue(forKey: "pipelinePending")
     out["memEndMB"] = san(probeFootprintMB())
     out["thermalEnd"] = ProcessInfo.processInfo.thermalState.rawValue
     out["done"] = Date().timeIntervalSince1970
