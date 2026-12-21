@@ -3804,7 +3804,7 @@ static NSString *PXFSRShaderSource(void) {
      "    float fl = dot(filt, float3(0.2126, 0.7152, 0.0722));\n"
      "    float flatness = 1.0 - smoothstep(dlo, dhi, abs(l - fl));\n"
      "    float outl = mix(l, fl, amt * flatness);\n"
-     "    dst.write(float4(clamp(c + (outl - l), 0.0, 1.0), 1.0), gid);\n"
+     "    dst.write(float4(max(c + (outl - l), 0.0), 1.0), gid); // A49: HDR-sicher (kein oberes Clamp auf 1.0 = 1000 nits)\n"
      "}\n"
      "\n"
      "// 6276: bilateraler Reiniger gegen Moskito-Rauschen/Blockkanten.\n"
