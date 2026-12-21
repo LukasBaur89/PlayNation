@@ -21,8 +21,11 @@ echo "=== swiftc CoreMLProbe"
 xcrun --sdk iphoneos swiftc -parse-as-library -target arm64-apple-ios18.4 -sdk "$SDK" -O \
   tools/CoreMLProbe/CoreMLProbe.swift -o "$OUT/Payload/CoreMLProbe.app/CoreMLProbe" \
   -framework UIKit -framework Foundation -framework CoreML -framework QuartzCore -framework Metal
-echo "=== coremlcompiler"
+echo "=== coremlcompiler (main + zero-identity)"
 xcrun coremlcompiler compile tools/CoreMLProbe/A64ResidualV0.mlpackage "$OUT/Payload/CoreMLProbe.app/"
+xcrun coremlcompiler compile tools/CoreMLProbe/A64ResidualV0_zero.mlpackage "$OUT/Payload/CoreMLProbe.app/"
+cp tools/CoreMLProbe/A64RealLuma1920x1080.raw "$OUT/Payload/CoreMLProbe.app/"
+cp tools/CoreMLProbe/A64RealLuma1920x1080.json "$OUT/Payload/CoreMLProbe.app/"
 ls -la "$OUT/Payload/CoreMLProbe.app/"
 cat > "$OUT/Payload/CoreMLProbe.app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

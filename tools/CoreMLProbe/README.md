@@ -21,11 +21,20 @@ und den ersten Kandidaten `A64ResidualV0.mlpackage`.
 - 10-min-Lauf: >= 29,5 Unique FPS, Thermal nicht relevant hoeher als Spatial-Baseline, EDR stabil.
 
 ## Probe-App
-- `CoreMLProbe.swift`: laedt `A64ResidualV0.mlmodelc`, erzeugt synthetischen Input `[1,5,540,960]`,
-  misst fuer `.cpuAndNeuralEngine`, `.all`, `.cpuOnly`: Ladezeit, erste Prediction, Warm-up (10),
-  dann bis 500 Prediction-Laeufe (Abbruch nach 8 s, min. 25), P50/P95/min/max, Speicher-Footprint,
-  Thermal; `MLComputePlan`-Zuordnung (Ops -> ane/gpu/cpu/none). Ergebnis: `Documents/a64_probe.json`.
-- Build: `ci/build_coremlprobe.sh` via Workflow `coremlprobe.yml` (swiftc + coremlcompiler, keine Xcode-Projektdatei).
+- `CoreMLProbe.swift` (A64.2): vollstaendiger Metal-Datenpfad auf echtem Frame-Inhalt
+  (`A64RealLuma1920x1080.raw` aus dataset3/ref/f043.png, als 10-Bit-limited P010-Code in r16Unorm):
+  - Pre-Kernel `a64_pre`: 2x2-Pixel-Unshuffle 1920x1080 -> 4 Kanaele [960x540] fp16 + bilineare Spatial-Guidance.
+  - CoreML `A64ResidualV0.mlpackage` -> `[1,5,540,960]` (4 Residualkanaele + Maske).
+  - Post-Kernel `a64_post`: Pixel-Shuffle der 4 Residuen auf 1920x1080, bilinear auf 2732x1537, Maske,
+    `base + clamp(res)*mask`; Spatial-Basis als `rgba16Float`, Chroma/PQ bleiben unberuehrt.
+  - Tests: Pre-Unshuffle-Exaktheit (echtes Frame, synthetischer Impuls/Kante/1px-Schachbrett), Post-Injektion
+    (Konstante, lokalisierter Impuls, alternierendes Muster), Null-Modell-Identitaet
+    (`A64ResidualV0_zero.mlpackage`, tail=0 -> Residuum 0, Maske 0.5 -> Ausgang == Spatial), Latenz.
+- Zusaetzlich CoreML-Benchmark fuer `.cpuAndNeuralEngine`, `.all`, `.cpuOnly` (Ladezeit, erste Prediction,
+  Warm-up 10, bis 500 Laeufe / 8 s, P50/P95/min/max, Speicher, Thermal, MLComputePlan-Ops->Device).
+- Ergebnis: `Documents/a64_probe.json`.
+- Build: `ci/build_coremlprobe.sh` via `playnation.yml` Job `probe` (`build_num=probe`), swiftc +
+  coremlcompiler (main + zero), kein Xcode-Projekt/Shipping-Target.
 
 ## Datenquellen (A64.0, geplant; Lizenzen zu dokumentieren)
 - Singularity (Blender Studio, CC BY 4.0) - 4K-HDR-Referenz.

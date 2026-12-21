@@ -1,0 +1,8 @@
+{
+ "source": "dataset3/ref/f043.png",
+ "width": 1920,
+ "height": 1080,
+ "format": "gray8 raw luma, per-row",
+ "bytes": 2073600,
+ "note": "real-frame luma content for A64.2 CoreMLProbe (no GTA6 holdout); probe converts to 10-bit limited-range r16Unorm"
+}
