@@ -3789,6 +3789,7 @@ static NSString *PXFSRShaderSource(void) {
      "                       constant float &amt [[buffer(1)]],\n"
      "                       constant float &dlo [[buffer(2)]],\n"
      "                       constant float &dhi [[buffer(3)]],\n"
+     "                       constant int &hdrMode [[buffer(4)]],\n"
      "                       uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -3802,7 +3803,14 @@ static NSString *PXFSRShaderSource(void) {
      "    float3 filt = t * 0.25;\n"
      "    float l = dot(c, float3(0.2126, 0.7152, 0.0722));\n"
      "    float fl = dot(filt, float3(0.2126, 0.7152, 0.0722));\n"
-     "    float flatness = 1.0 - smoothstep(dlo, dhi, abs(l - fl));\n"
+     "    float flatness; // A51: HDR-Flatness in PQ-Domaene (perzeptuell), SDR unveraendert linear\n"
+     "    if (hdrMode != 0) {\n"
+     "        float nl = px_pq_oetf(l);\n"
+     "        float nf = px_pq_oetf(fl);\n"
+     "        flatness = 1.0 - smoothstep(1.0 / 876.0, 4.0 / 876.0, abs(nl - nf)); // A51: PQ-Codeabstand-Heuristik (an 10-Bit-P010-Limited 64..940 angelehnt, keine exakte Y'-Rekonstruktion)\n"
+     "    } else {\n"
+     "        flatness = 1.0 - smoothstep(dlo, dhi, abs(l - fl));\n"
+     "    }\n"
      "    float outl = mix(l, fl, amt * flatness);\n"
      "    dst.write(float4(max(c + (outl - l), 0.0), 1.0), gid); // A49: HDR-sicher (kein oberes Clamp auf 1.0 = 1000 nits)\n"
      "}\n"
@@ -5256,6 +5264,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
         OSType fmt = CVPixelBufferGetPixelFormatType(src);
         BOOL tenBit = (fmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
                        fmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange);
+        int dnHdrA51 = (tenBit && _useLinYuv && _p010LinPipe) ? 1 : 0; // A51: HDR-Flag fuer px_denoise (PQ-Flatness; SDR unveraendert)
         // 6275: MagicSR kann nur 8-Bit-LDR. Bei HDR-Quellen (PQ/BT.2020) wuerde
         // es die 10-Bit-PQ-Werte quantisieren und die Farben verschieben.
         // Automatisch auf den 10-Bit-MetalFX-Pfad wechseln; abschaltbar.
@@ -5406,6 +5415,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             [enc setBytes:&a1 length:sizeof(a1) atIndex:1];
             [enc setBytes:&dnLo length:sizeof(dnLo) atIndex:2];
             [enc setBytes:&dnHi length:sizeof(dnHi) atIndex:3];
+            [enc setBytes:&dnHdrA51 length:sizeof(dnHdrA51) atIndex:4];
             [self dispatch:enc pipe:_dnPipe w:sw h:sh];
             [enc endEncoding];
             srcTex = _texDn;
@@ -5419,6 +5429,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 [enc setBytes:&a2 length:sizeof(a2) atIndex:1];
                 [enc setBytes:&dnLo length:sizeof(dnLo) atIndex:2];
                 [enc setBytes:&dnHi length:sizeof(dnHi) atIndex:3];
+                [enc setBytes:&dnHdrA51 length:sizeof(dnHdrA51) atIndex:4];
                 [self dispatch:enc pipe:_dnPipe w:sw h:sh];
                 [enc endEncoding];
                 srcTex = _texDn2;
@@ -7131,6 +7142,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 [enc setBytes:&o1 length:sizeof(o1) atIndex:1];
                 [enc setBytes:&dnLo length:sizeof(dnLo) atIndex:2];
                 [enc setBytes:&dnHi length:sizeof(dnHi) atIndex:3];
+                [enc setBytes:&dnHdrA51 length:sizeof(dnHdrA51) atIndex:4];
                 [self dispatch:enc pipe:_dnPipe w:storeW h:storeH];
                 [enc endEncoding];
                 storeTex = _texDnOut;
@@ -7144,6 +7156,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     [enc setBytes:&o2 length:sizeof(o2) atIndex:1];
                     [enc setBytes:&dnLo length:sizeof(dnLo) atIndex:2];
                     [enc setBytes:&dnHi length:sizeof(dnHi) atIndex:3];
+                    [enc setBytes:&dnHdrA51 length:sizeof(dnHdrA51) atIndex:4];
                     [self dispatch:enc pipe:_dnPipe w:storeW h:storeH];
                     [enc endEncoding];
                     storeTex = _texDnOut2;
