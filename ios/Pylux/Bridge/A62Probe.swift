@@ -24,12 +24,6 @@ private func a62pct(_ a: [Double], _ p: Double) -> Double {
     return s[i]
 }
 
-private func a62threadCpuMs() -> Double {
-    var ts = timespec()
-    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts)
-    return Double(ts.tv_sec) * 1000.0 + Double(ts.tv_nsec) / 1_000_000.0
-}
-
 private func a62attrs(_ a: [String: any Sendable]) -> [String: String] {
     var out: [String: String] = [:]
     for (k, v) in a {
@@ -108,33 +102,48 @@ private func a62flowStats(_ pb: CVPixelBuffer, step: Int) -> [String: Any] {
     let fmt = CVPixelBufferGetPixelFormatType(pb)
     if w <= 0 || h <= 0 { return [:] }
     let isTwo = (fmt == kCVPixelFormatType_TwoComponent32Float)
+    let isTwoH = (fmt == OSType(0x32433068)) // '2C0h' = TwoComponent16Half: VT-OpticalFlow-Output (1/8-Auflösung)
     let isFour = (fmt == kCVPixelFormatType_128RGBAFloat)
-    if !isTwo && !isFour { return ["err": "unknown flow fmt \(a62fourcc(fmt))"] }
-    let comps = isTwo ? 2 : 4
+    if !isTwo && !isTwoH && !isFour { return ["err": "unknown flow fmt \(a62fourcc(fmt))"] }
     CVPixelBufferLockBaseAddress(pb, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
     guard let base = CVPixelBufferGetBaseAddress(pb) else { return [:] }
     var sx = 0.0, sy = 0.0, sm = 0.0
     var n = 0.0
     var mags: [Double] = []
-    var y = 0
-    while y < h {
-        let row = base.advanced(by: y * bpr).assumingMemoryBound(to: Float.self)
-        var x = 0
-        while x < w {
-            let fx = Double(row[x * comps])
-            let fy = Double(row[x * comps + 1])
-            if fx.isFinite && fy.isFinite {
-                sx += fx
-                sy += fy
-                let m = (fx * fx + fy * fy).squareRoot()
-                sm += m
-                mags.append(m)
-                n += 1
-            }
-            x += step
+    func acc(_ fx: Double, _ fy: Double) {
+        if fx.isFinite && fy.isFinite {
+            sx += fx
+            sy += fy
+            let m = (fx * fx + fy * fy).squareRoot()
+            sm += m
+            mags.append(m)
+            n += 1
         }
-        y += step
+    }
+    if isTwoH {
+        var y = 0
+        while y < h {
+            let row = base.advanced(by: y * bpr).assumingMemoryBound(to: Float16.self)
+            var x = 0
+            while x < w {
+                acc(Double(Float(row[x * 2])), Double(Float(row[x * 2 + 1])))
+                x += step
+            }
+            y += step
+        }
+    } else {
+        let comps = isTwo ? 2 : 4
+        var y = 0
+        while y < h {
+            let row = base.advanced(by: y * bpr).assumingMemoryBound(to: Float.self)
+            var x = 0
+            while x < w {
+                acc(Double(row[x * comps]), Double(row[x * comps + 1]))
+                x += step
+            }
+            y += step
+        }
     }
     return ["n": Int(n),
             "meanX": a62san(n > 0 ? sx / n : 0),
@@ -186,6 +195,15 @@ private func a62makePattern(w: Int, h: Int, fmt: OSType, dx: Int, dy: Int) -> CV
                     row.advanced(by: x).storeBytes(of: UInt8(v * 255.0), as: UInt8.self)
                 } else if bpp == 2 {
                     row.advanced(by: x * 2).storeBytes(of: UInt16(v * 65535.0), as: UInt16.self)
+                } else if bpp == 8 {
+                    // 64RGBAHalf ('RGhA'): 4x Float16 (Luma, Luma, Luma, 1.0)
+                    let h = Float16(v).bitPattern
+                    let one = Float16(1.0).bitPattern
+                    let p = row.advanced(by: x * 8)
+                    p.storeBytes(of: h, as: UInt16.self)
+                    p.storeBytes(of: h, toByteOffset: 2, as: UInt16.self)
+                    p.storeBytes(of: h, toByteOffset: 4, as: UInt16.self)
+                    p.storeBytes(of: one, toByteOffset: 6, as: UInt16.self)
                 }
             }
         }
@@ -227,18 +245,22 @@ private let a62visionQueue = DispatchQueue(label: "px.a62.vision", qos: .utility
 private func a62visionTest(prev: CVPixelBuffer, cur: CVPixelBuffer, accuracy: Int) -> [String: Any] {
     var out: [String: Any] = ["accuracy": accuracy]
     let tracker = VisionFlowTracker()
+    // TrackOpticalFlowRequest ist ein Stream-Tracker: der erste Aufruf (nur prev) liefert
+    // typischerweise noch keinen Flow (nil) und dient nur als Referenzframe; der zweite
+    // Aufruf auf cur liefert den Flow prev->cur.
     let t0 = CACurrentMediaTime()
-    guard let f1 = tracker.flow(from: prev, accuracy: accuracy) else { out["err"] = "first flow nil"; return out }
+    let f1 = tracker.flow(from: prev, accuracy: accuracy)
     let t1 = CACurrentMediaTime()
-    guard let f2 = tracker.flow(from: cur, accuracy: accuracy) else { out["err"] = "second flow nil"; return out }
+    let f2 = tracker.flow(from: cur, accuracy: accuracy)
     let t2 = CACurrentMediaTime()
     out["firstMs"] = a62san((t1 - t0) * 1000.0)
     out["secondMs"] = a62san((t2 - t1) * 1000.0)
+    out["firstNil"] = (f1 == nil)
+    guard let f2 else { out["err"] = "second flow nil"; return out }
     out["gridW"] = CVPixelBufferGetWidth(f2)
     out["gridH"] = CVPixelBufferGetHeight(f2)
     out["fmt"] = a62fourcc(CVPixelBufferGetPixelFormatType(f2))
     out["stats"] = a62flowStats(f2, step: 1)
-    _ = f1
     return out
 }
 
@@ -436,16 +458,13 @@ private func a62lsrAttempt(w: Int, h: Int, scale: Float, src: CVPixelBuffer, n: 
         }
         let params = VTLowLatencySuperResolutionScalerParameters(sourceFrame: fSrc, destinationFrame: fDst)
         let t0 = CACurrentMediaTime()
-        let c0 = a62threadCpuMs()
         do {
             _ = try await proc.process(parameters: params)
         } catch {
             out["err"] = "process: \(error)"
             break
         }
-        let c1 = a62threadCpuMs()
         times.append((CACurrentMediaTime() - t0) * 1000.0)
-        if i == 0 { out["firstThreadCpuMs"] = a62san(c1 - c0) }
     }
     out["n"] = times.count
     out["p50ms"] = a62san(a62pct(times, 0.5))
@@ -497,6 +516,7 @@ private func a62lsrSection(src: CVPixelBuffer, outW: Int, outH: Int) async -> [S
 @available(iOS 26.0, *)
 private func a62run(prev: CVPixelBuffer, cur: CVPixelBuffer, outW: Int, outH: Int, accuracy: Int) async -> [String: Any] {
     var out: [String: Any] = [:]
+    out["probeVer"] = 2
     out["t"] = Date().timeIntervalSince1970
     out["ios"] = ProcessInfo.processInfo.operatingSystemVersionString
     out["outW"] = outW
@@ -523,8 +543,27 @@ private func a62run(prev: CVPixelBuffer, cur: CVPixelBuffer, outW: Int, outH: In
         } else {
             of["cfg1080"] = "nil"
         }
-        of["real1080_quality"] = await a62benchFlow(label: "real1080_quality", prev: prev, cur: cur, n: 6, quality: .quality, revision: rev)
-        of["real1080_normal"] = await a62benchFlow(label: "real1080_normal", prev: prev, cur: cur, n: 4, quality: .normal, revision: rev)
+        // VT Optical Flow akzeptiert nur 64RGBAHalf ('RGhA'); P010/x420 vorher dorthin konvertieren.
+        var vtPrev: CVPixelBuffer = prev
+        var vtCur: CVPixelBuffer = cur
+        if let c = VTOpticalFlowConfiguration(frameWidth: 1920, frameHeight: 1080, qualityPrioritization: .quality, revision: rev) {
+            let srcFmt = CVPixelBufferGetPixelFormatType(prev)
+            of["vtSrcFmt"] = a62fourcc(srcFmt)
+            of["vtSrcFmtSupported"] = c.supportedPixelFormats.contains(srcFmt)
+            if !c.supportedPixelFormats.contains(srcFmt) {
+                let prefer: [OSType] = [OSType(0x52476841)]
+                if let f = a62pickFormat(c.supportedPixelFormats, prefer: prefer),
+                   let p2 = a62convert(prev, w: 1920, h: 1080, fmt: f),
+                   let c2 = a62convert(cur, w: 1920, h: 1080, fmt: f) {
+                    vtPrev = p2; vtCur = c2
+                    of["vtConverted"] = "\(a62fourcc(srcFmt))->\(a62fourcc(f))"
+                } else {
+                    of["vtConverted"] = "failed"
+                }
+            }
+        }
+        of["real1080_quality"] = await a62benchFlow(label: "real1080_quality", prev: vtPrev, cur: vtCur, n: 6, quality: .quality, revision: rev)
+        of["real1080_normal"] = await a62benchFlow(label: "real1080_normal", prev: vtPrev, cur: vtCur, n: 4, quality: .normal, revision: rev)
         var prev540: CVPixelBuffer? = nil
         var cur540: CVPixelBuffer? = nil
         if let c540 = VTOpticalFlowConfiguration(frameWidth: 960, frameHeight: 540, qualityPrioritization: .quality, revision: rev) {
