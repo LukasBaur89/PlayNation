@@ -881,18 +881,18 @@ private final class A64Pipeline {
             phase.lock.lock(); phase.framesCompleted += 1; phase.inFlight -= 1; phase.lock.unlock()
             phase.done.leave(); return
         }
+        var sc = scale
         var buf: MTLBuffer = slot.postCopyBuf
         var outputKeep: MLFeatureProvider? = output
-        if scale > 0.0, let o = output, let ma = o.featureValue(for: "output")?.multiArrayValue,
+        if sc > 0.0, let o = output, let ma = o.featureValue(for: "output")?.multiArrayValue,
            ma.dataType == .float16, ma.count == 5 * A64_LOW_PLANE,
            let nb = dev.makeBuffer(bytesNoCopy: ma.dataPointer, length: A64_BUF_BYTES, options: .storageModeShared, deallocator: nil) {
             buf = nb
-        } else if scale > 0.0 {
+        } else if sc > 0.0 {
             // Output unerwartet ungueltig -> sicherer Fallback: reines Spatial
-            scale = 0.0
+            sc = 0.0
             outputKeep = nil
         }
-        var sc = scale
         mtl.dispatch(cb, pPost, A64_OUT_W, A64_OUT_H) { e in
             e.setBuffer(buf, offset: 0, index: 0)
             e.setTexture(slot.spatialBase, index: 0)
@@ -933,7 +933,7 @@ private final class A64Pipeline {
         if phase.predsInFlight > phase.maxPredsInFlight { phase.maxPredsInFlight = phase.predsInFlight }
         phase.lock.unlock()
         let opts = self.predOpts
-        model.prediction(from: slot.provider, options: opts) { [weak self] output, error in
+        model.prediction(from: slot.provider, options: opts, completionHandler: { [weak self] output, error in
             let t1 = CACurrentMediaTime()
             guard let self else { return }
             phase.lock.lock()
@@ -963,7 +963,7 @@ private final class A64Pipeline {
             } else {
                 self.encodePost(slot: slot, output: output, scale: 0.12, phase: phase, arrival: arrival, tPredStart: t0, tPredDone: t1, preGpuMs: preGpuMs)
             }
-        }
+        })
     }
 
     private func scheduleSlot(id: Int, slotIdx: Int, phase: A64Phase, arrival: Double) {

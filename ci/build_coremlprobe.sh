@@ -17,7 +17,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT/Payload/CoreMLProbe.app"
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 echo "=== SDK: $SDK"
-echo "=== swiftc CoreMLProbe"
+echo "=== CoreMLProbe"
 xcrun --sdk iphoneos swiftc -parse-as-library -target arm64-apple-ios18.4 -sdk "$SDK" -O \
   tools/CoreMLProbe/CoreMLProbe.swift -o "$OUT/Payload/CoreMLProbe.app/CoreMLProbe" \
   -framework UIKit -framework Foundation -framework CoreML -framework QuartzCore -framework Metal -framework MetalFX
