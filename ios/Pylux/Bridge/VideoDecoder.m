@@ -5029,6 +5029,7 @@ static int g_a62StateA62 = 0; // A62: 0=idle/armbar, 1=Probe laeuft
 extern void PXA622ProbeRun(CVPixelBufferRef prevPB, CVPixelBufferRef curPB, int32_t outW, int32_t outH); // A62.2: diagnostische hierarchische Metal-Motion-Engine, kein Renderpfad-Einfluss
 static CVPixelBufferRef g_a622PrevSrc = NULL; // A62.2: voriges Quellframe (retained) fuer den Paar-Probe-Lauf
 static int g_a622StateA622 = 0; // A62.2: 0=idle/armbar, 1=Probe laeuft
+static int g_a622SkipA622 = 0; // A62.2: 1 Renderframe ueberspringen -> prev/cur stammen aus verschiedenen Unique-Frames
 
 static int64_t g_lastFlowSubmitFrame_6445 = -1000; // 6445 (vor submitVisionFlow deklariert)
 static double g_lastStage1Ms6458 = 0; // 6458 Mirror fuer Submit-Gate
@@ -5300,15 +5301,20 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             BOOL a622ProbeOn = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.a622Probe"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.a622Probe"] : NO;
             if (a622ProbeOn) {
                 if (g_a622PrevSrc) {
-                    CVPixelBufferRef prevA622 = g_a622PrevSrc; g_a622PrevSrc = NULL;
-                    g_a622StateA622 = 1;
-                    PXA622ProbeRun(prevA622, src, (int32_t)outW, (int32_t)outH);
-                    CVPixelBufferRelease(prevA622);
+                    if (g_a622SkipA622 > 0) {
+                        g_a622SkipA622--;
+                    } else {
+                        CVPixelBufferRef prevA622 = g_a622PrevSrc; g_a622PrevSrc = NULL;
+                        g_a622StateA622 = 1;
+                        PXA622ProbeRun(prevA622, src, (int32_t)outW, (int32_t)outH);
+                        CVPixelBufferRelease(prevA622);
+                    }
                 } else {
                     g_a622PrevSrc = (CVPixelBufferRef)CVPixelBufferRetain(src);
+                    g_a622SkipA622 = 1;
                 }
             } else if (g_a622PrevSrc) {
-                CVPixelBufferRelease(g_a622PrevSrc); g_a622PrevSrc = NULL;
+                CVPixelBufferRelease(g_a622PrevSrc); g_a622PrevSrc = NULL; g_a622SkipA622 = 0;
             }
         }
         // 6275: MagicSR kann nur 8-Bit-LDR. Bei HDR-Quellen (PQ/BT.2020) wuerde

@@ -60,6 +60,7 @@ kernel void a622_search0(texture2d<float, access::sample> prevT [[texture(0)]],
                          constant uint2 &gsize [[buffer(0)]],
                          constant float2 &scale [[buffer(1)]],
                          constant float &radius [[buffer(2)]],
+                         constant float &penalty [[buffer(3)]],
                          uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= gsize.x || gid.y >= gsize.y) return;
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
@@ -73,7 +74,7 @@ kernel void a622_search0(texture2d<float, access::sample> prevT [[texture(0)]],
         }
     }
     int R = int(radius + 0.5);
-    float bestErr = 1e9;
+    float bestCost = 1e9;
     float2 best = float2(0.0);
     for (int dy = -R; dy <= R; dy++) {
         for (int dx = -R; dx <= R; dx++) {
@@ -85,7 +86,8 @@ kernel void a622_search0(texture2d<float, access::sample> prevT [[texture(0)]],
                     err += abs(cw[(j + 2) * 5 + (i + 2)] - pr);
                 }
             }
-            if (err < bestErr) { bestErr = err; best = d; }
+            float cost = err + penalty * (abs(float(dx)) + abs(float(dy)));
+            if (cost < bestCost) { bestCost = cost; best = d; }
         }
     }
     flowOut.write(float4(best * scale, 0.0, 1.0), gid);
@@ -114,8 +116,8 @@ kernel void a622_search1(texture2d<float, access::sample> prevT [[texture(0)]],
     }
     float bestErr = 1e9;
     float2 best = base;
-    for (int dy = -2; dy <= 2; dy++) {
-        for (int dx = -2; dx <= 2; dx++) {
+    for (int dy = -3; dy <= 3; dy++) {
+        for (int dx = -3; dx <= 3; dx++) {
             float2 d = base + float2(float(dx), float(dy));
             float err = 0.0;
             for (int j = -2; j <= 2; j++) {
@@ -429,9 +431,11 @@ final class A622Engine {
         var g0 = SIMD2<UInt32>(UInt32(a622L0W), UInt32(a622L0H))
         var scale0 = SIMD2<Float>(Float(a622L2W) / Float(a622L0W), Float(a622L2H) / Float(a622L0H))
         var radius: Float = 4.0
+        var pen0: Float = 0.02
         ck(cb, pSearch0, a622L0W, a622L0H) { e in
             e.setTexture(self.prevL0, index: 0); e.setTexture(self.curL0, index: 1); e.setTexture(self.flowL0, index: 2)
             e.setBytes(&g0, length: 8, index: 0); e.setBytes(&scale0, length: 8, index: 1); e.setBytes(&radius, length: 4, index: 2)
+            e.setBytes(&pen0, length: 4, index: 3)
         }
         var g1 = SIMD2<UInt32>(UInt32(a622L1W), UInt32(a622L1H))
         var scale1 = SIMD2<Float>(Float(a622L2W) / Float(a622L1W), Float(a622L2H) / Float(a622L1H))
@@ -499,6 +503,30 @@ final class A622Engine {
         }
         return buf
     }
+
+    func readRG(_ tex: MTLTexture, _ w: Int, _ h: Int) -> [Float] {
+        var buf = [Float](repeating: 0, count: w * h * 2)
+        buf.withUnsafeMutableBytes { raw in
+            if let p = raw.baseAddress {
+                tex.getBytes(p, bytesPerRow: w * 8, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            }
+        }
+        return buf
+    }
+}
+
+private func a622meanRG(_ px: [Float], _ w: Int, _ h: Int) -> [Double] {
+    let m = 3
+    if w <= 2 * m || h <= 2 * m { return [0.0, 0.0] }
+    var sx = 0.0, sy = 0.0, n = 0.0
+    for y in m..<(h - m) {
+        for x in m..<(w - m) {
+            let o = (y * w + x) * 2
+            sx += Double(px[o]); sy += Double(px[o + 1]); n += 1
+        }
+    }
+    let d = max(1.0, n)
+    return [a622san(sx / d), a622san(sy / d)]
 }
 
 // Statistik ueber den inneren Bereich des 240x135-Grids (Rand 6 px ausgeschlossen).
@@ -545,16 +573,34 @@ private func a622gridError(_ px: [Float], ex: Double, ey: Double, w: Int = a622L
     return ["meanErrPx": a622san(se / n), "p50ErrPx": a622san(a622pct(errs, 0.5)), "p95ErrPx": a622san(a622pct(errs, 0.95))]
 }
 
+private func a622hash2(_ ix: Int, _ iy: Int, _ seed: Int) -> Double {
+    var h = UInt32(truncatingIfNeeded: ix &* 374761393 &+ iy &* 668265263 &+ seed &* 982451653)
+    h = (h ^ (h >> 13)) &* 1274126177
+    h ^= h >> 16
+    return Double(h & 0xffff) / 65535.0
+}
+
+private func a622vnoise(_ x: Int, _ y: Int, _ cell: Int, _ seed: Int) -> Double {
+    let gx = Int(floor(Double(x) / Double(cell)))
+    let gy = Int(floor(Double(y) / Double(cell)))
+    let fx = Double(x) / Double(cell) - Double(gx)
+    let fy = Double(y) / Double(cell) - Double(gy)
+    let sx = fx * fx * (3.0 - 2.0 * fx)
+    let sy = fy * fy * (3.0 - 2.0 * fy)
+    let a = a622hash2(gx, gy, seed)
+    let b = a622hash2(gx + 1, gy, seed)
+    let c = a622hash2(gx, gy + 1, seed)
+    let d = a622hash2(gx + 1, gy + 1, seed)
+    let top = a + (b - a) * sx
+    let bot = c + (d - c) * sx
+    return top + (bot - top) * sy
+}
+
+// Nicht-periodische Mehrskalen-Textur (Value-Noise) statt ebener Wellen (keine Symmetrie-Mehrdeutigkeiten).
 private func a622patValue(_ x: Int, _ y: Int, _ seed: Int) -> Double {
-    let fx = Double(x), fy = Double(y)
-    var v = 0.5 + 0.20 * sin(fx * 0.043 + Double(seed) * 1.7) * cos(fy * 0.037)
-    v += 0.14 * sin((fx - fy) * 0.071)
-    v += 0.10 * sin(fx * 0.113 + fy * 0.061)
-    var hsh = UInt32(truncatingIfNeeded: x &* 374761393 &+ y &* 668265263 &+ seed &* 982451653)
-    hsh = (hsh ^ (hsh >> 13)) &* 1274126177
-    hsh ^= hsh >> 16
-    v += (Double(hsh & 0xffff) / 65535.0 - 0.5) * 0.05
-    return min(1.0, max(0.0, v))
+    let v = 0.45 * a622vnoise(x, y, 64, seed) + 0.30 * a622vnoise(x, y, 16, seed + 11)
+          + 0.20 * a622vnoise(x, y, 4, seed + 23) + 0.05 * a622hash2(x, y, seed + 37)
+    return min(1.0, max(0.0, v * 0.8 + 0.1))
 }
 
 // Synthetisches P010-Frame: Muster(x-dx, y-dy) mit Wrap (Objekt bewegt sich +dx/+dy von prev nach cur).
@@ -691,9 +737,11 @@ private func a622run(prev: CVPixelBuffer, cur: CVPixelBuffer, outW: Int, outH: I
 
     // 1) Synthetische Bewegungstests + Scene-Cut (CVMetalTexture-Refs bis Ende der Schleife halten)
     var syn: [String: Any] = [:]
-    if let a = a622makeSynth(dx: 0, dy: 0, seed: 1), let bS = a622makeSynth(dx: 24, dy: 12, seed: 1),
-       let bL = a622makeSynth(dx: 96, dy: 64, seed: 1), let bU = a622makeSynth(dx: 0, dy: 0, seed: 7) {
+    if let a = a622makeSynth(dx: 0, dy: 0, seed: 1), let b8 = a622makeSynth(dx: 8, dy: 4, seed: 1),
+       let b24 = a622makeSynth(dx: 24, dy: 12, seed: 1), let b48 = a622makeSynth(dx: 48, dy: 24, seed: 1),
+       let b96 = a622makeSynth(dx: 96, dy: 64, seed: 1), let bU = a622makeSynth(dx: 0, dy: 0, seed: 7) {
         var holds: [(CVMetalTexture, MTLTexture)] = []
+        var grids: [String: [Float]] = [:]
         func runSyn(_ p: CVPixelBuffer, _ c: CVPixelBuffer, _ key: String, _ ex: Double, _ ey: Double, _ withErr: Bool) {
             guard let tp = eng.lumaTexture(p), let tc = eng.lumaTexture(c), let cb = eng.queue.makeCommandBuffer() else {
                 syn[key] = ["err": "luma/cb"]; return
@@ -702,15 +750,35 @@ private func a622run(prev: CVPixelBuffer, cur: CVPixelBuffer, outW: Int, outH: I
             eng.encodeCore(cb, prevY: tp.1, curY: tc.1)
             cb.commit(); cb.waitUntilCompleted()
             let px = eng.readGrid(eng.gridPost)
+            grids[key] = px
             var r = a622gridStats(px)
             if withErr { r["error"] = a622gridError(px, ex: ex, ey: ey) }
+            let l0 = eng.readRG(eng.flowL0, a622L0W, a622L0H)
+            let l1 = eng.readRG(eng.flowL1, a622L1W, a622L1H)
+            r["L0meanL2px"] = a622meanRG(l0, a622L0W, a622L0H)
+            r["L1meanL2px"] = a622meanRG(l1, a622L1W, a622L1H)
             syn[key] = r
         }
-        runSyn(a, bS, "shift_24_12", -24.0, -12.0, true)   // +24/+12 bewegt -> cur->prev = (-24,-12) px
-        runSyn(a, bL, "shift_96_64", -96.0, -64.0, true)   // +96/+64 bewegt -> cur->prev = (-96,-64) px
+        runSyn(a, b8, "shift_8_4", -8.0, -4.0, true)
+        runSyn(a, b24, "shift_24_12", -24.0, -12.0, true)
+        runSyn(a, b48, "shift_48_24", -48.0, -24.0, true)
+        runSyn(a, b96, "shift_96_64", -96.0, -64.0, true)
         runSyn(a, bU, "scene_cut_unrelated", 0.0, 0.0, false)
         runSyn(a, a, "static_identical", 0.0, 0.0, false)
         _ = holds.count
+        // Vision auf denselben synthetischen Paaren (Vergleich Bewegungsrichtung/-groesse)
+        var vcSyn: [String: Any] = [:]
+        for (key, curB) in [("shift_24_12", b24), ("shift_96_64", b96)] {
+            let vis = await a622visionOnQueue(prev: a, cur: curB, accuracy: accuracy)
+            if vis["err"] == nil, let g = grids[key] {
+                var c = a622compare(engineGrid: g, vision: vis)
+                c["visionMs"] = (vis["ms"] as? Double) ?? -1.0
+                vcSyn[key] = c
+            } else {
+                vcSyn[key] = ["err": vis["err"] ?? "vision failed"]
+            }
+        }
+        out["visionSynthetic"] = vcSyn
     } else {
         syn["err"] = "synthetic buffer allocation failed"
     }
