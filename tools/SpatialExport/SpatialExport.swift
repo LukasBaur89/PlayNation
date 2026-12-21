@@ -50,10 +50,10 @@ kernel void exp_pack_rgb10(texture2d<float, access::read> tex [[texture(0)]],
 kernel void exp_selftest_write(texture2d<float, access::write> tex [[texture(0)]], uint gid [[thread_position_in_grid]]) {
     if (gid > 3) return;
     float4 c = float4(0.0);
-    if (gid == 0) c = float4(1, 0, 0, 1);       // Rot
-    else if (gid == 1) c = float4(0, 1, 0, 0);  // Gruen
-    else if (gid == 2) c = float4(0, 0, 1, 0);  // Blau
-    else c = float4(0, 0, 0, 1);                // Alpha
+    if (gid == 0) c = float4(1, 0, 0, 1);       // Rot + Alpha voll
+    else if (gid == 1) c = float4(0, 1, 0, 1);  // Gruen + Alpha voll
+    else if (gid == 2) c = float4(0, 0, 1, 1);  // Blau + Alpha voll
+    else c = float4(0, 0, 0, 1);                // Schwarz + Alpha voll
     tex.write(c, uint2(gid, 0));
 }
 kernel void exp_selftest_pack(texture2d<float, access::read> tex [[texture(0)]],
@@ -97,7 +97,7 @@ private func runExport() {
         dispatch(stCb, pSp, 4, 1) { e in e.setTexture(stTex, index: 0); e.setBuffer(stBuf, offset: 0, index: 0) }
         stCb.commit(); stCb.waitUntilCompleted()
         let sp = stBuf.contents().bindMemory(to: UInt32.self, capacity: 4)
-        let expected: [UInt32] = [1023, (1023 << 10), (1023 << 20), (3 << 30)]
+        let expected: [UInt32] = [1023 | (3 << 30), (1023 << 10) | (3 << 30), (1023 << 20) | (3 << 30), (3 << 30)]
         var selfTestOk = true
         for i in 0..<4 { if sp[i] != expected[i] { selfTestOk = false } }
         meta["channel_selftest"] = ["passed": selfTestOk, "raw_hex": (0..<4).map { String(format: "0x%08X", sp[$0]) },
