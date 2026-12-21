@@ -60,58 +60,37 @@ kernel void a64_pre(texture2d<float, access::read> luma [[texture(0)]],
     outBuf[4 * plane + o] = half(g);
 }
 
-inline float a64_res_at(const device half *inBuf, int ix, int iy) {
-    const int W = 960, plane = 960 * 540;
-    ix = max(0, min(1919, ix));
-    iy = max(0, min(1079, iy));
-    int lx = ix >> 1;
-    int ly = iy >> 1;
-    int ch = ((iy & 1) << 1) | (ix & 1);
-    return float(inBuf[ch * plane + ly * W + lx]);
+kernel void a64_shuffle(const device half *inBuf [[buffer(0)]],
+                        texture2d<float, access::write> resTex [[texture(0)]],
+                        texture2d<float, access::write> maskTex [[texture(1)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 1920 || gid.y >= 1080) return;
+    const int plane = 960 * 540;
+    int lx = int(gid.x) >> 1;
+    int ly = int(gid.y) >> 1;
+    int ch = ((int(gid.y) & 1) << 1) | (int(gid.x) & 1);
+    float r = float(inBuf[ch * plane + ly * 960 + lx]);
+    resTex.write(float4(r, 0.0, 0.0, 1.0), gid);
+    if (((gid.x & 1) == 0) && ((gid.y & 1) == 0)) {
+        float m = float(inBuf[4 * plane + ly * 960 + lx]);
+        maskTex.write(float4(m, 0.0, 0.0, 1.0), uint2(lx, ly));
+    }
 }
 
-inline float a64_low_at(const device half *inBuf, int ch, int lx, int ly) {
-    const int W = 960, plane = 960 * 540;
-    lx = max(0, min(959, lx));
-    ly = max(0, min(539, ly));
-    return float(inBuf[ch * plane + ly * W + lx]);
-}
-
-kernel void a64_post(const device half *inBuf [[buffer(0)]],
-                     texture2d<float, access::sample> spatialIn [[texture(0)]],
-                     texture2d<float, access::write> spatialOut [[texture(1)]],
-                     constant float &resScale [[buffer(1)]],
+kernel void a64_post(texture2d<float, access::sample> resTex [[texture(0)]],
+                     texture2d<float, access::sample> maskTex [[texture(1)]],
+                     texture2d<float, access::sample> spatialIn [[texture(2)]],
+                     texture2d<float, access::write> spatialOut [[texture(3)]],
+                     constant float &resScale [[buffer(0)]],
                      uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 2732 || gid.y >= 1537) return;
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5) / float2(2732.0, 1537.0);
-    // Residual: 4 Low-Res-Kanaele -> Pixel-Shuffle auf 1920x1080 -> bilinear auf 2732x1537
-    float2 f = uv * float2(1920.0, 1080.0) - 0.5;
-    int x0 = max(0, min(1918, int(floor(f.x))));
-    int y0 = max(0, min(1078, int(floor(f.y))));
-    int x1 = x0 + 1, y1 = y0 + 1;
-    float wx = clamp(f.x - float(x0), 0.0, 1.0);
-    float wy = clamp(f.y - float(y0), 0.0, 1.0);
-    float r00 = a64_res_at(inBuf, x0, y0);
-    float r10 = a64_res_at(inBuf, x1, y0);
-    float r01 = a64_res_at(inBuf, x0, y1);
-    float r11 = a64_res_at(inBuf, x1, y1);
-    float r = mix(mix(r00, r10, wx), mix(r01, r11, wx), wy);
-    // Maske: Low-Res bilinear
-    float2 mf = uv * float2(960.0, 540.0) - 0.5;
-    int mx0 = max(0, min(958, int(floor(mf.x))));
-    int my0 = max(0, min(538, int(floor(mf.y))));
-    int mx1 = mx0 + 1, my1 = my0 + 1;
-    float mwx = clamp(mf.x - float(mx0), 0.0, 1.0);
-    float mwy = clamp(mf.y - float(my0), 0.0, 1.0);
-    float m00 = a64_low_at(inBuf, 4, mx0, my0);
-    float m10 = a64_low_at(inBuf, 4, mx1, my0);
-    float m01 = a64_low_at(inBuf, 4, mx0, my1);
-    float m11 = a64_low_at(inBuf, 4, mx1, my1);
-    float mask = clamp(mix(mix(m00, m10, mwx), mix(m01, m11, mwx), mwy), 0.0, 1.0);
+    float r = resTex.sample(s, uv).r;
+    float m = clamp(maskTex.sample(s, uv).r, 0.0, 1.0);
     float base = spatialIn.sample(s, uv).r;
     float rr = clamp(r, -resScale, resScale);
-    float outp = base + mask * rr;
+    float outp = base + m * rr;
     spatialOut.write(float4(outp, 0.0, 0.0, 1.0), gid);
 }
 """
@@ -197,10 +176,10 @@ private func writeProbeJSON(_ obj: [String: Any]) {
     }
 }
 
-private func mkTex(_ dev: MTLDevice, _ w: Int, _ h: Int, _ fmt: MTLPixelFormat, _ usage: MTLTextureUsage) -> MTLTexture? {
+private func mkTex(_ dev: MTLDevice, _ w: Int, _ h: Int, _ fmt: MTLPixelFormat, _ usage: MTLTextureUsage, _ storage: MTLStorageMode = .shared) -> MTLTexture? {
     let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: fmt, width: w, height: h, mipmapped: false)
     d.usage = usage
-    d.storageMode = .shared
+    d.storageMode = storage
     return dev.makeTexture(descriptor: d)
 }
 private func readRGBAHalfR(_ tex: MTLTexture) -> [Float] {
@@ -222,11 +201,14 @@ private final class A64Metal {
     let queue: MTLCommandQueue
     let pBuild: MTLComputePipelineState
     let pPre: MTLComputePipelineState
+    let pShuffle: MTLComputePipelineState
     let pPost: MTLComputePipelineState
     let luma: MTLTexture
     let synLuma: MTLTexture
     let spatialIn: MTLTexture
     let spatialOut: MTLTexture
+    let resTex: MTLTexture
+    let maskTex: MTLTexture
     let preBuf: MTLBuffer
     let postBuf: MTLBuffer
     let luma8: [UInt8]
@@ -237,18 +219,23 @@ private final class A64Metal {
         guard let lib = try? d.makeLibrary(source: a64MSL, options: nil),
               let fBuild = lib.makeFunction(name: "a64_build_spatial"),
               let fPre = lib.makeFunction(name: "a64_pre"),
+              let fShuffle = lib.makeFunction(name: "a64_shuffle"),
               let fPost = lib.makeFunction(name: "a64_post"),
               let pb = try? d.makeComputePipelineState(function: fBuild),
               let pp = try? d.makeComputePipelineState(function: fPre),
+              let psh = try? d.makeComputePipelineState(function: fShuffle),
               let ps = try? d.makeComputePipelineState(function: fPost) else { return nil }
         guard let lt = mkTex(d, A64_FULL_W, A64_FULL_H, .r16Unorm, [.shaderRead]),
               let st = mkTex(d, A64_FULL_W, A64_FULL_H, .r16Unorm, [.shaderRead]),
               let si = mkTex(d, A64_OUT_W, A64_OUT_H, .rgba16Float, [.shaderRead, .shaderWrite]),
               let so = mkTex(d, A64_OUT_W, A64_OUT_H, .rgba16Float, [.shaderRead, .shaderWrite]),
+              let rt = mkTex(d, A64_FULL_W, A64_FULL_H, .r16Float, [.shaderRead, .shaderWrite], .private),
+              let mt = mkTex(d, A64_LOW_W, A64_LOW_H, .r16Float, [.shaderRead, .shaderWrite], .private),
               let b1 = d.makeBuffer(length: A64_BUF_BYTES, options: .storageModeShared),
               let b2 = d.makeBuffer(length: A64_BUF_BYTES, options: .storageModeShared) else { return nil }
-        self.dev = d; self.queue = q; self.pBuild = pb; self.pPre = pp; self.pPost = ps
-        self.luma = lt; self.synLuma = st; self.spatialIn = si; self.spatialOut = so; self.preBuf = b1; self.postBuf = b2
+        self.dev = d; self.queue = q; self.pBuild = pb; self.pPre = pp; self.pShuffle = psh; self.pPost = ps
+        self.luma = lt; self.synLuma = st; self.spatialIn = si; self.spatialOut = so; self.resTex = rt; self.maskTex = mt
+        self.preBuf = b1; self.postBuf = b2
 
         // Echtes 1920x1080-Luma (grau, 8 Bit) aus dem Bundle -> 10-Bit-limited P010-Code in r16Unorm (MSB-aligned)
         var data: Data? = nil
@@ -303,13 +290,13 @@ private final class A64Metal {
         cb.commit(); cb.waitUntilCompleted()
     }
 
-    func runPre(lumaTex: MTLTexture? = nil, wait: Bool = true) -> (gpuMs: Double, wallMs: Double) {
+    func runPre(lumaTex: MTLTexture? = nil, outBuf: MTLBuffer? = nil, wait: Bool = true) -> (gpuMs: Double, wallMs: Double) {
         guard let cb = queue.makeCommandBuffer() else { return (-1, -1) }
         let t0 = CACurrentMediaTime()
         dispatch(cb, pPre, A64_LOW_W, A64_LOW_H) { e in
             e.setTexture(lumaTex ?? self.luma, index: 0)
             e.setTexture(self.spatialIn, index: 1)
-            e.setBuffer(self.preBuf, offset: 0, index: 0)
+            e.setBuffer(outBuf ?? self.preBuf, offset: 0, index: 0)
         }
         cb.commit()
         if wait { cb.waitUntilCompleted() }
@@ -320,11 +307,17 @@ private final class A64Metal {
         guard let cb = queue.makeCommandBuffer() else { return (-1, -1) }
         let t0 = CACurrentMediaTime()
         var s = scale
-        dispatch(cb, pPost, A64_OUT_W, A64_OUT_H) { e in
+        dispatch(cb, pShuffle, A64_FULL_W, A64_FULL_H) { e in
             e.setBuffer(buf, offset: 0, index: 0)
-            e.setTexture(self.spatialIn, index: 0)
-            e.setTexture(self.spatialOut, index: 1)
-            e.setBytes(&s, length: 4, index: 1)
+            e.setTexture(self.resTex, index: 0)
+            e.setTexture(self.maskTex, index: 1)
+        }
+        dispatch(cb, pPost, A64_OUT_W, A64_OUT_H) { e in
+            e.setTexture(self.resTex, index: 0)
+            e.setTexture(self.maskTex, index: 1)
+            e.setTexture(self.spatialIn, index: 2)
+            e.setTexture(self.spatialOut, index: 3)
+            e.setBytes(&s, length: 4, index: 0)
         }
         cb.commit(); cb.waitUntilCompleted()
         return ((cb.gpuEndTime - cb.gpuStartTime) * 1000.0, (CACurrentMediaTime() - t0) * 1000.0)
@@ -410,14 +403,14 @@ private func runMetalSection() -> [String: Any] {
         for x in 0..<A64_OUT_W {
             let o = y * A64_OUT_W + x
             let d = Double(out[o] - base[o])
-            if x < A64_OUT_W / 2 { leftSum += d; leftN += 1; if d > leftMax { leftMax = d } }
-            else { if abs(d) > rightMax { rightMax = abs(d) }; rightN += 1 }
+            if x < 1350 { leftSum += d; leftN += 1; if d > leftMax { leftMax = d } }
+            else if x > 1380 { if abs(d) > rightMax { rightMax = abs(d) }; rightN += 1 }
         }
     }
-    res["postInjectMask"] = ["desc": "links Maske=1 Residuum=+0.05 (erwartet +0.05), rechts Maske=0 (erwartet 0)",
+    res["postInjectMask"] = ["desc": "links x<1350 Maske=1 Residuum=+0.05 (erwartet +0.05), rechts x>1380 Maske=0 (erwartet 0); 1350..1380 = bilineare Maskenblende",
                              "leftMeanDiff": san(leftSum / max(1.0, leftN)), "leftMaxDiff": san(leftMax),
                              "rightMaxAbsDiff": san(rightMax), "leftN": Int(leftN), "rightN": Int(rightN),
-                             "passed": abs(leftSum / max(1.0, leftN) - 0.05) < 0.002 && rightMax < 0.001]
+                             "passed": abs(leftSum / max(1.0, leftN) - 0.05) < 0.002 && leftMax <= 0.052 && rightMax < 0.001]
 
     // 3b) Impuls: ein Low-Res-Pixel (480,270) mit 4 verschiedenen Residual-Kanaelen, Maske 1
     fillPostBuf(postPtr, constRes: nil, mask: { x, y in (x == 480 && y == 270) ? 1.0 : 0.0 },
@@ -494,44 +487,64 @@ private func runMetalSection() -> [String: Any] {
         let inMA = try MLMultiArray(shape: shape, dataType: .float16)
         res["inputDataTypeRaw"] = inMA.dataType.rawValue
         res["inputStrides"] = inMA.strides.map { $0.intValue }
-        _ = mtl.runPre()
-        for iter in 0..<5 {
-            if iter == 0 { _ = mtl.runPre() }
-            memcpy(inMA.dataPointer, mtl.preBuf.contents(), A64_BUF_BYTES)
+        let inNoCopy = mtl.dev.makeBuffer(bytesNoCopy: inMA.dataPointer, length: A64_BUF_BYTES, options: .storageModeShared, deallocator: nil)
+        let inBuf: MTLBuffer = inNoCopy ?? mtl.dev.makeBuffer(bytes: inMA.dataPointer, length: A64_BUF_BYTES, options: .storageModeShared)!
+        let inZero = inNoCopy != nil
+        res["zeroCopyInput"] = inZero
+        res["outWrapOk"] = 0; res["outWrapFallback"] = 0
+
+        // Warm-up 15 Runden kompletter Pfad (Pipeline/ANE/GPU einschwingen)
+        for iter in 0..<15 {
+            _ = mtl.runPre(outBuf: inBuf)
+            if !inZero { memcpy(inMA.dataPointer, inBuf.contents(), A64_BUF_BYTES) }
             let prov = try MLDictionaryFeatureProvider(dictionary: ["input": inMA])
             let o = try mainModel.prediction(from: prov)
             guard let ma = o.featureValue(for: "output")?.multiArrayValue, ma.dataType == .float16, ma.count == 5 * A64_LOW_PLANE else {
                 res["outErr"] = "main output missing/wrong shape"; break
             }
             if iter == 0 { res["outputDataTypeRaw"] = ma.dataType.rawValue; res["outputStrides"] = ma.strides.map { $0.intValue } }
-            memcpy(mtl.postBuf.contents(), ma.dataPointer, A64_BUF_BYTES)
-            _ = mtl.runPost(buf: mtl.postBuf, scale: 0.12)
+            if let ob = mtl.dev.makeBuffer(bytesNoCopy: ma.dataPointer, length: A64_BUF_BYTES, options: .storageModeShared, deallocator: nil) {
+                withExtendedLifetime(ma) { _ = mtl.runPost(buf: ob, scale: 0.12) }
+            } else {
+                memcpy(mtl.postBuf.contents(), ma.dataPointer, A64_BUF_BYTES)
+                _ = mtl.runPost(buf: mtl.postBuf, scale: 0.12)
+            }
         }
-        var tPreG: [Double] = [], tPostG: [Double] = [], tPred: [Double] = [], tCopy: [Double] = [], tTotal: [Double] = []
+        var tPreG: [Double] = [], tPostG: [Double] = [], tPred: [Double] = [], tTotal: [Double] = []
+        var tPreW: [Double] = [], tPostW: [Double] = [], tProv: [Double] = [], tBind: [Double] = []
         for _ in 0..<80 {
             let t0 = CACurrentMediaTime()
-            let rp = mtl.runPre()
+            let rp = mtl.runPre(outBuf: inBuf)
+            if !inZero { memcpy(inMA.dataPointer, inBuf.contents(), A64_BUF_BYTES) }
             let c0 = CACurrentMediaTime()
-            memcpy(inMA.dataPointer, mtl.preBuf.contents(), A64_BUF_BYTES)
-            let c1 = CACurrentMediaTime()
+            let p0 = CACurrentMediaTime()
             let prov = try MLDictionaryFeatureProvider(dictionary: ["input": inMA])
-            let ti0 = CACurrentMediaTime()
+            let p1 = CACurrentMediaTime()
             let o = try mainModel.prediction(from: prov)
-            let ti1 = CACurrentMediaTime()
-            let c2 = CACurrentMediaTime()
+            let p2 = CACurrentMediaTime()
             guard let ma = o.featureValue(for: "output")?.multiArrayValue, ma.dataType == .float16, ma.count == 5 * A64_LOW_PLANE else {
                 throw NSError(domain: "A64Probe", code: 2, userInfo: [NSLocalizedDescriptionKey: "bad output"])
             }
-            memcpy(mtl.postBuf.contents(), ma.dataPointer, A64_BUF_BYTES)
-            let c3 = CACurrentMediaTime()
-            let rq = mtl.runPost(buf: mtl.postBuf, scale: 0.12)
+            var useBuf: MTLBuffer? = mtl.dev.makeBuffer(bytesNoCopy: ma.dataPointer, length: A64_BUF_BYTES, options: .storageModeShared, deallocator: nil)
+            if useBuf != nil { res["outWrapOk"] = (res["outWrapOk"] as? Int ?? 0) + 1 }
+            else {
+                memcpy(mtl.postBuf.contents(), ma.dataPointer, A64_BUF_BYTES)
+                useBuf = mtl.postBuf
+                res["outWrapFallback"] = (res["outWrapFallback"] as? Int ?? 0) + 1
+            }
+            let c1 = CACurrentMediaTime()
+            var rq = (gpuMs: -1.0, wallMs: -1.0)
+            withExtendedLifetime(ma) { rq = mtl.runPost(buf: useBuf!, scale: 0.12) }
             let t1 = CACurrentMediaTime()
-            tPreG.append(rp.gpuMs); tPostG.append(rq.gpuMs); tPred.append((ti1 - ti0) * 1000.0)
-            tCopy.append(((c1 - c0) + (c3 - c2)) * 1000.0); tTotal.append((t1 - t0) * 1000.0)
+            tPreG.append(rp.gpuMs); tPostG.append(rq.gpuMs); tPred.append((p2 - p1) * 1000.0)
+            tPreW.append((c0 - t0) * 1000.0); tPostW.append((t1 - c1) * 1000.0)
+            tProv.append((p1 - p0) * 1000.0); tBind.append((c1 - p2) * 1000.0)
+            tTotal.append((t1 - t0) * 1000.0)
         }
         res["e2e"] = ["n": tTotal.count,
                       "preGpu": stats(tPreG), "postGpu": stats(tPostG), "infer": stats(tPred),
-                      "copyCpu": stats(tCopy), "totalWall": stats(tTotal)]
+                      "preWall": stats(tPreW), "postWall": stats(tPostW),
+                      "providerCpu": stats(tProv), "bindCpu": stats(tBind), "totalWall": stats(tTotal)]
 
         // Null-Modell (tail=0): Residuum exakt 0, Maske exakt 0.5 -> Post-Ausgang == Spatial-Eingang
         _ = mtl.runPre()
