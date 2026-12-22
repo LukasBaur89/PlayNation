@@ -19,6 +19,7 @@ extern void px_nis_destroy(void *handle);
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
 #import <CoreML/CoreML.h> // A64.20: V2-Init Residual (experimentell, Runtime-Flag px.a64Mode)
+#import <QuartzCore/QuartzCore.h> // A64.20a: monotone Zeitbasis CACurrentMediaTime
 #import <ReplayKit/ReplayKit.h> // 6423 Diagnose-Aufnahme
 #import <objc/message.h> // 6423fix objc_msgSend
 #import <Vision/Vision.h> // 6328
@@ -148,6 +149,87 @@ static NSDictionary *PXA64PerfSnapshot(void) {
     if (tc) free(tc);
     if (ic) free(ic);
     return [m copy];
+}
+
+// ---------------------------------------------------------------------------
+// A64.20a: Tail-Attribution. Pro angewendetem V2-Frame ein fester Record
+// (monotone Uhr CACurrentMediaTime, alle Threads). Es ist immer nur ein
+// V2-Frame in flight; die Stufen laufen sequenziell (Render-Thread ->
+// Frame-CB-Completion -> A64-Queue -> Post-CB-Completion).
+// T0 Render-Einstieg, T1 Pre-CB abgeschickt, T2 Pre-CB fertig (GPU),
+// T3 Prediction abgeschickt, T3b Prediction Start (Queue-Wartezeit), T4 Prediction zurueck,
+// T5 Post-CB abgeschickt, T6 Post-CB fertig (GPU), T7 Ausgabe an Aufrufer uebergeben.
+// ---------------------------------------------------------------------------
+typedef struct {
+    uint64_t seq;
+    uint64_t t0;
+    uint64_t t1;
+    uint64_t preGpuStart;
+    uint64_t preGpuEnd;
+    uint64_t t2;
+    uint64_t t3;
+    uint64_t t3b;
+    uint64_t t4;
+    uint64_t t5;
+    uint64_t postGpuStart;
+    uint64_t postGpuEnd;
+    uint64_t t6;
+    uint64_t t7;
+    uint32_t flags;        // 1=applied, 2=late>33.333ms, 4=nonfinite, 8=error, 16=missing
+    uint32_t nonFinitePx;
+    uint32_t reserved0;
+    uint32_t reserved1;
+} PXA64TailRec;
+static PXA64TailRec g_a64TailCur;
+static uint64_t g_a64TailSeq = 0;
+static FILE *g_a64TailFp = NULL;
+static inline uint64_t PXA64NowNs(void) { return (uint64_t)(CACurrentMediaTime() * 1000000000.0); }
+static void PXA64TailBegin(uint64_t t0ns) {
+    memset(&g_a64TailCur, 0, sizeof(g_a64TailCur));
+    g_a64TailCur.seq = g_a64TailSeq++;
+    g_a64TailCur.t0 = t0ns;
+}
+static void PXA64TailSetT1(void) { g_a64TailCur.t1 = PXA64NowNs(); }
+static void PXA64TailSetT2(CFTimeInterval gs, CFTimeInterval ge) {
+    g_a64TailCur.t2 = PXA64NowNs();
+    g_a64TailCur.preGpuStart = (gs > 0.0) ? (uint64_t)(gs * 1000000000.0) : 0;
+    g_a64TailCur.preGpuEnd = (ge > 0.0) ? (uint64_t)(ge * 1000000000.0) : 0;
+}
+static void PXA64TailSetT3(void) { g_a64TailCur.t3 = PXA64NowNs(); }
+static void PXA64TailSetT3b(void) { g_a64TailCur.t3b = PXA64NowNs(); }
+static void PXA64TailSetT4(void) { g_a64TailCur.t4 = PXA64NowNs(); }
+static void PXA64TailSetT5(void) { g_a64TailCur.t5 = PXA64NowNs(); }
+static void PXA64TailSetT6(CFTimeInterval gs, CFTimeInterval ge) {
+    g_a64TailCur.t6 = PXA64NowNs();
+    g_a64TailCur.postGpuStart = (gs > 0.0) ? (uint64_t)(gs * 1000000000.0) : 0;
+    g_a64TailCur.postGpuEnd = (ge > 0.0) ? (uint64_t)(ge * 1000000000.0) : 0;
+}
+static void PXA64TailSetT7(void) { g_a64TailCur.t7 = PXA64NowNs(); }
+static void PXA64TailFinalize(PXA64TailRec *out, uint32_t nf, int err) {
+    PXA64TailRec r = g_a64TailCur;
+    uint32_t fl = 1u;
+    if (err) fl |= 8u;
+    if (nf > 0) fl |= 4u;
+    if (r.t7 > r.t0 && (double)(r.t7 - r.t0) > 33333333.333) fl |= 2u;
+    if (r.t1 == 0 || r.t2 == 0 || r.t3 == 0 || r.t4 == 0 || r.t5 == 0 || r.t6 == 0 || r.t7 == 0) fl |= 16u;
+    r.flags = fl; r.nonFinitePx = nf;
+    *out = r;
+}
+static void PXA64TailAppend(const PXA64TailRec *rec) {
+    FILE *f = g_a64TailFp;
+    if (!f) {
+        NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+        if (!docs.length) return;
+        NSString *path = [docs stringByAppendingPathComponent:@"a64_tail.bin"];
+        f = fopen(path.fileSystemRepresentation, "ab");
+        if (!f) return;
+        g_a64TailFp = f;
+        fseek(f, 0, SEEK_END);
+        if (ftell(f) == 0) { const char magic[8] = {'A','6','4','T','A','I','L','1'}; fwrite(magic, 1, 8, f); }
+    }
+    fseek(f, 0, SEEK_END);
+    fwrite(rec, sizeof(*rec), 1, f);
+    fflush(f);
 }
 static NSString *PXA64ShaderSource(void) {
     return @"#include <metal_stdlib>\n"
@@ -4466,7 +4548,7 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
              CF_RETURNS_RETAINED;
 @end
 @interface PXFSRRenderer (A64Internal)
-- (int)a64PrepareFrame:(id<MTLCommandBuffer>)cb yTex:(id<MTLTexture>)yTex cTex:(id<MTLTexture>)cTex spatial:(id<MTLTexture>)spatial slotOut:(int *)slotOut;
+- (int)a64PrepareFrame:(id<MTLCommandBuffer>)cb yTex:(id<MTLTexture>)yTex cTex:(id<MTLTexture>)cTex spatial:(id<MTLTexture>)spatial entryMt:(double)entryMt slotOut:(int *)slotOut;
 - (void)a64StartWarmup;
 - (void)a64RunWarmup;
 - (BOOL)a64FinishSlot:(int)slot out:(CVPixelBufferRef)out completion:(void (^)(CVPixelBufferRef))completion arrival:(CFAbsoluteTime)arrival;
@@ -5460,7 +5542,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
 // ============================================================================
 // A64.20: V2-Init CoreML-Residualpfad (Methoden)
 // ============================================================================
-- (int)a64PrepareFrame:(id<MTLCommandBuffer>)cb yTex:(id<MTLTexture>)yTex cTex:(id<MTLTexture>)cTex spatial:(id<MTLTexture>)spatial slotOut:(int *)slotOut {
+- (int)a64PrepareFrame:(id<MTLCommandBuffer>)cb yTex:(id<MTLTexture>)yTex cTex:(id<MTLTexture>)cTex spatial:(id<MTLTexture>)spatial entryMt:(double)entryMt slotOut:(int *)slotOut {
     BOOL want = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.a64Mode"];
     os_unfair_lock_lock(&g_a64Lock); g_a64EnableLast = want ? 1 : 0; int st = g_a64State; os_unfair_lock_unlock(&g_a64Lock);
     if (!want) return 0;
@@ -5487,6 +5569,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
     int expected = 0;
     if (!atomic_compare_exchange_strong_explicit(&_a64Busy, &expected, 1, memory_order_acq_rel, memory_order_acquire)) { PXA64NoteBusyBypass(); return 0; }
     _a64NextSlot = slot ^ 1;
+    PXA64TailBegin((uint64_t)(entryMt * 1000000000.0));
     id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
     if (!e) { atomic_store_explicit(&_a64Busy, 0, memory_order_release); PXA64NoteBusyBypass(); return 0; }
     os_unfair_lock_lock(&g_a64Lock); g_a64BusyNow = 1; os_unfair_lock_unlock(&g_a64Lock);
@@ -5571,12 +5654,15 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
     if (!prov) { PXA64NoteErrBypass(0.0); atomic_store_explicit(&_a64Busy, 0, memory_order_release); return NO; }
     CVPixelBufferRetain(out);
     void (^comp)(CVPixelBufferRef) = completion;
-    CFAbsoluteTime arr = arrival;
+    double arr = arrival;
+    PXA64TailSetT3();
     dispatch_async(_a64Queue, ^{
-        CFAbsoluteTime ti0 = CFAbsoluteTimeGetCurrent();
+        PXA64TailSetT3b();
+        CFAbsoluteTime ti0 = CACurrentMediaTime();
         NSError *perr = nil;
         id<MLFeatureProvider> res = [self->_a64Model predictionFromFeatures:prov options:self->_a64PredOpts error:&perr];
-        double inferMs = (CFAbsoluteTimeGetCurrent() - ti0) * 1000.0;
+        double inferMs = (CACurrentMediaTime() - ti0) * 1000.0;
+        PXA64TailSetT4();
         MLMultiArray *ma = res ? [[res featureValueForName:@"output"] multiArrayValue] : nil;
         BOOL okOut = (ma != nil && ma.dataType == MLMultiArrayDataTypeFloat16 && ma.count == 4 * 540 * 960);
         id<MTLBuffer> rb = okOut ? [self->_device newBufferWithBytesNoCopy:ma.dataPointer length:(NSUInteger)(4 * 540 * 960 * 2) options:MTLResourceStorageModeShared deallocator:nil] : nil;
@@ -5643,21 +5729,27 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
         [pe dispatchThreads:MTLSizeMake(2732, 1537, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
         [pe endEncoding];
         [cb addCompletedHandler:^(id<MTLCommandBuffer> doneCb) {
+            PXA64TailSetT6(doneCb.GPUStartTime, doneCb.GPUEndTime);
             uint32_t nf = 0;
             if (self->_a64NonFiniteBuf) memcpy(&nf, self->_a64NonFiniteBuf.contents, sizeof(nf));
             if (doneCb.error) {
                 PXA64NoteErrBypass(inferMs);
             } else {
-                double totalMs = (CFAbsoluteTimeGetCurrent() - arr) * 1000.0;
+                double totalMs = (CACurrentMediaTime() - arr) * 1000.0;
                 PXA64NoteApplied(totalMs, inferMs, nf);
             }
             (void)ma;
+            PXA64TailSetT7();
+            PXA64TailRec a64Rec;
+            PXA64TailFinalize(&a64Rec, nf, doneCb.error != nil);
             if (yReadRef) CFRelease(yReadRef);
             if (yWriteRef) CFRelease(yWriteRef);
             atomic_store_explicit(&self->_a64Busy, 0, memory_order_release);
             if (comp) comp(out);
             CVPixelBufferRelease(out);
+            PXA64TailAppend(&a64Rec);
         }];
+        PXA64TailSetT5();
         [cb commit];
     });
     return YES;
@@ -5680,6 +5772,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
     @synchronized (self) {
         CFAbsoluteTime rendT0 = CFAbsoluteTimeGetCurrent(); id<MTLCommandBuffer> rendCb1 = nil; // 6413 aus 6412: Encode-Zeit + Stufen-Split
         int a64Req = 0; int a64Slot = -1; // A64.20: V2-Init Request fuer diesen Frame (0=aus/klassisch, 1=V2, 2=Warmup-Snapshot)
+        double a64EntryMt = CACurrentMediaTime(); // A64.20a: monotone Frame-Ankunft (T0) fuer Tail-Attribution
         BOOL ptOn6525 = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.perfPassSplit"]; double ptT1_6525 = 0.0; // 6534: alter CB-Split nur ueber px.perfPassSplit (Default aus)
         if (ptOn6525 && !g_ptLastWasOn6525) { for (int pi6525 = 0; pi6525 < 8; pi6525++) g_ptPhaseMs6525[pi6525] = 0.0; g_ptPhaseMask6525 = 0; g_ptUpdates6525 = 0; g_ptCpu1Ms6525 = 0.0; g_ptCpu2Ms6525 = 0.0; }
         g_ptLastWasOn6525 = ptOn6525 ? 1 : 0; g_ptEnabledLast6525 = ptOn6525 ? 1 : 0;
@@ -6643,7 +6736,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         // A64.20: V2-Init Pre-Kernel in denselben CB (Runtime-Flag px.a64Mode; nur 10-Bit-HDR/BGR10A2/Spatial/2732x1537)
                         if (tenBit && spatialModeScaler && !useTemp && _intermediateFormat == MTLPixelFormatBGR10A2Unorm && _texRcas && outW == 2732 && outH == 1537 && storeW == 2732 && storeH == 1537) {
                             int a64SlotTmp = -1;
-                            a64Req = [self a64PrepareFrame:cb yTex:yTex cTex:cTex spatial:_texRcas slotOut:&a64SlotTmp];
+                            a64Req = [self a64PrepareFrame:cb yTex:yTex cTex:cTex spatial:_texRcas entryMt:a64EntryMt slotOut:&a64SlotTmp];
                             a64Slot = a64SlotTmp;
                         }
                     }
@@ -8165,6 +8258,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
         } // 6525 CPU Encode
         { double cpuMs = (CFAbsoluteTimeGetCurrent() - rendT0) * 1000.0; if (cpuMs > 0 && cpuMs < 1000) g_rendCpuMs = cpuMs; } // 6413 aus 6412
         [cb addCompletedHandler:^(id<MTLCommandBuffer> doneCb) { // 6428 async statt waitUntilCompleted (serielle Queue = Reihenfolge sicher)
+            if (a64Req == 1 && !doneCb.error) PXA64TailSetT2(doneCb.GPUStartTime, doneCb.GPUEndTime);
             { double g1 = rendCb1 ? (rendCb1.GPUEndTime - rendCb1.GPUStartTime) * 1000.0 : 0; double g2 = (doneCb.GPUEndTime - doneCb.GPUStartTime) * 1000.0; if (g1 > 0 && g1 < 1000) { g_rendStage1Ms = g1; g_lastStage1Ms6458 = g1; } if (g2 > 0 && g2 < 1000) g_rendStage2Ms = g2; if (g1 > 0 && g1 < 1000) { g_s1Ring6482[g_s1Idx6482] = g1; g_s1Idx6482 = (g_s1Idx6482 + 1) % 240; if (g_s1N6482 < 240) g_s1N6482++; } if (g2 > 0 && g2 < 1000) { g_s2Ring6482[g_s2Idx6482] = g2; g_s2Idx6482 = (g_s2Idx6482 + 1) % 240; if (g_s2N6482 < 240) g_s2N6482++; } double gTot = rendCb1 ? g1 + g2 : g2; if (gTot > 0 && gTot < 1000) { g_pSecRenderMs = gTot; g_rendRing6478[g_rendRingIdx6478] = gTot; g_rendRingIdx6478 = (g_rendRingIdx6478 + 1) % 240; if (g_rendRingN6478 < 240) g_rendRingN6478++; if (gTot > 33.3) g_rendOver33W6478++; if (gTot > 40.0) g_rendOver40W6478++; if (gTot > 50.0) g_rendOver50W6478++; } PXPublishRenderSnapshotA42(gTot); g_lastS1_6483 = g1; g_lastS2_6483 = g2; if (gTot > 0 && gTot < 1000 && g_winRendN6483 < 128) { g_winRend6483[g_winRendN6483++] = gTot; if (gTot > 33.3) { g_over33RunW6483++; if (g_over33RunW6483 > g_over33RunMaxW6483) g_over33RunMaxW6483 = g_over33RunW6483; } else g_over33RunW6483 = 0; } if (g1 > 25.0) { g_spike1_6441++; if (_tScaler && _tScaler.reset) g_spike1Reset_6441++; int64_t dFr6445 = (int64_t)_tFrame - g_lastFlowSubmitFrame_6445; if (dFr6445 == 0) g_spikeSub0_6445++; else if (dFr6445 == 1) g_spikeSub1_6445++; else if (dFr6445 == 2) g_spikeSub2_6445++; else g_spikeSubFar_6445++; } if (g2 > 35.0) { g_spike2_6441++; if (CFAbsoluteTimeGetCurrent() - _piperLastSubmitT < 0.05) g_spike2Pip_6441++; } } // 6413 aus 6412 + 6441 Spitzen
             if (shotBuf) {
                 NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
@@ -8323,7 +8417,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             }
             // A64.20: V2-Init Rest (nur wenn in diesem Frame angefordert; sonst unveraendert)
             if (a64Req == 1 && !doneCb.error) {
-                if (![self a64FinishSlot:a64Slot out:out completion:completion arrival:rendT0]) { if (completion) completion(out); }
+                if (![self a64FinishSlot:a64Slot out:out completion:completion arrival:a64EntryMt]) { if (completion) completion(out); }
             } else if (a64Req == 2 && !doneCb.error) {
                 [self a64StartWarmup];
                 if (completion) completion(out);
@@ -8401,6 +8495,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             }];
         }
         if (ptOn6525) PXPT6525Attach6525(cb, 7); // 6525 CB8 Store
+        if (a64Req == 1) PXA64TailSetT1();
         [cb commit];
         return nil; // 6428: Ergebnis kommt per Completion, wenn die GPU fertig ist
     }
