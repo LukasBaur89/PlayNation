@@ -253,9 +253,9 @@ static NSString *PXA64ShaderSource(void) {
     "            float2 puv = (float2(float(2 * int(gid.x) + dx), float(2 * int(gid.y) + dy)) + 0.5) / float2(1920.0, 1080.0);\n"
     "            float y = texY.sample(s, puv).r;\n"
     "            float2 c = texC.sample(s, puv).rg;\n"
-    "            float yy = (y * 1023.0 - 64.0) / 876.0;\n"
-    "            float cb = (c.x * 1023.0 - 512.0) / 896.0;\n"
-    "            float cr = (c.y * 1023.0 - 512.0) / 896.0;\n"
+    "            float yy = (y * 1023.984375 - 64.0) / 876.0;\n" // A64.20c: exakte Code-Domaene (P010 sample*65535/64), identisch zur korrigierten Offline-Pipeline
+    "            float cb = (c.x * 1023.984375 - 512.0) / 896.0;\n"
+    "            float cr = (c.y * 1023.984375 - 512.0) / 896.0;\n"
     "            float r = clamp(yy + 1.4746 * cr, 0.0, 1.0);\n"
     "            float g = clamp(yy - 0.1646 * cb - 0.5714 * cr, 0.0, 1.0);\n"
     "            float b = clamp(yy + 1.8814 * cb, 0.0, 1.0);\n"
