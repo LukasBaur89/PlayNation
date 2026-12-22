@@ -123,6 +123,43 @@ kernel void a64_post(const device half *inBuf [[buffer(0)]],
     spatialOut.write(float4(outp, base.g, base.b, base.a), gid);
 }
 
+// A64.19: V2-spezifischer Post-Pfad, maskenlos: 4 Residualkanaele, kein Maskenkanal,
+// keine Ersatzmaske. Zusaetzlich atomarer Zaehler fuer nicht-finite Ausgabepixel.
+kernel void a64_post_v2(const device half *inBuf [[buffer(0)]],
+                        texture2d<float, access::sample> spatialIn [[texture(0)]],
+                        texture2d<float, access::write> spatialOut [[texture(1)]],
+                        constant float &resScale [[buffer(1)]],
+                        device atomic_uint *nanCount [[buffer(2)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 2732 || gid.y >= 1537) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(2732.0, 1537.0);
+    if (resScale <= 0.0) {
+        // Deadline-/Fehler-Fallback: Original-Spatial unveraendert (kein Zugriff auf Residual-Buffer)
+        float4 base = spatialIn.sample(s, uv);
+        spatialOut.write(base, gid);
+        return;
+    }
+    // Residual: 4 Low-Res-Kanaele -> Pixel-Shuffle auf 1920x1080 -> bilinear auf 2732x1537
+    float2 f = uv * float2(1920.0, 1080.0) - 0.5;
+    int x0 = max(0, min(1918, int(floor(f.x))));
+    int y0 = max(0, min(1078, int(floor(f.y))));
+    int x1 = x0 + 1, y1 = y0 + 1;
+    float wx = clamp(f.x - float(x0), 0.0, 1.0);
+    float wy = clamp(f.y - float(y0), 0.0, 1.0);
+    float r00 = a64_res_at(inBuf, x0, y0);
+    float r10 = a64_res_at(inBuf, x1, y0);
+    float r01 = a64_res_at(inBuf, x0, y1);
+    float r11 = a64_res_at(inBuf, x1, y1);
+    float r = mix(mix(r00, r10, wx), mix(r01, r11, wx), wy);
+    float4 base = spatialIn.sample(s, uv);
+    float rr = clamp(r, -resScale, resScale);
+    float outp = base.r + rr;
+    if (!isfinite(outp)) { atomic_fetch_add_explicit(nanCount, 1u, memory_order_relaxed); }
+    // Nur Luma (R) aendern; G/B/A (Chroma/Alpha) bleiben unveraendert.
+    spatialOut.write(float4(outp, base.g, base.b, base.a), gid);
+}
+
 kernel void a64_fill_src(texture2d<float, access::read> luma [[texture(0)]],
                          texture2d<float, access::write> src [[texture(1)]],
                          constant float &tint [[buffer(0)]],
@@ -859,6 +896,7 @@ private final class A64Pipeline {
     let queue: MTLCommandQueue
     let model: MLModel
     let modelName: String
+    let maskless: Bool
     let predOpts = MLPredictionOptions()
     let pFill: MTLComputePipelineState
     let pPre: MTLComputePipelineState
@@ -868,6 +906,7 @@ private final class A64Pipeline {
     var slots: [A64Slot] = []
     let validateBuf: MTLBuffer
     let dummyBuf: MTLBuffer
+    let nanBuf: MTLBuffer
     let lock = NSLock()
     let syncQueue = DispatchQueue(label: "a64.sync.worker", qos: .userInitiated)
     var predMode: A64PredMode = .asyncTask
@@ -884,12 +923,12 @@ private final class A64Pipeline {
         return d.makeSpatialScaler(device: dev)
     }
 
-    init?(modelURL: URL, modelName: String = "A64ResidualV0") {
+    init?(modelURL: URL, modelName: String = "A64ResidualV0", maskless: Bool = false) {
         guard let d = MTLCreateSystemDefaultDevice(), let q = d.makeCommandQueue(),
               let lib = try? d.makeLibrary(source: a64MSL, options: nil),
               let fFill = lib.makeFunction(name: "a64_fill_src"),
               let fPre = lib.makeFunction(name: "a64_pre"),
-              let fPost = lib.makeFunction(name: "a64_post"),
+              let fPost = lib.makeFunction(name: maskless ? "a64_post_v2" : "a64_post"),
               let fVal = lib.makeFunction(name: "a64_validate"),
               let pf = try? d.makeComputePipelineState(function: fFill),
               let pp = try? d.makeComputePipelineState(function: fPre),
@@ -897,12 +936,14 @@ private final class A64Pipeline {
               let pv = try? d.makeComputePipelineState(function: fVal),
               let lt = mkTex(d, A64_FULL_W, A64_FULL_H, .r16Unorm, [.shaderRead], .shared),
               let vb = d.makeBuffer(length: 4, options: .storageModeShared),
-              let db = d.makeBuffer(length: 4, options: .storageModeShared) else { return nil }
+              let db = d.makeBuffer(length: 4, options: .storageModeShared),
+              let nb = d.makeBuffer(length: 4, options: .storageModeShared) else { return nil }
         let cfg = MLModelConfiguration(); cfg.computeUnits = .cpuAndNeuralEngine
         guard let m = try? MLModel(contentsOf: modelURL, configuration: cfg) else { return nil }
         self.dev = d; self.queue = q; self.model = m; self.modelName = modelName
+        self.maskless = maskless
         self.pFill = pf; self.pPre = pp; self.pPost = psh; self.pValidate = pv
-        self.luma = lt; self.validateBuf = vb; self.dummyBuf = db
+        self.luma = lt; self.validateBuf = vb; self.dummyBuf = db; self.nanBuf = nb
         // Echtes Luma in 10-Bit-limited P010-Code (r16Unorm, MSB-aligned)
         var gray = [UInt8](repeating: 0, count: A64_FULL_W * A64_FULL_H)
         if let p = Bundle.main.path(forResource: "A64RealLuma1920x1080", ofType: "raw"),
@@ -933,6 +974,11 @@ private final class A64Pipeline {
         }
         cb.commit(); cb.waitUntilCompleted()
         memset(vb.contents(), 0, 4)
+        memset(nb.contents(), 0, 4)
+    }
+
+    func nanInfPixels() -> UInt32 {
+        return nanBuf.contents().load(as: UInt32.self)
     }
 
     func dispatch(_ cb: MTLCommandBuffer, _ pipe: MTLComputePipelineState, _ w: Int, _ h: Int, _ cfg: (MTLComputeCommandEncoder) -> Void) {
@@ -958,9 +1004,12 @@ private final class A64Pipeline {
         var buf: MTLBuffer = dummyBuf
         var outputKeep: MLFeatureProvider? = nil
         if sc > 0.0 {
+            // A64.19: V2 maskenlos erwartet 4 Kanaele [1,4,540,960]; V1/V0 unveraendert 5 Kanaele inkl. Maske
+            let outCh = maskless ? 4 : 5
+            let outBytes = outCh * A64_LOW_PLANE * 2
             if let o = output, let ma = o.featureValue(for: "output")?.multiArrayValue,
-               ma.dataType == .float16, ma.count == 5 * A64_LOW_PLANE,
-               let nb = dev.makeBuffer(bytesNoCopy: ma.dataPointer, length: A64_BUF_BYTES, options: .storageModeShared, deallocator: nil) {
+               ma.dataType == .float16, ma.count == outCh * A64_LOW_PLANE,
+               let nb = dev.makeBuffer(bytesNoCopy: ma.dataPointer, length: outBytes, options: .storageModeShared, deallocator: nil) {
                 buf = nb
                 outputKeep = o
             } else {
@@ -979,6 +1028,7 @@ private final class A64Pipeline {
             e.setTexture(slot.spatialBase, index: 0)
             e.setTexture(slot.spatialFinal, index: 1)
             e.setBytes(&sc, length: 4, index: 1)
+            if self.maskless { e.setBuffer(self.nanBuf, offset: 0, index: 2) }
         }
         var tag = UInt32(truncatingIfNeeded: slot.frameID)
         dispatch(cb, pValidate, 16, 1) { e in
@@ -1150,6 +1200,7 @@ private final class A64Pipeline {
         let phase = A64Phase(name: name, deadlineMs: 33.3)
         phase.modeName = (predMode == .syncWorker) ? "syncWorker" : "asyncTask"
         phase.validateErrStart = validationErrors()
+        let nanStart = maskless ? nanInfPixels() : 0
         let mem0 = probeFootprintMB()
         phase.memStart = mem0; phase.memMax = mem0
         phase.startWall = CACurrentMediaTime()
@@ -1195,6 +1246,7 @@ private final class A64Pipeline {
         phase.memEnd = probeFootprintMB()
         phase.validateErrEnd = validationErrors()
         let errDelta = phase.validateErrEnd &- phase.validateErrStart
+        let nanDelta = maskless ? (nanInfPixels() &- nanStart) : 0
         let totalD = a64Dist(phase.totalLat)
         let p95 = (totalD["p95"] as? Double) ?? -1.0
         let p99 = (totalD["p99"] as? Double) ?? -1.0
@@ -1203,6 +1255,19 @@ private final class A64Pipeline {
         let deadlineMisses = phase.lateCallbacks + phase.forcedMisses + phase.slotBusyFallbacks + phase.modelErrors
         let pathGate = p95 <= 30.0 && p99 <= 33.3 && phase.staleResiduals == 0 && errDelta == 0
         let inferGate = inferP95 <= 15.0 && inferP95 > 0.0
+        // A64.19-Gates (Gesamtpipeline): P95/P99 <= 33,33 ms, 0 Deadline-Misses, 0 Stale/ungueltig, 0 NaN/Inf, >=500 Frames
+        let gateP95 = p95 > 0.0 && p95 <= 33.33
+        let gateP99 = p99 > 0.0 && p99 <= 33.33
+        let gateDeadline = deadlineMisses == 0
+        let gateStale = phase.staleResiduals == 0
+        let gateValid = errDelta == 0
+        let gateNan = nanDelta == 0
+        let gateFrames = phase.framesCompleted >= 500
+        let gatesA6419: [String: Any] = ["p95Le33_33": gateP95, "p99Le33_33": gateP99,
+                                         "deadlineMissesZero": gateDeadline, "staleZero": gateStale,
+                                         "validationZero": gateValid, "nanInfZero": gateNan,
+                                         "framesGe500": gateFrames,
+                                         "all": gateP95 && gateP99 && gateDeadline && gateStale && gateValid && gateNan && gateFrames]
         let preCB: [String: Any] = [
             "schedDelayMs": a64Dist(phase.schedDelay), "encodeMs": a64Dist(phase.preEncode),
             "kernelSchedMs": a64Dist(phase.preKernelSched), "queueWaitMs": a64Dist(phase.preQueueWait),
@@ -1235,13 +1300,17 @@ private final class A64Pipeline {
                 "postGpuMs": a64Dist(phase.postGpu), "frameIntervalMs": a64Dist(phase.frameIntervals),
                 "preCBTimingMs": preCB, "postCBTimingMs": postCB,
                 "inferTargetP95_15": inferGate,
-                "pathGateP95_30_P99_33_3_noStale": pathGate]
+                "pathGateP95_30_P99_33_3_noStale": pathGate,
+                "modelMaskless": maskless, "outputChannels": maskless ? 4 : 5,
+                "nanInfPixels": nanDelta, "gatesA6419": gatesA6419,
+                "inferFirstMs": san(phase.inferLat.first ?? -1.0),
+                "totalFirstMs": san(phase.totalLat.first ?? -1.0)]
     }
 }
 
-private func runPipelineSection(modelURL: URL, v1URL: URL?) -> [String: Any] {
+private func runPipelineSection(modelURL: URL, v1URL: URL?, v2URL: URL?) -> [String: Any] {
     var out: [String: Any] = [:]
-    out["note"] = "A64.5: kleinerer Kandidat A64ResidualV1 (C=24) vs V0 (C=36), identischer Pre/Post-Pfad, Sync-Worker, 600 Frames @30Hz; Latenz ab tatsaechlichem Thread-Wake, Wake-Delay separat"
+    out["note"] = "A64.19: V2-Init maskenlose E2E-Pipeline (4 Kanaele, kein Maskenpfad) vs V1 (5 Kanaele, Maske) als A/B; identischer Input, Sync-Worker, 600 Frames @30Hz; A64.5-Referenzphasen unveraendert; A64.19-Gates P95/P99<=33,33ms, 0 Deadline-Misses, 0 Stale/ungueltig, 0 NaN/Inf, >=500 Frames"
     out["v0Sync600"] = autoreleasepool { () -> [String: Any] in
         guard let p = A64Pipeline(modelURL: modelURL, modelName: "A64ResidualV0_C36") else { return ["err": "v0 init failed"] }
         p.predMode = .syncWorker
@@ -1253,6 +1322,20 @@ private func runPipelineSection(modelURL: URL, v1URL: URL?) -> [String: Any] {
             guard let p = A64Pipeline(modelURL: v1, modelName: "A64ResidualV1_C24") else { return ["err": "v1 init failed"] }
             p.predMode = .syncWorker
             return p.runPhase(name: "v1Sync600_30Hz", frames: 600, paced: true, forcedSkipID: 123)
+        }
+        writeDocJSON("a64_pipeline_progress.json", out)
+        out["v1Sync600NoForce"] = autoreleasepool { () -> [String: Any] in
+            guard let p = A64Pipeline(modelURL: v1, modelName: "A64ResidualV1_C24") else { return ["err": "v1 init failed"] }
+            p.predMode = .syncWorker
+            return p.runPhase(name: "v1Sync600NoForce_30Hz", frames: 600, paced: true)
+        }
+        writeDocJSON("a64_pipeline_progress.json", out)
+    }
+    if let v2 = v2URL {
+        out["v2Sync600"] = autoreleasepool { () -> [String: Any] in
+            guard let p = A64Pipeline(modelURL: v2, modelName: "A64ResidualV2_C24_maskless", maskless: true) else { return ["err": "v2 init failed"] }
+            p.predMode = .syncWorker
+            return p.runPhase(name: "v2Sync600_30Hz", frames: 600, paced: true)
         }
         writeDocJSON("a64_pipeline_progress.json", out)
     }
@@ -1371,7 +1454,7 @@ private func runProbe(label: UILabel?) {
     DispatchQueue.main.async { label?.text = "CoreML fertig, A64.5 V0/V1 Pipeline..." }
     out["pipelinePending"] = true
     writeProbeJSON(out)
-    out["pipeline"] = autoreleasepool { runPipelineSection(modelURL: modelURL, v1URL: v1URL) }
+    out["pipeline"] = autoreleasepool { runPipelineSection(modelURL: modelURL, v1URL: v1URL, v2URL: v2URL) }
     out.removeValue(forKey: "pipelinePending")
     out["memAfterPipelineMB"] = san(probeFootprintMB())
     writeProbeJSON(out)
