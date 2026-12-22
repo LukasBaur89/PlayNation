@@ -884,6 +884,8 @@ private final class A64Phase {
     var memEnd = 0.0
     var validateErrStart: UInt32 = 0
     var validateErrEnd: UInt32 = 0
+    // A64.19b: detaillierte Frame-0-Instrumentierung (Kaltstart)
+    var frame0: [String: Any] = [:]
 
     init(name: String, deadlineMs: Double) {
         self.name = name
@@ -897,6 +899,7 @@ private final class A64Pipeline {
     let model: MLModel
     let modelName: String
     let maskless: Bool
+    let modelLoadMs: Double
     let predOpts = MLPredictionOptions()
     let pFill: MTLComputePipelineState
     let pPre: MTLComputePipelineState
@@ -939,9 +942,12 @@ private final class A64Pipeline {
               let db = d.makeBuffer(length: 4, options: .storageModeShared),
               let nb = d.makeBuffer(length: 4, options: .storageModeShared) else { return nil }
         let cfg = MLModelConfiguration(); cfg.computeUnits = .cpuAndNeuralEngine
+        let tLoad0 = CACurrentMediaTime()
         guard let m = try? MLModel(contentsOf: modelURL, configuration: cfg) else { return nil }
+        let loadMs = (CACurrentMediaTime() - tLoad0) * 1000.0
         self.dev = d; self.queue = q; self.model = m; self.modelName = modelName
         self.maskless = maskless
+        self.modelLoadMs = loadMs
         self.pFill = pf; self.pPre = pp; self.pPost = psh; self.pValidate = pv
         self.luma = lt; self.validateBuf = vb; self.dummyBuf = db; self.nanBuf = nb
         // Echtes Luma in 10-Bit-limited P010-Code (r16Unorm, MSB-aligned)
@@ -998,6 +1004,48 @@ private final class A64Pipeline {
         lock.lock(); let v = !slots[idx].busy; lock.unlock(); return v
     }
 
+    // A64.19b: kontrollierte Initialisierung vor Streambeginn (nicht Teil der Frame-Statistik).
+    // Ein Pass = Spatial-Scaler + Pre-CB, eine synchrone Prediction, danach Post-CB; Zeiten werden
+    // separat in warmupPasses protokolliert.
+    func warmupPass(slotIdx: Int) -> [String: Any] {
+        let slot = slots[slotIdx]
+        var res: [String: Any] = [:]
+        guard let cb = queue.makeCommandBuffer() else { res["err"] = "cb"; return res }
+        slot.scaler.colorTexture = slot.spatialSrc
+        slot.scaler.outputTexture = slot.spatialBase
+        slot.scaler.encode(commandBuffer: cb)
+        dispatch(cb, pPre, A64_LOW_W, A64_LOW_H) { e in
+            e.setTexture(self.luma, index: 0)
+            e.setTexture(slot.spatialBase, index: 1)
+            e.setBuffer(slot.inputBuf, offset: 0, index: 0)
+        }
+        let tPre0 = CACurrentMediaTime(); cb.commit(); cb.waitUntilCompleted()
+        res["preMs"] = san((CACurrentMediaTime() - tPre0) * 1000.0)
+        var output: MLFeatureProvider? = nil
+        let p0 = CACurrentMediaTime()
+        do { output = try model.prediction(from: slot.provider, options: predOpts) } catch { res["predErr"] = "\(error)" }
+        res["inferMs"] = san((CACurrentMediaTime() - p0) * 1000.0)
+        res["predOk"] = output != nil
+        let outCh = maskless ? 4 : 5
+        guard let o = output, let ma = o.featureValue(for: "output")?.multiArrayValue,
+              ma.dataType == .float16, ma.count == outCh * A64_LOW_PLANE,
+              let nb = dev.makeBuffer(bytesNoCopy: ma.dataPointer, length: outCh * A64_LOW_PLANE * 2, options: .storageModeShared, deallocator: nil),
+              let cb2 = queue.makeCommandBuffer() else { res["postSkipped"] = true; return res }
+        var sc: Float = 0.12
+        let post0 = CACurrentMediaTime()
+        dispatch(cb2, pPost, A64_OUT_W, A64_OUT_H) { e in
+            e.setBuffer(nb, offset: 0, index: 0)
+            e.setTexture(slot.spatialBase, index: 0)
+            e.setTexture(slot.spatialFinal, index: 1)
+            e.setBytes(&sc, length: 4, index: 1)
+            if self.maskless { e.setBuffer(self.nanBuf, offset: 0, index: 2) }
+        }
+        cb2.commit(); cb2.waitUntilCompleted()
+        res["postMs"] = san((CACurrentMediaTime() - post0) * 1000.0)
+        withExtendedLifetime(o) { }
+        return res
+    }
+
     private func encodePost(slot: A64Slot, output: MLFeatureProvider?, scale: Float, phase: A64Phase, arrival: Double, tPredStart: Double, tPredDone: Double) {
         let encodeStart = CACurrentMediaTime()
         var sc = scale
@@ -1038,6 +1086,7 @@ private final class A64Pipeline {
             e.setBytes(&tag, length: 4, index: 1)
         }
         let commitHost = CACurrentMediaTime()
+        let scaleUsed = sc
         cb.addCompletedHandler { [weak self, weak phase] cbuf in
             let callbackEntry = CACurrentMediaTime()
             let st = a64CBStats(cbuf, encodeStart: encodeStart, commitHost: commitHost, callbackEntry: callbackEntry)
@@ -1054,6 +1103,17 @@ private final class A64Pipeline {
             phase.postEncode.append(st.encode); phase.postKernelSched.append(st.kernelSched)
             phase.postQueueWait.append(st.queueWait); phase.postGpuExec.append(st.gpuExec)
             phase.postCallbackLat.append(st.callbackLat); phase.postCommitToCb.append(st.commitToCb)
+            if slot.frameID == 0 {
+                phase.frame0["postCbSinceArrivalMs"] = san((callbackEntry - arrival) * 1000.0)
+                phase.frame0["postChainMs"] = tPredDone > 0.0 ? san((callbackEntry - tPredDone) * 1000.0) : -1.0
+                phase.frame0["postGpuMs"] = san(st.gpuExec)
+                phase.frame0["postEncodeMs"] = san(st.encode)
+                phase.frame0["postKernelSchedMs"] = san(st.kernelSched)
+                phase.frame0["postQueueWaitMs"] = san(st.queueWait)
+                phase.frame0["postCallbackLatMs"] = san(st.callbackLat)
+                phase.frame0["postCommitToCbMs"] = san(st.commitToCb)
+                phase.frame0["postScale"] = Double(scaleUsed)
+            }
             if mem > phase.memMax { phase.memMax = mem }
             phase.lock.unlock()
             self.lock.lock(); slot.busy = false; self.lock.unlock()
@@ -1083,6 +1143,13 @@ private final class A64Pipeline {
         let late = ((t1 - arrival) * 1000.0) > phase.deadlineMs
         if late { phase.lateCallbacks += 1; phase.bypassFrames += 1 }
         if error != nil { phase.modelErrors += 1; phase.bypassFrames += 1 }
+        if id == 0 {
+            phase.frame0["inferMs"] = san((t1 - t0) * 1000.0)
+            phase.frame0["predDoneSinceArrivalMs"] = san((t1 - arrival) * 1000.0)
+            phase.frame0["late"] = late
+            phase.frame0["predError"] = (error != nil)
+            phase.frame0["bypass"] = (error != nil || output == nil || late)
+        }
         phase.lock.unlock()
         if error != nil || output == nil || late {
             encodePost(slot: slot, output: nil, scale: 0.0, phase: phase, arrival: arrival, tPredStart: t0, tPredDone: t1)
@@ -1096,6 +1163,7 @@ private final class A64Pipeline {
         phase.lock.lock()
         phase.predsInFlight += 1
         if phase.predsInFlight > phase.maxPredsInFlight { phase.maxPredsInFlight = phase.predsInFlight }
+        if id == 0 { phase.frame0["predStartSinceArrivalMs"] = san((t0 - arrival) * 1000.0) }
         phase.lock.unlock()
         let opts = self.predOpts
         let mode = self.predMode
@@ -1160,6 +1228,11 @@ private final class A64Pipeline {
         phase.schedDelay.append((encodeStart - arrival) * 1000.0)
         if forcedSkip { phase.forcedMisses += 1; phase.bypassFrames += 1 }
         else if skipPrediction { phase.bypassFrames += 1 }
+        if id == 0 {
+            phase.frame0["scheduleSinceArrivalMs"] = san((encodeStart - arrival) * 1000.0)
+            phase.frame0["skipPrediction"] = skipPrediction
+            phase.frame0["forcedSkip"] = forcedSkip
+        }
         phase.lock.unlock()
 
         guard let cb = queue.makeCommandBuffer() else {
@@ -1186,6 +1259,16 @@ private final class A64Pipeline {
             phase.preEncode.append(st.encode); phase.preKernelSched.append(st.kernelSched)
             phase.preQueueWait.append(st.queueWait); phase.preGpuExec.append(st.gpuExec)
             phase.preCallbackLat.append(st.callbackLat); phase.preCommitToCb.append(st.commitToCb)
+            if id == 0 {
+                phase.frame0["preCbSinceArrivalMs"] = san((callbackEntry - arrival) * 1000.0)
+                phase.frame0["preGpuMs"] = san(st.gpuExec >= 0.0 ? st.gpuExec : max(0.0, (cbuf.gpuEndTime - cbuf.gpuStartTime) * 1000.0))
+                phase.frame0["preEncodeMs"] = san(st.encode)
+                phase.frame0["preKernelSchedMs"] = san(st.kernelSched)
+                phase.frame0["preQueueWaitMs"] = san(st.queueWait)
+                phase.frame0["preCallbackLatMs"] = san(st.callbackLat)
+                phase.frame0["preCommitToCbMs"] = san(st.commitToCb)
+                phase.frame0["preSkipped"] = skipPrediction
+            }
             phase.lock.unlock()
             if skipPrediction {
                 self.encodePost(slot: slot, output: nil, scale: 0.0, phase: phase, arrival: arrival, tPredStart: 0.0, tPredDone: 0.0)
@@ -1196,9 +1279,19 @@ private final class A64Pipeline {
         cb.commit()
     }
 
-    func runPhase(name: String, frames: Int, paced: Bool, forcedSkipID: Int? = nil) -> [String: Any] {
+    func runPhase(name: String, frames: Int, paced: Bool, forcedSkipID: Int? = nil, warmup: Bool = false) -> [String: Any] {
         let phase = A64Phase(name: name, deadlineMs: 33.3)
         phase.modeName = (predMode == .syncWorker) ? "syncWorker" : "asyncTask"
+        // A64.19b: kontrollierte Initialisierung VOR Streambeginn (nicht in der Frame-Statistik)
+        var warmupPasses: [[String: Any]] = []
+        if warmup {
+            for _ in 0..<3 {
+                let wp: [String: Any] = autoreleasepool { () -> [String: Any] in
+                    return self.warmupPass(slotIdx: 0)
+                }
+                warmupPasses.append(wp)
+            }
+        }
         phase.validateErrStart = validationErrors()
         let nanStart = maskless ? nanInfPixels() : 0
         let mem0 = probeFootprintMB()
@@ -1268,6 +1361,39 @@ private final class A64Pipeline {
                                          "validationZero": gateValid, "nanInfZero": gateNan,
                                          "framesGe500": gateFrames,
                                          "all": gateP95 && gateP99 && gateDeadline && gateStale && gateValid && gateNan && gateFrames]
+        // A64.19b: Steady-State ab Frame 1 (erster Eintrag jeder Messreihe = Frame 0 entfernt);
+        // Gesamtstatistik oben enthaelt weiterhin alle Frames inkl. Frame 0.
+        let steadyTotal = a64Dist(Array(phase.totalLat.dropFirst()))
+        let steadyInfer = a64Dist(Array(phase.inferLat.dropFirst()))
+        let steadyPre = a64Dist(Array(phase.preChain.dropFirst()))
+        let steadyPost = a64Dist(Array(phase.postChain.dropFirst()))
+        let steadyPostGpu = a64Dist(Array(phase.postGpu.dropFirst()))
+        let f0Late = (phase.frame0["late"] as? Bool) ?? false
+        let f0Err = (phase.frame0["predError"] as? Bool) ?? false
+        let f0Deadline = (f0Late || f0Err) ? 1 : 0
+        let steadyDeadline = max(0, deadlineMisses - f0Deadline)
+        let steadyFrames = max(0, phase.framesCompleted - 1)
+        let sp95 = (steadyTotal["p95"] as? Double) ?? -1.0
+        let sp99 = (steadyTotal["p99"] as? Double) ?? -1.0
+        let steadyGateAll = (sp95 > 0.0 && sp95 <= 33.33) && (sp99 > 0.0 && sp99 <= 33.33) &&
+            steadyDeadline == 0 && phase.staleResiduals == 0 && errDelta == 0 && nanDelta == 0 && steadyFrames >= 500
+        let steadyGate: [String: Any] = ["p95Le33_33": sp95 > 0.0 && sp95 <= 33.33,
+                                         "p99Le33_33": sp99 > 0.0 && sp99 <= 33.33,
+                                         "deadlineMissesZero": steadyDeadline == 0,
+                                         "staleZero": phase.staleResiduals == 0,
+                                         "validationZero": errDelta == 0,
+                                         "nanInfZero": nanDelta == 0,
+                                         "framesGe500": steadyFrames >= 500,
+                                         "all": steadyGateAll]
+        let steady: [String: Any] = ["definition": "Frames 1..N-1 (erster Messreihen-Eintrag = Frame 0 entfernt)",
+                                     "frames": steadyFrames,
+                                     "latencyTotalMs": steadyTotal, "inferMs": steadyInfer,
+                                     "preChainMs": steadyPre, "postChainMs": steadyPost,
+                                     "postGpuMs": steadyPostGpu,
+                                     "deadlineMisses": steadyDeadline,
+                                     "lateCallbacks": max(0, phase.lateCallbacks - (f0Late ? 1 : 0)),
+                                     "staleResiduals": phase.staleResiduals, "validationErrors": errDelta,
+                                     "nanInfPixels": nanDelta, "gatesA6419": steadyGate]
         let preCB: [String: Any] = [
             "schedDelayMs": a64Dist(phase.schedDelay), "encodeMs": a64Dist(phase.preEncode),
             "kernelSchedMs": a64Dist(phase.preKernelSched), "queueWaitMs": a64Dist(phase.preQueueWait),
@@ -1304,38 +1430,48 @@ private final class A64Pipeline {
                 "modelMaskless": maskless, "outputChannels": maskless ? 4 : 5,
                 "nanInfPixels": nanDelta, "gatesA6419": gatesA6419,
                 "inferFirstMs": san(phase.inferLat.first ?? -1.0),
-                "totalFirstMs": san(phase.totalLat.first ?? -1.0)]
+                "totalFirstMs": san(phase.totalLat.first ?? -1.0),
+                "modelLoadMs": san(modelLoadMs),
+                "frame0": phase.frame0,
+                "steadyState": steady,
+                "warmupPerformed": warmup,
+                "warmupPasses": warmupPasses]
     }
 }
 
 private func runPipelineSection(modelURL: URL, v1URL: URL?, v2URL: URL?) -> [String: Any] {
     var out: [String: Any] = [:]
-    out["note"] = "A64.19: V2-Init maskenlose E2E-Pipeline (4 Kanaele, kein Maskenpfad) vs V1 (5 Kanaele, Maske) als A/B; identischer Input, Sync-Worker, 600 Frames @30Hz; A64.5-Referenzphasen unveraendert; A64.19-Gates P95/P99<=33,33ms, 0 Deadline-Misses, 0 Stale/ungueltig, 0 NaN/Inf, >=500 Frames"
-    out["v0Sync600"] = autoreleasepool { () -> [String: Any] in
-        guard let p = A64Pipeline(modelURL: modelURL, modelName: "A64ResidualV0_C36") else { return ["err": "v0 init failed"] }
-        p.predMode = .syncWorker
-        return p.runPhase(name: "v0Sync600_30Hz", frames: 600, paced: true, forcedSkipID: 123)
-    }
-    writeDocJSON("a64_pipeline_progress.json", out)
+    out["note"] = "A64.19b: Kaltstart-Isolation; V1 (5 Kanaele, Maske, unveraendert) und V2-Init (maskenlos, 4 Kanaele) unter identischen Bedingungen; je 1800 Frames @30Hz Sync-Worker, kein Forced-Skip, kein Ergebnis-Cleanup. Kalt (ohne Initialisierung) und Warm (3 kontrollierte Initialisierungspasses vor Streambeginn, nicht in Frame-Statistik). Gesamtstatistik inkl. Frame 0; Steady-State ab Frame 1 separat; Frame 0 separat instrumentiert."
+    let n = 1800
     if let v1 = v1URL {
-        out["v1Sync600"] = autoreleasepool { () -> [String: Any] in
+        out["v1Cold1800"] = autoreleasepool { () -> [String: Any] in
             guard let p = A64Pipeline(modelURL: v1, modelName: "A64ResidualV1_C24") else { return ["err": "v1 init failed"] }
             p.predMode = .syncWorker
-            return p.runPhase(name: "v1Sync600_30Hz", frames: 600, paced: true, forcedSkipID: 123)
-        }
-        writeDocJSON("a64_pipeline_progress.json", out)
-        out["v1Sync600NoForce"] = autoreleasepool { () -> [String: Any] in
-            guard let p = A64Pipeline(modelURL: v1, modelName: "A64ResidualV1_C24") else { return ["err": "v1 init failed"] }
-            p.predMode = .syncWorker
-            return p.runPhase(name: "v1Sync600NoForce_30Hz", frames: 600, paced: true)
+            return p.runPhase(name: "v1Cold1800_30Hz", frames: n, paced: true, warmup: false)
         }
         writeDocJSON("a64_pipeline_progress.json", out)
     }
     if let v2 = v2URL {
-        out["v2Sync600"] = autoreleasepool { () -> [String: Any] in
+        out["v2Cold1800"] = autoreleasepool { () -> [String: Any] in
             guard let p = A64Pipeline(modelURL: v2, modelName: "A64ResidualV2_C24_maskless", maskless: true) else { return ["err": "v2 init failed"] }
             p.predMode = .syncWorker
-            return p.runPhase(name: "v2Sync600_30Hz", frames: 600, paced: true)
+            return p.runPhase(name: "v2Cold1800_30Hz", frames: n, paced: true, warmup: false)
+        }
+        writeDocJSON("a64_pipeline_progress.json", out)
+    }
+    if let v1 = v1URL {
+        out["v1Warm1800"] = autoreleasepool { () -> [String: Any] in
+            guard let p = A64Pipeline(modelURL: v1, modelName: "A64ResidualV1_C24") else { return ["err": "v1 init failed"] }
+            p.predMode = .syncWorker
+            return p.runPhase(name: "v1Warm1800_30Hz", frames: n, paced: true, warmup: true)
+        }
+        writeDocJSON("a64_pipeline_progress.json", out)
+    }
+    if let v2 = v2URL {
+        out["v2Warm1800"] = autoreleasepool { () -> [String: Any] in
+            guard let p = A64Pipeline(modelURL: v2, modelName: "A64ResidualV2_C24_maskless", maskless: true) else { return ["err": "v2 init failed"] }
+            p.predMode = .syncWorker
+            return p.runPhase(name: "v2Warm1800_30Hz", frames: n, paced: true, warmup: true)
         }
         writeDocJSON("a64_pipeline_progress.json", out)
     }
