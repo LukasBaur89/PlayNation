@@ -1,0 +1,320 @@
+{
+ "sources": {
+  "netflix_sparks": {
+   "title": "Sparks (2017), Netflix Open Content",
+   "license": "CC BY 4.0 (Netflix Open Content)",
+   "origin": "netflix_opencontent",
+   "group_id": "netflix_sparks",
+   "source_format": "TIFF 4096x2160 gbrp16le, HDR10 2020/PQ 1000nit (PQ codes up to 0.752), cropped center 3840x2160 for A64",
+   "files": [
+    {
+     "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06000.tif",
+     "bytes": 53084342,
+     "sha256": "10a5266d298946c9fe9667347d3c8154fdf840863b47be5cfe03546395941c84"
+    },
+    {
+     "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06001.tif",
+     "bytes": 53084342,
+     "sha256": "f615d819aac605f87050a48be3aea3435b763413ccca0ac57438d1d88e70c0f5"
+    },
+    {
+     "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06002.tif",
+     "bytes": 53084342,
+     "sha256": "a69f7904709a93ec5ba9938bd7813b6b192b3dc67ab103fec15e326266c28297"
+    },
+    {
+     "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06003.tif",
+     "bytes": 53084342,
+     "sha256": "4d9fa1b662c4a3a70076f66d9243f34205b5d02aca4c176e4e3cec608a0b0c64"
+    },
+    {
+     "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06004.tif",
+     "bytes": 53084342,
+     "sha256": "97c84dba4c4f0c4c0acfefbe2d69c8ac88d7fc828152cb5699953d27c74c9068"
+    },
+    {
+     "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06005.tif",
+     "bytes": 53084342,
+     "sha256": "ee8bf51cdc375f5a523cc1d3e3cd34c759687b4b29eb972a2a6ab13443d60bbc"
+    },
+    {
+     "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06006.tif",
+     "bytes": 53084342,
+     "sha256": "0f1f406023703652a5ae388f20b596b0fa0f77d6429a8da4c7a6922314337fb0"
+    },
+    {
+     "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06007.tif",
+     "bytes": 53084342,
+     "sha256": "deb7d02f5f725ca52bcf4ff907591ed8cafa6fccd266c7f3f7ac3d593a4931dd"
+    },
+    {
+     "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06008.tif",
+     "bytes": 53084342,
+     "sha256": "3cb62451c10a5aee24436707528b24411eb1bc97ab9a9dd1149988546a35a53e"
+    },
+    {
+     "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06009.tif",
+     "bytes": 53084342,
+     "sha256": "75b27af77837306def36f6c5c879e742a43c10ead1cc6f929e1e00fc3e14cb6d"
+    },
+    {
+     "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06010.tif",
+     "bytes": 53084342,
+     "sha256": "11d94054c97272e06e1e234b6a02bb23b13ab194725584840d330b90a06da7fd"
+    },
+    {
+     "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06011.tif",
+     "bytes": 53084342,
+     "sha256": "678ef2eccc49842ac93fe9f78efc48ecd4d90a6cafa15789043654ebc81d2121"
+    }
+   ],
+   "n_files": 12
+  },
+  "netflix_meridian": {
+   "title": "Meridian (2016), Netflix Open Content",
+   "license": "CC BY 4.0 (Netflix Open Content)",
+   "origin": "netflix_opencontent",
+   "group_id": "netflix_meridian",
+   "source_format": "TIFF 3840x2160 rgb48le, HDR P3-D65/PQ (PQ 16-bit container), requires P3->BT.2020 conversion before A64 domain",
+   "files": [
+    {
+     "file": "Meridian_UHD4k5994p_HDR_P3PQ_06000.tif",
+     "bytes": 49783898,
+     "sha256": "cac818939fcb9e02897d6e4bae928de9ed76afb456d1c2994f402fc4befb4a04"
+    },
+    {
+     "file": "Meridian_UHD4k5994p_HDR_P3PQ_06001.tif",
+     "bytes": 49783898,
+     "sha256": "0cd111acbf422f4ae02c3e4d3137b0522dd423659bfee56934a71d8158dcc46f"
+    },
+    {
+     "file": "Meridian_UHD4k5994p_HDR_P3PQ_06002.tif",
+     "bytes": 49783898,
+     "sha256": "a9b419db1ea0019c0e0840d9f60e31661481a593c67237a1b568bdd0e8b6d05e"
+    },
+    {
+     "file": "Meridian_UHD4k5994p_HDR_P3PQ_06003.tif",
+     "bytes": 49783898,
+     "sha256": "a156cb2069635364feef12e2a14bf8967be501ba33676437bb404affc1dfec76"
+    },
+    {
+     "file": "Meridian_UHD4k5994p_HDR_P3PQ_06004.tif",
+     "bytes": 49783898,
+     "sha256": "b227f08749b463052e2a4974da69ee68ab271d0bb6afacb36068801cc8301f22"
+    },
+    {
+     "file": "Meridian_UHD4k5994p_HDR_P3PQ_06005.tif",
+     "bytes": 49783898,
+     "sha256": "59f8f657b4c91ba8bc33ca1ff55ad78266d30ac7f3334bfb1917207b50f3261d"
+    },
+    {
+     "file": "Meridian_UHD4k5994p_HDR_P3PQ_06006.tif",
+     "bytes": 49783898,
+     "sha256": "bf3672cbd4bcd310b348593e1750ee717b19c2e501d9d78554dce0aacf71633c"
+    },
+    {
+     "file": "Meridian_UHD4k5994p_HDR_P3PQ_06007.tif",
+     "bytes": 49783898,
+     "sha256": "c28c4287d4b7fe09bdcd3106b16beb071e8d05a82a7c783ffc9bdc88fd438f09"
+    },
+    {
+     "file": "Meridian_UHD4k5994p_HDR_P3PQ_06008.tif",
+     "bytes": 49783898,
+     "sha256": "1dc9510e1231b42a1f7f09dd7e3ad9cb5bea1742dff3b0ca01a7c9bd6a035f06"
+    },
+    {
+     "file": "Meridian_UHD4k5994p_HDR_P3PQ_06009.tif",
+     "bytes": 49783898,
+     "sha256": "9d5ca5637ea74014b93cd55afcc3f06cae2739f252aa25fbdb40955667141fd5"
+    },
+    {
+     "file": "Meridian_UHD4k5994p_HDR_P3PQ_06010.tif",
+     "bytes": 49783898,
+     "sha256": "059314f7b9ee7d74af5a052885b25a10f71361f48676a05b6649467ed4757d2c"
+    },
+    {
+     "file": "Meridian_UHD4k5994p_HDR_P3PQ_06011.tif",
+     "bytes": 49783898,
+     "sha256": "d2b6f98f92f2fb3c87dcbed212778bae7303c5a388b05ec82e3b3078d5bd7b93"
+    }
+   ],
+   "n_files": 12
+  }
+ },
+ "sparks_pipeline": {
+  "run": "a648_20261222_211142",
+  "clip_id": "netflix_sparks_6000",
+  "split": "new_source_holdout",
+  "frames": 12,
+  "manifest_sha256": "d910e78e107e2bef96098b1440817b3772b063f1e1fdcca2fd5e74bbbfc775c2",
+  "source_files_sha256": {
+   "stream_yuv": "f343b9aee470b9dad8821d77cf11caeedd1772ceca123fea084f6e8768c1cfc7",
+   "reference_rgb48": "2aa3ca775d95a12d3d9953c4c8650ee6d29e11ae2b8fa2024d27c0a586551714",
+   "spatial_rgb10": "b0e9aa3632d9d11c82aad8c06ed74fb6dfdd7c6a45141adf9992f611d716e49f",
+   "export_meta": "d68f1de5cde40739bc3cc11d3ef41154ad7c03dbf755e6e27b81320d634dbb12"
+  },
+  "statistics": {
+   "stream_yprime": {
+    "min": 0.05022887513041496,
+    "max": 0.8573064804077148,
+    "mean": 0.41871852427721024,
+    "std": 0.18157827481627464,
+    "clip_low_frac": 0.0,
+    "clip_high_frac": 0.0,
+    "rgb_clip_any_frac": 0.0,
+    "unique_fp16_ch0_min": 625,
+    "top2_frac_max": 0.011508487654320988,
+    "corr_guide_min": 0.9964918494224548,
+    "corr_guide_mean": 0.9972006728251775
+   },
+   "hists": {
+    "stream_channels_0_3_32bin_0_1": [
+     0,
+     521,
+     479528,
+     2172659,
+     1281774,
+     729652,
+     472403,
+     483268,
+     695809,
+     679903,
+     655729,
+     745194,
+     1075385,
+     1810639,
+     1943440,
+     1968678,
+     2060938,
+     1543491,
+     1659221,
+     1795121,
+     869997,
+     710509,
+     600487,
+     417713,
+     30895,
+     236,
+     8,
+     2,
+     0,
+     0,
+     0,
+     0
+    ],
+    "guide_32bin_0_1": [
+     0,
+     269,
+     123784,
+     547006,
+     321035,
+     175053,
+     120353,
+     125157,
+     176134,
+     178103,
+     166801,
+     197969,
+     290526,
+     455737,
+     489155,
+     493592,
+     489375,
+     376876,
+     446249,
+     393387,
+     212285,
+     178767,
+     159774,
+     95640,
+     6286,
+     1125,
+     272,
+     69,
+     15,
+     6,
+     0,
+     0
+    ],
+    "target_32bin_minus0.12_0.12": [
+     5411,
+     8287,
+     11400,
+     15284,
+     20571,
+     27846,
+     39138,
+     54998,
+     81957,
+     122402,
+     189110,
+     304332,
+     523956,
+     1018825,
+     2389003,
+     6493695,
+     8039455,
+     2867519,
+     1191654,
+     619726,
+     354991,
+     210266,
+     123287,
+     71994,
+     40898,
+     24230,
+     14048,
+     8406,
+     4938,
+     2933,
+     1756,
+     884
+    ],
+    "range_spec": {
+     "stream": [
+      0.0,
+      1.0
+     ],
+     "target": [
+      -0.12,
+      0.12
+     ]
+    }
+   },
+   "shader_parity": {
+    "frames_checked": 2,
+    "a64_pre_max_abs": 1.7881393432617188e-07,
+    "a64_pre_mean_abs": 3.96891997045401e-09,
+    "ship_shader_max_abs": 0.0008329153060913086,
+    "ship_shader_mean_abs": 0.00047435800661332905,
+    "a64_pre_factor": 1023.984375,
+    "ship_shader_factor": 1023.0,
+    "note": "A64-Pre-Kernel nutzt Faktor 65535/64=1023.984375 (exakte Code-Domaene, deckt sich mit Python); Shipping px_yuv_to_rgba nutzt unveraendert 1023.0 (0,1%-Naeherung, 6572 unangetastet)"
+   }
+  },
+  "source": {
+   "source_dataset": "DVB HDR test content with 2094-10 dynamic mapping metadata",
+   "source_file": "DVB_2160p50_HDR_with_2094-10_DM.ts (F:/a64data/raw/dvb/)",
+   "license": "CC BY 4.0 (EBU licensor; attribution Frans de Jong/EBU, Andrew Cotton/BBC, DVB)",
+   "license_scope": "fixture/test dataset; attribution required",
+   "commercial_training_allowed": true,
+   "color_space": "BT.2020nc",
+   "transfer_function": "SMPTE_ST_2084_PQ (PQ10)",
+   "range": "Video/Limited (YUV 10-bit)",
+   "range_contract": "video_limited_10bit",
+   "bit_depth": 10,
+   "pixel_format": "yuv420p10le (ffmpeg raw, lower 10 bits)",
+   "clip_id": "netflix_sparks_6000",
+   "split": "new_source_holdout",
+   "source_fps": 50.0,
+   "source_frame_start": 6000,
+   "source_frame_end": 6011,
+   "frame_mapping": "index 0..11 = source frames 6000..6011 (50 fps PTS/display order)",
+   "allowed_fixture": true,
+   "for_training_now": false,
+   "pipeline_version": "A64.20c-fixed-yuv10-normalization",
+   "stream_decode": "code-domain: yy=(Y-64)/876, cb=(Cb-512)/896, cr=(Cr-512)/896; BT.2020 NCL; RGB clip 0..1; Yprime=0.2627R+0.678G+0.0593B",
+   "spatial_decode": "RGB10 packed R|G<<10|B<<20, channel/1023; Yprime same matrix"
+  }
+ }
+}
