@@ -5509,7 +5509,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
     cfg.computeUnits = MLComputeUnitsCPUAndNeuralEngine;
     CFAbsoluteTime tAll0 = CFAbsoluteTimeGetCurrent();
     CFAbsoluteTime tL0 = CFAbsoluteTimeGetCurrent();
-    MLModel *model = [[MLModel alloc] initWithContentsOfURL:_a64ModelURL configuration:cfg error:&err];
+    MLModel *model = [MLModel modelWithContentsOfURL:_a64ModelURL configuration:cfg error:&err];
     double loadMs = (CFAbsoluteTimeGetCurrent() - tL0) * 1000.0;
     if (!model) {
         os_unfair_lock_lock(&g_a64Lock); g_a64LoadMs = loadMs; g_a64State = PXA64StateFailed; g_a64BusyNow = 0; os_unfair_lock_unlock(&g_a64Lock);
