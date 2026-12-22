@@ -1,0 +1,43 @@
+{
+ "source": "chimera2398",
+ "frames": 12,
+ "size": [
+  4096,
+  2160
+ ],
+ "matrix_p3_to_2020": [
+  [
+   0.7538330343617217,
+   0.19859736905261646,
+   0.047569596585661844
+  ],
+  [
+   0.045743848965358276,
+   0.9417772198116936,
+   0.012478931222948117
+  ],
+  [
+   -0.001210340354518394,
+   0.017601717301089996,
+   0.9836086230534282
+  ]
+ ],
+ "frame_stats": {
+  "frames": 12,
+  "in_min": 0.0,
+  "in_max": 0.929625391960144,
+  "out_min": 7.309558895940427e-07,
+  "out_max": 0.9206427335739136,
+  "below0_px": 0,
+  "above1_px": 0,
+  "clamp_neg_px": 80,
+  "clamp_hi_px": 0,
+  "out_of_01_lin_px": 80,
+  "total_px": 318504960
+ },
+ "conversion": "clip 0..1 (PQ-Code) -> PQ EOTF -> lineare P3-D65 -> M -> lineare BT.2020 -> clamp 0..1 -> PQ OETF -> RGB48LE",
+ "output": "/mnt/f/a64data/tmp_regen/chimera2398_bt2020.rgb",
+ "output_bytes": 637009920,
+ "output_sha256": "d08ceb6a0be0ed3ffcf7f136c2365131b6aea75ba7185342ac649345c667c2be",
+ "duration_s": 54.4
+}

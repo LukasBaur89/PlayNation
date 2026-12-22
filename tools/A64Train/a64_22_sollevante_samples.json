@@ -1,0 +1,95 @@
+{
+ "file": "SolLevante/hdr10/SolLevante_HDR10_r2020_ST2084_UHD_24fps_1000nit.mov",
+ "frames": [
+  6000,
+  6001,
+  6002,
+  6003,
+  6004,
+  6005,
+  6006,
+  6007,
+  6008,
+  6009,
+  6010,
+  6011
+ ],
+ "codec": "ap4x",
+ "width": 3840,
+ "height": 2160,
+ "fps": 24,
+ "samples": [
+  {
+   "idx": 6000,
+   "offset": 37038598968,
+   "size": 1138704,
+   "sha256": "edb151a7eb9c4299c8b9cd740731d323cd4ad190e60d5644989d9e0e7313b9ad"
+  },
+  {
+   "idx": 6001,
+   "offset": 37039737672,
+   "size": 1140256,
+   "sha256": "1e81b45f7614cc91ca8a47278ec72e674f0158d860a5066f6be6c5bd8751f862"
+  },
+  {
+   "idx": 6002,
+   "offset": 37040877928,
+   "size": 1141008,
+   "sha256": "50aaf393514ad097ab6e5389629331bdc3dbc00eecd1ee9c9e84eead3ebb15c5"
+  },
+  {
+   "idx": 6003,
+   "offset": 37042018936,
+   "size": 1139440,
+   "sha256": "1d1f31cdb350af9896f8901e12e4e8818ddbf785b6589ad2dcf75fb52d466ab4"
+  },
+  {
+   "idx": 6004,
+   "offset": 37043158376,
+   "size": 1139952,
+   "sha256": "d380212e9e78ed5d8e2396254a8950b032806c60eec4b63a0f7fd10f5ee2aa8f"
+  },
+  {
+   "idx": 6005,
+   "offset": 37044298328,
+   "size": 1139280,
+   "sha256": "11caaeca62e3150abd233633767f2235bf6d007d2091994c1aee6aabfea6a026"
+  },
+  {
+   "idx": 6006,
+   "offset": 37045437608,
+   "size": 1141904,
+   "sha256": "09ef5838045207c991d0082d6ef1bf22bb62f896fc06bb5e0f348268d1b906a3"
+  },
+  {
+   "idx": 6007,
+   "offset": 37046579512,
+   "size": 1139728,
+   "sha256": "ec965bd2e75150f39e3e75b1712ccdea898d63c8adc9b8044fc397fb05154aef"
+  },
+  {
+   "idx": 6008,
+   "offset": 37047719240,
+   "size": 1142528,
+   "sha256": "30cb0c3b4622e1b9f13b253a95265db6e1d6c97c89a02cb6793b980d58fb073d"
+  },
+  {
+   "idx": 6009,
+   "offset": 37048861768,
+   "size": 1140496,
+   "sha256": "6bce8d58feaaf95d1851fba67a38d3cb003ce2dfcbd249a91d627f5a991877e6"
+  },
+  {
+   "idx": 6010,
+   "offset": 37050002264,
+   "size": 1141168,
+   "sha256": "9795407954e2a7578d77a1a9bd693c0fc0429dec68807051571d414e8bb36c0a"
+  },
+  {
+   "idx": 6011,
+   "offset": 37051143432,
+   "size": 1141184,
+   "sha256": "2c07f5faed929db1e5872d742edb207ebc94b0a2ac6c3034fb6a4f1f31e529aa"
+  }
+ ]
+}
