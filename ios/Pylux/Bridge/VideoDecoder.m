@@ -18,6 +18,7 @@ extern void px_nis_destroy(void *handle);
 #import <UIKit/UIKit.h>
 #import <Metal/Metal.h>
 #import <MetalFX/MetalFX.h>
+#import <CoreML/CoreML.h> // A64.20: V2-Init Residual (experimentell, Runtime-Flag px.a64Mode)
 #import <ReplayKit/ReplayKit.h> // 6423 Diagnose-Aufnahme
 #import <objc/message.h> // 6423fix objc_msgSend
 #import <Vision/Vision.h> // 6328
@@ -66,6 +67,163 @@ static BOOL g_pWantShot;
 // 6261: tatsaechlicher Zustand des temporalen Pfads (nicht nur die Pref).
 static int g_pTemporalActive = 0;
 static int g_pTemporalRc = 0;
+
+// ============================================================================
+// A64.20: V2-Init CoreML-Residualpfad (experimentell; Runtime-Flag px.a64Mode Default AUS)
+// Nur 10-Bit-HDR / BGR10A2Unorm / MetalFX Spatial / 2732x1537. Der bestehende Spatial-/V1-
+// Pfad bleibt unveraendert; bei Flag aus, Fehler, Busy oder ungueltiger Ausgabe wird das
+// unveraenderte Spatial-Bild geliefert (Fallback).
+// ============================================================================
+enum { PXA64StateIdle = 0, PXA64StateWarming = 1, PXA64StateReady = 2, PXA64StateFailed = 3 };
+static os_unfair_lock g_a64Lock = OS_UNFAIR_LOCK_INIT;
+static int g_a64State = PXA64StateIdle;
+static int g_a64BusyNow = 0;
+static int g_a64EnableLast = 0;
+static double g_a64LoadMs = -1.0, g_a64WarmMs = -1.0, g_a64WarmPassMs[4] = {-1.0, -1.0, -1.0, -1.0};
+static int g_a64WarmN = 0;
+static long g_a64Applied = 0, g_a64BypassBusy = 0, g_a64BypassErr = 0, g_a64NonFiniteFrames = 0, g_a64NonFinitePx = 0;
+static long g_a64Over3333 = 0;
+static const int g_a64MaxN = 16384;
+static double g_a64TotalMs[16384];
+static int g_a64TotalN = 0;
+static double g_a64InferMs[16384];
+static int g_a64InferN = 0;
+
+static int PXA64CmpD(const void *a, const void *b) {
+    double x = *(const double *)a, y = *(const double *)b;
+    return (x > y) - (x < y);
+}
+static void PXA64ResetState(void) {
+    os_unfair_lock_lock(&g_a64Lock);
+    if (g_a64BusyNow == 0 && g_a64State != PXA64StateReady) { g_a64State = PXA64StateIdle; g_a64WarmN = 0; g_a64LoadMs = -1.0; g_a64WarmMs = -1.0; }
+    os_unfair_lock_unlock(&g_a64Lock);
+}
+static void PXA64NoteBusyBypass(void) {
+    os_unfair_lock_lock(&g_a64Lock); g_a64BypassBusy++; os_unfair_lock_unlock(&g_a64Lock);
+}
+static void PXA64NoteErrBypass(double inferMs) {
+    os_unfair_lock_lock(&g_a64Lock); g_a64BypassErr++; if (inferMs > 0.0 && g_a64InferN < g_a64MaxN) g_a64InferMs[g_a64InferN++] = inferMs; g_a64BusyNow = 0; os_unfair_lock_unlock(&g_a64Lock);
+}
+static void PXA64NoteApplied(double totalMs, double inferMs, uint32_t nonFinitePx) {
+    os_unfair_lock_lock(&g_a64Lock);
+    g_a64Applied++; g_a64BusyNow = 0;
+    if (totalMs > 0.0) { if (g_a64TotalN < g_a64MaxN) g_a64TotalMs[g_a64TotalN++] = totalMs; if (totalMs > 33.3333) g_a64Over3333++; }
+    if (inferMs > 0.0 && g_a64InferN < g_a64MaxN) g_a64InferMs[g_a64InferN++] = inferMs;
+    if (nonFinitePx > 0) { g_a64NonFiniteFrames++; g_a64NonFinitePx += (long)nonFinitePx; }
+    os_unfair_lock_unlock(&g_a64Lock);
+}
+static double PXA64PctCopy(const double *arr, int n, double p) {
+    if (n <= 0) return -1.0;
+    double *t = (double *)malloc(sizeof(double) * (size_t)n);
+    if (!t) return -1.0;
+    memcpy(t, arr, sizeof(double) * (size_t)n);
+    qsort(t, (size_t)n, sizeof(double), PXA64CmpD);
+    double r = t[(int)(p * (double)(n - 1))];
+    free(t);
+    return r;
+}
+static NSDictionary *PXA64PerfSnapshot(void) {
+    os_unfair_lock_lock(&g_a64Lock);
+    int tn = g_a64TotalN, inn = g_a64InferN;
+    double *tc = tn > 0 ? (double *)malloc(sizeof(double) * (size_t)tn) : NULL;
+    double *ic = inn > 0 ? (double *)malloc(sizeof(double) * (size_t)inn) : NULL;
+    if (tc) memcpy(tc, g_a64TotalMs, sizeof(double) * (size_t)tn);
+    if (ic) memcpy(ic, g_a64InferMs, sizeof(double) * (size_t)inn);
+    NSDictionary *d = @{@"state": @(g_a64State), @"busyNow": @(g_a64BusyNow), @"enable": @(g_a64EnableLast),
+                        @"loadMs": @(g_a64LoadMs), @"warmMs": @(g_a64WarmMs), @"warmN": @(g_a64WarmN),
+                        @"warmPassMs": @[@(g_a64WarmPassMs[0]), @(g_a64WarmPassMs[1]), @(g_a64WarmPassMs[2])],
+                        @"applied": @(g_a64Applied), @"bypassBusy": @(g_a64BypassBusy), @"bypassErr": @(g_a64BypassErr),
+                        @"nonFiniteFrames": @(g_a64NonFiniteFrames), @"nonFinitePx": @(g_a64NonFinitePx),
+                        @"over33_33": @(g_a64Over3333), @"n": @(tn), @"inferN": @(inn)};
+    os_unfair_lock_unlock(&g_a64Lock);
+    NSMutableDictionary *m = [d mutableCopy];
+    m[@"totalP50"] = @(PXA64PctCopy(tc, tn, 0.50)); m[@"totalP95"] = @(PXA64PctCopy(tc, tn, 0.95));
+    m[@"totalP99"] = @(PXA64PctCopy(tc, tn, 0.99));
+    double tmax = -1.0; if (tc && tn > 0) { tmax = tc[0]; for (int i = 1; i < tn; i++) if (tc[i] > tmax) tmax = tc[i]; }
+    m[@"totalMax"] = @(tmax);
+    m[@"inferP50"] = @(PXA64PctCopy(ic, inn, 0.50)); m[@"inferP95"] = @(PXA64PctCopy(ic, inn, 0.95));
+    m[@"inferP99"] = @(PXA64PctCopy(ic, inn, 0.99));
+    double imax = -1.0; if (ic && inn > 0) { imax = ic[0]; for (int i = 1; i < inn; i++) if (ic[i] > imax) imax = ic[i]; }
+    m[@"inferMax"] = @(imax);
+    if (tc) free(tc);
+    if (ic) free(ic);
+    return [m copy];
+}
+static NSString *PXA64ShaderSource(void) {
+    return @"#include <metal_stdlib>\n"
+    "using namespace metal;\n"
+    "inline float a64_res_at(const device half *p, int ix, int iy) {\n"
+    "    const int plane = 960 * 540;\n"
+    "    ix = clamp(ix, 0, 1919); iy = clamp(iy, 0, 1079);\n"
+    "    int lx = ix >> 1; int ly = iy >> 1; int ch = ((iy & 1) << 1) | (ix & 1);\n"
+    "    return float(p[ch * plane + ly * 960 + lx]);\n"
+    "}\n"
+    "kernel void px_a64_pre(texture2d<float, access::sample> texY [[texture(0)]],\n"
+    "                       texture2d<float, access::sample> texC [[texture(1)]],\n"
+    "                       texture2d<float, access::read> spatial [[texture(2)]],\n"
+    "                       device half *outBuf [[buffer(0)]],\n"
+    "                       uint2 gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= 960 || gid.y >= 540) return;\n"
+    "    const int LW = 960; const int plane = 960 * 540;\n"
+    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    for (int dy = 0; dy < 2; ++dy) {\n"
+    "        for (int dx = 0; dx < 2; ++dx) {\n"
+    "            float2 puv = (float2(float(2 * int(gid.x) + dx), float(2 * int(gid.y) + dy)) + 0.5) / float2(1920.0, 1080.0);\n"
+    "            float y = texY.sample(s, puv).r;\n"
+    "            float2 c = texC.sample(s, puv).rg;\n"
+    "            float yy = (y * 1023.0 - 64.0) / 876.0;\n"
+    "            float cb = (c.x * 1023.0 - 512.0) / 896.0;\n"
+    "            float cr = (c.y * 1023.0 - 512.0) / 896.0;\n"
+    "            float r = clamp(yy + 1.4746 * cr, 0.0, 1.0);\n"
+    "            float g = clamp(yy - 0.1646 * cb - 0.5714 * cr, 0.0, 1.0);\n"
+    "            float b = clamp(yy + 1.8814 * cb, 0.0, 1.0);\n"
+    "            float yp = 0.2627 * r + 0.6780 * g + 0.0593 * b;\n"
+    "            int ch = dy * 2 + dx;\n"
+    "            outBuf[ch * plane + int(gid.y) * LW + int(gid.x)] = half(yp);\n"
+    "        }\n"
+    "    }\n"
+    "    float2 suv = (float2(gid) + 0.5) * float2(2732.0 / 960.0, 1537.0 / 540.0) - 0.5;\n"
+    "    int sx0 = int(floor(suv.x)); int sy0 = int(floor(suv.y));\n"
+    "    float fx = suv.x - float(sx0); float fy = suv.y - float(sy0);\n"
+    "    int sx1 = sx0 + 1; int sy1 = sy0 + 1;\n"
+    "    sx0 = max(0, min(2731, sx0)); sy0 = max(0, min(1536, sy0));\n"
+    "    sx1 = max(0, min(2731, sx1)); sy1 = max(0, min(1536, sy1));\n"
+    "    float3 c00 = spatial.read(uint2(sx0, sy0)).rgb;\n"
+    "    float3 c10 = spatial.read(uint2(sx1, sy0)).rgb;\n"
+    "    float3 c01 = spatial.read(uint2(sx0, sy1)).rgb;\n"
+    "    float3 c11 = spatial.read(uint2(sx1, sy1)).rgb;\n"
+    "    float3 sp = mix(mix(c00, c10, fx), mix(c01, c11, fx), fy);\n"
+    "    float gyp = 0.2627 * sp.r + 0.6780 * sp.g + 0.0593 * sp.b;\n"
+    "    outBuf[4 * plane + int(gid.y) * LW + int(gid.x)] = half(gyp);\n"
+    "}\n"
+    "kernel void px_a64_post(texture2d<float, access::read> srcY [[texture(0)]],\n"
+    "                        texture2d<float, access::write> dstY [[texture(1)]],\n"
+    "                        const device half *res [[buffer(0)]],\n"
+    "                        constant float &resScale [[buffer(1)]],\n"
+    "                        constant uint2 &size [[buffer(2)]],\n"
+    "                        device atomic_uint *nonFiniteCount [[buffer(3)]],\n"
+    "                        uint2 gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+    "    float2 uv = (float2(gid) + 0.5) / float2(size);\n"
+    "    float2 f = uv * float2(1920.0, 1080.0) - 0.5;\n"
+    "    int x0 = max(0, min(1918, int(floor(f.x))));\n"
+    "    int y0 = max(0, min(1078, int(floor(f.y))));\n"
+    "    int x1 = x0 + 1; int y1 = y0 + 1;\n"
+    "    float wx = clamp(f.x - float(x0), 0.0, 1.0);\n"
+    "    float wy = clamp(f.y - float(y0), 0.0, 1.0);\n"
+    "    float r00 = a64_res_at(res, x0, y0);\n"
+    "    float r10 = a64_res_at(res, x1, y0);\n"
+    "    float r01 = a64_res_at(res, x0, y1);\n"
+    "    float r11 = a64_res_at(res, x1, y1);\n"
+    "    float rr = mix(mix(r00, r10, wx), mix(r01, r11, wx), wy);\n"
+    "    bool ok = isfinite(rr);\n"
+    "    float d = ok ? clamp(rr, -resScale, resScale) : 0.0;\n"
+    "    if (!ok) { atomic_fetch_add_explicit(nonFiniteCount, 1u, memory_order_relaxed); }\n"
+    "    float yOld = srcY.read(gid).r;\n"
+    "    float yNew = clamp(yOld + d * (876.0 / 1023.0), 64.0 / 1023.0, 940.0 / 1023.0);\n"
+    "    dstY.write(float4(yNew, 0.0, 0.0, 1.0), gid);\n"
+    "}\n";
+}
 
 // 6244: Live-Kanal fuer ALLE Ausgabepfade. Vorher wurde params.txt nur im
 // FSR/MagicSR-Durchlauf gelesen - deshalb liess sich der Ausgabemodus von dort
@@ -1410,6 +1568,14 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.a62Probe"];
         } else if ([k isEqualToString:@"streamDiag"] || [k isEqualToString:@"px.streamDiag"]) { // A64.7c: nur Metadaten-Diagnose, Default aus, kein Verhaltenseinfluss
             [ud2 setBool:([v intValue] != 0) forKey:@"px.streamDiag"];
+        } else if ([k isEqualToString:@"a64"] || [k isEqualToString:@"a64Mode"] || [k isEqualToString:@"px.a64Mode"]) { // A64.20: V2-Init CoreML-Restpfad (Runtime-Flag, Default aus)
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.a64Mode"];
+        } else if ([k isEqualToString:@"a64Reset"] || [k isEqualToString:@"px.a64Reset"]) { // A64.20: Init-Zustand zuruecksetzen (nur wenn nicht busy/ready)
+            if ([v intValue] != 0) PXA64ResetState();
+        } else if ([k isEqualToString:@"hdrLinear"] || [k isEqualToString:@"px.hdrLinear"]) { // A64.20: Testkonfiguration Shipping-Default (aus)
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.hdrLinear"];
+        } else if ([k isEqualToString:@"floatMid"] || [k isEqualToString:@"px.floatMid"]) { // A64.20: Testkonfiguration Shipping-Default (aus)
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.floatMid"];
         } else if ([k isEqualToString:@"flowAA"] || [k isEqualToString:@"px.flowAA"]) { // 6331
             [ud2 setBool:([v intValue] != 0) forKey:@"px.flowAA"];
         } else if ([k isEqualToString:@"flowScale"] || [k isEqualToString:@"px.flowScale"]) { // 6331
@@ -4299,6 +4465,12 @@ static id<MTLTexture> PXLoadSmaaTexture(id<MTLDevice> dev, NSString *name) {
                  sharpness:(float)sharp
              CF_RETURNS_RETAINED;
 @end
+@interface PXFSRRenderer (A64Internal)
+- (int)a64PrepareFrame:(id<MTLCommandBuffer>)cb yTex:(id<MTLTexture>)yTex cTex:(id<MTLTexture>)cTex spatial:(id<MTLTexture>)spatial slotOut:(int *)slotOut;
+- (void)a64StartWarmup;
+- (void)a64RunWarmup;
+- (BOOL)a64FinishSlot:(int)slot out:(CVPixelBufferRef)out completion:(void (^)(CVPixelBufferRef))completion arrival:(CFAbsoluteTime)arrival;
+@end
 
 static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
 @implementation PXFSRRenderer {
@@ -4359,6 +4531,20 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLTexture> _texPiperHP6526, _texFallbackHP6526; // 6526 HP-Detailmaps (R16F)
     uint64_t _piperHPGen6526; BOOL _piperHPValid6526; // 6526 Piper-Generation/Gueltigkeit der HP-Map
     id<MTLFXSpatialScaler> _scaler;
+    // A64.20: V2-Init CoreML-Restpfad (Runtime-Flag px.a64Mode; Default aus)
+    id<MTLComputePipelineState> _a64PrePipe, _a64PostPipe;
+    dispatch_queue_t _a64Queue;
+    _Atomic int _a64Busy;
+    int _a64NextSlot;
+    NSURL *_a64ModelURL;
+    MLModel *_a64Model;
+    MLPredictionOptions *_a64PredOpts;
+    MLMultiArray *_a64InMA0, *_a64InMA1;
+    MLDictionaryFeatureProvider *_a64Providers0, *_a64Providers1;
+    id<MTLBuffer> _a64InBuf0, _a64InBuf1;
+    id<MTLBuffer> _a64NonFiniteBuf;
+    id<MTLTexture> _a64WarmY, _a64WarmC, _a64WarmBase, _a64ScratchYA, _a64ScratchYB, _a64YCopy;
+    CVMetalTextureCacheRef _a64TexCache;
     CVMetalTextureCacheRef _texCache;
     id<MTLTexture> _texYUV, _texYUV2; BOOL _yuvFlip; // 6421 Pingpong
     id<MTLTexture> _texEasu;
@@ -4618,6 +4804,50 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     if (cvr != kCVReturnSuccess) {
         os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[FSR] Texture cache failed %d", (int)cvr);
         return self;
+    }
+    // A64.20: V2-Init CoreML-Restpfad vorbereiten (Modell wird erst bei px.a64Mode=1 geladen)
+    atomic_init(&_a64Busy, 0); _a64NextSlot = 0;
+    {
+        NSError *a64Err = nil;
+        id<MTLLibrary> a64Lib = [_device newLibraryWithSource:PXA64ShaderSource() options:nil error:&a64Err];
+        if (a64Lib) {
+            _a64PrePipe = [self pipeline:a64Lib name:@"px_a64_pre"];
+            _a64PostPipe = [self pipeline:a64Lib name:@"px_a64_post"];
+        } else {
+            os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[A64] Shader compile failed: %{public}@", a64Err.localizedDescription ?: @"?");
+        }
+        _a64ModelURL = [NSBundle.mainBundle URLForResource:@"A64ResidualV2" withExtension:@"mlmodelc"];
+        _a64Queue = dispatch_queue_create("px.a64.coreml", DISPATCH_QUEUE_SERIAL);
+        _a64PredOpts = [MLPredictionOptions new];
+        for (int s64 = 0; s64 < 2; s64++) {
+            NSError *me = nil;
+            MLMultiArray *ma = [[MLMultiArray alloc] initWithShape:@[@1, @5, @540, @960] dataType:MLMultiArrayDataTypeFloat16 error:&me];
+            if (!ma) { os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[A64] MLMultiArray failed: %{public}@", me.localizedDescription ?: @"?"); continue; }
+            MLDictionaryFeatureProvider *pr = [[MLDictionaryFeatureProvider alloc] initWithDictionary:@{@"input": ma} error:&me];
+            id<MTLBuffer> ib = [_device newBufferWithBytesNoCopy:ma.dataPointer length:(NSUInteger)(5 * 540 * 960 * 2) options:MTLResourceStorageModeShared deallocator:nil];
+            if (pr && ib) {
+                if (s64 == 0) { _a64InMA0 = ma; _a64Providers0 = pr; _a64InBuf0 = ib; }
+                else { _a64InMA1 = ma; _a64Providers1 = pr; _a64InBuf1 = ib; }
+            }
+        }
+        MTLTextureDescriptor *ty64 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Unorm width:1920 height:1080 mipmapped:NO];
+        ty64.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; ty64.storageMode = MTLStorageModePrivate;
+        _a64WarmY = [_device newTextureWithDescriptor:ty64];
+        MTLTextureDescriptor *tc64 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Unorm width:960 height:540 mipmapped:NO];
+        tc64.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; tc64.storageMode = MTLStorageModePrivate;
+        _a64WarmC = [_device newTextureWithDescriptor:tc64];
+        MTLTextureDescriptor *tb64 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGR10A2Unorm width:2732 height:1537 mipmapped:NO];
+        tb64.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; tb64.storageMode = MTLStorageModePrivate;
+        _a64WarmBase = [_device newTextureWithDescriptor:tb64];
+        MTLTextureDescriptor *ts64 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Unorm width:2732 height:1537 mipmapped:NO];
+        ts64.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; ts64.storageMode = MTLStorageModePrivate;
+        _a64ScratchYA = [_device newTextureWithDescriptor:ts64];
+        _a64ScratchYB = [_device newTextureWithDescriptor:ts64];
+        _a64YCopy = [_device newTextureWithDescriptor:ts64];
+        _a64NonFiniteBuf = [_device newBufferWithLength:4 options:MTLResourceStorageModeShared];
+        CVMetalTextureCacheCreate(kCFAllocatorDefault, NULL, _device, NULL, &_a64TexCache);
+        os_log(g_vdec_log, "[A64] init pre=%d post=%d model=%{public}@ queue=%d in0=%d in1=%d",
+               _a64PrePipe != nil, _a64PostPipe != nil, _a64ModelURL.lastPathComponent ?: @"missing", _a64Queue != nil, _a64InBuf0 != nil, _a64InBuf1 != nil);
     }
     _ready = YES;
     os_log(g_vdec_log, "[Upscale] MetalFX spatial scaler ready on %{public}@", _device.name);
@@ -5226,6 +5456,213 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
     CVPixelBufferUnlockBaseAddress(cur, kCVPixelBufferLock_ReadOnly);
 }
 
+
+// ============================================================================
+// A64.20: V2-Init CoreML-Residualpfad (Methoden)
+// ============================================================================
+- (int)a64PrepareFrame:(id<MTLCommandBuffer>)cb yTex:(id<MTLTexture>)yTex cTex:(id<MTLTexture>)cTex spatial:(id<MTLTexture>)spatial slotOut:(int *)slotOut {
+    BOOL want = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.a64Mode"];
+    os_unfair_lock_lock(&g_a64Lock); g_a64EnableLast = want ? 1 : 0; int st = g_a64State; os_unfair_lock_unlock(&g_a64Lock);
+    if (!want) return 0;
+    if (!_a64PrePipe || !_a64PostPipe || !_a64Queue || !_a64ModelURL || !_a64WarmY || !_a64WarmC || !_a64WarmBase || !_a64InBuf0 || !_a64Providers0) return 0;
+    if (st == PXA64StateIdle) {
+        os_unfair_lock_lock(&g_a64Lock);
+        if (g_a64State != PXA64StateIdle || g_a64BusyNow != 0) { os_unfair_lock_unlock(&g_a64Lock); return 0; }
+        g_a64State = PXA64StateWarming; g_a64LoadMs = -1.0; g_a64WarmMs = -1.0; g_a64WarmN = 0; g_a64BusyNow = 0;
+        for (int i = 0; i < 4; i++) g_a64WarmPassMs[i] = -1.0;
+        os_unfair_lock_unlock(&g_a64Lock);
+        id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+        if (!bl) { PXA64ResetState(); return 0; }
+        [bl copyFromTexture:yTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(1920, 1080, 1) toTexture:_a64WarmY destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [bl copyFromTexture:cTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(960, 540, 1) toTexture:_a64WarmC destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [bl copyFromTexture:spatial sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(2732, 1537, 1) toTexture:_a64WarmBase destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [bl endEncoding];
+        return 2; // Warmup-Snapshot in cb encodiert; Start nach cb-Completion
+    }
+    if (st != PXA64StateReady) return 0;
+    if (atomic_load_explicit(&_a64Busy, memory_order_acquire) != 0) { PXA64NoteBusyBypass(); return 0; }
+    int slot = _a64NextSlot & 1;
+    id<MTLBuffer> inBuf = slot == 0 ? _a64InBuf0 : _a64InBuf1;
+    if (!inBuf || (slot == 0 ? _a64Providers0 : _a64Providers1) == nil) { PXA64NoteBusyBypass(); return 0; }
+    int expected = 0;
+    if (!atomic_compare_exchange_strong_explicit(&_a64Busy, &expected, 1, memory_order_acq_rel, memory_order_acquire)) { PXA64NoteBusyBypass(); return 0; }
+    _a64NextSlot = slot ^ 1;
+    id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+    if (!e) { atomic_store_explicit(&_a64Busy, 0, memory_order_release); PXA64NoteBusyBypass(); return 0; }
+    os_unfair_lock_lock(&g_a64Lock); g_a64BusyNow = 1; os_unfair_lock_unlock(&g_a64Lock);
+    [e setComputePipelineState:_a64PrePipe];
+    [e setTexture:yTex atIndex:0]; [e setTexture:cTex atIndex:1]; [e setTexture:spatial atIndex:2];
+    [e setBuffer:inBuf offset:0 atIndex:0];
+    [e dispatchThreads:MTLSizeMake(960, 540, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+    [e endEncoding];
+    if (slotOut) *slotOut = slot;
+    return 1;
+}
+
+- (void)a64StartWarmup {
+    dispatch_async(_a64Queue, ^{ [self a64RunWarmup]; });
+}
+
+- (void)a64RunWarmup {
+    NSError *err = nil;
+    MLModelConfiguration *cfg = [MLModelConfiguration new];
+    cfg.computeUnits = MLComputeUnitsCPUAndNeuralEngine;
+    CFAbsoluteTime tAll0 = CFAbsoluteTimeGetCurrent();
+    CFAbsoluteTime tL0 = CFAbsoluteTimeGetCurrent();
+    MLModel *model = [[MLModel alloc] initWithContentsOfURL:_a64ModelURL configuration:cfg error:&err];
+    double loadMs = (CFAbsoluteTimeGetCurrent() - tL0) * 1000.0;
+    if (!model) {
+        os_unfair_lock_lock(&g_a64Lock); g_a64LoadMs = loadMs; g_a64State = PXA64StateFailed; g_a64BusyNow = 0; os_unfair_lock_unlock(&g_a64Lock);
+        os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[A64] model load failed: %{public}@", err.localizedDescription ?: @"?");
+        return;
+    }
+    _a64Model = model;
+    _a64PredOpts = _a64PredOpts ?: [MLPredictionOptions new];
+    int okPasses = 0;
+    for (int pass = 0; pass < 3; pass++) {
+        CFAbsoluteTime tp0 = CFAbsoluteTimeGetCurrent();
+        id<MTLCommandBuffer> cb1 = [_queue commandBuffer];
+        id<MTLComputeCommandEncoder> e = cb1 ? [cb1 computeCommandEncoder] : nil;
+        if (!cb1 || !e) break;
+        [e setComputePipelineState:_a64PrePipe];
+        [e setTexture:_a64WarmY atIndex:0]; [e setTexture:_a64WarmC atIndex:1]; [e setTexture:_a64WarmBase atIndex:2];
+        [e setBuffer:_a64InBuf0 offset:0 atIndex:0];
+        [e dispatchThreads:MTLSizeMake(960, 540, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+        [e endEncoding];
+        [cb1 commit]; [cb1 waitUntilCompleted];
+        NSError *perr = nil;
+        id<MLFeatureProvider> out = [_a64Model predictionFromFeatures:_a64Providers0 options:_a64PredOpts error:&perr];
+        MLMultiArray *ma = out ? [[out featureValueForName:@"output"] multiArrayValue] : nil;
+        BOOL maOk = (ma != nil && ma.dataType == MLMultiArrayDataTypeFloat16 && ma.count == 4 * 540 * 960);
+        if (maOk) {
+            id<MTLBuffer> rb = [_device newBufferWithBytesNoCopy:ma.dataPointer length:(NSUInteger)(4 * 540 * 960 * 2) options:MTLResourceStorageModeShared deallocator:nil];
+            if (rb) {
+                id<MTLCommandBuffer> cb2 = [_queue commandBuffer];
+                id<MTLComputeCommandEncoder> pe = cb2 ? [cb2 computeCommandEncoder] : nil;
+                if (cb2 && pe) {
+                    [pe setComputePipelineState:_a64PostPipe];
+                    [pe setTexture:_a64ScratchYA atIndex:0]; [pe setTexture:_a64ScratchYB atIndex:1];
+                    [pe setBuffer:rb offset:0 atIndex:0];
+                    float rs = 0.12f; uint32_t sz[2] = {2732u, 1537u};
+                    [pe setBytes:&rs length:sizeof(rs) atIndex:1];
+                    [pe setBytes:sz length:sizeof(sz) atIndex:2];
+                    [pe setBuffer:_a64NonFiniteBuf offset:0 atIndex:3];
+                    [pe dispatchThreads:MTLSizeMake(2732, 1537, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+                    [pe endEncoding];
+                    [cb2 commit]; [cb2 waitUntilCompleted];
+                    okPasses++;
+                }
+            }
+        }
+        double pms = (CFAbsoluteTimeGetCurrent() - tp0) * 1000.0;
+        os_unfair_lock_lock(&g_a64Lock); if (pass < 4) g_a64WarmPassMs[pass] = pms; os_unfair_lock_unlock(&g_a64Lock);
+        os_log(g_vdec_log, "[A64] warmup pass %d/3 %.2f ms out=%d err=%{public}@", pass + 1, pms, maOk, perr.localizedDescription ?: @"-");
+    }
+    double warmMs = (CFAbsoluteTimeGetCurrent() - tAll0) * 1000.0;
+    os_unfair_lock_lock(&g_a64Lock);
+    g_a64LoadMs = loadMs; g_a64WarmMs = warmMs; g_a64WarmN = okPasses; g_a64State = (okPasses == 3) ? PXA64StateReady : PXA64StateFailed; g_a64BusyNow = 0;
+    os_unfair_lock_unlock(&g_a64Lock);
+    os_log(g_vdec_log, "[A64] model loaded %.1f ms, warmup %d/3 passes %.1f ms -> state=%d", loadMs, okPasses, warmMs, okPasses == 3 ? 2 : 3);
+}
+
+- (BOOL)a64FinishSlot:(int)slot out:(CVPixelBufferRef)out completion:(void (^)(CVPixelBufferRef))completion arrival:(CFAbsoluteTime)arrival {
+    if (slot < 0 || slot > 1 || !out || !_a64Queue || !_a64Model) { PXA64NoteErrBypass(0.0); atomic_store_explicit(&_a64Busy, 0, memory_order_release); return NO; }
+    MLDictionaryFeatureProvider *prov = slot == 0 ? _a64Providers0 : _a64Providers1;
+    if (!prov) { PXA64NoteErrBypass(0.0); atomic_store_explicit(&_a64Busy, 0, memory_order_release); return NO; }
+    CVPixelBufferRetain(out);
+    void (^comp)(CVPixelBufferRef) = completion;
+    CFAbsoluteTime arr = arrival;
+    dispatch_async(_a64Queue, ^{
+        CFAbsoluteTime ti0 = CFAbsoluteTimeGetCurrent();
+        NSError *perr = nil;
+        id<MLFeatureProvider> res = [self->_a64Model predictionFromFeatures:prov options:self->_a64PredOpts error:&perr];
+        double inferMs = (CFAbsoluteTimeGetCurrent() - ti0) * 1000.0;
+        MLMultiArray *ma = res ? [[res featureValueForName:@"output"] multiArrayValue] : nil;
+        BOOL okOut = (ma != nil && ma.dataType == MLMultiArrayDataTypeFloat16 && ma.count == 4 * 540 * 960);
+        id<MTLBuffer> rb = okOut ? [self->_device newBufferWithBytesNoCopy:ma.dataPointer length:(NSUInteger)(4 * 540 * 960 * 2) options:MTLResourceStorageModeShared deallocator:nil] : nil;
+        if (!okOut || !rb) {
+            PXA64NoteErrBypass(inferMs);
+            atomic_store_explicit(&self->_a64Busy, 0, memory_order_release);
+            os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[A64] invalid prediction output: %{public}@", perr.localizedDescription ?: @"shape/dtype");
+            if (comp) comp(out);
+            CVPixelBufferRelease(out);
+            return;
+        }
+        CVMetalTextureRef yReadRef = NULL, yWriteRef = NULL;
+        if (!self->_a64TexCache) {
+            PXA64NoteErrBypass(inferMs);
+            atomic_store_explicit(&self->_a64Busy, 0, memory_order_release);
+            if (comp) comp(out);
+            CVPixelBufferRelease(out);
+            return;
+        }
+        CVReturn rA = CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, self->_a64TexCache, out, NULL, MTLPixelFormatR16Unorm, 2732, 1537, 0, &yReadRef);
+        CVReturn rB = CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, self->_a64TexCache, out, NULL, MTLPixelFormatR16Unorm, 2732, 1537, 0, &yWriteRef);
+        id<MTLTexture> yReadTex = (rA == kCVReturnSuccess && yReadRef) ? CVMetalTextureGetTexture(yReadRef) : nil;
+        id<MTLTexture> yWriteTex = (rB == kCVReturnSuccess && yWriteRef) ? CVMetalTextureGetTexture(yWriteRef) : nil;
+        if (!yReadTex || !yWriteTex || !self->_a64YCopy) {
+            if (yReadRef) CFRelease(yReadRef);
+            if (yWriteRef) CFRelease(yWriteRef);
+            PXA64NoteErrBypass(inferMs);
+            atomic_store_explicit(&self->_a64Busy, 0, memory_order_release);
+            if (comp) comp(out);
+            CVPixelBufferRelease(out);
+            return;
+        }
+        uint32_t zero = 0;
+        if (self->_a64NonFiniteBuf) memcpy(self->_a64NonFiniteBuf.contents, &zero, sizeof(zero));
+        id<MTLCommandBuffer> cb = [self->_queue commandBuffer];
+        id<MTLBlitCommandEncoder> bl = cb ? [cb blitCommandEncoder] : nil;
+        if (!cb || !bl) {
+            CFRelease(yReadRef); CFRelease(yWriteRef);
+            PXA64NoteErrBypass(inferMs);
+            atomic_store_explicit(&self->_a64Busy, 0, memory_order_release);
+            if (comp) comp(out);
+            CVPixelBufferRelease(out);
+            return;
+        }
+        [bl copyFromTexture:yReadTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(2732, 1537, 1) toTexture:self->_a64YCopy destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [bl endEncoding];
+        id<MTLComputeCommandEncoder> pe = [cb computeCommandEncoder];
+        if (!pe) {
+            CFRelease(yReadRef); CFRelease(yWriteRef);
+            PXA64NoteErrBypass(inferMs);
+            atomic_store_explicit(&self->_a64Busy, 0, memory_order_release);
+            if (comp) comp(out);
+            CVPixelBufferRelease(out);
+            return;
+        }
+        [pe setComputePipelineState:self->_a64PostPipe];
+        [pe setTexture:self->_a64YCopy atIndex:0];
+        [pe setTexture:yWriteTex atIndex:1];
+        [pe setBuffer:rb offset:0 atIndex:0];
+        float rs = 0.12f; uint32_t sz[2] = {2732u, 1537u};
+        [pe setBytes:&rs length:sizeof(rs) atIndex:1];
+        [pe setBytes:sz length:sizeof(sz) atIndex:2];
+        [pe setBuffer:self->_a64NonFiniteBuf offset:0 atIndex:3];
+        [pe dispatchThreads:MTLSizeMake(2732, 1537, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+        [pe endEncoding];
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> doneCb) {
+            uint32_t nf = 0;
+            if (self->_a64NonFiniteBuf) memcpy(&nf, self->_a64NonFiniteBuf.contents, sizeof(nf));
+            if (doneCb.error) {
+                PXA64NoteErrBypass(inferMs);
+            } else {
+                double totalMs = (CFAbsoluteTimeGetCurrent() - arr) * 1000.0;
+                PXA64NoteApplied(totalMs, inferMs, nf);
+            }
+            (void)ma;
+            if (yReadRef) CFRelease(yReadRef);
+            if (yWriteRef) CFRelease(yWriteRef);
+            atomic_store_explicit(&self->_a64Busy, 0, memory_order_release);
+            if (comp) comp(out);
+            CVPixelBufferRelease(out);
+        }];
+        [cb commit];
+    });
+    return YES;
+}
+
 - (CVPixelBufferRef)render:(CVPixelBufferRef)src width:(int)outW height:(int)outH sharpness:(float)sharp completion:(void (^)(CVPixelBufferRef))completion { // 6428 async
     if (!_ready || !src || outW <= 0 || outH <= 0) { if (completion) completion(nil); return nil; } // 6428
     // 6308: Mess-Freeze. Bei px.freeze=1 wird immer derselbe Quellframe
@@ -5242,6 +5679,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
     @autoreleasepool { // 6369: Pool pro Frame (Leck-Hypothese)
     @synchronized (self) {
         CFAbsoluteTime rendT0 = CFAbsoluteTimeGetCurrent(); id<MTLCommandBuffer> rendCb1 = nil; // 6413 aus 6412: Encode-Zeit + Stufen-Split
+        int a64Req = 0; int a64Slot = -1; // A64.20: V2-Init Request fuer diesen Frame (0=aus/klassisch, 1=V2, 2=Warmup-Snapshot)
         BOOL ptOn6525 = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.perfPassSplit"]; double ptT1_6525 = 0.0; // 6534: alter CB-Split nur ueber px.perfPassSplit (Default aus)
         if (ptOn6525 && !g_ptLastWasOn6525) { for (int pi6525 = 0; pi6525 < 8; pi6525++) g_ptPhaseMs6525[pi6525] = 0.0; g_ptPhaseMask6525 = 0; g_ptUpdates6525 = 0; g_ptCpu1Ms6525 = 0.0; g_ptCpu2Ms6525 = 0.0; }
         g_ptLastWasOn6525 = ptOn6525 ? 1 : 0; g_ptEnabledLast6525 = ptOn6525 ? 1 : 0;
@@ -6202,6 +6640,12 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         _scaler.outputTexture = _texRcas;
                         if (spatialModeScaler) g_tLogScalerMode = 1; // A63.0 Spatial-Kontrollpfad aktiv
                         [_scaler encodeToCommandBuffer:cb];
+                        // A64.20: V2-Init Pre-Kernel in denselben CB (Runtime-Flag px.a64Mode; nur 10-Bit-HDR/BGR10A2/Spatial/2732x1537)
+                        if (tenBit && spatialModeScaler && !useTemp && _intermediateFormat == MTLPixelFormatBGR10A2Unorm && _texRcas && outW == 2732 && outH == 1537 && storeW == 2732 && storeH == 1537) {
+                            int a64SlotTmp = -1;
+                            a64Req = [self a64PrepareFrame:cb yTex:yTex cTex:cTex spatial:_texRcas slotOut:&a64SlotTmp];
+                            a64Slot = a64SlotTmp;
+                        }
                     }
                     if (ptOn6525) { PXPT6525Commit6525(cb, 3); cb = [_queue commandBuffer]; } // 6525 Split CB4 Spatial -> CB5 Filter/Gate
                     // 6433: fused6433 ist Funktions-lokal deklariert (bei preSharpTex)
@@ -7824,6 +8268,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             dualFusedBufA17 = nil;
             dualSepBufA17 = nil;
             if (doneCb.error) {
+                if (a64Req == 1) { PXA64NoteErrBypass(0.0); atomic_store_explicit(&_a64Busy, 0, memory_order_release); }
+                if (a64Req == 2) { PXA64ResetState(); }
                 if (!_loggedError) {
                     _loggedError = YES;
                     os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[FSR] GPU error: %{public}@", doneCb.error.localizedDescription);
@@ -7875,7 +8321,15 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 }
                 dumpP010 = NO;
             }
-            if (completion) completion(out);
+            // A64.20: V2-Init Rest (nur wenn in diesem Frame angefordert; sonst unveraendert)
+            if (a64Req == 1 && !doneCb.error) {
+                if (![self a64FinishSlot:a64Slot out:out completion:completion arrival:rendT0]) { if (completion) completion(out); }
+            } else if (a64Req == 2 && !doneCb.error) {
+                [self a64StartWarmup];
+                if (completion) completion(out);
+            } else {
+                if (completion) completion(out);
+            }
         }];
         if (pcSB2_6534 && pcSB1_6534) {
             id<MTLCounterSampleBuffer> sb1_6534 = pcSB1_6534, sb2_6534 = pcSB2_6534;
@@ -10205,6 +10659,7 @@ static void PXPerfTickSample(void) {
         @"stage1P95": @(s1P95_6482), @"stage2P95": @(s2P95_6482), @"contHWM": @(g_contHWM6482), @"contOverflow": @((double)(g_pContOverflow6482 - g_pSecLastContOverflow6482) / dt), @"ptsMonotonicReject": @((double)(g_dbgDupPts6466 - g_pSecLastDupPts6478) / dt), // 6482 Queue/Rejects
         @"p95_1s": @(p951s6483), @"calmWins": @(g_calmWins6483), @"rOver33RunMax": @(g_over33RunMaxW6483), @"evN": @(g_evCount6483), @"winN": @(g_winRendN6483), // 6483 1s-Fenster + Burst
         @"inN": @(g_inCount6484), @"piperSlowResume": @(g_piperSlowResume6484 ? 1 : 0), // 6484
+        @"a64": PXA64PerfSnapshot(), // A64.20: V2-Init CoreML-Prototyp (Default aus)
         @"ptsGrid": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.ptsGrid"]), @"slotSkip": @((double)(g_pSlotSkip6485 - g_pSecLastSlotSkip6485) / dt), @"monotonicFix": @((double)(g_pMonotonicFix6485 - g_pSecLastMonotonicFix6485) / dt), @"phaseErrMs": @(g_lastPhaseErrMs6485), @"gridSlot": @(g_lastSlot6485), // 6485 PTS-Gitter
         @"outN": @(g_outCount6486), @"rawSlot": @(g_lastRawSlot6485), @"monoFixLast": @(g_lastMonotonicFixed6485), // 6486
         @"shed6487": @(g_shedLast6487), @"shedFps": @((double)(g_pShed6487 - g_pSecLastShed6487) / dt), @"stage2Shed": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.stage2Shed"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.stage2Shed"] : 0), // 6487/6488 Default aus
