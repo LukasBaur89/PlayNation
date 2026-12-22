@@ -1,0 +1,138 @@
+{
+ "name": "A64ResidualV2",
+ "model": "A64ResidualV2 (V1-Scale init, no finetune)",
+ "arch": {
+  "name": "A64ResidualV2",
+  "channels": 24,
+  "out_channels": 4,
+  "input": [
+   1,
+   5,
+   540,
+   960
+  ],
+  "output": [
+   1,
+   4,
+   540,
+   960
+  ],
+  "mask": false,
+  "params_total": 28012,
+  "macs_total": 14444697600,
+  "gops_total": 28.89,
+  "res_scale": 0.12,
+  "v1_params": 28229,
+  "v1_gops": 29.11,
+  "params_delta": -217,
+  "gops_delta_pct": -0.758,
+  "layers": [
+   {
+    "layer": "conv0",
+    "in": 5,
+    "out": 24,
+    "k": 3,
+    "params": 1104,
+    "mac_per_px": 1080,
+    "gops": 1.12
+   },
+   {
+    "layer": "conv1",
+    "in": 24,
+    "out": 24,
+    "k": 3,
+    "params": 5208,
+    "mac_per_px": 5184,
+    "gops": 5.375
+   },
+   {
+    "layer": "conv2",
+    "in": 24,
+    "out": 24,
+    "k": 3,
+    "params": 5208,
+    "mac_per_px": 5184,
+    "gops": 5.375
+   },
+   {
+    "layer": "conv3",
+    "in": 24,
+    "out": 24,
+    "k": 3,
+    "params": 5208,
+    "mac_per_px": 5184,
+    "gops": 5.375
+   },
+   {
+    "layer": "conv4",
+    "in": 24,
+    "out": 24,
+    "k": 3,
+    "params": 5208,
+    "mac_per_px": 5184,
+    "gops": 5.375
+   },
+   {
+    "layer": "conv5",
+    "in": 24,
+    "out": 24,
+    "k": 3,
+    "params": 5208,
+    "mac_per_px": 5184,
+    "gops": 5.375
+   },
+   {
+    "layer": "tail",
+    "in": 24,
+    "out": 4,
+    "k": 3,
+    "params": 868,
+    "mac_per_px": 864,
+    "gops": 0.896
+   }
+  ]
+ },
+ "source_checkpoint": "/mnt/f/a64data/runs/archive_v2init/A64ResidualV2_init_from_V1scale.pt",
+ "source_checkpoint_sha256": "d18adfd5d26e4dc36da3b97df4f611dcac4e41b2d5a48108b79c5066b44d558a",
+ "coreml_format": "mlprogram",
+ "compute_precision": "FLOAT16",
+ "minimum_deployment_target": "iOS18",
+ "spec_inputs": [
+  [
+   "input",
+   [
+    1,
+    5,
+    540,
+    960
+   ],
+   65552
+  ]
+ ],
+ "spec_outputs": [
+  [
+   "output",
+   [
+    1,
+    4,
+    540,
+    960
+   ],
+   65552
+  ]
+ ],
+ "ops": {
+  "err": "AttributeError('block')"
+ },
+ "package_files": {
+  "Manifest.json": 617,
+  "Data/com.apple.CoreML/model.mlmodel": 11205,
+  "Data/com.apple.CoreML/weights/weight.bin": 57024
+ },
+ "package_bytes": 68846,
+ "weight_sha256": "afdcf1dc5208cd1f1961cb5742ee90a2ea8c7ef77dc3be18772f44950ef5ef5a",
+ "torch": "2.14.1+cu126",
+ "coremltools": "9.0",
+ "convert_s": 4.9,
+ "note": "Offline conversion A64.18; no integration/shipping. Parity + M1 profile on device only."
+}

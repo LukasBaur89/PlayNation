@@ -1259,6 +1259,75 @@ private func runPipelineSection(modelURL: URL, v1URL: URL?) -> [String: Any] {
     return out
 }
 
+private func runV2Parity(modelURL: URL) -> [String: Any] {
+    var out: [String: Any] = [:]
+    let inN = 5 * A64_LOW_PLANE, outN = 4 * A64_LOW_PLANE
+    guard let inURL = Bundle.main.url(forResource: "A64V2ParityInput", withExtension: "f16"),
+          let refURL = Bundle.main.url(forResource: "A64V2ParityRef", withExtension: "f32"),
+          let inData = try? Data(contentsOf: inURL), inData.count == inN * 2,
+          let refData = try? Data(contentsOf: refURL), refData.count == outN * 4,
+          let ma = try? MLMultiArray(shape: [1, 5, NSNumber(value: A64_LOW_H), NSNumber(value: A64_LOW_W)], dataType: .float16) else {
+        out["err"] = "parity files missing/invalid"; return out
+    }
+    inData.withUnsafeBytes { raw in
+        if let p = raw.baseAddress { memcpy(ma.dataPointer, p, inN * 2) }
+    }
+    let cfg = MLModelConfiguration(); cfg.computeUnits = .cpuAndNeuralEngine
+    let t0 = CACurrentMediaTime()
+    let model: MLModel
+    do { model = try MLModel(contentsOf: modelURL, configuration: cfg) } catch { out["loadErr"] = "\(error)"; return out }
+    out["loadMs"] = san((CACurrentMediaTime() - t0) * 1000.0)
+    guard let prov = try? MLDictionaryFeatureProvider(dictionary: ["input": ma]) else { out["err"] = "provider failed"; return out }
+    var ref = [Float](repeating: 0, count: outN)
+    ref.withUnsafeMutableBytes { dst in
+        refData.withUnsafeBytes { raw in
+            if let dp = dst.baseAddress, let sp = raw.baseAddress { memcpy(dp, sp, outN * 4) }
+        }
+    }
+    var runs: [[Float]] = []
+    var predMs: [Double] = []
+    var shapes: [Int] = []; var dtRaw = -1
+    for r in 0..<4 {
+        let p0 = CACurrentMediaTime()
+        do {
+            let o = try model.prediction(from: prov)
+            predMs.append((CACurrentMediaTime() - p0) * 1000.0)
+            guard let fv = o.featureValue(for: "output"), let oma = fv.multiArrayValue else { out["err"] = "no output"; return out }
+            if r == 0 { shapes = oma.shape.map { $0.intValue }; dtRaw = Int(oma.dataType.rawValue) }
+            guard oma.dataType == .float16, oma.count == outN,
+                  oma.shape.map({ $0.intValue }) == [1, 4, A64_LOW_H, A64_LOW_W] else {
+                out["outFormatErr"] = "unexpected shape/type"; out["outShape"] = shapes; out["outDataTypeRaw"] = dtRaw; return out
+            }
+            let ptr = oma.dataPointer.bindMemory(to: UInt16.self, capacity: outN)
+            var fl = [Float](repeating: 0, count: outN)
+            for i in 0..<outN { fl[i] = Float(Float16(bitPattern: ptr[i])) }
+            runs.append(fl)
+        } catch { out["predErr"] = "\(error)"; return out }
+    }
+    out["outShape"] = shapes; out["outDataTypeRaw"] = dtRaw; out["predMs"] = predMs
+    guard let first = runs.first else { return out }
+    var nonFinite = 0, maxDet = 0.0
+    for r in runs {
+        for i in 0..<outN {
+            if !r[i].isFinite { nonFinite += 1 }
+            let dd = abs(Double(r[i]) - Double(first[i])); if dd > maxDet { maxDet = dd }
+        }
+    }
+    var absSum = 0.0, sqSum = 0.0, maxAbs = 0.0, refAbs = 0.0
+    for i in 0..<outN {
+        let e = Double(first[i]) - Double(ref[i])
+        absSum += abs(e); sqSum += e * e; if abs(e) > maxAbs { maxAbs = abs(e) }; refAbs += abs(Double(ref[i]))
+    }
+    let n = outN
+    let mae = absSum / Double(n), rmse = (sqSum / Double(n)).squareRoot(), refMean = refAbs / Double(n)
+    out["n"] = n; out["nonFinite"] = nonFinite; out["finite"] = nonFinite == 0
+    out["mae"] = san(mae); out["rmse"] = san(rmse); out["maxAbs"] = san(maxAbs)
+    out["refAbsMean"] = san(refMean); out["relMae"] = san(mae / max(1e-12, refMean))
+    out["maxRunToRunAbs"] = san(maxDet); out["deterministic"] = maxDet == 0.0
+    out["inputFile"] = "A64V2ParityInput.f16"; out["refFile"] = "A64V2ParityRef.f32"
+    return out
+}
+
 private func runProbe(label: UILabel?) {
     var out: [String: Any] = [:]
     out["t"] = Date().timeIntervalSince1970
@@ -1291,6 +1360,13 @@ private func runProbe(label: UILabel?) {
     out["configs"] = autoreleasepool { runModelBench(modelURL: modelURL, inputMA: inputMA, configs: configs) }
     if let v1 = v1URL {
         out["configsV1"] = autoreleasepool { runModelBench(modelURL: v1, inputMA: inputMA, configs: [("cpuAndNeuralEngine", .cpuAndNeuralEngine)]) }
+    }
+    let v2URL = Bundle.main.url(forResource: "A64ResidualV2", withExtension: "mlmodelc")
+    out["v2ModelURL"] = v2URL?.lastPathComponent ?? "missing"
+    if let v2 = v2URL {
+        // A64.18: isoliertes M1-Profil + Paritaet CoreML vs PyTorch float32 (V2-Init, 4 Kanaele, keine Maske)
+        out["configsV2"] = autoreleasepool { runModelBench(modelURL: v2, inputMA: inputMA, configs: configs) }
+        out["parityV2"] = autoreleasepool { runV2Parity(modelURL: v2) }
     }
     DispatchQueue.main.async { label?.text = "CoreML fertig, A64.5 V0/V1 Pipeline..." }
     out["pipelinePending"] = true
