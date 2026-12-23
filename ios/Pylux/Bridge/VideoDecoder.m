@@ -1004,6 +1004,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:f forKey:@"px.deblock"];
         } else if ([k isEqualToString:@"chromaBilateral"] || [k isEqualToString:@"px.chromaBilateral"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.chromaBilateral"];
+        } else if ([k isEqualToString:@"chromaPhaseFix"] || [k isEqualToString:@"px.chromaPhaseFix"]) { // 6573: Left-sited Chroma im HDR-Linear-Pfad phasenkorrigiert
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.chromaPhaseFix"];
         } else if ([k isEqualToString:@"smaaQuality"] || [k isEqualToString:@"px.smaaQuality"]) {
             int q = [v intValue];
             if (q < 0) q = 0;
@@ -2085,7 +2087,11 @@ static NSString *PXFSRShaderSource(void) {
      "    float2 uv = (float2(gid) + 0.5 - jit) / float2(size);\n"
      "    float y = texY.sample(s, uv).r;\n"
      "    float2 c;\n"
-     "    if (chromaMode != 0) {\n"
+     "    if (chromaMode == 2) {\n"
+     "        // 6573: Left-sited Chroma (HEVC chroma_sample_loc_type=0): +0.25 Chroma-Texel = +0.5 Luma-Pixel horizontal, vertikal unveraendert (size.x = Luma-Breite).\n"
+     "        float2 uvC = uv + float2(0.5 / float2(size).x, 0.0);\n"
+     "        c = texC.sample(s, uvC).rg;\n"
+     "    } else if (chromaMode != 0) {\n"
      "        // 6288: luma-gefuehrtes Chroma (joint bilateral). Verhindert\n"
      "        // Farbsaume an Kanten, ohne flaechige Farbverlaeufe zu kippen.\n"
      "        float2 cpx = 1.0 / float2(texC.get_width(), texC.get_height());\n"
@@ -5929,8 +5935,13 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
         uint32_t srcSize[2] = { (uint32_t)sw, (uint32_t)sh };
         int ten = tenBit ? 1 : 0;
         int use2020 = tenBit ? 1 : 0;
-        int chromaMode = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.chromaBilateral"]
+        // 6573: px.chromaPhaseFix=1 (Default): HDR-Linear-Pfad nutzt Left-sited Bilinear (chromaMode=2);
+        // px.chromaPhaseFix=0: alter Pfad (px.chromaBilateral -> 5-Tap-Bilateral) als Rueckfall.
+        BOOL chromaPhaseFix = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.chromaPhaseFix"]
+                            ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.chromaPhaseFix"] : YES;
+        int chromaModeOld = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.chromaBilateral"]
                        ? ([[NSUserDefaults standardUserDefaults] boolForKey:@"px.chromaBilateral"] ? 1 : 0) : 1;
+        int chromaMode = (chromaPhaseFix && _useLinYuv && _yuvLinPipe) ? 2 : chromaModeOld;
         [enc setBytes:&srcSize length:sizeof(srcSize) atIndex:0];
         [enc setBytes:&ten length:sizeof(ten) atIndex:1];
         [enc setBytes:&use2020 length:sizeof(use2020) atIndex:2];
