@@ -35,7 +35,10 @@ assert mil2.count(OLD_BIAS) == 0 and mil2.count(NEW_BIAS) == 1
 print('model.mil len', len(mil), '->', len(mil2))
 print('model.mil tail_bias line now:', [l for l in mil2.decode('utf-8').splitlines() if 'tail_bias_to_fp16' in l and 'tensor<fp16, [4]>' in l][0].strip())
 
-# --- executable: patch A64 pre-kernel shader factor in the one A64 shader source only ---
+# --- executable: patch A64 pre-kernel shader factor to exact 1023.984375 in the A64 shader source only ---
+# The complete A64 shader is one NUL-terminated C string in the binary. Replacing 3x "1023.0" -> "1023.984375"
+# adds 15 bytes; we remove exactly 15 leading indentation spaces inside the same shader string so its byte length
+# and all following Mach-O strings stay at their original offsets. Indentation whitespace is semantically irrelevant.
 exe = bytearray(zin.read(EXE))
 pat = b'y * 1023.0 - 64.0'
 positions = []
@@ -46,30 +49,49 @@ while True:
     positions.append(i); idx = i + 1
 print('binary len', len(exe), '1023.0 shader positions', positions)
 assert len(positions) == 3
-# A64 shader block is the one within 600 bytes of 'float2 puv'
 a64_pos = [p for p in positions if b'float2 puv' in bytes(exe[max(0, p-600):p])]
 print('a64 shader positions', a64_pos)
 assert len(a64_pos) == 1
 p0 = a64_pos[0]
-before_snip = bytes(exe[p0-60:p0+260])
+s_start = bytes(exe).rfind(b'\x00', 0, p0) + 1
+s_end = bytes(exe).find(b'\x00', p0)
+s = bytes(exe[s_start:s_end])
+assert b'float2 puv' in s and b'#include <metal_stdlib>' in s
+assert s.count(b'1023.0') == 6
+print('A64 shader string bounds', s_start, s_end, 'len', len(s))
 repls = [
-    (b'y * 1023.0 - 64.0', b'y * 1024.0 - 64.0'),
-    (b'c.x * 1023.0 - 512.0', b'c.x * 1024.0 - 512.0'),
-    (b'c.y * 1023.0 - 512.0', b'c.y * 1024.0 - 512.0'),
+    (b'float yy = (y * 1023.0 - 64.0)', b'float yy = (y * 1023.984375 - 64.0)'),
+    (b'float cb = (c.x * 1023.0 - 512.0)', b'float cb = (c.x * 1023.984375 - 512.0)'),
+    (b'float cr = (c.y * 1023.0 - 512.0)', b'float cr = (c.y * 1023.984375 - 512.0)'),
 ]
 for old, new in repls:
-    assert len(old) == len(new)
-    c = bytes(exe[p0-80:p0+400]).count(old)
-    print('  replace', old, '->', new, 'count in region', c)
-    assert c == 1, (old, c)
-    j = exe.find(old, p0-80, p0+400)
-    assert j >= 0
-    exe[j:j+len(old)] = new
-after_snip = bytes(exe[p0-60:p0+260])
-print('shader before:', before_snip.decode('latin1').replace('\n', ' | '))
-print('shader after :', after_snip.decode('latin1').replace('\n', ' | '))
-assert exe.count(b'y * 1024.0 - 64.0') == 1
-assert exe.count(b'y * 1023.0 - 64.0') == 2  # other (non-A64) shader untouched
+    assert s.count(old) == 1, (old, s.count(old))
+    s = s.replace(old, new)
+assert len(s) == (s_end - s_start) + 15
+# remove exactly 15 leading indentation spaces from safe non-preprocessor lines inside the same shader string
+lines = s.split(b'\n')
+need = 15; removed = 0
+for li in range(1, len(lines)):
+    if need == 0: break
+    line = lines[li]
+    if line.lstrip().startswith(b'#'): continue
+    n = len(line) - len(line.lstrip(b' '))
+    if n == 0: continue
+    k = min(n, need)
+    lines[li] = line[k:]
+    need -= k; removed += k
+assert need == 0 and removed == 15, (need, removed)
+s2 = b'\n'.join(lines)
+assert len(s2) == (s_end - s_start), (len(s2), s_end - s_start)
+exe[s_start:s_end] = s2
+# checks
+assert bytes(exe).count(b'1023.984375') == 3
+assert bytes(exe).count(b'y * 1024.0 - 64.0') == 0
+assert bytes(exe).count(b'y * 1023.0 - 64.0') == 2  # two non-A64 shaders untouched
+a64_after = bytes(exe[s_start:s_end]).decode('latin1')
+for ln in a64_after.splitlines():
+    if '1023.984375' in ln or 'yy =' in ln or 'cb =' in ln or 'cr =' in ln:
+        print('  A64 shader:', ln.strip()[:130])
 
 # --- Info.plist: build number 6582 ---
 pl = plistlib.loads(zin.read(PLIST))
