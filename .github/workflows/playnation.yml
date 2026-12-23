@@ -1,4 +1,4 @@
-﻿name: PlayNation Build
+name: PlayNation Build
 
 on:
   workflow_dispatch:
@@ -14,7 +14,7 @@ permissions:
 jobs:
   build:
     if: github.event.inputs.build_num != 'probe' && github.event.inputs.build_num != 'spatialexport'
-    runs-on: macos-14
+    runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
       - name: Checkout
@@ -70,7 +70,7 @@ jobs:
 
   probe:
     if: github.event.inputs.build_num == 'probe'
-    runs-on: macos-14
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -100,7 +100,7 @@ jobs:
 
   spatialexport:
     if: github.event.inputs.build_num == 'spatialexport'
-    runs-on: macos-14
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -124,4 +124,3 @@ jobs:
           name: SpatialExport-ipa
           path: out_export/SpatialExport-unsigned.ipa
           if-no-files-found: error
-
