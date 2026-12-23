@@ -14,7 +14,8 @@ permissions:
 jobs:
   build:
     if: github.event.inputs.build_num != 'probe' && github.event.inputs.build_num != 'spatialexport'
-    runs-on: macos-14`n    timeout-minutes: 120
+    runs-on: macos-14
+    timeout-minutes: 120
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -69,7 +70,8 @@ jobs:
 
   probe:
     if: github.event.inputs.build_num == 'probe'
-    runs-on: macos-14`n    timeout-minutes: 30
+    runs-on: macos-14
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -98,7 +100,8 @@ jobs:
 
   spatialexport:
     if: github.event.inputs.build_num == 'spatialexport'
-    runs-on: macos-14`n    timeout-minutes: 30
+    runs-on: macos-14
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -121,5 +124,4 @@ jobs:
           name: SpatialExport-ipa
           path: out_export/SpatialExport-unsigned.ipa
           if-no-files-found: error
-
 
