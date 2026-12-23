@@ -1,0 +1,55 @@
+{
+ "name": "A64ResidualV2_A64.23_s20261223_step18500",
+ "source_checkpoint": "/mnt/e/pxplay/work/a64_training23/v2_20261223/A64ResidualV2_s20261223_best_dev.pt",
+ "source_checkpoint_sha256": "52a5c2394feda4118271d52b9628be5601540815521de7c32eb85e78e2184243",
+ "step": 18500,
+ "dev_mean_group_mae_at_best": 0.011934523889794947,
+ "protocol": "A64.23",
+ "coreml_format": "mlprogram",
+ "compute_precision": "FLOAT16",
+ "minimum_deployment_target": "iOS18",
+ "spec_inputs": [
+  [
+   "input",
+   [
+    1,
+    5,
+    540,
+    960
+   ],
+   65552
+  ]
+ ],
+ "spec_outputs": [
+  [
+   "output",
+   [
+    1,
+    4,
+    540,
+    960
+   ],
+   65552
+  ]
+ ],
+ "package_bytes": 68882,
+ "weight_sha256": "e94020200eacb6fd27312f25392d0dd16432247926011e21ac29603baa50763c",
+ "parity_fp32_vs_fp16_sim": {
+  "n_values": 8294400,
+  "max_abs_diff_fp32_vs_fp16": 0.00016799545846879482,
+  "mean_abs_diff": 1.806856213528433e-05,
+  "rmse_diff": 2.3481032232750744e-05,
+  "fp32_output_min": -0.09695170819759369,
+  "fp32_output_max": 0.0913466215133667,
+  "fp16_output_min": -0.09698486328125,
+  "fp16_output_max": 0.09136962890625,
+  "nonfinite_fp32": 0,
+  "nonfinite_fp16": 0,
+  "res_scale": 0.12,
+  "within_res_scale_fp32": true,
+  "note": "Simulierte CoreML-FLOAT16-Ausfuehrung: Gewichte/Input fp16, FP32-Ausgabe; Vergleich gegen FP32-Master auf 4 realen Dev-Frames (volle 540x960)."
+ },
+ "torch": "2.14.1+cu126",
+ "coremltools": "9.0",
+ "converted": "2026-12-23 16:55:09"
+}

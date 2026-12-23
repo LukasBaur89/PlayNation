@@ -1,15 +1,15 @@
-	’
+	¶
 
 input*
 œÀ€R
 output*
-œÀ€¢Û
-tA64ResidualV2: 960x540 pixel-unshuffle luma residual (4ch, bounded 0.12, no mask), C=24; Init=V1-Scale (no finetune)¢+
+œÀ€¢ÿ
+—A64.23: A64ResidualV2 (fresh-init, 360 train frames, seeds 20261223, best dev step 18500): 540x960 input 5ch -> 4ch residual (tanh*0.12), no mask, C=24¢+
 $com.github.apple.coremltools.version9.0¢:
-#com.github.apple.coremltools.sourcetorch==2.14.1+cu126¢:
 +com.github.apple.coremltools.source_dialectTorchScript¢:
+#com.github.apple.coremltools.sourcetorch==2.14.1+cu126¢:
 ,com.github.apple.coremltools.conversion_date
-2026-12-22²ªT¶R
+2026-12-23²ªT¶R
 main­R
 )
 input 
@@ -125,13 +125,16 @@ $com.github.apple.coremltools.version9.0¢:
 
 "
 conv0_bias_to_fp16à
-conv$
+conv
+pad
+
+input_1_pad_0$
 	dilations
 
 input_1_dilations_0"
-weight
-
-conv0_weight_to_fp16
+pad_type
+
+input_1_pad_type_0
 groups
 
 input_1_groups_0
@@ -140,13 +143,10 @@ $com.github.apple.coremltools.version9.0¢:
 conv0_bias_to_fp16
 x	
 
-input
-pad
-
-input_1_pad_0"
-pad_type
-
-input_1_pad_type_0 
+input"
+weight
+
+conv0_weight_to_fp16 
 strides
 
 input_1_strides_05
@@ -281,13 +281,16 @@ $com.github.apple.coremltools.version9.0¢:
 
 "
 conv1_bias_to_fp16ì
-conv$
+conv
+pad
+
+input_5_pad_0$
 	dilations
 
 input_5_dilations_0"
-weight
-
-conv1_weight_to_fp16
+pad_type
+
+input_5_pad_type_0
 groups
 
 input_5_groups_0
@@ -296,13 +299,10 @@ $com.github.apple.coremltools.version9.0¢:
 conv1_bias_to_fp16
 x
 
-input_3_cast_fp16
-pad
-
-input_5_pad_0"
-pad_type
-
-input_5_pad_type_0 
+input_3_cast_fp16"
+weight
+
+conv1_weight_to_fp16 
 strides
 
 input_5_strides_05
@@ -455,13 +455,16 @@ $com.github.apple.coremltools.version9.0¢:
 
 "
 conv2_bias_to_fp16ì
-conv$
+conv
+pad
+
+input_9_pad_0$
 	dilations
 
 input_9_dilations_0"
-weight
-
-conv2_weight_to_fp16
+pad_type
+
+input_9_pad_type_0
 groups
 
 input_9_groups_0
@@ -470,13 +473,10 @@ $com.github.apple.coremltools.version9.0¢:
 conv2_bias_to_fp16
 x
 
-input_7_cast_fp16
-pad
-
-input_9_pad_0"
-pad_type
-
-input_9_pad_type_0 
+input_7_cast_fp16"
+weight
+
+conv2_weight_to_fp16 
 strides
 
 input_9_strides_05
@@ -629,13 +629,16 @@ $com.github.apple.coremltools.version9.0¢:
 
 "
 conv3_bias_to_fp16ô
-conv%
+conv
+pad
+
+input_13_pad_0%
 	dilations
 
-input_13_dilations_0"
-weight
-
-conv3_weight_to_fp16
+input_13_dilations_0#
+pad_type
+
+input_13_pad_type_0
 groups
 
 input_13_groups_0
@@ -644,13 +647,10 @@ $com.github.apple.coremltools.version9.0¢:
 conv3_bias_to_fp16
 x
 
-input_11_cast_fp16
-pad
-
-input_13_pad_0#
-pad_type
-
-input_13_pad_type_0!
+input_11_cast_fp16"
+weight
+
+conv3_weight_to_fp16!
 strides
 
 input_13_strides_06
@@ -785,13 +785,16 @@ $com.github.apple.coremltools.version9.0¢:
 
 "
 conv4_bias_to_fp16ô
-conv%
+conv
+pad
+
+input_17_pad_0%
 	dilations
 
-input_17_dilations_0"
-weight
-
-conv4_weight_to_fp16
+input_17_dilations_0#
+pad_type
+
+input_17_pad_type_0
 groups
 
 input_17_groups_0
@@ -800,13 +803,10 @@ $com.github.apple.coremltools.version9.0¢:
 conv4_bias_to_fp16
 x
 
-input_15_cast_fp16
-pad
-
-input_17_pad_0#
-pad_type
-
-input_17_pad_type_0!
+input_15_cast_fp16"
+weight
+
+conv4_weight_to_fp16!
 strides
 
 input_17_strides_06
@@ -959,13 +959,16 @@ $com.github.apple.coremltools.version9.0¢:
 
 "
 conv5_bias_to_fp16ô
-conv%
+conv
+pad
+
+input_21_pad_0%
 	dilations
 
-input_21_dilations_0"
-weight
-
-conv5_weight_to_fp16
+input_21_dilations_0#
+pad_type
+
+input_21_pad_type_0
 groups
 
 input_21_groups_0
@@ -974,13 +977,10 @@ $com.github.apple.coremltools.version9.0¢:
 conv5_bias_to_fp16
 x
 
-input_19_cast_fp16
-pad
-
-input_21_pad_0#
-pad_type
-
-input_21_pad_type_0!
+input_19_cast_fp16"
+weight
+
+conv5_weight_to_fp16!
 strides
 
 input_21_strides_06
@@ -1112,18 +1112,21 @@ $com.github.apple.coremltools.version9.0¢:
 
 :
 
-b¨³¨ ¨²¨*'
+Š"™!¨"c"*'
 name
 
 "
 tail_bias_to_fp16à
-conv#
+conv
+pad
+
+var_97_pad_0#
 	dilations
 
 var_97_dilations_0!
-weight
-
-tail_weight_to_fp16
+pad_type
+
+var_97_pad_type_0
 groups
 
 var_97_groups_0
@@ -1132,13 +1135,10 @@ $com.github.apple.coremltools.version9.0¢:
 tail_bias_to_fp16
 x
 
-input_cast_fp16
-pad
-
-var_97_pad_0!
-pad_type
-
-var_97_pad_type_0
+input_cast_fp16!
+weight
+
+tail_weight_to_fp16
 strides
 
 var_97_strides_04
