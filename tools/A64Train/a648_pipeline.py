@@ -143,6 +143,7 @@ def main():
     ap.add_argument('--source-start', type=int, default=1500)
     ap.add_argument('--source-fps', type=float, default=50.0)
     ap.add_argument('--color-range', default='video')
+    ap.add_argument('--source-json', default=None)  # A64.23: optionale Metadaten-Overrides (Quelle, Fenster-Mapping); keine Validierungsaenderung
     a = ap.parse_args()
     data = Path(a.data_root); repo = Path(a.repo_root); outroot = Path(a.out_root)
     run_id = time.strftime('%Y%m%d_%H%M%S'); outdir = outroot / ('a648_' + run_id); outdir.mkdir(parents=True, exist_ok=True)
@@ -189,6 +190,9 @@ def main():
         'stream_decode': 'code-domain: yy=(Y-64)/876, cb=(Cb-512)/896, cr=(Cr-512)/896; BT.2020 NCL; RGB clip 0..1; Yprime=0.2627R+0.678G+0.0593B',
         'spatial_decode': 'RGB10 packed R|G<<10|B<<20, channel/1023; Yprime same matrix',
     }
+    if a.source_json:
+        source_manifest.update(json.loads(Path(a.source_json).read_text(encoding='utf-8')))
+        source_manifest['source_json_overrides_sha256'] = sha256_file(Path(a.source_json))
     fs = open(src_files['stream_yuv'], 'rb'); fr = open(src_files['reference_rgb48'], 'rb'); fp = open(src_files['spatial_rgb10'], 'rb')
     f_in = open(src_files['stream_yuv'], 'rb'); f_ref = open(src_files['reference_rgb48'], 'rb'); f_sp = open(src_files['spatial_rgb10'], 'rb')
     frame_records = []; ref_ds_l = []; sp_ds_l = []

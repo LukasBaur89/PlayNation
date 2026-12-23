@@ -1,0 +1,590 @@
+{
+ "source": "netflix_meridian",
+ "group_id": "netflix_meridian",
+ "combo": "A64.23 60-frame combo = 5 windows x 12, interleaved order (k outer, window inner)",
+ "windows": [
+  11988,
+  719,
+  7193,
+  17982,
+  24456
+ ],
+ "stride": 1,
+ "fps": 59.94005994005994,
+ "frame_order_source_frames": [
+  11988,
+  719,
+  7193,
+  17982,
+  24456,
+  11989,
+  720,
+  7194,
+  17983,
+  24457,
+  11990,
+  721,
+  7195,
+  17984,
+  24458,
+  11991,
+  722,
+  7196,
+  17985,
+  24459,
+  11992,
+  723,
+  7197,
+  17986,
+  24460,
+  11993,
+  724,
+  7198,
+  17987,
+  24461,
+  11994,
+  725,
+  7199,
+  17988,
+  24462,
+  11995,
+  726,
+  7200,
+  17989,
+  24463,
+  11996,
+  727,
+  7201,
+  17990,
+  24464,
+  11997,
+  728,
+  7202,
+  17991,
+  24465,
+  11998,
+  729,
+  7203,
+  17992,
+  24466,
+  11999,
+  730,
+  7204,
+  17993,
+  24467
+ ],
+ "conversion": "P3-D65/PQ -> linear P3->BT.2020 -> PQ OETF",
+ "frame_stats": {
+  "min": 7.309558895940427e-07,
+  "max": 0.8865383863449097,
+  "frac0_max": 0.00869554558899177,
+  "frac1_max": 0.0,
+  "per_frame_mean": [
+   0.26297,
+   0.38402,
+   0.1903,
+   0.32298,
+   0.17703,
+   0.26302,
+   0.38367,
+   0.19034,
+   0.32302,
+   0.17702,
+   0.26313,
+   0.38352,
+   0.19039,
+   0.32328,
+   0.17701,
+   0.26308,
+   0.38369,
+   0.1904,
+   0.32341,
+   0.17699,
+   0.26333,
+   0.3839,
+   0.19042,
+   0.3233,
+   0.17699,
+   0.26346,
+   0.38413,
+   0.19042,
+   0.3234,
+   0.17701,
+   0.2636,
+   0.3844,
+   0.19043,
+   0.32346,
+   0.17699,
+   0.26369,
+   0.38447,
+   0.19042,
+   0.32323,
+   0.17696,
+   0.26384,
+   0.38459,
+   0.19039,
+   0.32324,
+   0.17696,
+   0.264,
+   0.38464,
+   0.19028,
+   0.32317,
+   0.17694,
+   0.2641,
+   0.3848,
+   0.19016,
+   0.32304,
+   0.17694,
+   0.26423,
+   0.38485,
+   0.19006,
+   0.32314,
+   0.17693
+  ],
+  "clamp_neg_px": 1100048,
+  "clamp_hi_px": 0,
+  "total_px": 1492992000,
+  "mean": 0.2676598643263181,
+  "combo_luma_diffs_first": [
+   0.17808,
+   0.21942,
+   0.2146,
+   0.21703,
+   0.15029,
+   0.17794,
+   0.21909,
+   0.21424,
+   0.21658,
+   0.15036,
+   0.17762,
+   0.21872
+  ],
+  "combo_luma_diff_min": 0.15029
+ },
+ "files": [
+  {
+   "index": 11988,
+   "file": "Meridian_UHD4k5994p_HDR_P3PQ_11988.tif",
+   "location": "existing_F",
+   "bytes": 49783898,
+   "sha256": "3384a472b0d99384a8838f3defdb7062d5deced312a84327ad34ccae6b1ead57"
+  },
+  {
+   "index": 719,
+   "file": "00719.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "1753fe63ec7c740caa6df582caff2b98266e09633af9b6e46708ae30efcdc01b"
+  },
+  {
+   "index": 7193,
+   "file": "07193.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "39a41b8c16db5664b0eecc45378f1b122407cee34ffc14b423382dd0d23a553d"
+  },
+  {
+   "index": 17982,
+   "file": "17982.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "c6788893c8ccd65bb2351cc5437e5dad81de73c17b0c0d717998ba01fed5c296"
+  },
+  {
+   "index": 24456,
+   "file": "24456.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "21b28068872f75a9aa89d00506b6502080c6daddc8024db6950c6383b97a5da1"
+  },
+  {
+   "index": 11989,
+   "file": "Meridian_UHD4k5994p_HDR_P3PQ_11989.tif",
+   "location": "existing_F",
+   "bytes": 49783898,
+   "sha256": "37db50ea26ac4727b4bba602da451965387c9503615fd45ea37d604577ee462e"
+  },
+  {
+   "index": 720,
+   "file": "00720.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "f1e56ceb2af81e3f518e04f1d82ce3181196fc75c3cceaee9992bffa59396419"
+  },
+  {
+   "index": 7194,
+   "file": "07194.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "93695e5994d3bad9cb367d14317be89c3cdc9e6b33b4526090fec93d703d6423"
+  },
+  {
+   "index": 17983,
+   "file": "17983.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "b63208f27134263729033ce68e7aefdd80baa1236aa4d0362f5a186d2d775f15"
+  },
+  {
+   "index": 24457,
+   "file": "24457.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "5e785106607ce1869cf9ef5c291635ffc9ef024a4716bebefdb0a8ab6355b54f"
+  },
+  {
+   "index": 11990,
+   "file": "Meridian_UHD4k5994p_HDR_P3PQ_11990.tif",
+   "location": "existing_F",
+   "bytes": 49783898,
+   "sha256": "04d4447919d4accfda9efaed8df73fc68038e5f9dc4b58ac2a5c0853c3b94e4c"
+  },
+  {
+   "index": 721,
+   "file": "00721.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "95bed6b40b38eb0d98df115d2169e91fe8e143fdce3e9983a950c9242f703042"
+  },
+  {
+   "index": 7195,
+   "file": "07195.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "8a536ec243bc32b27af2e94a87d3fe73d838e39ece9bc83a4935580bd154243d"
+  },
+  {
+   "index": 17984,
+   "file": "17984.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "6fe1d7e7c7c9dbc5afab2e96e5c0381c431b05c7672ea116647ef79128ead971"
+  },
+  {
+   "index": 24458,
+   "file": "24458.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "bf3877d698ff2a10ae5a4c0ee1e28df7a52e13e1448cdc49ecb5d1fe82746275"
+  },
+  {
+   "index": 11991,
+   "file": "Meridian_UHD4k5994p_HDR_P3PQ_11991.tif",
+   "location": "existing_F",
+   "bytes": 49783898,
+   "sha256": "c426ed277ff86d8020d81224fcf64dd3be42c50525a9a8a9ddab12c5453dd55f"
+  },
+  {
+   "index": 722,
+   "file": "00722.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "31a77c2be8b4c58241d93e685a927782041fa96aa2096433b5a3511b15626ed3"
+  },
+  {
+   "index": 7196,
+   "file": "07196.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "a3135b4800ff8133d27441a7bdd8c979e8a8916d0239cd6fbf33e00479572392"
+  },
+  {
+   "index": 17985,
+   "file": "17985.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "9bcbe937368b76ba60f81deaa95453ad72b6a370f1ed7b1745b13fd74ed5aac1"
+  },
+  {
+   "index": 24459,
+   "file": "24459.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "c7afcfa688639c9fc84ada2de4851d2cb1d499a2836f4c9c4ccdb8a7c328300c"
+  },
+  {
+   "index": 11992,
+   "file": "Meridian_UHD4k5994p_HDR_P3PQ_11992.tif",
+   "location": "existing_F",
+   "bytes": 49783898,
+   "sha256": "aa1bebcdea9e613f51ad7c05817942c2884d85c1945828e690c20c4bfc9561dc"
+  },
+  {
+   "index": 723,
+   "file": "00723.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "90c2874f6f73a9123302e1d7d8ab85320bc939f5f0590de33970f8ce324864f8"
+  },
+  {
+   "index": 7197,
+   "file": "07197.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "0b2e8ffd05a67c062189436f9e549635619f0f3c939bea46c0d306aaa0d28e4f"
+  },
+  {
+   "index": 17986,
+   "file": "17986.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "7767b8a92455b8e2f68add2e3768b9c36de2fcecfa9596e886cc5d5d979010ac"
+  },
+  {
+   "index": 24460,
+   "file": "24460.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "5ee02ad45ea2401ec316e754ed74bbccad707017c1c1ad9b41b0299a0f02d64f"
+  },
+  {
+   "index": 11993,
+   "file": "Meridian_UHD4k5994p_HDR_P3PQ_11993.tif",
+   "location": "existing_F",
+   "bytes": 49783898,
+   "sha256": "f91dc7ddaca89c8cbd79c627bc0823001c770a4f6fafffba463f1f549f1f8f1d"
+  },
+  {
+   "index": 724,
+   "file": "00724.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "86942340d3f21315ab65c52c781e5f1b25ddd5e84291849e16bbb939a694dccf"
+  },
+  {
+   "index": 7198,
+   "file": "07198.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "c0331be72a242a85289113deafe51abb5e7c65603c20b51d6305bfff19e3ad87"
+  },
+  {
+   "index": 17987,
+   "file": "17987.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "c002e88cfc5e9b2d176180074387499b3e6b23370e2961a2228a7ceb45a19994"
+  },
+  {
+   "index": 24461,
+   "file": "24461.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "8735349c9485e65b4e4c4a5d3d3d75dc7b7a218d18ebe7bc5cb282c354bd0632"
+  },
+  {
+   "index": 11994,
+   "file": "Meridian_UHD4k5994p_HDR_P3PQ_11994.tif",
+   "location": "existing_F",
+   "bytes": 49783898,
+   "sha256": "8ea89a056047303f4b9103470fae7f365134438cb3f98fe8c0df66f4c196eb6e"
+  },
+  {
+   "index": 725,
+   "file": "00725.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "789c0c561cc747158bc66a4e10cccc08f8ba0c9bcffd7ee51dc3beb2ad08d558"
+  },
+  {
+   "index": 7199,
+   "file": "07199.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "6483988d4f8e7a14b398be21ed5c0e365180517bac0b353da962743909ab31bd"
+  },
+  {
+   "index": 17988,
+   "file": "17988.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "56e4d588c780e652a1ce21ecbecaef0192d4d5b7b2d887cff2e80266e62d64ec"
+  },
+  {
+   "index": 24462,
+   "file": "24462.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "ef5057431af0481a3189c7a61266f9ae28afa4f621ac53d6f326bafe1c9dddc7"
+  },
+  {
+   "index": 11995,
+   "file": "Meridian_UHD4k5994p_HDR_P3PQ_11995.tif",
+   "location": "existing_F",
+   "bytes": 49783898,
+   "sha256": "5feff23febb82c0d8ea304f700d5c67e042ad2e84a175e36c329a98e84126da4"
+  },
+  {
+   "index": 726,
+   "file": "00726.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "91791d1fe1b969ba803ad9dcdb61d1cc88e916864f909eb81175e242a4c449c9"
+  },
+  {
+   "index": 7200,
+   "file": "07200.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "4a892f4856ae0845c3aeab90f6d771ca03eeead52030820f5e253e2df64bbe90"
+  },
+  {
+   "index": 17989,
+   "file": "17989.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "20d99894c55a7634177403a96b436e6d5bce6f5515ae1b8760240a12b3685699"
+  },
+  {
+   "index": 24463,
+   "file": "24463.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "e47caf82cc2d48d41dd44ef4462ff3a734cf93bca3cf0401893f5cc5826b0ee4"
+  },
+  {
+   "index": 11996,
+   "file": "Meridian_UHD4k5994p_HDR_P3PQ_11996.tif",
+   "location": "existing_F",
+   "bytes": 49783898,
+   "sha256": "f18d5c5d255299caa69e54d4b0b201719522f99b8a5222469ab9af614e9f2661"
+  },
+  {
+   "index": 727,
+   "file": "00727.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "5af2d60ae52a513ef53a5138982f7aa1a87ed95a9497412d3d6e2489eed149be"
+  },
+  {
+   "index": 7201,
+   "file": "07201.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "ce224cd60948049f03689131caef3ca289065fac0601e374eb61ee0dde261fed"
+  },
+  {
+   "index": 17990,
+   "file": "17990.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "97a668d267b663b3cadcc2067e5d23483f476df9bc03bcf2a98b173bdd2a30d7"
+  },
+  {
+   "index": 24464,
+   "file": "24464.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "6c35180616e23505749b4db498de724d078e2dc40962932ca49304d1792216a8"
+  },
+  {
+   "index": 11997,
+   "file": "Meridian_UHD4k5994p_HDR_P3PQ_11997.tif",
+   "location": "existing_F",
+   "bytes": 49783898,
+   "sha256": "10dbcba4db8852a51c874ba690bfc879e288b51caf48ede77c8edfe5b9c776b6"
+  },
+  {
+   "index": 728,
+   "file": "00728.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "d33fdb78b5175ca01ad77be7945b3e5e1d23fcda0428102f46b8a59f18e807b7"
+  },
+  {
+   "index": 7202,
+   "file": "07202.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "4f56a7f62d5eaaf57a72a606abc3e3affdd4f7bf6400b1c973470b391b592abd"
+  },
+  {
+   "index": 17991,
+   "file": "17991.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "fc27136fb8c19715090f6afcbe24e25c1ca9b4659103190e1ed7cc53937a86a6"
+  },
+  {
+   "index": 24465,
+   "file": "24465.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "5d7556e304abef82d5ec942653f1b278229dc3163241882987829c4fc5d7b98a"
+  },
+  {
+   "index": 11998,
+   "file": "Meridian_UHD4k5994p_HDR_P3PQ_11998.tif",
+   "location": "existing_F",
+   "bytes": 49783898,
+   "sha256": "c7b830fcb7a7d2cb546064a110289129765c2d352150d37692852cca6436e9c1"
+  },
+  {
+   "index": 729,
+   "file": "00729.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "40eea7ea46c5ee82bc97f301a04eb255cad2c2cf9f949719f6e1fee4b9061937"
+  },
+  {
+   "index": 7203,
+   "file": "07203.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "9c79fe19e78f81dafd0ded8a82fb866782efaa16e77fb7724a1d6226a836399a"
+  },
+  {
+   "index": 17992,
+   "file": "17992.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "3e87089b2984c86ad8e4d5697e964342e1dfd9b65d75771c0515bfc66f032da1"
+  },
+  {
+   "index": 24466,
+   "file": "24466.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "fcc73a1b1aa8cffacba0d60a2365abc57a953a3d1bf2ed39cb27cc2362561fee"
+  },
+  {
+   "index": 11999,
+   "file": "Meridian_UHD4k5994p_HDR_P3PQ_11999.tif",
+   "location": "existing_F",
+   "bytes": 49783898,
+   "sha256": "f52044e8fded428ab8afc77a968ac9e889823f0925bde85489c698615801a02d"
+  },
+  {
+   "index": 730,
+   "file": "00730.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "d1f58443d167d4a5ecb4d9d627232a0f0c4011acf2de23d8c43ae84fe4673b91"
+  },
+  {
+   "index": 7204,
+   "file": "07204.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "c786e19d3f5e53f96e7cf4b5f6a36ec58374aa13656ac60c1db869f4d82c285c"
+  },
+  {
+   "index": 17993,
+   "file": "17993.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "f7fee3e6d547ac90361cef44c4f353aebca2081db15026b6bf867d81377523ca"
+  },
+  {
+   "index": 24467,
+   "file": "24467.tif",
+   "location": "new_D",
+   "bytes": 49783898,
+   "sha256": "e6ea53e3a475ac466225cb9653c880c90dc615374aa4dae784cb0a5e754e8667"
+  }
+ ],
+ "output": "/mnt/d/a64data/tmp_regen/a6423/netflix_meridian_combo.rgb",
+ "output_bytes": 2985984000,
+ "output_sha256": "91021e671bed29e8add8676e8f644d88c98c18c608b110d071c6162ec2bdd1c5",
+ "duration_s": 280.0
+}

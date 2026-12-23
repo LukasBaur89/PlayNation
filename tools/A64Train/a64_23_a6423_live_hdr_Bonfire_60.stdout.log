@@ -1,0 +1,28 @@
+[crf-search] it=1 crf=21.00 bytes=1557158 target=1120000
+[crf-search] it=2 crf=27.50 bytes=787413 target=1120000
+[crf-search] it=3 crf=24.25 bytes=1101716 target=1120000
+[crf-search] it=4 crf=22.62 bytes=1299526 target=1120000
+[crf-search] it=5 crf=23.44 bytes=1191449 target=1120000
+[crf-search] it=6 crf=23.84 bytes=1161648 target=1120000
+[crf-search] it=7 crf=24.05 bytes=1141599 target=1120000
+[hevc] final crf=24.25 bytes=1101716 (8813.7 kbps) target=8960.0 kbps
+[ffmpeg] sizes src=373248000 yuv=373248000 ref=1511670240
+[src deleted]
+[zsign] 0
+[install SpatialExport] 1 0
+[launch export try 1] ['Process launched with pid 26033']
+[done] {"ok": true, "frame_count": 60, "bytes": 1007780160} selftest=True
+[pipeline] frame 10 / 60 res_abs 0.005014 corr 1.0
+frame 20 / 60 res_abs 0.004129 corr 1.0
+frame 30 / 60 res_abs 0.0042 corr 1.0
+frame 40 / 60 res_abs 0.004931 corr 1.0
+frame 50 / 60 res_abs 0.005002 corr 1.0
+frame 60 / 60 res_abs 0.004817 corr 1.0
+PASS True frames 60 checks 1228 alignment 60 dur 83.47 run 20261223_114402
+STATS {"stream_yprime": {"min": 0.06343522667884827, "max": 0.8070797920227051, "mean": 0.32886276841163636, "std": 0.16664749259750047, "clip_low_frac": 0.0, "clip_high_frac": 0.0, "rgb_clip_any_frac": 0.004722388331618658, "unique_fp16_ch0_min": 776, "top2_frac_max": 0.13534336419753087, "corr_guide_min": 0.99989914894104, "corr_guide_mean": 0.9999368896087011}, "shader_parity": {"frames_checked": 2, "a64_pre_max_abs": 1.1920928955078125e-07, "a64_pre_mean_abs": 2.9483760988213703e-09, "ship_shader_max_abs": 0.0008109211921691895, "ship_shader_mean_abs": 0.0003795726370299235, "a64_pre_factor": 1023.984375, "ship_shader_factor": 1023.0, "note": "A64-Pre-Kernel nutzt Faktor 65535/64=1023.984375 (exakte Code-Domaene, deckt sich mit Python); Shipping px_yuv_to_rgba nutzt unveraendert 1023.0 (0,1%-Naeherung, 6572 unangetastet)"}}
+OUTDIR /mnt/f/a64data/pipeline_runs/a648_20261223_114402
+
+[restore 6572] 1 0 :00:01 2026-12-23 11:46:28 DESKTOP-RP5E5D0 pymobiledevice3.services.installation_proxy[12276] INFO Installation succeed.
+[relaunch 6572] ['Process launched with pid 26040']
+[copied run] a648_20261223_114402
+A64_23_a6423_live_hdr_Bonfire_60_DONE True

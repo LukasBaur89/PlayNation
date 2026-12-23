@@ -1,0 +1,29 @@
+{
+ "script": "/mnt/e/pxplay/work/pylux-repo/tools/A64Train/a648_pipeline.py",
+ "script_sha256": "a3e5a8305f28ba090377511397392daeb9087a223d77b829fdd2ab31b9f65a6b",
+ "data_root": "/mnt/d/a64data/tmp_regen/mat23_a6423_live_hdr_Flowers_60",
+ "frames": 60,
+ "clip_id": "a6423_live_hdr_Flowers_60",
+ "split": "a64_23_extended",
+ "source_start": 484,
+ "color_range": "video",
+ "profile_sha256": "cc9097df0df53ef1cb64f0770fa6cc829835aa717b507f2d97542ef971f9bdc4",
+ "numpy": "2.5.5",
+ "python": "3.12.3",
+ "torch_model_validation": {
+  "output_shape": [
+   1,
+   5,
+   540,
+   960
+  ],
+  "finite": true,
+  "residual_max_abs": 0.012619242072105408,
+  "mask_min": 0.5018537640571594,
+  "mask_max": 0.5127837061882019,
+  "effective_max_abs": 0.006435100454837084,
+  "addendum_formula_ok": true,
+  "note": "nur Schema-Check mit ungetrainten Init-Gewichten, keine Qualitaetsaussage"
+ },
+ "pipeline_version": "A64.20c-fixed-yuv10-normalization"
+}

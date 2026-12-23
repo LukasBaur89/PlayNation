@@ -1,0 +1,29 @@
+{
+ "script": "/mnt/e/pxplay/work/pylux-repo/tools/A64Train/a648_pipeline.py",
+ "script_sha256": "a3e5a8305f28ba090377511397392daeb9087a223d77b829fdd2ab31b9f65a6b",
+ "data_root": "/mnt/d/a64data/tmp_regen/mat23_a6423_netflix_meridian_60",
+ "frames": 60,
+ "clip_id": "a6423_netflix_meridian_60",
+ "split": "a64_23_extended",
+ "source_start": 11988,
+ "color_range": "video",
+ "profile_sha256": "cc9097df0df53ef1cb64f0770fa6cc829835aa717b507f2d97542ef971f9bdc4",
+ "numpy": "2.5.5",
+ "python": "3.12.3",
+ "torch_model_validation": {
+  "output_shape": [
+   1,
+   5,
+   540,
+   960
+  ],
+  "finite": true,
+  "residual_max_abs": 0.01080761943012476,
+  "mask_min": 0.5012639164924622,
+  "mask_max": 0.5133092403411865,
+  "effective_max_abs": 0.005485564470291138,
+  "addendum_formula_ok": true,
+  "note": "nur Schema-Check mit ungetrainten Init-Gewichten, keine Qualitaetsaussage"
+ },
+ "pipeline_version": "A64.20c-fixed-yuv10-normalization"
+}
