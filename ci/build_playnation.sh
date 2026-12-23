@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env bash
+#!/usr/bin/env bash
 # PlayNation - nativer HDR-Renderer + PXPlay-Qualitaets-Patches (97 Mbit, 10-bit PQ)
 set -euo pipefail
 if [ -z "${DEVELOPER_DIR:-}" ]; then
