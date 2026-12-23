@@ -1,24 +1,22 @@
 workflows:
-  pxsharp:
-    name: PXSharp
-    instance_type: mac_mini_m2
+  playnation-ios-unsigned:
+    name: PlayNation iOS unsigned (Preview 6582)
     max_build_duration: 120
-    triggering:
-      events: []
-      cancel_previous_builds: true
+    instance_type: mac_mini_m2
     environment:
-      vars:
-        BUILD_NUM: "2039"
       xcode: latest
+      vars:
+        BUILD_NUM: "6582"
     scripts:
-      - name: Werkzeuge
+      - name: Submodule aktualisieren
         script: |
-          brew install cmake ninja protobuf@29 python-setuptools libplacebo || true
-          brew list libplacebo >/dev/null 2>&1 || brew install --force-bottle libplacebo || true
-      - name: PXSharp bauen
+          set -euo pipefail
+          git submodule update --init --recursive
+      - name: PlayNation bauen
         script: |
-          chmod +x ci/build_ios.sh
-          bash ci/build_ios.sh
+          set -euo pipefail
+          chmod +x ci/build_playnation.sh
+          bash ci/build_playnation.sh 2>&1 | tee build-playnation.log
     artifacts:
-      - out/*.ipa
-      - out/Payload/Pylux.app
+      - out/PlayNation-unsigned.ipa
+      - build-playnation.log
