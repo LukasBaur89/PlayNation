@@ -1,0 +1,63 @@
+{
+ "source": "live_hdr_CourtYard",
+ "group_id": "live_hdr_CourtYard",
+ "origin": "LIVE_HDR_UT_Austin",
+ "license": "LIVE HDR Copyright Notice (use/copy/modify/distribute for any purpose; notice retained)",
+ "source_file": "LIVE_HDR_MP4.zip::LIVE_HDR_MP4/4k_ref_CourtYard.mp4",
+ "source_format": "HEVC Main10 3840x2160 yuv420p10le tv bt2020nc/smpte2084/bt2020, 4k reference variant",
+ "frames": [
+  496,
+  497,
+  498,
+  499,
+  500,
+  501,
+  502,
+  503,
+  504,
+  505,
+  506,
+  507
+ ],
+ "fps": "60",
+ "extraction": "ffmpeg select between(n,start,start+11); scale in_color_matrix=bt2020:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int -> rgb48le (BT.2020/PQ codes, full range)",
+ "frame_stats": {
+  "frames": 12,
+  "min": 0.0,
+  "max": 0.9123979806900024,
+  "frac0_max": 0.0001402954603909465,
+  "frac1_max": 0.0,
+  "per_frame_mean": [
+   0.33251,
+   0.33295,
+   0.33372,
+   0.33439,
+   0.33514,
+   0.33558,
+   0.33594,
+   0.33622,
+   0.33637,
+   0.33661,
+   0.33677,
+   0.33676
+  ],
+  "luma_diffs": [
+   0.0225,
+   0.03035,
+   0.03729,
+   0.04387,
+   0.04721,
+   0.04919,
+   0.05031,
+   0.05005,
+   0.05088,
+   0.05154,
+   0.05134
+  ],
+  "mean": 0.3352470447619756
+ },
+ "output": "/mnt/d/a64data/tmp_regen/live_CourtYard.rgb",
+ "output_bytes": 597196800,
+ "output_sha256": "c939cb86a311428d6e2b454612bb8c83aa4fc09ac73d06bead8da7a7afed1538",
+ "duration_s": 45.7
+}

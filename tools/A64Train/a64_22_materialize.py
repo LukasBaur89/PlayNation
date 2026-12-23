@@ -10,11 +10,16 @@ ap.add_argument('--name', required=True); ap.add_argument('--clip', required=Tru
 ap.add_argument('--src', required=True); ap.add_argument('--inw', type=int, required=True); ap.add_argument('--inh', type=int, required=True)
 ap.add_argument('--crop', default=''); ap.add_argument('--fps', default='60000/1001'); ap.add_argument('--start', type=int, default=0)
 ap.add_argument('--keep-src', action='store_true')
+ap.add_argument('--tmp-root', default=r'F:\a64data\tmp_regen'); ap.add_argument('--mat-root', default=r'E:\pxplay\work\a64_materialized_new')
 a = ap.parse_args()
 RAW = Path(r'C:\Users\Tt89\AppData\Local\Temp\opencode\a64_22'); RAW.mkdir(parents=True, exist_ok=True)
 WORK = Path(r'E:\pxplay\work'); OUT = WORK / 'out' / 'a64'
-TMP = Path(r'F:\a64data\tmp_regen') / ('mat_' + a.clip); TMP.mkdir(parents=True, exist_ok=True)
+TMP = Path(a.tmp_root) / ('mat_' + a.clip); TMP.mkdir(parents=True, exist_ok=True)
 SRC = Path(a.src)
+def wslpath(p):
+    p = str(p).replace('\\', '/')
+    if len(p) > 1 and p[1] == ':': return '/mnt/' + p[0].lower() + p[2:]
+    return p
 FF = r'C:\Users\Tt89\AppData\Local\ffmpegio\ffmpeg-downloader\ffmpeg\bin\ffmpeg.exe'
 UDID = '00008103-000871D2020B001E'; BID = 'com.playnation.app.H73JD7H62N'; HOST = '192.168.178.68'
 env = dict(os.environ, PYTHONWARNINGS='ignore', PYTHONIOENCODING='utf-8', PYTHONUTF8='1')
@@ -47,14 +52,15 @@ def restore_playnation():
     for nm in ('SpatialExport', 'PlayNation'):
         try: p3(['developer', 'dvt', 'pkill', nm, '--udid', UDID, '--remotepairing'], 60)
         except Exception: pass
-    time.sleep(2); ok = False
-    for at in range(4):
+    time.sleep(1); ok = False
+    for at in range(6):
+        wake_unlock(); time.sleep(1)
         try:
-            r = p3(['apps', 'install', str(WORK / 'out' / 'PlayNation-6572-signed.ipa'), '--mobdev2-host', HOST], 120)
-            print('[restore 6572]', at + 1, r.returncode, flush=True)
+            r = p3(['apps', 'install', str(WORK / 'out' / 'PlayNation-6572-signed.ipa'), '--mobdev2-host', HOST], 45)
+            print('[restore 6572]', at + 1, r.returncode, ((r.stderr or '') + (r.stdout or '')).strip()[-120:].replace('\n', ' '), flush=True)
             if r.returncode == 0: ok = True; break
         except Exception as e: print('[restore timeout]', at + 1, type(e).__name__, flush=True)
-        wake_unlock(); time.sleep(2)
+        time.sleep(2)
     if ok:
         time.sleep(2)
         try:
@@ -127,8 +133,15 @@ try:
     for rem in ('Documents/a64_export_done.json', 'Documents/a64_export_progress.json', 'Documents/spatial_base_rgb10_60.bin'):
         try: p3(['apps', 'rm', BID, rem, '--mobdev2-host', HOST], 60)
         except Exception: pass
-    launch_t = time.time(); rl = p3(['developer', 'dvt', 'launch', BID, '--udid', UDID, '--remotepairing'], 60)
-    print('[launch export]', ((rl.stdout or '') + (rl.stderr or '')).strip().splitlines()[-1:], flush=True)
+    launch_ok = False
+    for la in range(4):
+        wake_unlock(); time.sleep(1)
+        launch_t = time.time(); rl = p3(['developer', 'dvt', 'launch', BID, '--udid', UDID, '--remotepairing'], 60)
+        lout = ((rl.stdout or '') + (rl.stderr or '')).strip()
+        print('[launch export try %d]' % (la + 1), lout.splitlines()[-1:], flush=True)
+        if 'Process launched' in lout: launch_ok = True; break
+        time.sleep(2)
+    assert launch_ok, 'SpatialExport launch failed'
     done = None
     for w in range(120):
         time.sleep(2); p = RAW / 'done.json'
@@ -142,7 +155,7 @@ try:
     outbin = TMP / 'spatial_base_rgb10_60.bin'
     assert pull('Documents/spatial_base_rgb10_60.bin', outbin, 240) and outbin.stat().st_size == 201556032, 'pull spatial failed'
     (TMP / 'export_meta.json').write_text(json.dumps(done, indent=1), encoding='utf-8')
-    wp = '/mnt/f/a64data/tmp_regen/mat_' + CLIP; matwsl = '/mnt/e/pxplay/work/a64_materialized_new/' + CLIP
+    wp = wslpath(TMP); matwsl = wslpath(Path(a.mat_root) / CLIP)
     cmd = ['wsl', '-d', 'Ubuntu-A64', '-u', 'root', '-e', 'bash', '-lc',
            "cd /mnt/e/pxplay/work/pylux-repo && /root/venvs/a64/bin/python tools/A64Train/a648_pipeline.py --data-root %s --repo-root /mnt/e/pxplay/work/pylux-repo --out-root /mnt/f/a64data/pipeline_runs --frames 12 --clip-id %s --split new_source_holdout --source-start %d --materialize-dir %s" % (wp, CLIP, START, matwsl)]
     pr = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=900)

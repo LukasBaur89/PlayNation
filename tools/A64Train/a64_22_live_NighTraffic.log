@@ -1,0 +1,18 @@
+[crf-search] it=1 crf=17.00 bytes=1389823 target=224000
+[crf-search] it=2 crf=21.50 bytes=714792 target=224000
+[crf-search] it=3 crf=23.75 bytes=498489 target=224000
+[crf-search] it=4 crf=24.88 bytes=414536 target=224000
+[crf-search] it=5 crf=25.44 bytes=378678 target=224000
+[crf-search] it=6 crf=25.72 bytes=360870 target=224000
+[crf-search] it=7 crf=25.86 bytes=353187 target=224000
+[crf-search] it=8 crf=25.93 bytes=349203 target=224000
+[hevc] final crf=25.93 bytes=349203 (13968.1 kbps) target=8960.0 kbps
+[ffmpeg] sizes src=74649600 yuv=74649600 ref=302334048
+[zsign] 0
+[install SpatialExport] 1 0
+[launch export] ['Process launched with pid 25464']
+[done] {"ok": true, "frame_count": 12, "bytes": 201556032} selftest=True
+[pipeline] 
+[restore 6572] 1 0 0:00:01 2026-12-23 00:21:09 DESKTOP-RP5E5D0 pymobiledevice3.services.installation_proxy[4380] INFO Installation succeed.
+[relaunch 6572] ['Process launched with pid 25470']
+A64_22_LIVE_NIGHTRAFFIC_DONE False

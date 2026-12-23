@@ -1,0 +1,5 @@
+frame 10 / 12 res_abs 0.004473 corr 0.9976
+PASS True frames 12 checks 268 alignment 12 dur 36.06 run 20261222_234344
+STATS {"stream_yprime": {"min": 0.09703189879655838, "max": 0.8150680661201477, "mean": 0.42071737845738727, "std": 0.11991240084171295, "clip_low_frac": 0.0, "clip_high_frac": 0.0, "rgb_clip_any_frac": 1.7280735596707816e-06, "unique_fp16_ch0_min": 564, "top2_frac_max": 0.018597608024691358, "corr_guide_min": 0.9974825978279114, "corr_guide_mean": 0.9976630359888077}, "shader_parity": {"frames_checked": 2, "a64_pre_max_abs": 1.7881393432617188e-07, "a64_pre_mean_abs": 3.7991008117188585e-09, "ship_shader_max_abs": 0.0008459687232971191, "ship_shader_mean_abs": 0.0004745583137264475, "a64_pre_factor": 1023.984375, "ship_shader_factor": 1023.0, "note": "A64-Pre-Kernel nutzt Faktor 65535/64=1023.984375 (exakte Code-Domaene, deckt sich mit Python); Shipping px_yuv_to_rgba nutzt unveraendert 1023.0 (0,1%-Naeherung, 6572 unangetastet)"}}
+OUTDIR /mnt/f/a64data/pipeline_runs/a648_20261222_234344
+wsl: Failed to start the systemd user session for 'root'. See journalctl for more details.

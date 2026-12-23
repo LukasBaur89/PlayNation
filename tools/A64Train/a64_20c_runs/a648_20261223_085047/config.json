@@ -1,0 +1,29 @@
+{
+ "script": "/mnt/e/pxplay/work/pylux-repo/tools/A64Train/a648_pipeline.py",
+ "script_sha256": "90bcc459e94b0d1fcdab7ac9935826f6335417992c837d836bdea54c5f6142e2",
+ "data_root": "/mnt/d/a64data/tmp_regen/mat_live_hdr_Chasing4_357",
+ "frames": 12,
+ "clip_id": "live_hdr_Chasing4_357",
+ "split": "new_source_holdout",
+ "source_start": 357,
+ "color_range": "video",
+ "profile_sha256": "cc9097df0df53ef1cb64f0770fa6cc829835aa717b507f2d97542ef971f9bdc4",
+ "numpy": "2.5.5",
+ "python": "3.12.3",
+ "torch_model_validation": {
+  "output_shape": [
+   1,
+   5,
+   540,
+   960
+  ],
+  "finite": true,
+  "residual_max_abs": 0.01262996532022953,
+  "mask_min": 0.5005695819854736,
+  "mask_max": 0.5138062834739685,
+  "effective_max_abs": 0.00644142460078001,
+  "addendum_formula_ok": true,
+  "note": "nur Schema-Check mit ungetrainten Init-Gewichten, keine Qualitaetsaussage"
+ },
+ "pipeline_version": "A64.20c-fixed-yuv10-normalization"
+}

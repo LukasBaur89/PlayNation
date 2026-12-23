@@ -1,0 +1,11 @@
+[
+ {"name": "Bonfire", "start": 300, "fps": "60", "clip": "live_hdr_Bonfire_300"},
+ {"name": "Furniture", "start": 326, "fps": "60", "clip": "live_hdr_Furniture_326"},
+ {"name": "Daylight1", "start": 112, "fps": "60", "clip": "live_hdr_Daylight1_112"},
+ {"name": "CourtYard", "start": 496, "fps": "60", "clip": "live_hdr_CourtYard_496"},
+ {"name": "Flowers", "start": 484, "fps": "60", "clip": "live_hdr_Flowers_484"},
+ {"name": "Chasing4", "start": 357, "fps": "60", "clip": "live_hdr_Chasing4_357"},
+ {"name": "firework", "start": 390, "fps": "60", "clip": "live_hdr_firework_390"},
+ {"name": "football1", "start": 455, "fps": "50", "clip": "live_hdr_football1_455"},
+ {"name": "Porsche", "start": 126, "fps": "60", "clip": "live_hdr_Porsche_126"}
+]

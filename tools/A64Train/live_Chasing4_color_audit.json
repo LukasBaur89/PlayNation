@@ -1,0 +1,63 @@
+{
+ "source": "live_hdr_Chasing4",
+ "group_id": "live_hdr_Chasing4",
+ "origin": "LIVE_HDR_UT_Austin",
+ "license": "LIVE HDR Copyright Notice (use/copy/modify/distribute for any purpose; notice retained)",
+ "source_file": "LIVE_HDR_MP4.zip::LIVE_HDR_MP4/4k_ref_Chasing4.mp4",
+ "source_format": "HEVC Main10 3840x2160 yuv420p10le tv bt2020nc/smpte2084/bt2020, 4k reference variant",
+ "frames": [
+  357,
+  358,
+  359,
+  360,
+  361,
+  362,
+  363,
+  364,
+  365,
+  366,
+  367,
+  368
+ ],
+ "fps": "60",
+ "extraction": "ffmpeg select between(n,start,start+11); scale in_color_matrix=bt2020:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int -> rgb48le (BT.2020/PQ codes, full range)",
+ "frame_stats": {
+  "frames": 12,
+  "min": 0.0,
+  "max": 1.0,
+  "frac0_max": 1.4467592592592592e-06,
+  "frac1_max": 2.0294817386831274e-05,
+  "per_frame_mean": [
+   0.40491,
+   0.405,
+   0.40509,
+   0.40514,
+   0.40523,
+   0.4052,
+   0.40537,
+   0.40529,
+   0.4054,
+   0.40534,
+   0.40536,
+   0.40544
+  ],
+  "luma_diffs": [
+   0.0202,
+   0.02003,
+   0.02056,
+   0.02069,
+   0.02006,
+   0.01999,
+   0.02019,
+   0.02023,
+   0.02025,
+   0.02002,
+   0.01983
+  ],
+  "mean": 0.4052302862207095
+ },
+ "output": "/mnt/d/a64data/tmp_regen/live_Chasing4.rgb",
+ "output_bytes": 597196800,
+ "output_sha256": "34f11929b866667771faad0a2868faaa6b141dc9d38e9f5d03923cc574d7ff1c",
+ "duration_s": 24.6
+}

@@ -1,0 +1,63 @@
+{
+ "source": "live_hdr_Bonfire",
+ "group_id": "live_hdr_Bonfire",
+ "origin": "LIVE_HDR_UT_Austin",
+ "license": "LIVE HDR Copyright Notice (use/copy/modify/distribute for any purpose; notice retained)",
+ "source_file": "LIVE_HDR_MP4.zip::LIVE_HDR_MP4/4k_ref_Bonfire.mp4",
+ "source_format": "HEVC Main10 3840x2160 yuv420p10le tv bt2020nc/smpte2084/bt2020, 4k reference variant",
+ "frames": [
+  300,
+  301,
+  302,
+  303,
+  304,
+  305,
+  306,
+  307,
+  308,
+  309,
+  310,
+  311
+ ],
+ "fps": "60",
+ "extraction": "ffmpeg select between(n,start,start+11); scale in_color_matrix=bt2020:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int -> rgb48le (BT.2020/PQ codes, full range)",
+ "frame_stats": {
+  "frames": 12,
+  "min": 0.0,
+  "max": 0.8197909593582153,
+  "frac0_max": 0.01939923321759259,
+  "frac1_max": 0.0,
+  "per_frame_mean": [
+   0.29754,
+   0.30557,
+   0.30834,
+   0.30498,
+   0.29933,
+   0.29982,
+   0.29776,
+   0.29496,
+   0.29831,
+   0.29794,
+   0.30014,
+   0.30084
+  ],
+  "luma_diffs": [
+   0.04906,
+   0.05019,
+   0.05164,
+   0.04734,
+   0.04675,
+   0.04839,
+   0.04521,
+   0.04849,
+   0.05024,
+   0.04501,
+   0.04437
+  ],
+  "mean": 0.300460509955883
+ },
+ "output": "/mnt/d/a64data/tmp_regen/live_Bonfire.rgb",
+ "output_bytes": 597196800,
+ "output_sha256": "5600d4db9eabb20f0eb53f394e1df8dd0204e2560dd67512e05d70cb5798373d",
+ "duration_s": 25.0
+}
