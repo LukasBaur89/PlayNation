@@ -2,8 +2,8 @@
  "audit": "IQ-AUDIT-007",
  "purpose": "synthetic tool validation ONLY \u2014 proves evaluator mechanics; NOT a real quality-gain claim",
  "synthetic_pair": {
-  "ref": "C:\\Users\\Tt89\\AppData\\Local\\Temp\\iq007_syn_vtg6ly6r\\syn_ref.mp4",
-  "cap": "C:\\Users\\Tt89\\AppData\\Local\\Temp\\iq007_syn_vtg6ly6r\\syn_cap.mp4",
+  "ref": "C:\\Users\\Tt89\\AppData\\Local\\Temp\\iq007_syn_p0rqyyf4\\syn_ref.mp4",
+  "cap": "C:\\Users\\Tt89\\AppData\\Local\\Temp\\iq007_syn_p0rqyyf4\\syn_cap.mp4",
   "grid": [
    320,
    180
@@ -49,7 +49,11 @@
  "unit_checks_all_pass": true,
  "evaluation_checks": {
   "status_is_HDR_UNVERIFIED_for_SDR_synthetic": true,
-  "proxy_stage_not_approved_for_SDR": true,
+  "color_domain_is_SDR_BOTH": true,
+  "sdr_proxy_sr_evaluation_allowed_true_for_valid_SDR_pair": true,
+  "hdr_proxy_allowed_false_for_SDR": true,
+  "hdr_quality_allowed_false_for_SDR": true,
+  "ipad_pipeline_allowed_false_for_pc_proxy": true,
   "production_not_approved": true,
   "offset_detected_near_0_4s": true,
   "mean_corr_high": true,
@@ -98,19 +102,13 @@
    "backend": null,
    "note": "No LPIPS backend/package/weights were available offline; no proxy is reported as LPIPS."
   },
-  "stages": {
-   "stage_proxy_sr_evaluation": {
-    "approved": false,
-    "requires": "PS5 reference + PC Remote Play proxy, HDR metadata verified (PQ+BT.2020+>=10bit both), sync/geometry reliable, origin=pc_proxy"
-   },
-   "stage_ipad_pipeline_evaluation": {
-    "approved": false,
-    "requires": "approved iPad original pre-MetalFX frames + PS5 reference, HDR verified, sync/geometry reliable"
-   },
-   "stage_production_training_approved": {
-    "approved": false,
-    "requires": "VALID_PAIR (iPad original frames) + HDR verified + sync/geometry reliable + explicit production approval; never automatic"
-   }
+  "color_domain": "SDR_BOTH",
+  "release_flags": {
+   "sdr_proxy_sr_evaluation_allowed": true,
+   "hdr_proxy_sr_evaluation_allowed": false,
+   "hdr_quality_evaluation_allowed": false,
+   "ipad_pipeline_evaluation_allowed": false,
+   "production_training_approved": false
   }
  },
  "all_pass": true

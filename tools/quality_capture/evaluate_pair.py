@@ -7,10 +7,12 @@ Usage:
          [--max-frames 6] [--temporal-frames 8] [--temporal-fps 10] [--production-approval]
   python evaluate_pair.py --synthetic-validation F:/a64data/iq007_out/synthetic_validation.json
 
-Three release stages are kept strictly separate:
-  stage_proxy_sr_evaluation      : PC Remote Play proxy + PS5 reference, HDR metadata verified, sync/geometry reliable
-  stage_ipad_pipeline_evaluation : requires approved iPad original pre-MetalFX frames + PS5 reference
-  stage_production_training_approved : only VALID_PAIR (iPad original frames) + explicit --production-approval; never automatic
+Separated release flags (IQ-AUDIT-008; never automatically production):
+  sdr_proxy_sr_evaluation_allowed : PS5 ref + PC proxy, both SDR with known metadata, sync/geometry reliable
+  hdr_proxy_sr_evaluation_allowed : PS5 ref + PC proxy, both truly HDR (PQ+BT.2020+>=10bit), sync/geometry reliable
+  hdr_quality_evaluation_allowed  : hdr_proxy + matching HDR primaries + known ranges (reliable HDR reference/normalization)
+  ipad_pipeline_evaluation_allowed: iPad original/pre-MetalFX frames + PS5 ref, known non-mixed colour domain, sync/geometry
+  production_training_approved    : only VALID_PAIR (iPad original frames, HDR verified) + explicit --production-approval; never automatic
 LPIPS is reported only if a real LPIPS backend is provided; otherwise {"lpips": null, "status": "NOT_MEASURED"}.
 No app/build changes; offline only.
 """
@@ -128,43 +130,77 @@ def evaluate_pair(ref_path, cap_path, grid=(2732, 1537), max_frames=6, temporal_
     geom_ok = bool(al.get('ok') and al.get('geometry_ok', False))
     hdr_ok = bool(probe_ok and pr.get('hdr_check', {}).get('hdr_verified') and pc.get('hdr_check', {}).get('hdr_verified'))
     rmeta = cn.meta_from_probe(pr); cmeta = cn.meta_from_probe(pc)
-    # status / stages
+    r_tc = cn.transfer_class(rmeta.get('transfer')); c_tc = cn.transfer_class(cmeta.get('transfer'))
+    try:
+        cn.check_meta(rmeta); cn.check_meta(cmeta); meta_ok = True; meta_errs = []
+    except Exception as e:
+        meta_ok = False; meta_errs = [str(e)]
+    if not meta_ok or r_tc == 'unknown' or c_tc == 'unknown':
+        color_domain = 'UNKNOWN'
+    elif r_tc == 'pq' and c_tc == 'pq':
+        color_domain = 'HDR_BOTH'
+    elif r_tc == 'pq' or c_tc == 'pq':
+        color_domain = 'MIXED_SDR_HDR'
+    else:
+        color_domain = 'SDR_BOTH'
+    rp = str(rmeta.get('primaries') or '').lower(); cp = str(cmeta.get('primaries') or '').lower()
+    both_bt2020 = rp in ('bt2020', 'bt.2020') and cp in ('bt2020', 'bt.2020')
+    hdr_both = bool(meta_ok and color_domain == 'HDR_BOTH' and (rmeta.get('bit_depth') or 0) >= 10 and (cmeta.get('bit_depth') or 0) >= 10 and both_bt2020)
+    sdr_both = bool(meta_ok and color_domain == 'SDR_BOTH')
+    base_sync = bool(probe_ok and al.get('ok') and sync_ok and geom_ok)
+    ranges_known = all((str(x.get('range') or '').lower() in ('tv', 'limited', 'pc', 'full', 'jpeg', 'mpeg')) for x in (rmeta, cmeta))
+    # status (four IQ-005 labels; colour domain is reported separately)
     if not probe_ok or not al.get('ok') or not sync_ok:
         status = 'REJECTED'
-    elif not hdr_ok:
+    elif not hdr_both:
         status = 'HDR_UNVERIFIED'
     elif origin == 'ipad_original':
         status = 'VALID_PAIR'
-    elif origin == 'ipad_pre_metalfx':
-        status = 'PROXY_ONLY'  # pre-MetalFX iPad input is still not a VALID_PAIR production pair
     else:
         status = 'PROXY_ONLY'
-    stage_proxy = bool(status in ('PROXY_ONLY', 'VALID_PAIR') and origin == 'pc_proxy' and hdr_ok and sync_ok and geom_ok)
-    stage_ipad = bool(hdr_ok and sync_ok and geom_ok and origin in ('ipad_pre_metalfx', 'ipad_original'))
-    stage_prod = bool(status == 'VALID_PAIR' and origin == 'ipad_original' and hdr_ok and sync_ok and geom_ok and production_approval)
+    # --- separated release flags (IQ-AUDIT-008) ---
+    hdr_common = bool(base_sync and hdr_both and origin == 'pc_proxy')
+    hdr_quality_ok = bool(hdr_common and rp == cp and ranges_known)
+    release_flags = {
+        'sdr_proxy_sr_evaluation_allowed': bool(base_sync and sdr_both and origin == 'pc_proxy'),
+        'hdr_proxy_sr_evaluation_allowed': bool(hdr_common),
+        'hdr_quality_evaluation_allowed': bool(hdr_quality_ok),
+        'ipad_pipeline_evaluation_allowed': bool(base_sync and origin in ('ipad_pre_metalfx', 'ipad_original') and (hdr_both or sdr_both)),
+        'production_training_approved': bool(status == 'VALID_PAIR' and hdr_both and base_sync and origin == 'ipad_original' and production_approval),
+    }
+    release_flags_requirements = {
+        'sdr_proxy_sr_evaluation_allowed': 'probe_ok + sync_ok + geometry_ok + both sources SDR with known colour metadata (transfer/primaries) + origin=pc_proxy; HDR claims NOT allowed',
+        'hdr_proxy_sr_evaluation_allowed': 'probe_ok + sync_ok + geometry_ok + both sources truly HDR (PQ + BT.2020 + bit_depth>=10) + origin=pc_proxy',
+        'hdr_quality_evaluation_allowed': 'hdr_proxy_sr_evaluation_allowed + matching HDR primaries + known colour ranges for reliable HDR reference/luminance normalization',
+        'ipad_pipeline_evaluation_allowed': 'probe_ok + sync_ok + geometry_ok + origin in (ipad_pre_metalfx, ipad_original) + non-mixed known colour domain (SDR_BOTH or HDR_BOTH)',
+        'production_training_approved': 'status=VALID_PAIR (origin=ipad_original + HDR verified both) + sync/geometry + explicit --production-approval; NEVER automatic',
+    }
+    release_gate_details = {
+        'probe_ok': bool(probe_ok), 'sync_ok': bool(sync_ok), 'geometry_ok': bool(geom_ok), 'meta_ok': bool(meta_ok), 'meta_errors': meta_errs,
+        'color_domain': color_domain, 'both_bt2020': bool(both_bt2020), 'hdr_both_verified': bool(hdr_both), 'sdr_both_verified': bool(sdr_both),
+        'ranges_known': bool(ranges_known), 'primaries_equal': bool(rp == cp), 'origin': origin, 'production_approval_flag': bool(production_approval),
+    }
+    res['color_domain'] = color_domain
     res['status'] = status
     res['data_use_status'] = 'REAL_GAME_PROXY' if origin == 'pc_proxy' else ('IPAD_PRE_METALFX' if origin == 'ipad_pre_metalfx' else 'IPAD_ORIGINAL')
-    res['stages'] = {
-        'stage_proxy_sr_evaluation': {'approved': stage_proxy, 'requires': 'PS5 reference + PC Remote Play proxy, HDR metadata verified (PQ+BT.2020+>=10bit both), sync/geometry reliable, origin=pc_proxy'},
-        'stage_ipad_pipeline_evaluation': {'approved': stage_ipad, 'requires': 'approved iPad original pre-MetalFX frames + PS5 reference, HDR verified, sync/geometry reliable'},
-        'stage_production_training_approved': {'approved': stage_prod, 'requires': 'VALID_PAIR (iPad original frames) + HDR verified + sync/geometry reliable + explicit production approval; never automatic'},
-    }
+    res['release_flags'] = release_flags
+    res['release_flags_requirements'] = release_flags_requirements
+    res['release_gate_details'] = release_gate_details
     if status == 'REJECTED':
         res['detail'] = {'status': 'NOT_EVALUATED (REJECTED)'}
         res['colour'] = {'status': 'NOT_EVALUATED'}
         res['temporal'] = {'status': 'NOT_EVALUATED'}
         return res
-    if status == 'HDR_UNVERIFIED':
-        res['warnings'].append('HDR metadata not verified on both files: metrics are computed for diagnostics only; HDR dataset / proxy-SR / production stages remain NOT approved')
-    # ---- color metadata feasibility ----
-    try:
-        _ = cn.check_meta(rmeta); _ = cn.check_meta(cmeta)
-    except Exception as e:
-        res['warnings'].append('colour metadata unsupported: %s' % e)
-        res['detail'] = {'status': 'NOT_EVALUATED (colour metadata)'}
-        res['colour'] = {'status': 'NOT_EVALUATED (colour metadata)'}
-        res['temporal'] = {'status': 'NOT_EVALUATED (colour metadata)'}
+    if not meta_ok:
+        res['warnings'].append('colour metadata unsupported/incomplete: %s' % '; '.join(meta_errs))
+        res['detail'] = {'status': 'NOT_EVALUATED (colour metadata unknown)'}
+        res['colour'] = {'status': 'NOT_EVALUATED (colour metadata unknown)'}
+        res['temporal'] = {'status': 'NOT_EVALUATED (colour metadata unknown)'}
         return res
+    if color_domain == 'MIXED_SDR_HDR':
+        res['warnings'].append('MIXED SDR/HDR pair: all proxy/quality/training flags remain false; metrics are diagnostic only')
+    if not hdr_both:
+        res['warnings'].append('HDR metadata not verified on both files (color_domain=%s): HDR proxy/quality/production flags remain false; SDR proxy flag depends on both SDR with known metadata' % color_domain)
     ref_tc = rmeta.get('transfer')
     # geometry crops (only when meaningful letterbox/chrome detected)
     geo = al.get('geometry', {})
@@ -320,10 +356,15 @@ def run_synthetic_validation(out_path):
         dm = ev.get('detail', {}).get('mean', {})
         cm = ev.get('colour', {}).get('mean', {})
         tm = ev.get('temporal', {}).get('metrics', {})
+        rf = ev.get('release_flags', {})
         checks = {
             'status_is_HDR_UNVERIFIED_for_SDR_synthetic': ev.get('status') == 'HDR_UNVERIFIED',
-            'proxy_stage_not_approved_for_SDR': ev.get('stages', {}).get('stage_proxy_sr_evaluation', {}).get('approved') is False,
-            'production_not_approved': ev.get('stages', {}).get('stage_production_training_approved', {}).get('approved') is False,
+            'color_domain_is_SDR_BOTH': ev.get('color_domain') == 'SDR_BOTH',
+            'sdr_proxy_sr_evaluation_allowed_true_for_valid_SDR_pair': rf.get('sdr_proxy_sr_evaluation_allowed') is True,
+            'hdr_proxy_allowed_false_for_SDR': rf.get('hdr_proxy_sr_evaluation_allowed') is False,
+            'hdr_quality_allowed_false_for_SDR': rf.get('hdr_quality_evaluation_allowed') is False,
+            'ipad_pipeline_allowed_false_for_pc_proxy': rf.get('ipad_pipeline_evaluation_allowed') is False,
+            'production_not_approved': rf.get('production_training_approved') is False,
             'offset_detected_near_0_4s': bool(st.get('offset_start_s') is not None and abs(float(st.get('offset_start_s')) - 0.4) < 0.12),
             'mean_corr_high': bool(st.get('mean_corr') is not None and st.get('mean_corr') > 0.85),
             'psnr_finite_positive': bool(isinstance(dm.get('psnr_db'), (int, float)) and 10.0 < dm.get('psnr_db') < 80.0),
@@ -340,7 +381,7 @@ def run_synthetic_validation(out_path):
                             'detail_mean': {k: dm.get(k) for k in ('psnr_db', 'ssim', 'hf_err_rel_ref', 'grad_energy_ratio', 'edge_sharpness_ratio_top10pct', 'halo_p95')},
                             'colour_mean': {k: cm.get(k) for k in ('rgb_mean_bias_R_codes', 'rgb_mean_bias_G_codes', 'rgb_mean_bias_B_codes', 'luma_bias_codes', 'cb_bias_codes', 'cr_bias_codes')},
                             'temporal': {k: tm.get(k) for k in ('frames_analyzed', 'flicker_error_mean_codes', 'flicker_rel_motion', 'static_ghosting_mean_codes', 'temporal_delta_corr_mean')},
-                            'lpips': ev.get('detail', {}).get('lpips'), 'stages': ev.get('stages')}}
+                            'lpips': ev.get('detail', {}).get('lpips'), 'color_domain': ev.get('color_domain'), 'release_flags': rf}}
         out['all_pass'] = bool(all_unit and out['evaluation_checks_all_pass'])
         Path(out_path).parent.mkdir(parents=True, exist_ok=True)
         Path(out_path).write_text(json.dumps(out, indent=1, default=str))
@@ -371,7 +412,7 @@ def main():
                         temporal_fps=a.temporal_fps, origin=a.origin, production_approval=a.production_approval)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(res, indent=1, default=str))
-    print('EVALUATE_PAIR_DONE', res.get('status'), json.dumps(res.get('stages', {}))[:300])
+    print('EVALUATE_PAIR_DONE', res.get('status'), res.get('color_domain'), json.dumps(res.get('release_flags', {}))[:400])
 
 
 if __name__ == '__main__':

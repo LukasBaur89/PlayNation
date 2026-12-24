@@ -1,0 +1,342 @@
+{
+ "audit": "IQ-AUDIT-008",
+ "purpose": "regression tests for IQ-AUDIT-007 evaluation release gates (synthetic clips only; no real quality claim)",
+ "cases": {
+  "identical_sdr_pair": {
+   "inputs": {
+    "ref": "ref_sdr.mp4",
+    "cap": "ref_sdr.mp4",
+    "origin": "pc_proxy",
+    "production_approval_flag_passed": false
+   },
+   "status": "HDR_UNVERIFIED",
+   "color_domain": "SDR_BOTH",
+   "release_flags": {
+    "sdr_proxy_sr_evaluation_allowed": true,
+    "hdr_proxy_sr_evaluation_allowed": false,
+    "hdr_quality_evaluation_allowed": false,
+    "ipad_pipeline_evaluation_allowed": false,
+    "production_training_approved": false
+   },
+   "release_gate_details": {
+    "probe_ok": true,
+    "sync_ok": true,
+    "geometry_ok": true,
+    "meta_ok": true,
+    "meta_errors": [],
+    "color_domain": "SDR_BOTH",
+    "both_bt2020": false,
+    "hdr_both_verified": false,
+    "sdr_both_verified": true,
+    "ranges_known": true,
+    "primaries_equal": true,
+    "origin": "pc_proxy",
+    "production_approval_flag": false
+   },
+   "alignment": {
+    "offset_start_s": 0.0,
+    "offset_end_s": 0.0,
+    "drift_ppm": 0.0,
+    "mean_corr": 1.0,
+    "overlap_fraction_of_ref": 1.0
+   },
+   "detail": {
+    "status": "EVALUATED",
+    "mean_psnr_db": Infinity,
+    "mean_ssim": 1.0,
+    "lpips": {
+     "lpips": null,
+     "status": "NOT_MEASURED",
+     "backend": null,
+     "note": "No LPIPS backend/package/weights were available offline; no proxy is reported as LPIPS."
+    }
+   },
+   "warnings": [
+    "HDR metadata not verified on both files (color_domain=SDR_BOTH): HDR proxy/quality/production flags remain false; SDR proxy flag depends on both SDR with known metadata"
+   ]
+  },
+  "degraded_sdr_pair": {
+   "inputs": {
+    "ref": "ref_sdr.mp4",
+    "cap": "cap_sdr_degraded.mp4",
+    "origin": "pc_proxy",
+    "production_approval_flag_passed": false
+   },
+   "status": "HDR_UNVERIFIED",
+   "color_domain": "SDR_BOTH",
+   "release_flags": {
+    "sdr_proxy_sr_evaluation_allowed": true,
+    "hdr_proxy_sr_evaluation_allowed": false,
+    "hdr_quality_evaluation_allowed": false,
+    "ipad_pipeline_evaluation_allowed": false,
+    "production_training_approved": false
+   },
+   "release_gate_details": {
+    "probe_ok": true,
+    "sync_ok": true,
+    "geometry_ok": true,
+    "meta_ok": true,
+    "meta_errors": [],
+    "color_domain": "SDR_BOTH",
+    "both_bt2020": false,
+    "hdr_both_verified": false,
+    "sdr_both_verified": true,
+    "ranges_known": true,
+    "primaries_equal": true,
+    "origin": "pc_proxy",
+    "production_approval_flag": false
+   },
+   "alignment": {
+    "offset_start_s": 0.3333,
+    "offset_end_s": 0.3333,
+    "drift_ppm": 0.0,
+    "mean_corr": 0.9966517686843872,
+    "overlap_fraction_of_ref": 0.9333
+   },
+   "detail": {
+    "status": "EVALUATED",
+    "mean_psnr_db": 35.04831054163045,
+    "mean_ssim": 0.9768363814252675,
+    "lpips": {
+     "lpips": null,
+     "status": "NOT_MEASURED",
+     "backend": null,
+     "note": "No LPIPS backend/package/weights were available offline; no proxy is reported as LPIPS."
+    }
+   },
+   "warnings": [
+    "HDR metadata not verified on both files (color_domain=SDR_BOTH): HDR proxy/quality/production flags remain false; SDR proxy flag depends on both SDR with known metadata"
+   ]
+  },
+  "real_hdr_pair": {
+   "inputs": {
+    "ref": "ref_hdr.mkv",
+    "cap": "cap_hdr_degraded.mkv",
+    "origin": "pc_proxy",
+    "production_approval_flag_passed": true
+   },
+   "status": "PROXY_ONLY",
+   "color_domain": "HDR_BOTH",
+   "release_flags": {
+    "sdr_proxy_sr_evaluation_allowed": false,
+    "hdr_proxy_sr_evaluation_allowed": true,
+    "hdr_quality_evaluation_allowed": true,
+    "ipad_pipeline_evaluation_allowed": false,
+    "production_training_approved": false
+   },
+   "release_gate_details": {
+    "probe_ok": true,
+    "sync_ok": true,
+    "geometry_ok": true,
+    "meta_ok": true,
+    "meta_errors": [],
+    "color_domain": "HDR_BOTH",
+    "both_bt2020": true,
+    "hdr_both_verified": true,
+    "sdr_both_verified": false,
+    "ranges_known": true,
+    "primaries_equal": true,
+    "origin": "pc_proxy",
+    "production_approval_flag": true
+   },
+   "alignment": {
+    "offset_start_s": 0.2,
+    "offset_end_s": 0.2,
+    "drift_ppm": 0.0,
+    "mean_corr": 0.9958480000495911,
+    "overlap_fraction_of_ref": 0.96
+   },
+   "detail": {
+    "status": "EVALUATED",
+    "mean_psnr_db": 35.2661811285321,
+    "mean_ssim": 0.9808476911736772,
+    "lpips": {
+     "lpips": null,
+     "status": "NOT_MEASURED",
+     "backend": null,
+     "note": "No LPIPS backend/package/weights were available offline; no proxy is reported as LPIPS."
+    }
+   },
+   "warnings": []
+  },
+  "mixed_sdr_hdr_pair": {
+   "inputs": {
+    "ref": "ref_hdr.mkv",
+    "cap": "cap_sdr_degraded.mp4",
+    "origin": "ipad_original",
+    "production_approval_flag_passed": true
+   },
+   "status": "HDR_UNVERIFIED",
+   "color_domain": "MIXED_SDR_HDR",
+   "release_flags": {
+    "sdr_proxy_sr_evaluation_allowed": false,
+    "hdr_proxy_sr_evaluation_allowed": false,
+    "hdr_quality_evaluation_allowed": false,
+    "ipad_pipeline_evaluation_allowed": false,
+    "production_training_approved": false
+   },
+   "release_gate_details": {
+    "probe_ok": true,
+    "sync_ok": true,
+    "geometry_ok": true,
+    "meta_ok": true,
+    "meta_errors": [],
+    "color_domain": "MIXED_SDR_HDR",
+    "both_bt2020": false,
+    "hdr_both_verified": false,
+    "sdr_both_verified": false,
+    "ranges_known": true,
+    "primaries_equal": false,
+    "origin": "ipad_original",
+    "production_approval_flag": true
+   },
+   "alignment": {
+    "offset_start_s": 0.3333,
+    "offset_end_s": 0.3333,
+    "drift_ppm": 0.0,
+    "mean_corr": 0.9962440729141235,
+    "overlap_fraction_of_ref": 0.9333
+   },
+   "detail": {
+    "status": "EVALUATED",
+    "mean_psnr_db": 25.434358937877146,
+    "mean_ssim": 0.9480298462731106,
+    "lpips": {
+     "lpips": null,
+     "status": "NOT_MEASURED",
+     "backend": null,
+     "note": "No LPIPS backend/package/weights were available offline; no proxy is reported as LPIPS."
+    }
+   },
+   "warnings": [
+    "MIXED SDR/HDR pair: all proxy/quality/training flags remain false; metrics are diagnostic only",
+    "HDR metadata not verified on both files (color_domain=MIXED_SDR_HDR): HDR proxy/quality/production flags remain false; SDR proxy flag depends on both SDR with known metadata"
+   ]
+  },
+  "unknown_colour_metadata": {
+   "inputs": {
+    "ref": "ref_sdr.mp4",
+    "cap": "cap_unknown.mp4",
+    "origin": "pc_proxy",
+    "production_approval_flag_passed": false
+   },
+   "status": "HDR_UNVERIFIED",
+   "color_domain": "UNKNOWN",
+   "release_flags": {
+    "sdr_proxy_sr_evaluation_allowed": false,
+    "hdr_proxy_sr_evaluation_allowed": false,
+    "hdr_quality_evaluation_allowed": false,
+    "ipad_pipeline_evaluation_allowed": false,
+    "production_training_approved": false
+   },
+   "release_gate_details": {
+    "probe_ok": true,
+    "sync_ok": true,
+    "geometry_ok": true,
+    "meta_ok": true,
+    "meta_errors": [],
+    "color_domain": "UNKNOWN",
+    "both_bt2020": false,
+    "hdr_both_verified": false,
+    "sdr_both_verified": false,
+    "ranges_known": false,
+    "primaries_equal": false,
+    "origin": "pc_proxy",
+    "production_approval_flag": false
+   },
+   "alignment": {
+    "offset_start_s": 0.2667,
+    "offset_end_s": 0.2667,
+    "drift_ppm": 0.0,
+    "mean_corr": 0.9966414570808411,
+    "overlap_fraction_of_ref": 0.9467
+   },
+   "detail": {
+    "status": "NOT_EVALUATED (no frames)",
+    "mean_psnr_db": null,
+    "mean_ssim": null,
+    "lpips": {
+     "lpips": null,
+     "status": "NOT_MEASURED",
+     "backend": null,
+     "note": "No LPIPS backend/package/weights were available offline; no proxy is reported as LPIPS."
+    }
+   },
+   "warnings": [
+    "HDR metadata not verified on both files (color_domain=UNKNOWN): HDR proxy/quality/production flags remain false; SDR proxy flag depends on both SDR with known metadata",
+    "normalization failed at sample 0: cap metadata unsupported/incomplete: ['unknown transfer: None', 'unsupported/unknown primaries: None']",
+    "normalization failed at sample 1: cap metadata unsupported/incomplete: ['unknown transfer: None', 'unsupported/unknown primaries: None']",
+    "normalization failed at sample 2: cap metadata unsupported/incomplete: ['unknown transfer: None', 'unsupported/unknown primaries: None']"
+   ]
+  },
+  "badly_synchronized_pair": {
+   "inputs": {
+    "ref": "ref_sdr.mp4",
+    "cap": "cap_unrelated.mp4",
+    "origin": "pc_proxy",
+    "production_approval_flag_passed": false
+   },
+   "status": "REJECTED",
+   "color_domain": "SDR_BOTH",
+   "release_flags": {
+    "sdr_proxy_sr_evaluation_allowed": false,
+    "hdr_proxy_sr_evaluation_allowed": false,
+    "hdr_quality_evaluation_allowed": false,
+    "ipad_pipeline_evaluation_allowed": false,
+    "production_training_approved": false
+   },
+   "release_gate_details": {
+    "probe_ok": true,
+    "sync_ok": false,
+    "geometry_ok": true,
+    "meta_ok": true,
+    "meta_errors": [],
+    "color_domain": "SDR_BOTH",
+    "both_bt2020": false,
+    "hdr_both_verified": false,
+    "sdr_both_verified": true,
+    "ranges_known": true,
+    "primaries_equal": true,
+    "origin": "pc_proxy",
+    "production_approval_flag": false
+   },
+   "alignment": {
+    "offset_start_s": -2.2333,
+    "offset_end_s": -2.2333,
+    "drift_ppm": 0.0,
+    "mean_corr": 0.011572650633752346,
+    "overlap_fraction_of_ref": 0.5533
+   },
+   "detail": {
+    "status": "NOT_EVALUATED (REJECTED)",
+    "mean_psnr_db": null,
+    "mean_ssim": null,
+    "lpips": null
+   },
+   "warnings": []
+  }
+ },
+ "checks": {
+  "identical_sdr_pair": true,
+  "degraded_sdr_pair": true,
+  "real_hdr_pair": true,
+  "mixed_sdr_hdr_pair": true,
+  "unknown_colour_metadata": true,
+  "badly_synchronized_pair": true,
+  "no_case_approved_production": true
+ },
+ "extra_mechanics_checks": {
+  "valid_pair_without_explicit_approval": {
+   "status": "VALID_PAIR",
+   "production_training_approved": false,
+   "pass": true
+  },
+  "valid_pair_with_explicit_approval_mechanics_only": {
+   "status": "VALID_PAIR",
+   "production_training_approved": true,
+   "pass": true,
+   "note": "synthetic gate-mechanics test only; NOT an approval for real production training"
+  }
+ },
+ "all_pass": true
+}

@@ -1,7 +1,7 @@
 {
  "audit": "IQ-AUDIT-007",
  "version": "1.0",
- "generated": "2026-12-24 19:01:14",
+ "generated": "2026-12-24 19:07:38",
  "measurement_classes": {
   "reference": "PS5 4K reference recording (ground truth source of the pair)",
   "proxy_input": "PC Remote Play capture (or approved iPad pre-MetalFX frames): evaluated reconstruction vs reference",
@@ -126,19 +126,28 @@
    "class": "temporal consistency proxy"
   }
  },
- "release_stage_gates": {
-  "stage_proxy_sr_evaluation": {
-   "approved_if": "probe_ok AND hdr_verified_both(PQ+BT.2020+>=10bit) AND sync_ok AND geometry_ok AND origin=pc_proxy",
-   "meaning": "evaluate whether a method applied to PC Remote Play proxy improves toward PS5 reference; NOT production approval"
+ "release_flags": {
+  "sdr_proxy_sr_evaluation_allowed": {
+   "approved_if": "probe_ok AND sync_ok AND geometry_ok AND both sources SDR (known transfer/primaries) AND origin=pc_proxy",
+   "meaning": "SDR proxy-SR evaluation/research; no HDR claims, NOT production approval"
   },
-  "stage_ipad_pipeline_evaluation": {
-   "approved_if": "probe_ok AND hdr_verified_both AND sync_ok AND geometry_ok AND origin in (ipad_pre_metalfx, ipad_original)",
+  "hdr_proxy_sr_evaluation_allowed": {
+   "approved_if": "probe_ok AND sync_ok AND geometry_ok AND both sources PQ+BT.2020+>=10bit AND origin=pc_proxy",
+   "meaning": "HDR proxy-SR evaluation/research; NOT production approval"
+  },
+  "hdr_quality_evaluation_allowed": {
+   "approved_if": "hdr_proxy_sr_evaluation_allowed AND matching HDR primaries AND known colour ranges on both files",
+   "meaning": "HDR quality evaluation with reliable HDR reference and luminance normalization"
+  },
+  "ipad_pipeline_evaluation_allowed": {
+   "approved_if": "probe_ok AND sync_ok AND geometry_ok AND origin in (ipad_pre_metalfx, ipad_original) AND non-mixed known colour domain (SDR_BOTH or HDR_BOTH)",
    "meaning": "evaluate actual iPad input pipeline using original pre-MetalFX frames"
   },
-  "stage_production_training_approved": {
-   "approved_if": "status=VALID_PAIR (origin=ipad_original) AND hdr_verified_both AND sync_ok AND geometry_ok AND explicit --production-approval",
+  "production_training_approved": {
+   "approved_if": "status=VALID_PAIR (origin=ipad_original + HDR verified both) AND sync_ok AND geometry_ok AND explicit --production-approval",
    "meaning": "production model training release; never automatic, never implied by proxy results"
-  }
+  },
+  "mixed_sdr_hdr": "A mixed SDR/HDR pair is never a valid HDR pair: all proxy/quality/training flags false; metrics diagnostic only"
  },
  "known_limitations_v1": [
   "LPIPS not measured offline (no backend/weights) -> field null",

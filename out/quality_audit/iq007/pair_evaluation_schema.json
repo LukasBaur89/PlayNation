@@ -1,7 +1,7 @@
 {
  "schema_name": "iq007_pair_evaluation",
  "version": "1.0",
- "generated": "2026-12-24 19:01:14",
+ "generated": "2026-12-24 19:07:38",
  "produced_by": "tools/quality_capture/evaluate_pair.py",
  "description": "Output schema for offline paired reference evaluation (PS5 reference + Remote-Play capture). All metrics are categorized by measurement class; LPIPS is null/NOT_MEASURED unless a real LPIPS backend produced it.",
  "top_level": {
@@ -23,21 +23,17 @@
   "evaluation_grid": "[width, height] pixels",
   "measurement_domains": "object: which domain each metric family belongs to",
   "status": "enum[VALID_PAIR, PROXY_ONLY, HDR_UNVERIFIED, REJECTED]",
+  "color_domain": "enum[HDR_BOTH, SDR_BOTH, MIXED_SDR_HDR, UNKNOWN]",
   "data_use_status": "enum[REAL_GAME_PROXY, IPAD_PRE_METALFX, IPAD_ORIGINAL]",
-  "stages": {
-   "stage_proxy_sr_evaluation": {
-    "approved": "bool",
-    "requires": "PS5 reference + PC Remote Play proxy + HDR metadata verified (PQ+BT.2020+>=10bit both) + sync_ok + geometry_ok + origin=pc_proxy; proxy-SR evaluation only, never production approval"
-   },
-   "stage_ipad_pipeline_evaluation": {
-    "approved": "bool",
-    "requires": "approved iPad original pre-MetalFX frames + PS5 reference + HDR verified + sync/geometry"
-   },
-   "stage_production_training_approved": {
-    "approved": "bool (default false)",
-    "requires": "VALID_PAIR (iPad original frames) + HDR verified + sync/geometry + explicit --production-approval; never automatic"
-   }
+  "release_flags": {
+   "sdr_proxy_sr_evaluation_allowed": "bool: probe_ok + sync_ok + geometry_ok + both sources SDR with known colour metadata + origin=pc_proxy; no HDR claims",
+   "hdr_proxy_sr_evaluation_allowed": "bool: probe_ok + sync_ok + geometry_ok + both sources truly HDR (PQ+BT.2020+>=10bit) + origin=pc_proxy",
+   "hdr_quality_evaluation_allowed": "bool: hdr_proxy_sr_evaluation_allowed + matching HDR primaries + known colour ranges (reliable HDR reference / luminance normalization)",
+   "ipad_pipeline_evaluation_allowed": "bool: probe_ok + sync_ok + geometry_ok + origin in (ipad_pre_metalfx, ipad_original) + non-mixed known colour domain (SDR_BOTH or HDR_BOTH)",
+   "production_training_approved": "bool (default false): status=VALID_PAIR (origin=ipad_original + HDR verified both) + sync/geometry + explicit --production-approval; never automatic"
   },
+  "release_flags_requirements": "dict flag -> text",
+  "release_gate_details": "dict of probe_ok/sync_ok/geometry_ok/meta_ok/color_domain/hdr_both_verified/sdr_both_verified/ranges_known/primaries_equal/origin/production_approval_flag",
   "probe": {
    "ref": "probe_media.probe() dict",
    "cap": "probe_media.probe() dict"
@@ -134,9 +130,12 @@
   "warnings": "list[string]"
  },
  "stage_rules": {
-  "HDR_dataset_acceptance": "hdr_verified (PQ + BT.2020 + >=10 bit) on BOTH files; otherwise status HDR_UNVERIFIED and all stages approved=false",
-  "PROXY_ONLY": "valid PS5 reference + PC Remote Play proxy pair with HDR verified + sync/geometry ok: only stage_proxy_sr_evaluation may be true; NOT production",
-  "VALID_PAIR": "iPad original frames + PS5 reference + HDR verified + sync/geometry ok; production training still requires explicit --production-approval",
-  "REJECTED": "probe failure, sync/geometry gate failure or content mismatch: no metrics evaluation"
+  "HDR_dataset_acceptance": "hdr_verified (PQ + BT.2020 + >=10 bit) on BOTH files; otherwise status HDR_UNVERIFIED (or REJECTED if sync/geometry fails)",
+  "SDR_BOTH": "valid, known SDR metadata on both files: sdr_proxy_sr_evaluation_allowed may be true (PC proxy); no HDR claims",
+  "HDR_BOTH": "valid PQ+BT.2020+>=10bit on both files: hdr_proxy_sr_evaluation_allowed may be true (PC proxy); hdr_quality_evaluation_allowed additionally requires matching HDR primaries and known colour ranges",
+  "MIXED_SDR_HDR": "all proxy/quality/training flags false; metrics diagnostic only",
+  "UNKNOWN": "colour metadata incomplete/unknown: all flags false, metrics NOT_EVALUATED",
+  "VALID_PAIR": "only iPad original frames + PS5 reference + HDR verified + sync/geometry; production training still requires explicit --production-approval",
+  "REJECTED": "probe failure, sync/geometry gate failure or content mismatch: no metrics evaluation, all flags false"
  }
 }
