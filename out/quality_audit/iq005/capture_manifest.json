@@ -1,0 +1,51 @@
+{
+ "audit": "IQ-AUDIT-005",
+ "tool": "validate_capture.py",
+ "generated": "2026-12-24 17:46:40",
+ "status": "AWAITING_CAPTURE",
+ "expected_scenes": {
+  "vegetation": {
+   "duration_s": [
+    20,
+    30
+   ],
+   "description": "Gras, Blaetter, Palmen, feine Strukturen"
+  },
+  "architecture": {
+   "duration_s": [
+    20,
+    30
+   ],
+   "description": "Pflaster, Strassen, Gebaeudefassaden, kleine Details und Text"
+  },
+  "motion_water": {
+   "duration_s": [
+    20,
+    30
+   ],
+   "description": "Wasser, Kameraschwenks, bewegte Objekte"
+  }
+ },
+ "capture_protocol": {
+  "ps5_reference": "PS5 manual gameplay recording 3840x2160 if available (Settings > Captures and Broadcasts > Captures; Media Gallery > copy to USB). Do not edit/re-encode.",
+  "remote_play_capture": "Windows PC official PS Remote Play app (1080p/60fps, HDR if full chain available) captured by OBS (1920x1080, 60fps, no scaling, MKV, HEVC Main10, P010, Rec.2100 PQ when HDR works; otherwise SDR labelled HDR_UNVERIFIED).",
+  "naming": "IQ005/<scene>/ps5_reference_4k.<ext> + remoteplay_pc.<ext>; scenes vegetation, architecture, motion_water; 20-30 s each; sync pattern 2s still / 3s pan / 2s still / reverse pan.",
+  "origin": "PC capture = REAL_GAME_PROXY (not identical to iPad-stream decoder frames); final production training requires later approved iPad frame export."
+ },
+ "scene_order_expected": [
+  "vegetation",
+  "architecture",
+  "motion_water"
+ ],
+ "captures": {},
+ "hashes": {},
+ "selftest": {
+  "root": "/mnt/f/a64data/iq005_selftest",
+  "ran": true,
+  "scenes": [
+   "architecture",
+   "motion_water",
+   "vegetation"
+  ]
+ }
+}

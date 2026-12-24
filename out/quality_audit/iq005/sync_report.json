@@ -1,0 +1,237 @@
+{
+ "audit": "IQ-AUDIT-005",
+ "generated": "2026-12-24 17:46:40",
+ "captures": {},
+ "selftest": {
+  "architecture": {
+   "ref": "/mnt/f/a64data/iq005_selftest/architecture/ps5_reference_4k.mp4",
+   "cap": "/mnt/f/a64data/iq005_selftest/architecture/remoteplay_pc.mkv",
+   "analysis_fps": 30,
+   "frames": {
+    "ref_analysis_frames": 147,
+    "cap_analysis_frames": 146,
+    "ref_duration_s": 4.9,
+    "cap_duration_s": 4.867
+   },
+   "geometry": {
+    "ref_active_bbox": {
+     "x0": 0.0,
+     "x1": 1.0,
+     "y0": 0.0,
+     "y1": 1.0,
+     "width_frac": 1.0,
+     "height_frac": 1.0,
+     "aspect": 1.7777777777777777
+    },
+    "cap_active_bbox": {
+     "x0": 0.0,
+     "x1": 1.0,
+     "y0": 0.0,
+     "y1": 1.0,
+     "width_frac": 1.0,
+     "height_frac": 1.0,
+     "aspect": 1.7777777777777777
+    },
+    "aspect_diff_pct": 0.0,
+    "geometry_ok": true
+   },
+   "ok": true,
+   "stats": {
+    "global_lag_frames": 0,
+    "global_lag_s": 0.0,
+    "global_diag_mean_corr": 0.989414393901825,
+    "offset_start_s": 0.0,
+    "offset_end_s": 0.0,
+    "offset_mid_s": 0.0,
+    "drift_ppm": 0.0,
+    "fit": {
+     "windows_used": 3,
+     "lag_at_mid_frames": 0.0,
+     "lag_slope_frames_per_s": 0.0
+    },
+    "overlap_frames": 146,
+    "overlap_fraction_of_ref": 0.9932,
+    "mean_corr": 0.989414393901825,
+    "median_corr": 0.9989408254623413,
+    "p05_corr": 0.990787923336029,
+    "p95_corr": 0.9992386698722839,
+    "frac_corr_ge_0.85": 0.9726027397260274,
+    "frac_corr_lt_0.60": 0.00684931506849315,
+    "unmatched_frames": 1,
+    "low_corr_runs": [],
+    "cuts_ref_s": [],
+    "cuts_cap_s": [],
+    "duplicate_fraction_at_analysis_fps": {
+     "ref": 0.7465753424657534,
+     "cap": 0.7448275862068966
+    }
+   },
+   "thresholds": {
+    "mean_corr_min": 0.85,
+    "overlap_fraction_min": 0.8,
+    "abs_drift_ppm_max": 2000.0,
+    "frac_corr_ge_0.85_min": 0.8,
+    "frac_corr_lt_0.60_max": 0.05,
+    "max_low_corr_run_s": 1.0,
+    "geometry_aspect_diff_pct_max": 2.0
+   },
+   "sync_ok": true,
+   "mismatch_detected": false,
+   "geometry_ok": true
+  },
+  "motion_water": {
+   "ref": "/mnt/f/a64data/iq005_selftest/motion_water/ps5_reference_4k.mp4",
+   "cap": "/mnt/f/a64data/iq005_selftest/motion_water/remoteplay_pc.mkv",
+   "analysis_fps": 30,
+   "frames": {
+    "ref_analysis_frames": 240,
+    "cap_analysis_frames": 146,
+    "ref_duration_s": 8.0,
+    "cap_duration_s": 4.867
+   },
+   "geometry": {
+    "ref_active_bbox": {
+     "x0": 0.0,
+     "x1": 1.0,
+     "y0": 0.0,
+     "y1": 1.0,
+     "width_frac": 1.0,
+     "height_frac": 1.0,
+     "aspect": 1.7777777777777777
+    },
+    "cap_active_bbox": {
+     "x0": 0.0,
+     "x1": 1.0,
+     "y0": 0.0,
+     "y1": 1.0,
+     "width_frac": 1.0,
+     "height_frac": 1.0,
+     "aspect": 1.7777777777777777
+    },
+    "aspect_diff_pct": 0.0,
+    "geometry_ok": true
+   },
+   "ok": true,
+   "stats": {
+    "global_lag_frames": 225,
+    "global_lag_s": 7.5,
+    "global_diag_mean_corr": 0.1781696379184723,
+    "offset_start_s": 7.5,
+    "offset_end_s": 7.5,
+    "offset_mid_s": 7.5,
+    "drift_ppm": 0.0,
+    "fit": null,
+    "overlap_frames": 15,
+    "overlap_fraction_of_ref": 0.0625,
+    "mean_corr": 0.1781696379184723,
+    "median_corr": 0.1901688277721405,
+    "p05_corr": 0.12756843864917755,
+    "p95_corr": 0.19621863961219788,
+    "frac_corr_ge_0.85": 0.0,
+    "frac_corr_lt_0.60": 1.0,
+    "unmatched_frames": 225,
+    "low_corr_runs": [
+     {
+      "start_s": 7.5,
+      "end_s": 8.0,
+      "duration_s": 0.5
+     }
+    ],
+    "cuts_ref_s": [],
+    "cuts_cap_s": [],
+    "duplicate_fraction_at_analysis_fps": {
+     "ref": 0.12552301255230125,
+     "cap": 0.7517241379310344
+    }
+   },
+   "thresholds": {
+    "mean_corr_min": 0.85,
+    "overlap_fraction_min": 0.8,
+    "abs_drift_ppm_max": 2000.0,
+    "frac_corr_ge_0.85_min": 0.8,
+    "frac_corr_lt_0.60_max": 0.05,
+    "max_low_corr_run_s": 1.0,
+    "geometry_aspect_diff_pct_max": 2.0
+   },
+   "sync_ok": false,
+   "mismatch_detected": true,
+   "geometry_ok": true
+  },
+  "vegetation": {
+   "ref": "/mnt/f/a64data/iq005_selftest/vegetation/ps5_reference_4k.mp4",
+   "cap": "/mnt/f/a64data/iq005_selftest/vegetation/remoteplay_pc.mkv",
+   "analysis_fps": 30,
+   "frames": {
+    "ref_analysis_frames": 147,
+    "cap_analysis_frames": 125,
+    "ref_duration_s": 4.9,
+    "cap_duration_s": 4.167
+   },
+   "geometry": {
+    "ref_active_bbox": {
+     "x0": 0.0,
+     "x1": 1.0,
+     "y0": 0.0,
+     "y1": 1.0,
+     "width_frac": 1.0,
+     "height_frac": 1.0,
+     "aspect": 1.7777777777777777
+    },
+    "cap_active_bbox": {
+     "x0": 0.0,
+     "x1": 1.0,
+     "y0": 0.0,
+     "y1": 1.0,
+     "width_frac": 1.0,
+     "height_frac": 1.0,
+     "aspect": 1.7777777777777777
+    },
+    "aspect_diff_pct": 0.0,
+    "geometry_ok": true
+   },
+   "ok": true,
+   "stats": {
+    "global_lag_frames": 21,
+    "global_lag_s": 0.7,
+    "global_diag_mean_corr": 0.9908071160316467,
+    "offset_start_s": 0.7,
+    "offset_end_s": 0.7,
+    "offset_mid_s": 0.7,
+    "drift_ppm": 0.0,
+    "fit": {
+     "windows_used": 3,
+     "lag_at_mid_frames": 21.000000000000004,
+     "lag_slope_frames_per_s": 2.323714313055681e-15
+    },
+    "overlap_frames": 125,
+    "overlap_fraction_of_ref": 0.8503,
+    "mean_corr": 0.9908071160316467,
+    "median_corr": 0.9990499019622803,
+    "p05_corr": 0.9904593825340271,
+    "p95_corr": 0.9991840720176697,
+    "frac_corr_ge_0.85": 0.976,
+    "frac_corr_lt_0.60": 0.008,
+    "unmatched_frames": 22,
+    "low_corr_runs": [],
+    "cuts_ref_s": [],
+    "cuts_cap_s": [],
+    "duplicate_fraction_at_analysis_fps": {
+     "ref": 0.7465753424657534,
+     "cap": 0.75
+    }
+   },
+   "thresholds": {
+    "mean_corr_min": 0.85,
+    "overlap_fraction_min": 0.8,
+    "abs_drift_ppm_max": 2000.0,
+    "frac_corr_ge_0.85_min": 0.8,
+    "frac_corr_lt_0.60_max": 0.05,
+    "max_low_corr_run_s": 1.0,
+    "geometry_aspect_diff_pct_max": 2.0
+   },
+   "sync_ok": true,
+   "mismatch_detected": false,
+   "geometry_ok": true
+  }
+ }
+}

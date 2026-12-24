@@ -1,0 +1,116 @@
+{
+ "audit": "IQ-AUDIT-005",
+ "generated": "2026-12-24 17:46:40",
+ "status_definitions": {
+  "VALID_PAIR": "HDR verified (PQ+BT.2020+>=10bit both), geometry/sync reliable, iPad original frames (not applicable to PC proxy)",
+  "PROXY_ONLY": "HDR verified + sync/geometry reliable, but PC Remote Play proxy (REAL_GAME_PROXY)",
+  "HDR_UNVERIFIED": "sync/geometry reliable but metadata do not confirm PQ+BT.2020+>=10bit on both files -> not accepted for HDR dataset",
+  "REJECTED": "missing/unreadable file, geometry mismatch, content mismatch or sync gate failed"
+ },
+ "captures": {},
+ "selftest": {
+  "architecture": {
+   "scene": "architecture",
+   "origin": "proxy",
+   "files": {
+    "ref": {
+     "path": "/mnt/f/a64data/iq005_selftest/architecture/ps5_reference_4k.mp4",
+     "name": "ps5_reference_4k.mp4",
+     "size_bytes": 2860241,
+     "sha256": "c192b285faae278bd26207b49bbc5deb5ddb5a9db290a9d258f05f5b3f0f51e1"
+    },
+    "cap": {
+     "path": "/mnt/f/a64data/iq005_selftest/architecture/remoteplay_pc.mkv",
+     "name": "remoteplay_pc.mkv",
+     "size_bytes": 451996,
+     "sha256": "c19703b5c41566c2e08cfa5139586a167c469b548ce9af7eedefab0d7dd46e09"
+    }
+   },
+   "status": "HDR_UNVERIFIED",
+   "reasons": [
+    "capture metadata does not confirm PQ+BT.2020+10-bit (HDR_UNVERIFIED)"
+   ],
+   "gate_details": {
+    "probe_ok": true,
+    "hdr_verified_ref": true,
+    "hdr_verified_cap": false,
+    "hdr_ok": false,
+    "sync_ok": true,
+    "geometry_ok": true,
+    "mismatch_detected": false
+   },
+   "accepted_for_hdr_dataset": false,
+   "accepted_for_sr_research_or_training": false,
+   "data_use_status": "REAL_GAME_PROXY"
+  },
+  "motion_water": {
+   "scene": "motion_water",
+   "origin": "proxy",
+   "files": {
+    "ref": {
+     "path": "/mnt/f/a64data/iq005_selftest/motion_water/ps5_reference_4k.mp4",
+     "name": "ps5_reference_4k.mp4",
+     "size_bytes": 19312600,
+     "sha256": "7dce1f2c40512431e00aa6d040f9a80b69c08e7cbe2b7e37c058ba054ce010d8"
+    },
+    "cap": {
+     "path": "/mnt/f/a64data/iq005_selftest/motion_water/remoteplay_pc.mkv",
+     "name": "remoteplay_pc.mkv",
+     "size_bytes": 238576,
+     "sha256": "24d39473227900822f846027783538b5cd23c22e47a30c4c14f87333259167a7"
+    }
+   },
+   "status": "REJECTED",
+   "reasons": [
+    "content mismatch detected (mean correlation < 0.60)",
+    "synchronization/geometry gate failed: {\"mean_corr\": 0.1781696379184723, \"overlap_fraction_of_ref\": 0.0625, \"drift_ppm\": 0.0, \"frac_corr_ge_0.85\": 0.0, \"frac_corr_lt_0.60\": 1.0}"
+   ],
+   "gate_details": {
+    "probe_ok": true,
+    "hdr_verified_ref": true,
+    "hdr_verified_cap": true,
+    "hdr_ok": true,
+    "sync_ok": false,
+    "geometry_ok": true,
+    "mismatch_detected": true
+   },
+   "accepted_for_hdr_dataset": false,
+   "accepted_for_sr_research_or_training": false,
+   "data_use_status": null
+  },
+  "vegetation": {
+   "scene": "vegetation",
+   "origin": "proxy",
+   "files": {
+    "ref": {
+     "path": "/mnt/f/a64data/iq005_selftest/vegetation/ps5_reference_4k.mp4",
+     "name": "ps5_reference_4k.mp4",
+     "size_bytes": 2860241,
+     "sha256": "c192b285faae278bd26207b49bbc5deb5ddb5a9db290a9d258f05f5b3f0f51e1"
+    },
+    "cap": {
+     "path": "/mnt/f/a64data/iq005_selftest/vegetation/remoteplay_pc.mkv",
+     "name": "remoteplay_pc.mkv",
+     "size_bytes": 209539,
+     "sha256": "b3a4c7ab03d1a96db91ca11648c8934413cdd3cbfe2a5df7b2fb8402afaf3510"
+    }
+   },
+   "status": "PROXY_ONLY",
+   "reasons": [
+    "PC Remote Play proxy capture (REAL_GAME_PROXY): usable for research/proxy training, not final iPad-stream training"
+   ],
+   "gate_details": {
+    "probe_ok": true,
+    "hdr_verified_ref": true,
+    "hdr_verified_cap": true,
+    "hdr_ok": true,
+    "sync_ok": true,
+    "geometry_ok": true,
+    "mismatch_detected": false
+   },
+   "accepted_for_hdr_dataset": true,
+   "accepted_for_sr_research_or_training": true,
+   "data_use_status": "REAL_GAME_PROXY"
+  }
+ }
+}

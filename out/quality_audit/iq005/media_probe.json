@@ -1,0 +1,474 @@
+{
+ "audit": "IQ-AUDIT-005",
+ "generated": "2026-12-24 17:46:40",
+ "captures": {},
+ "selftest": {
+  "architecture": {
+   "ref": {
+    "path": "/mnt/f/a64data/iq005_selftest/architecture/ps5_reference_4k.mp4",
+    "ok": true,
+    "container": {
+     "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+     "duration_s": 4.9,
+     "size_bytes": 2860241,
+     "format_bitrate_kbps": 4669.78,
+     "n_streams": 1
+    },
+    "video": {
+     "index": 0,
+     "codec_name": "h264",
+     "profile": "High 10",
+     "level": 40,
+     "codec_tag": "avc1",
+     "width": 1920,
+     "height": 1080,
+     "pix_fmt": "yuv420p10le",
+     "bit_depth": 10,
+     "chroma_subsampling": "4:2:0",
+     "chroma_location": "left",
+     "field_order": "progressive",
+     "r_frame_rate": "30/1",
+     "avg_frame_rate": "30/1",
+     "fps": 30.0,
+     "nb_frames": 147,
+     "color_primaries": "bt2020",
+     "color_transfer": "smpte2084",
+     "color_space": "bt2020nc",
+     "color_range": "tv",
+     "side_data_types": []
+    },
+    "bitrate": {
+     "format_kbps": 4669.78,
+     "stream_kbps": 4665.55,
+     "packet_kbps": 4697.51,
+     "note": "MKV/WebM container often has no format/stream bitrate; packet_kbps is computed from video packet sizes over PTS span"
+    },
+    "packets": {
+     "count": 147,
+     "keyframes": 3,
+     "gop_frames_mean": 59.0,
+     "gop_frames_max": 76,
+     "gop_seconds_mean": 1.9666665,
+     "packet_bitrate_kbps": 4697.51,
+     "interval_ms": {
+      "mean": 33.33333561643835,
+      "median": 33.333000000000055,
+      "p5": 33.332999999999835,
+      "p95": 33.333999999999975,
+      "max": 33.33400000000009
+     },
+     "gaps_gt_2x_p95": 0,
+     "first_pts": 0.0,
+     "last_pts": 4.866667,
+     "error": null,
+     "gop_frames_min": 42
+    },
+    "duplicates": {
+     "available": true,
+     "frames_decoded": 147,
+     "duplicate_frames": 43,
+     "duplicate_fraction": 0.2945205479452055,
+     "unique_fps": 21.37,
+     "threshold_mae_codes": 0.1,
+     "error": null
+    },
+    "hdr_check": {
+     "transfer_pq": true,
+     "primaries_bt2020": true,
+     "bit_depth_ge_10": true,
+     "range": "tv",
+     "matrix": "bt2020nc",
+     "hdr_verified": true
+    }
+   },
+   "cap": {
+    "path": "/mnt/f/a64data/iq005_selftest/architecture/remoteplay_pc.mkv",
+    "ok": true,
+    "container": {
+     "format_name": "matroska,webm",
+     "duration_s": 4.884,
+     "size_bytes": 451996,
+     "format_bitrate_kbps": 740.37,
+     "n_streams": 1
+    },
+    "video": {
+     "index": 0,
+     "codec_name": "h264",
+     "profile": "High",
+     "level": 32,
+     "codec_tag": "[0][0][0][0]",
+     "width": 1280,
+     "height": 720,
+     "pix_fmt": "yuv420p",
+     "bit_depth": 8,
+     "chroma_subsampling": "4:2:0",
+     "chroma_location": "left",
+     "field_order": "progressive",
+     "r_frame_rate": "60/1",
+     "avg_frame_rate": "60/1",
+     "fps": 60.0,
+     "nb_frames": null,
+     "color_primaries": "bt2020",
+     "color_transfer": "smpte2084",
+     "color_space": "bt2020nc",
+     "color_range": "tv",
+     "side_data_types": []
+    },
+    "bitrate": {
+     "format_kbps": 740.37,
+     "stream_kbps": null,
+     "packet_kbps": 738.27,
+     "note": "MKV/WebM container often has no format/stream bitrate; packet_kbps is computed from video packet sizes over PTS span"
+    },
+    "packets": {
+     "count": 293,
+     "keyframes": 5,
+     "gop_frames_mean": 57.25,
+     "gop_frames_max": 121,
+     "gop_seconds_mean": 0.95425,
+     "packet_bitrate_kbps": 738.27,
+     "interval_ms": {
+      "mean": 16.66780821917808,
+      "median": 16.999999999999904,
+      "p5": 16.000000000000014,
+      "p95": 17.000000000000348,
+      "max": 17.000000000000348
+     },
+     "gaps_gt_2x_p95": 0,
+     "first_pts": 0.0,
+     "last_pts": 4.867,
+     "error": null,
+     "gop_frames_min": 27
+    },
+    "duplicates": {
+     "available": true,
+     "frames_decoded": 293,
+     "duplicate_frames": 158,
+     "duplicate_fraction": 0.541095890410959,
+     "unique_fps": 27.738,
+     "threshold_mae_codes": 0.1,
+     "error": null
+    },
+    "hdr_check": {
+     "transfer_pq": true,
+     "primaries_bt2020": true,
+     "bit_depth_ge_10": false,
+     "range": "tv",
+     "matrix": "bt2020nc",
+     "hdr_verified": false
+    }
+   }
+  },
+  "motion_water": {
+   "ref": {
+    "path": "/mnt/f/a64data/iq005_selftest/motion_water/ps5_reference_4k.mp4",
+    "ok": true,
+    "container": {
+     "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+     "duration_s": 8.0,
+     "size_bytes": 19312600,
+     "format_bitrate_kbps": 19312.6,
+     "n_streams": 1
+    },
+    "video": {
+     "index": 0,
+     "codec_name": "h264",
+     "profile": "High 10",
+     "level": 40,
+     "codec_tag": "avc1",
+     "width": 1920,
+     "height": 1080,
+     "pix_fmt": "yuv420p10le",
+     "bit_depth": 10,
+     "chroma_subsampling": "4:2:0",
+     "chroma_location": "left",
+     "field_order": "progressive",
+     "r_frame_rate": "30/1",
+     "avg_frame_rate": "30/1",
+     "fps": 30.0,
+     "nb_frames": 240,
+     "color_primaries": "bt2020",
+     "color_transfer": "smpte2084",
+     "color_space": "bt2020nc",
+     "color_range": "tv",
+     "side_data_types": []
+    },
+    "bitrate": {
+     "format_kbps": 19312.6,
+     "stream_kbps": 19308.57,
+     "packet_kbps": 19389.36,
+     "note": "MKV/WebM container often has no format/stream bitrate; packet_kbps is computed from video packet sizes over PTS span"
+    },
+    "packets": {
+     "count": 240,
+     "keyframes": 1,
+     "gop_frames_mean": null,
+     "gop_frames_max": null,
+     "gop_seconds_mean": null,
+     "packet_bitrate_kbps": 19389.36,
+     "interval_ms": {
+      "mean": 33.33333472803347,
+      "median": 33.333000000000055,
+      "p5": 33.332999999999835,
+      "p95": 33.333999999999975,
+      "max": 33.33400000000009
+     },
+     "gaps_gt_2x_p95": 0,
+     "first_pts": 0.0,
+     "last_pts": 7.966667,
+     "error": null
+    },
+    "duplicates": {
+     "available": true,
+     "frames_decoded": 240,
+     "duplicate_frames": 0,
+     "duplicate_fraction": 0.0,
+     "unique_fps": 30.126,
+     "threshold_mae_codes": 0.1,
+     "error": null
+    },
+    "hdr_check": {
+     "transfer_pq": true,
+     "primaries_bt2020": true,
+     "bit_depth_ge_10": true,
+     "range": "tv",
+     "matrix": "bt2020nc",
+     "hdr_verified": true
+    }
+   },
+   "cap": {
+    "path": "/mnt/f/a64data/iq005_selftest/motion_water/remoteplay_pc.mkv",
+    "ok": true,
+    "container": {
+     "format_name": "matroska,webm",
+     "duration_s": 4.884,
+     "size_bytes": 238576,
+     "format_bitrate_kbps": 390.79,
+     "n_streams": 1
+    },
+    "video": {
+     "index": 0,
+     "codec_name": "hevc",
+     "profile": "Main 10",
+     "level": 120,
+     "codec_tag": "[0][0][0][0]",
+     "width": 1280,
+     "height": 720,
+     "pix_fmt": "yuv420p10le",
+     "bit_depth": 10,
+     "chroma_subsampling": "4:2:0",
+     "chroma_location": "left",
+     "field_order": "progressive",
+     "r_frame_rate": "60/1",
+     "avg_frame_rate": "60/1",
+     "fps": 60.0,
+     "nb_frames": null,
+     "color_primaries": "bt2020",
+     "color_transfer": "smpte2084",
+     "color_space": "bt2020nc",
+     "color_range": "tv",
+     "side_data_types": []
+    },
+    "bitrate": {
+     "format_kbps": 390.79,
+     "stream_kbps": null,
+     "packet_kbps": 383.54,
+     "note": "MKV/WebM container often has no format/stream bitrate; packet_kbps is computed from video packet sizes over PTS span"
+    },
+    "packets": {
+     "count": 293,
+     "keyframes": 2,
+     "gop_frames_mean": 247.0,
+     "gop_frames_max": 247,
+     "gop_seconds_mean": 4.167,
+     "packet_bitrate_kbps": 383.54,
+     "interval_ms": {
+      "mean": 16.66780821917808,
+      "median": 16.999999999999904,
+      "p5": 16.000000000000014,
+      "p95": 17.000000000000348,
+      "max": 17.000000000000348
+     },
+     "gaps_gt_2x_p95": 0,
+     "first_pts": 0.0,
+     "last_pts": 4.867,
+     "error": null,
+     "gop_frames_min": 247
+    },
+    "duplicates": {
+     "available": true,
+     "frames_decoded": 293,
+     "duplicate_frames": 154,
+     "duplicate_fraction": 0.5273972602739726,
+     "unique_fps": 28.56,
+     "threshold_mae_codes": 0.1,
+     "error": null
+    },
+    "hdr_check": {
+     "transfer_pq": true,
+     "primaries_bt2020": true,
+     "bit_depth_ge_10": true,
+     "range": "tv",
+     "matrix": "bt2020nc",
+     "hdr_verified": true
+    }
+   }
+  },
+  "vegetation": {
+   "ref": {
+    "path": "/mnt/f/a64data/iq005_selftest/vegetation/ps5_reference_4k.mp4",
+    "ok": true,
+    "container": {
+     "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+     "duration_s": 4.9,
+     "size_bytes": 2860241,
+     "format_bitrate_kbps": 4669.78,
+     "n_streams": 1
+    },
+    "video": {
+     "index": 0,
+     "codec_name": "h264",
+     "profile": "High 10",
+     "level": 40,
+     "codec_tag": "avc1",
+     "width": 1920,
+     "height": 1080,
+     "pix_fmt": "yuv420p10le",
+     "bit_depth": 10,
+     "chroma_subsampling": "4:2:0",
+     "chroma_location": "left",
+     "field_order": "progressive",
+     "r_frame_rate": "30/1",
+     "avg_frame_rate": "30/1",
+     "fps": 30.0,
+     "nb_frames": 147,
+     "color_primaries": "bt2020",
+     "color_transfer": "smpte2084",
+     "color_space": "bt2020nc",
+     "color_range": "tv",
+     "side_data_types": []
+    },
+    "bitrate": {
+     "format_kbps": 4669.78,
+     "stream_kbps": 4665.55,
+     "packet_kbps": 4697.51,
+     "note": "MKV/WebM container often has no format/stream bitrate; packet_kbps is computed from video packet sizes over PTS span"
+    },
+    "packets": {
+     "count": 147,
+     "keyframes": 3,
+     "gop_frames_mean": 59.0,
+     "gop_frames_max": 76,
+     "gop_seconds_mean": 1.9666665,
+     "packet_bitrate_kbps": 4697.51,
+     "interval_ms": {
+      "mean": 33.33333561643835,
+      "median": 33.333000000000055,
+      "p5": 33.332999999999835,
+      "p95": 33.333999999999975,
+      "max": 33.33400000000009
+     },
+     "gaps_gt_2x_p95": 0,
+     "first_pts": 0.0,
+     "last_pts": 4.866667,
+     "error": null,
+     "gop_frames_min": 42
+    },
+    "duplicates": {
+     "available": true,
+     "frames_decoded": 147,
+     "duplicate_frames": 43,
+     "duplicate_fraction": 0.2945205479452055,
+     "unique_fps": 21.37,
+     "threshold_mae_codes": 0.1,
+     "error": null
+    },
+    "hdr_check": {
+     "transfer_pq": true,
+     "primaries_bt2020": true,
+     "bit_depth_ge_10": true,
+     "range": "tv",
+     "matrix": "bt2020nc",
+     "hdr_verified": true
+    }
+   },
+   "cap": {
+    "path": "/mnt/f/a64data/iq005_selftest/vegetation/remoteplay_pc.mkv",
+    "ok": true,
+    "container": {
+     "format_name": "matroska,webm",
+     "duration_s": 4.184,
+     "size_bytes": 209539,
+     "format_bitrate_kbps": 400.65,
+     "n_streams": 1
+    },
+    "video": {
+     "index": 0,
+     "codec_name": "hevc",
+     "profile": "Main 10",
+     "level": 120,
+     "codec_tag": "[0][0][0][0]",
+     "width": 1280,
+     "height": 720,
+     "pix_fmt": "yuv420p10le",
+     "bit_depth": 10,
+     "chroma_subsampling": "4:2:0",
+     "chroma_location": "left",
+     "field_order": "progressive",
+     "r_frame_rate": "60/1",
+     "avg_frame_rate": "60/1",
+     "fps": 60.0,
+     "nb_frames": null,
+     "color_primaries": "bt2020",
+     "color_transfer": "smpte2084",
+     "color_space": "bt2020nc",
+     "color_range": "tv",
+     "side_data_types": []
+    },
+    "bitrate": {
+     "format_kbps": 400.65,
+     "stream_kbps": null,
+     "packet_kbps": 392.77,
+     "note": "MKV/WebM container often has no format/stream bitrate; packet_kbps is computed from video packet sizes over PTS span"
+    },
+    "packets": {
+     "count": 251,
+     "keyframes": 2,
+     "gop_frames_mean": 249.0,
+     "gop_frames_max": 249,
+     "gop_seconds_mean": 4.167,
+     "packet_bitrate_kbps": 392.77,
+     "interval_ms": {
+      "mean": 16.668,
+      "median": 16.999999999999904,
+      "p5": 16.000000000000014,
+      "p95": 17.000000000000348,
+      "max": 17.000000000000348
+     },
+     "gaps_gt_2x_p95": 0,
+     "first_pts": 0.0,
+     "last_pts": 4.167,
+     "error": null,
+     "gop_frames_min": 249
+    },
+    "duplicates": {
+     "available": true,
+     "frames_decoded": 251,
+     "duplicate_frames": 126,
+     "duplicate_fraction": 0.504,
+     "unique_fps": 29.998,
+     "threshold_mae_codes": 0.1,
+     "error": null
+    },
+    "hdr_check": {
+     "transfer_pq": true,
+     "primaries_bt2020": true,
+     "bit_depth_ge_10": true,
+     "range": "tv",
+     "matrix": "bt2020nc",
+     "hdr_verified": true
+    }
+   }
+  }
+ }
+}

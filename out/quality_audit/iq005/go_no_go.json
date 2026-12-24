@@ -1,0 +1,36 @@
+{
+ "audit": "IQ-AUDIT-005",
+ "generated": "2026-12-24 17:46:40",
+ "tooling_verdict": "GO (offline capture protocol + probe + auto-sync + QA implemented and self-tested)",
+ "capture_status": "AWAITING_REAL_PS5_CAPTURES",
+ "captures": {},
+ "selftest": {
+  "architecture": {
+   "status": "HDR_UNVERIFIED",
+   "accepted_hdr": false,
+   "accepted_sr": false,
+   "reasons": [
+    "capture metadata does not confirm PQ+BT.2020+10-bit (HDR_UNVERIFIED)"
+   ]
+  },
+  "motion_water": {
+   "status": "REJECTED",
+   "accepted_hdr": false,
+   "accepted_sr": false,
+   "reasons": [
+    "content mismatch detected (mean correlation < 0.60)",
+    "synchronization/geometry gate failed: {\"mean_corr\": 0.1781696379184723, \"overlap_fraction_of_ref\": 0.0625, \"drift_ppm\": 0.0, \"frac_corr_ge_0.85\": 0.0, \"frac_corr_lt_0.60\": 1.0}"
+   ]
+  },
+  "vegetation": {
+   "status": "PROXY_ONLY",
+   "accepted_hdr": true,
+   "accepted_sr": true,
+   "reasons": [
+    "PC Remote Play proxy capture (REAL_GAME_PROXY): usable for research/proxy training, not final iPad-stream training"
+   ]
+  }
+ },
+ "app_changes": "NONE - no build, no install, no new export function; 6573 remains active",
+ "next_action": "User records the three scene pairs per docs/IQ_AUDIT_005_CAPTURE_PROTOCOL.md and drops them into IQ005/<scene>/; then run: python tools/quality_capture/validate_capture.py --capture-root IQ005 --out-dir out/quality_audit/iq005. Only pairs with accepted_sr=true may enter research/proxy training; HDR_UNVERIFIED/REJECTED pairs must be redone; PC captures stay REAL_GAME_PROXY."
+}
