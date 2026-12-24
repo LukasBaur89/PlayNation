@@ -1,0 +1,206 @@
+{
+ "audit": "IQ-AUDIT-006",
+ "title": "Real-Game Signal Quality Audit (GTA-6 photo-mode raw final frame + RecordIt domain screening)",
+ "generated": "2026-12-24 18:52:18",
+ "baseline_app": "6573 unchanged and active; no build/install; no Swift/Metal/CoreML changes; no training runs; capture prefs restored/verified",
+ "decisions": {
+  "iq_audit_006_real_game_signal_audit": "GO \u2014 completed offline on available GTA-6 photo-mode frame and RecordIt clips",
+  "training": "LOCKED \u2014 no accepted PS5-4K-reference/PC-Remote-Play pair exists (0 accepted pairs)",
+  "further_unaimed_captures": "NO-GO \u2014 no more screenshots/identical photo-mode frames without a concrete hypothesis",
+  "recordit_clips": "HDR_UNVERIFIED, single_side=true, allowed_use=visual_motion_reference_only_not_training (no proxy-SR evaluation)",
+  "gta6_photo_frame": "REAL_GAME_SINGLE_FRAME_REFERENCE \u2014 signal/HDR audit only, not ground truth",
+  "next_prerequisite": "proper original two-file capture per scene: PS5 4K manual recording via USB + Windows PC PS Remote Play captured with OBS (MKV, no scaling, no screen recorder); follow IQ-AUDIT-005 protocol"
+ },
+ "measurement_class_rules": {
+  "signal": "internal linear RGBA16F / P010 output; nominal signal luminance; not photometric",
+  "display_capture_domain": "SDR screen recordings/screenshots; display/capture artifacts (brightness looks brighter than actual stream per user)",
+  "reference": "no ground-truth reference pair exists in this audit"
+ },
+ "key_results": {
+  "signal_integrity": {
+   "nan_inf": 0,
+   "clipping_linear_gt1": 0,
+   "p010_out_of_range": 0,
+   "final16_vs_p010_mae_codes": {
+    "y": 0.447,
+    "cb": 0.388,
+    "cr": 0.364
+   }
+  },
+  "hdr_signal_luma_nits": {
+   "mean": 50.305,
+   "p0.1": 0.0,
+   "p1": 0.001,
+   "p5": 0.484,
+   "p50": 14.014,
+   "p95": 169.751,
+   "p99": 197.839,
+   "p99.9": 228.594,
+   "max": 536.455
+  },
+  "highlight_shares": {
+   "gt_100nits": 0.243404,
+   "gt_203nits": 0.005555,
+   "gt_400nits": 1e-06,
+   "gt_600nits": 0.0,
+   "gt_1000nits": 0.0
+  },
+  "black_level": {
+   "p0.1_nits": 0.00013537406630348414,
+   "p1_nits": 0.0010734021198004484,
+   "frac_lt_1nit": 0.09660606932369059,
+   "p010_y_le_64_frac": 0.002139276089737667
+  },
+  "chroma_p010": {
+   "cb_mean": 503.574,
+   "cr_mean": 512.912,
+   "cb_range": [
+    428.0,
+    551.0
+   ],
+   "cr_range": [
+    482.0,
+    563.0
+   ],
+   "cb_std": 16.184,
+   "cr_std": 6.67
+  },
+  "frequency_global": {
+   "hf_fraction_gt_0_375": 0.003222,
+   "gradient_pq_codes_mean": 12.598,
+   "local_contrast_8x8_pq_codes": 20.664
+  },
+  "regional_highlights": {
+   "road_surface": {
+    "luma_nits_mean": 3.21,
+    "hf_gt_0_25": 0.03075,
+    "gradient_mean": 5.24
+   },
+   "building_facade": {
+    "luma_nits_mean": 75.04,
+    "hf_gt_0_25": 0.01747,
+    "gradient_mean": 12.62
+   },
+   "vegetation": {
+    "luma_nits_mean": 58.43,
+    "hf_gt_0_25": 0.13196,
+    "gradient_mean": 30.86
+   },
+   "shadows": {
+    "luma_nits_mean": 23.82,
+    "hf_gt_0_25": 0.04543,
+    "gradient_mean": 27.7
+   },
+   "bright_sky_highlights": {
+    "luma_nits_mean": 148.93,
+    "hf_gt_0_25": 0.00534,
+    "gradient_mean": 1.92
+   },
+   "bright_car_paint": {
+    "luma_nits_mean": 29.78,
+    "hf_gt_0_25": 0.01894,
+    "gradient_mean": 20.11
+   }
+  },
+  "recordit_screening": {
+   "scene1_night": {
+    "duration_s": 54.2,
+    "frame_diff_mean_0_255": 9.05,
+    "camera_shift_720p_px_per_0_1s_mean": 15.75,
+    "object_residual_mean": 8.59,
+    "candidate_cuts_s": [],
+    "duplicate_fraction_native": 0.3292079207920792,
+    "unique_fps_native": 40.014,
+    "block_edge_ratio_mean": 1.0386,
+    "best_future_capture_windows": [
+     {
+      "start_s": 4.0,
+      "end_s": 14.0,
+      "score": 2.54
+     },
+     {
+      "start_s": 6.0,
+      "end_s": 16.0,
+      "score": 2.53
+     },
+     {
+      "start_s": 0.0,
+      "end_s": 10.0,
+      "score": 2.52
+     }
+    ]
+   },
+   "scene2_day_waterfront": {
+    "duration_s": 99.2,
+    "frame_diff_mean_0_255": 12.86,
+    "camera_shift_720p_px_per_0_1s_mean": 10.89,
+    "object_residual_mean": 10.47,
+    "candidate_cuts_s": [
+     0.2,
+     98.4,
+     98.5
+    ],
+    "duplicate_fraction_native": 0.31688355585600814,
+    "unique_fps_native": 40.767,
+    "block_edge_ratio_mean": 1.0005,
+    "best_future_capture_windows": [
+     {
+      "start_s": 22.0,
+      "end_s": 32.0,
+      "score": 3.5
+     },
+     {
+      "start_s": 20.0,
+      "end_s": 30.0,
+      "score": 3.47
+     },
+     {
+      "start_s": 18.0,
+      "end_s": 28.0,
+      "score": 3.17
+     }
+    ]
+   },
+   "scene3_city_street": {
+    "duration_s": 56.7,
+    "frame_diff_mean_0_255": 11.38,
+    "camera_shift_720p_px_per_0_1s_mean": 11.77,
+    "object_residual_mean": 8.74,
+    "candidate_cuts_s": [
+     56.0
+    ],
+    "duplicate_fraction_native": 0.3390583358010068,
+    "unique_fps_native": 39.4,
+    "block_edge_ratio_mean": 1.0146,
+    "best_future_capture_windows": [
+     {
+      "start_s": 10.0,
+      "end_s": 20.0,
+      "score": 3.6
+     },
+     {
+      "start_s": 12.0,
+      "end_s": 22.0,
+      "score": 3.24
+     },
+     {
+      "start_s": 8.0,
+      "end_s": 18.0,
+      "score": 3.16
+     }
+    ]
+   }
+  }
+ },
+ "quality_claims": {
+  "image_quality_gain_claimed": false,
+  "psnr_against_4k_reference": null,
+  "metalfx_loss_gain_claim": "not assessable (no pre-MetalFX input/reference)",
+  "display_vs_signal": "all nits are nominal signal values; edrCur 3.90 is a ratio, not physical nits"
+ },
+ "limitations": [
+  "Single photo-mode frame only; photo mode may include game-internal processing",
+  "RecordIt clips are SDR 8-bit 1280x960 screen recordings with display-capture brightness artifact; not HDR/training data",
+  "No pre-MetalFX input, no 4K reference, no temporal raw sequence"
+ ]
+}
