@@ -1,0 +1,49 @@
+{
+ "audit": "IQ-AUDIT-012",
+ "measurement_class": "static_source_audit_read_only",
+ "source_commit": "80f8918",
+ "no_code_change": true,
+ "title": "Pre-VideoToolbox access-unit availability in the iPad pipeline",
+ "question": "Can compressed HEVC access units before VideoToolbox be obtained today without modifying 6573?",
+ "answer": "NO existing switch/pref/dump found; raw complete AUs are present in memory at lib videoreceiver.c:220-222 and iOS feedSample:13680, but no persistence/export.",
+ "capture_points": [
+  {
+   "point": "video_sample_cb(frame, frame_size, frames_lost, recovered)",
+   "where": "lib/src/videoreceiver.c:220-222 -> PyluxVideoDecoderVideoSampleCallback VideoDecoder.m:13783",
+   "before_vt": true,
+   "compressed_hevc": true,
+   "complete_access_units": true,
+   "frame_id": "not in callback signature (frame_index_cur internal receiver state)",
+   "pts": "not passed; host arrival PTS assigned at feedSample line13754",
+   "without_app_change": false,
+   "production_effect": "if enabled as diagnostics, must be opt-in only; not present now"
+  },
+  {
+   "point": "feedSample raw buf/size",
+   "where": "VideoDecoder.m:13680-13778",
+   "before_vt": true,
+   "compressed_hevc": true,
+   "complete_access_units": true,
+   "frame_id": "dec.presentationTimeStamp counter assigned here (not stream-derived)",
+   "pts": "host clock at line13754",
+   "without_app_change": false,
+   "production_effect": "no raw dump exists; logs only"
+  },
+  {
+   "point": "post-VT outputCallback imageBuffer",
+   "where": "VideoDecoder.m:13138-13161",
+   "before_vt": false,
+   "compressed_hevc": false,
+   "complete_access_units": false,
+   "note": "decoded P010 frames; IQ-011 already audited this layer; not sufficient to prove upstream AU content"
+  }
+ ],
+ "what_a_minimal_future_diagnostic_would_need": [
+  "opt-in pref default off",
+  "write each complete Annex-B AU bytes to a dedicated file/ring with size/framesLost/recovered/key flag",
+  "receiver frame_index or monotonic counter and host arrival time",
+  "no shader/render/color/bitstream changes",
+  "separate explicit approval + build; not part of 6573"
+ ],
+ "production_6573_unchanged": true
+}

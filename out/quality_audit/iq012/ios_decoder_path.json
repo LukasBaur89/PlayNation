@@ -1,0 +1,53 @@
+{
+ "audit": "IQ-AUDIT-012",
+ "measurement_class": "static_source_audit_read_only",
+ "source_commit": "80f8918",
+ "no_code_change": true,
+ "title": "iOS decoder input path: Takion/videoreceiver -> video_sample_cb -> PyluxVideoDecoder.feedSample -> VideoToolbox",
+ "chain": [
+  {
+   "stage": "network/Takion receive",
+   "evidence": "lib/src/videoreceiver.c chiaki_video_receiver_av_packet line84 receives ChiakiTakionAVPacket with frame_index; Takion layer handles packet receive/FEC/decrypt upstream (not detailed here)"
+  },
+  {
+   "stage": "HEVC AU reassembly",
+   "evidence": "lib/src/videoreceiver.c lines 117-158 frame_processor gets packets and flushes complete frame; chiaki_video_receiver_flush_frame lines 161-222 builds frame/frame_size (Annex-B access unit incl. parameter NALs / headers) and optional bitstream ref repair"
+  },
+  {
+   "stage": "pre-VT callback",
+   "evidence": "lib/src/videoreceiver.c lines 220-222: session->video_sample_cb(frame, frame_size, frames_lost, recovered, user). Signature carries raw compressed AU pointer+size+frames_lost+recovered, but NOT frame_index and NOT original PTS."
+  },
+  {
+   "stage": "iOS bridge registration",
+   "evidence": "ios/Pylux/Services/StreamSession.swift line 660: chiaki_session_bridge_set_video_sample_cb(ref, PyluxVideoDecoderVideoSampleCallback, decoder)"
+  },
+  {
+   "stage": "ObjC callback -> feedSample",
+   "evidence": "ios/Pylux/Bridge/VideoDecoder.m lines 13783-13794 PyluxVideoDecoderVideoSampleCallback -> [dec feedSample:buf size:buf_size framesLost:... frameRecovered:...]; runs on chiaki receive thread"
+  },
+  {
+   "stage": "feedSample pre-VT handling",
+   "evidence": "VideoDecoder.m lines 13680-13778: logs size/lost/recovered only for first 3 and every 300th callback (line13683-13685); parses Annex-B NALs (findNextNAL, lines13693-13711); ignores header-only buffers; PXStreamDiagPacket metadata only (line13717); converts Annex-B to AVCC length-prefixed NALs (lines13731-13739); assigns host-clock PTS CMClockGetTime(CMClockGetHostTimeClock()) at line13754 (not stream PTS); CMSampleBufferCreate lines13751-13757; VTDecompressionSessionDecodeFrame line13769; optional queued-frame log every 300 frames."
+  },
+  {
+   "stage": "VideoToolbox decode",
+   "evidence": "VTDecompressionSessionDecodeFrame async; outputCallback line13138 gets decoded P010 buffers; g_pDec6473++ line13160; then IQ-011 duplicate classifier/GPU path."
+  }
+ ],
+ "key_facts": {
+  "pre_vt_compressed_au_in_memory": true,
+  "exact_handoff_point": "PyluxVideoDecoderVideoSampleCallback / feedSample lines 13680/13783 (raw buf, bufSize)",
+  "available_metadata": [
+   "buf pointer",
+   "bufSize",
+   "framesLost",
+   "frameRecovered"
+  ],
+  "missing_metadata_at_callback": [
+   "frame_index (exists in ChiakiVideoReceiver.frame_index_cur line87/140 but not passed to callback)",
+   "original PTS (not passed; iOS sets host-clock PTS at line13754)",
+   "Takion frame/unit ids"
+  ],
+  "conclusion": "Exact pre-VT compressed AU handoff exists in-process, but no persistent raw AU capture/existing export is wired there."
+ }
+}
