@@ -1,0 +1,24 @@
+{
+ "best_psnr_gain": 0.0024498105562429373,
+ "best_step": 2000,
+ "eval": {
+  "chasing4": {
+   "MAE_dec_codes": 3.1409476575145012,
+   "MAE_out_codes": 3.1520024128313415,
+   "PSNR_dec": 45.35245841175986,
+   "PSNR_out": 45.3493070188939,
+   "grad_out_over_ref": 0.9783648604260229,
+   "grad_dec_over_ref": 0.9772318432701818
+  },
+  "furniture": {
+   "MAE_dec_codes": 3.65540954236631,
+   "MAE_out_codes": 3.6547767127001727,
+   "PSNR_dec": 45.23143801510795,
+   "PSNR_out": 45.23948902908639,
+   "grad_out_over_ref": 0.8957742536760326,
+   "grad_dec_over_ref": 0.8949574249148202
+  }
+ },
+ "steps": 2500,
+ "params": 2897
+}
