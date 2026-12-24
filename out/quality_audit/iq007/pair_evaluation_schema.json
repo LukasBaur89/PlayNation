@@ -1,0 +1,142 @@
+{
+ "schema_name": "iq007_pair_evaluation",
+ "version": "1.0",
+ "generated": "2026-12-24 19:01:14",
+ "produced_by": "tools/quality_capture/evaluate_pair.py",
+ "description": "Output schema for offline paired reference evaluation (PS5 reference + Remote-Play capture). All metrics are categorized by measurement class; LPIPS is null/NOT_MEASURED unless a real LPIPS backend produced it.",
+ "top_level": {
+  "audit": "string (IQ-AUDIT-007)",
+  "framework": "string",
+  "origin": "enum[pc_proxy, ipad_pre_metalfx, ipad_original]",
+  "inputs": {
+   "ref": {
+    "path": "string",
+    "sha256": "hex",
+    "size_bytes": "int"
+   },
+   "cap": {
+    "path": "string",
+    "sha256": "hex",
+    "size_bytes": "int"
+   }
+  },
+  "evaluation_grid": "[width, height] pixels",
+  "measurement_domains": "object: which domain each metric family belongs to",
+  "status": "enum[VALID_PAIR, PROXY_ONLY, HDR_UNVERIFIED, REJECTED]",
+  "data_use_status": "enum[REAL_GAME_PROXY, IPAD_PRE_METALFX, IPAD_ORIGINAL]",
+  "stages": {
+   "stage_proxy_sr_evaluation": {
+    "approved": "bool",
+    "requires": "PS5 reference + PC Remote Play proxy + HDR metadata verified (PQ+BT.2020+>=10bit both) + sync_ok + geometry_ok + origin=pc_proxy; proxy-SR evaluation only, never production approval"
+   },
+   "stage_ipad_pipeline_evaluation": {
+    "approved": "bool",
+    "requires": "approved iPad original pre-MetalFX frames + PS5 reference + HDR verified + sync/geometry"
+   },
+   "stage_production_training_approved": {
+    "approved": "bool (default false)",
+    "requires": "VALID_PAIR (iPad original frames) + HDR verified + sync/geometry + explicit --production-approval; never automatic"
+   }
+  },
+  "probe": {
+   "ref": "probe_media.probe() dict",
+   "cap": "probe_media.probe() dict"
+  },
+  "alignment": {
+   "stats": {
+    "offset_start_s": "float",
+    "offset_end_s": "float",
+    "drift_ppm": "float",
+    "mean_corr": "float",
+    "overlap_fraction_of_ref": "float",
+    "frac_corr_ge_0.85": "float",
+    "frac_corr_lt_0.60": "float"
+   },
+   "geometry": {
+    "ref_active_bbox": "x0,x1,y0,y1 fractions",
+    "cap_active_bbox": "fractions",
+    "aspect_diff_pct": "float",
+    "geometry_ok": "bool"
+   },
+   "sync_ok": "bool",
+   "mismatch_detected": "bool"
+  },
+  "geometry_processing": {
+   "ref_crop_filter": "ffmpeg filter or null",
+   "cap_crop_filter": "ffmpeg filter or null"
+  },
+  "normalization_report": {
+   "working_space": "string",
+   "mixed_hdr_sdr": "bool",
+   "color_domain_match": "bool",
+   "hdr_verified_both": "bool",
+   "warnings": "list[string]",
+   "assumptions": "list[string]",
+   "ref_meta": "object",
+   "cap_meta": "object"
+  },
+  "detail": {
+   "status": "enum[EVALUATED, NOT_EVALUATED]",
+   "frames": "int",
+   "mean": {
+    "psnr_db": "float",
+    "ssim": "float",
+    "hf_err_rms": "float",
+    "hf_err_rel_ref": "float",
+    "grad_mean_eval/ref": "float",
+    "grad_energy_ratio": "float",
+    "edge_sharpness_ratio_top10pct": "float",
+    "halo_mean": "float",
+    "halo_p95": "float",
+    "halo_p99": "float"
+   },
+   "lpips": {
+    "lpips": "float or null",
+    "status": "enum[MEASURED, NOT_MEASURED]",
+    "backend": "string/null",
+    "note": "string"
+   },
+   "per_frame": "list[{ref_t, cap_t, psnr_db, ssim, color_luma_bias_codes}]"
+  },
+  "colour": {
+   "status": "enum[EVALUATED, NOT_EVALUATED]",
+   "frames": "int",
+   "mean": {
+    "rgb_mean_bias_R/G/B_codes": "float",
+    "rgb_rmse_R/G/B_codes": "float",
+    "luma_bias_codes": "float",
+    "luma_rmse_codes": "float",
+    "cb_bias_codes": "float",
+    "cr_bias_codes": "float",
+    "cb_rmse_codes": "float",
+    "cr_rmse_codes": "float",
+    "chroma_magnitude_ratio": "float",
+    "deltaE_ITP": "null (NOT_IMPLEMENTED)"
+   }
+  },
+  "temporal": {
+   "status": "enum[EVALUATED, NOT_EVALUATED, SKIPPED]",
+   "start_ref_s": "float",
+   "start_cap_s": "float",
+   "fps": "int",
+   "size": "[w,h]",
+   "metrics": {
+    "frames_analyzed": "int",
+    "flicker_error_mean_codes": "float",
+    "flicker_error_p95_codes": "float",
+    "ref_motion_mean_codes": "float",
+    "flicker_rel_motion": "float",
+    "static_ghosting_mean_codes": "float",
+    "temporal_delta_corr_mean": "float/null",
+    "per_frame": "list"
+   }
+  },
+  "warnings": "list[string]"
+ },
+ "stage_rules": {
+  "HDR_dataset_acceptance": "hdr_verified (PQ + BT.2020 + >=10 bit) on BOTH files; otherwise status HDR_UNVERIFIED and all stages approved=false",
+  "PROXY_ONLY": "valid PS5 reference + PC Remote Play proxy pair with HDR verified + sync/geometry ok: only stage_proxy_sr_evaluation may be true; NOT production",
+  "VALID_PAIR": "iPad original frames + PS5 reference + HDR verified + sync/geometry ok; production training still requires explicit --production-approval",
+  "REJECTED": "probe failure, sync/geometry gate failure or content mismatch: no metrics evaluation"
+ }
+}
