@@ -66,7 +66,7 @@ struct StreamView: View {
         let prefs = StreamPreferences.load()
         let tpOnly = prefs.touchpadOnlyEnabled
         let fullOn = prefs.onScreenControlsEnabled
-        _onScreenControls = State(initialValue: tpOnly ? false : fullOn)
+        _onScreenControls = State(initialValue: true) // IQ013-DIAG: force full touch controls for PS5 Create menu automation (branch only)
         _touchpadOnly = State(initialValue: tpOnly)
         _showStats = State(initialValue: prefs.streamStatsOverlayEnabled)
         _session = StateObject(wrappedValue: StreamSession(connectInfo: connectInfo, input: StreamInput()))
