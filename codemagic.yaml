@@ -1,0 +1,23 @@
+workflows:
+  playnation-ios-unsigned:
+    name: PlayNation iOS unsigned (Preview 6582)
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+      vars:
+        BUILD_NUM: "6582"
+        RUNNER_TEMP: /tmp
+    scripts:
+      - name: Submodule aktualisieren
+        script: |
+          set -euo pipefail
+          git submodule update --init --recursive
+      - name: PlayNation bauen
+        script: |
+          set -euo pipefail
+          chmod +x ci/build_playnation.sh
+          bash ci/build_playnation.sh 2>&1 | tee build-playnation.log
+    artifacts:
+      - out/PlayNation-unsigned.ipa
+      - build-playnation.log

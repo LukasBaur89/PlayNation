@@ -1,0 +1,63 @@
+{
+ "source": "live_hdr_Light2",
+ "group_id": "live_hdr_Light2",
+ "origin": "LIVE_HDR_UT_Austin",
+ "license": "LIVE HDR Copyright Notice (use/copy/modify/distribute for any purpose; notice retained)",
+ "source_file": "LIVE_HDR_MP4.zip::LIVE_HDR_MP4/4k_ref_Light2.mp4",
+ "source_format": "HEVC Main10 3840x2160 yuv420p10le tv bt2020nc/smpte2084/bt2020, 4k reference variant",
+ "frames": [
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  10,
+  11,
+  12,
+  13,
+  14,
+  15
+ ],
+ "fps": "60000/1001",
+ "extraction": "ffmpeg select between(n,start,start+11); scale in_color_matrix=bt2020:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int -> rgb48le (BT.2020/PQ codes, full range)",
+ "frame_stats": {
+  "frames": 12,
+  "min": 0.09118791669607162,
+  "max": 0.7968566417694092,
+  "frac0_max": 0.0,
+  "frac1_max": 0.0,
+  "per_frame_mean": [
+   0.45281,
+   0.45117,
+   0.45154,
+   0.45258,
+   0.4538,
+   0.45426,
+   0.45564,
+   0.4556,
+   0.45476,
+   0.45411,
+   0.45426,
+   0.45317
+  ],
+  "luma_diffs": [
+   0.02686,
+   0.02676,
+   0.02834,
+   0.02889,
+   0.02998,
+   0.03123,
+   0.03119,
+   0.03069,
+   0.0294,
+   0.02874,
+   0.02815
+  ],
+  "mean": 0.4536421373486519
+ },
+ "output": "/mnt/d/a64data/tmp_regen/live_Light2.rgb",
+ "output_bytes": 597196800,
+ "output_sha256": "f516b7a19d4d15bc0788a478d3d51dd99d03ffcd661e215ae7f3ab1d04bb3b81",
+ "duration_s": 29.2
+}

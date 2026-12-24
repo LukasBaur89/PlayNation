@@ -1,0 +1,30 @@
+{
+ "input_source": "/mnt/e/pxplay/work/a64_materialized/dvb_holdoutE/input_000.npy",
+ "input_shape": [
+  1,
+  5,
+  540,
+  960
+ ],
+ "input_dtype": "float16",
+ "input_sha256": "2973a4550a53d4cf6528babb258f546cf9fd290a4fe4a53738a2ffb039df7ae6",
+ "input_bytes": 5184000,
+ "reference_checkpoint": "/mnt/f/a64data/runs/archive_v2init/A64ResidualV2_init_from_V1scale.pt",
+ "reference_checkpoint_sha256": "d18adfd5d26e4dc36da3b97df4f611dcac4e41b2d5a48108b79c5066b44d558a",
+ "reference_shape": [
+  1,
+  4,
+  540,
+  960
+ ],
+ "reference_dtype": "float32",
+ "reference_sha256": "a4d8d2475d7359f2eb15e679e4632fb624c427a338793e9b56f85acfdbb338f3",
+ "reference_bytes": 8294400,
+ "ref_abs_mean": 0.0014333550352603197,
+ "ref_rms": 0.0023934299912067667,
+ "ref_min": -0.02714904211461544,
+ "ref_max": 0.027670983225107193,
+ "torch_fp16_vs_fp32_max_abs": 7.029972039163113e-05,
+ "torch_fp16_vs_fp32_mae": 8.944855835579801e-06,
+ "note": "Parity reference for CoreMLProbe V2 (A64.18); same input bytes fed to CoreML (fp16) and PyTorch fp32."
+}

@@ -1,0 +1,36 @@
+name: PXSharp Build
+
+# Baut die App auf einem GitHub-macOS-Runner (kostenlos fuer oeffentliche
+# Repos) und legt die unsignierte IPA als Artefakt ab.
+on:
+  workflow_dispatch:
+    inputs:
+      build_num:
+        description: "Build number"
+        required: false
+        default: "2039"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: PXSharp bauen
+        env:
+          BUILD_NUM: ${{ github.event.inputs.build_num }}
+        run: |
+          chmod +x ci/build_ios.sh
+          bash ci/build_ios.sh
+
+      - name: IPA hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: PXSharp-${{ github.event.inputs.build_num }}
+          path: out/PXSharp-unsigned.ipa
+          if-no-files-found: error

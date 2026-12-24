@@ -1,0 +1,247 @@
+{
+ "audit": "IQ-AUDIT-009",
+ "measurement_class": "capture_stream_integrity",
+ "clips": {
+  "A": {
+   "label": "day_park_palms_grass",
+   "hevc_file": "iq008_stream/live_20261224_212526_clean.hevc",
+   "hevc_bytes": 13256050,
+   "hevc_sha256": "468691d036cfd7012856f2ad2e7dacb77fca6602e52fb535365b2a4068870d05",
+   "nal_annexb": {
+    "nal_count": 1189,
+    "nal_type_counts": {
+     "32": 1,
+     "33": 1,
+     "34": 1,
+     "20": 1,
+     "1": 1185
+    },
+    "keyframe_nal_indices": [
+     3
+    ],
+    "keyframe_nal_types": [
+     20
+    ],
+    "first_12_nal_types": [
+     32,
+     33,
+     34,
+     20,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1
+    ],
+    "total_bytes": 13256050,
+    "nal_bytes_mean": 11144.906644238856,
+    "nal_bytes_max": 120964
+   },
+   "gop": {
+    "keyframe_nal_count": 1,
+    "keyframe_nal_types": [
+     20
+    ],
+    "gop_length_frames": 1186,
+    "gop_duration_s": 19.942,
+    "keyframe_interval_s": [
+     0.0,
+     19.942
+    ],
+    "note": "Single long GOP: 1 VPS + 1 SPS + 1 PPS + 1 IDR_W_RADL (HEVC NAL 20) followed only by TRAIL_R (NAL 1) access units; no periodic IDR inside the ~20 s clip. If a mid-GOP AU were lost the decoder would have no intra refresh until clip end, but ffmpeg decoded every AU with 0 warning/error lines and frame count matches RTP AUs. 180-degree rotated raw orientation is handled by the capture tool; integrity measurements are orientation-independent."
+   },
+   "decode_check": {
+    "returncode": 0,
+    "warning_lines": 0,
+    "error_like_lines": 0,
+    "error_like_sample": [],
+    "diagnostic": "ffmpeg decode-to-null: 0 warning/error-like stderr lines, return code 0; ffprobe -count_frames nb_read_frames=1186 equals RTP AUs=1186 and motion-analysis decoded frames=1186."
+   },
+   "bitrate": {
+    "video_payload_mbps": 5.329,
+    "hevc_file_mbps": 5.318
+   },
+   "frame_count_rtp": 1186,
+   "verdict": "VALID_CAPTURE_TRANSPORT: RTP sequence gaps=0; RTP timestamps give 1186 access units over 19.942 s (59.42 fps nominal); decoded HEVC frames=1186 equals RTP AUs; HEVC structure VPS/SPS/PPS + 1 IDR + 1185 TRAIL_R; ffmpeg decode 0 warning/error lines. Minor timestamp skips: 10 nominal 60 Hz slots absent (2-3 in first interval, 7 mid-clip; 0.84% of 1197.5 nominal slots) with no transport loss - capture-clock skips, not missing HEVC AUs.",
+   "rtp_seq_gaps": 0,
+   "rtp_packets_video": 11783,
+   "rtp_packets_other_pt72_ignored": 20,
+   "rtp_markers": 1186,
+   "rtp_timestamp_gap_events": 8,
+   "rtp_timestamp_missing_slots_total": 10,
+   "rtp_timestamp_missing_slots_first_interval": 3,
+   "rtp_timestamp_missing_slots_mid_clip": 7,
+   "decoded_frames_ffprobe_count_frames": 1186,
+   "decoded_frames_motion_analysis": 1186,
+   "decoded_minus_rtp_aus": 0
+  },
+  "B": {
+   "label": "day_city_street_hud",
+   "hevc_file": "iq008_stream/live2_20261224_212923_clean.hevc",
+   "hevc_bytes": 12865536,
+   "hevc_sha256": "3d060911eb6948e59888d87e751e6daf46cc8119c8c8b0d5b9b10d8871f71545",
+   "nal_annexb": {
+    "nal_count": 1189,
+    "nal_type_counts": {
+     "32": 1,
+     "33": 1,
+     "34": 1,
+     "20": 1,
+     "1": 1185
+    },
+    "keyframe_nal_indices": [
+     3
+    ],
+    "keyframe_nal_types": [
+     20
+    ],
+    "first_12_nal_types": [
+     32,
+     33,
+     34,
+     20,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1
+    ],
+    "total_bytes": 12865536,
+    "nal_bytes_mean": 10816.467619848612,
+    "nal_bytes_max": 147847
+   },
+   "gop": {
+    "keyframe_nal_count": 1,
+    "keyframe_nal_types": [
+     20
+    ],
+    "gop_length_frames": 1186,
+    "gop_duration_s": 19.942,
+    "keyframe_interval_s": [
+     0.0,
+     19.942
+    ],
+    "note": "Single long GOP: 1 VPS + 1 SPS + 1 PPS + 1 IDR_W_RADL (HEVC NAL 20) followed only by TRAIL_R (NAL 1) access units; no periodic IDR inside the ~20 s clip. If a mid-GOP AU were lost the decoder would have no intra refresh until clip end, but ffmpeg decoded every AU with 0 warning/error lines and frame count matches RTP AUs. 180-degree rotated raw orientation is handled by the capture tool; integrity measurements are orientation-independent."
+   },
+   "decode_check": {
+    "returncode": 0,
+    "warning_lines": 0,
+    "error_like_lines": 0,
+    "error_like_sample": [],
+    "diagnostic": "ffmpeg decode-to-null: 0 warning/error-like stderr lines, return code 0; ffprobe -count_frames nb_read_frames=1186 equals RTP AUs=1186 and motion-analysis decoded frames=1186."
+   },
+   "bitrate": {
+    "video_payload_mbps": 5.172,
+    "hevc_file_mbps": 5.161
+   },
+   "frame_count_rtp": 1186,
+   "verdict": "VALID_CAPTURE_TRANSPORT: RTP sequence gaps=0; RTP timestamps give 1186 access units over 19.942 s (59.42 fps nominal); decoded HEVC frames=1186 equals RTP AUs; HEVC structure VPS/SPS/PPS + 1 IDR + 1185 TRAIL_R; ffmpeg decode 0 warning/error lines. Minor timestamp skips: 10 nominal 60 Hz slots absent (2-3 in first interval, 8 mid-clip; 0.84% of 1197.5 nominal slots) with no transport loss - capture-clock skips, not missing HEVC AUs.",
+   "rtp_seq_gaps": 0,
+   "rtp_packets_video": 11470,
+   "rtp_packets_other_pt72_ignored": 20,
+   "rtp_markers": 1186,
+   "rtp_timestamp_gap_events": 8,
+   "rtp_timestamp_missing_slots_total": 10,
+   "rtp_timestamp_missing_slots_first_interval": 2,
+   "rtp_timestamp_missing_slots_mid_clip": 8,
+   "decoded_frames_ffprobe_count_frames": 1186,
+   "decoded_frames_motion_analysis": 1186,
+   "decoded_minus_rtp_aus": 0
+  },
+  "C": {
+   "label": "day_tidemark_architecture",
+   "hevc_file": "iq008_stream/live3_clean.hevc",
+   "hevc_bytes": 13181627,
+   "hevc_sha256": "6ca13b066c9985a0752ca3c54504c18fb2df670e9d9c9395bad705a53dfb7fda",
+   "nal_annexb": {
+    "nal_count": 1196,
+    "nal_type_counts": {
+     "32": 1,
+     "33": 1,
+     "34": 1,
+     "20": 1,
+     "1": 1192
+    },
+    "keyframe_nal_indices": [
+     3
+    ],
+    "keyframe_nal_types": [
+     20
+    ],
+    "first_12_nal_types": [
+     32,
+     33,
+     34,
+     20,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     1
+    ],
+    "total_bytes": 13181627,
+    "nal_bytes_mean": 11017.427257525083,
+    "nal_bytes_max": 82668
+   },
+   "gop": {
+    "keyframe_nal_count": 1,
+    "keyframe_nal_types": [
+     20
+    ],
+    "gop_length_frames": 1193,
+    "gop_duration_s": 19.95,
+    "keyframe_interval_s": [
+     0.0,
+     19.95
+    ],
+    "note": "Single long GOP: 1 VPS + 1 SPS + 1 PPS + 1 IDR_W_RADL (HEVC NAL 20) followed only by TRAIL_R (NAL 1) access units; no periodic IDR inside the ~20 s clip. If a mid-GOP AU were lost the decoder would have no intra refresh until clip end, but ffmpeg decoded every AU with 0 warning/error lines and frame count matches RTP AUs. 180-degree rotated raw orientation is handled by the capture tool; integrity measurements are orientation-independent."
+   },
+   "decode_check": {
+    "returncode": 0,
+    "warning_lines": 0,
+    "error_like_lines": 0,
+    "error_like_sample": [],
+    "diagnostic": "ffmpeg decode-to-null: 0 warning/error-like stderr lines, return code 0; ffprobe -count_frames nb_read_frames=1193 equals RTP AUs=1193 and motion-analysis decoded frames=1193."
+   },
+   "bitrate": {
+    "video_payload_mbps": 5.297,
+    "hevc_file_mbps": 5.286
+   },
+   "frame_count_rtp": 1193,
+   "verdict": "VALID_CAPTURE_TRANSPORT: RTP sequence gaps=0; RTP timestamps give 1193 access units over 19.950 s (59.75 fps nominal); decoded HEVC frames=1193 equals RTP AUs; HEVC structure VPS/SPS/PPS + 1 IDR + 1192 TRAIL_R; ffmpeg decode 0 warning/error lines. Minor timestamp skips: 5 nominal 60 Hz slots absent (2-3 in first interval, 3 mid-clip; 0.42% of 1198.0 nominal slots) with no transport loss - capture-clock skips, not missing HEVC AUs.",
+   "rtp_seq_gaps": 0,
+   "rtp_packets_video": 11719,
+   "rtp_packets_other_pt72_ignored": 20,
+   "rtp_markers": 1193,
+   "rtp_timestamp_gap_events": 4,
+   "rtp_timestamp_missing_slots_total": 5,
+   "rtp_timestamp_missing_slots_first_interval": 2,
+   "rtp_timestamp_missing_slots_mid_clip": 3,
+   "decoded_frames_ffprobe_count_frames": 1193,
+   "decoded_frames_motion_analysis": 1193,
+   "decoded_minus_rtp_aus": 0
+  }
+ },
+ "capture_class": {
+  "class": "IPAD_DISPLAY_STREAM",
+  "origin": "ipad_display_stream",
+  "domain": "display_capture_domain",
+  "capture_layer": "iPad-Displaystream",
+  "device": "iPad Pro M1 12.9 (device identifier omitted)",
+  "stream_encoding": "2736x2064 HEVC Main yuvj420p 8-bit full-range (180 deg rotated raw); active content 2736x1539",
+  "color_metadata": "UNKNOWN",
+  "hdr_status": "HDR_UNVERIFIED",
+  "single_side": true,
+  "evaluation_status": "research display-capture reference only; not approved for SR reference evaluation, production training, or HDR/4K quality claims"
+ },
+ "note": "Stream integrity checks RTP/HEVC transport and decode only. Absence of RTP sequence gaps does not by itself prove absence of skipped frames; RTP timestamps and decoded frame counts were checked separately (5-10 nominal 60 Hz timestamp slots absent, 0 lost HEVC AUs)."
+}

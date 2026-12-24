@@ -1,0 +1,5 @@
+[
+ {"name": "Furniture", "start": 326, "fps": "60", "clip": "live_hdr_Furniture_326"},
+ {"name": "football1", "start": 455, "fps": "50", "clip": "live_hdr_football1_455"},
+ {"name": "NighTraffic", "start": 68, "fps": "60", "clip": "live_hdr_NighTraffic_68"}
+]

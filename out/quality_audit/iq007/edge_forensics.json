@@ -1,0 +1,200 @@
+{
+ "audit": "IQ-AUDIT-007 / EDGE-001",
+ "measurement_class": "signal (diagnostic artifacts final16.raw + P010 shotY/shotC of GTA-6 photo-mode frame 6573)",
+ "files_and_layout": {
+  "final16_raw_bytes": 33592672,
+  "final16_expected_bytes": 33592672,
+  "final16_pitch": 21856,
+  "final16_expected_pitch": 21856,
+  "final16_pitch_aligned_256": 96,
+  "shotY_bytes": 8459648,
+  "shotY_expected_bytes": 8459648,
+  "shotY_pitch": 5504,
+  "shotY_row_samples": 2752,
+  "shotY_visible_width": 2732,
+  "shotY_padding_samples_per_row": 20,
+  "shotY_padding_all_zero": true,
+  "shotC_bytes": 4232576,
+  "shotC_expected_bytes": 4232576,
+  "shotC_rows": 769,
+  "shotC_row_samples": 2752,
+  "shotC_padding_samples_per_row": 20,
+  "shotC_padding_all_zero": true,
+  "x420_biplanar_layout_assumption": "Y plane uint16 rows pitch 5504 bytes; C plane uint16 rows interleaved Cb,Cr (even=Cb, odd=Cr)"
+ },
+ "hypotheses_tested": {
+  "pitch_left_aligned": "PASS: file sizes equal H*pitch; padding samples are zero on the right; alternate offsets degrade interior match",
+  "final16_pitch_exact": "PASS: size = 1537*21856 and 21856 = 2732*8",
+  "row_or_column_shift": "FAIL: global shift -1/+1/+-10/+-12 increases MAE strongly (see shift_test)",
+  "simple_conversion_model": "FAIL: matches interior but not the outer 12 columns (reproduces EDGE-001)",
+  "exact_store_model_with_6449_edge_blend": "PASS: matches full frame including edge columns within quantization"
+ },
+ "simple_model_vs_shotY": {
+  "full": {
+   "n": 4199084,
+   "mae": 0.4470880925655365,
+   "p95": 0.6873779296875,
+   "p99": 1.7992324829101562,
+   "max": 352.7591857910156,
+   "frac_gt1": 0.01448196797206248,
+   "frac_gt2": 0.006340668583910206
+  },
+  "interior_x16_2715": {
+   "n": 4149900,
+   "mae": 0.3018670380115509,
+   "p95": 0.67401123046875,
+   "p99": 0.845489501953125,
+   "max": 2.2830581665039062,
+   "frac_gt1": 0.008615147352948264,
+   "frac_gt2": 0.0014140099761440034
+  },
+  "edge_columns_0_11_and_2720_2731": {
+   "n": 49184,
+   "mae": 12.700113296508789,
+   "p95": 70.6936264038086,
+   "p99": 163.9189910888672,
+   "max": 352.7591857910156,
+   "frac_gt1": 0.5094949577098243,
+   "frac_gt2": 0.4220274886141835
+  }
+ },
+ "exact_store_model_vs_shotY": {
+  "full": {
+   "n": 4199084,
+   "mae": 0.29108816385269165,
+   "p95": 0.6612548828125,
+   "p99": 0.7709503173828125,
+   "max": 0.9286727905273438,
+   "frac_gt1": 0.0,
+   "frac_gt2": 0.0
+  },
+  "interior_x16_2715": {
+   "n": 4149900,
+   "mae": 0.2911214828491211,
+   "p95": 0.66119384765625,
+   "p99": 0.7705841064453125,
+   "max": 0.9286727905273438,
+   "frac_gt1": 0.0,
+   "frac_gt2": 0.0
+  },
+  "edge_columns_0_11_and_2720_2731": {
+   "n": 49184,
+   "mae": 0.28827497363090515,
+   "p95": 0.66741943359375,
+   "p99": 0.7989623546600342,
+   "max": 0.91424560546875,
+   "frac_gt1": 0.0,
+   "frac_gt2": 0.0
+  },
+  "per_column_mae_cols_0_to_15": [
+   0.3,
+   0.29,
+   0.299,
+   0.308,
+   0.302,
+   0.3,
+   0.311,
+   0.317,
+   0.312,
+   0.313,
+   0.302,
+   0.304,
+   0.3,
+   0.32,
+   0.303,
+   0.304
+  ],
+  "per_column_mae_cols_last_16": [
+   0.272,
+   0.273,
+   0.276,
+   0.264,
+   0.274,
+   0.285,
+   0.269,
+   0.262,
+   0.272,
+   0.275,
+   0.276,
+   0.263,
+   0.277,
+   0.289,
+   0.251,
+   0.264
+  ]
+ },
+ "simple_model_vs_shotC": {
+  "cb_full": {
+   "n": 1050454,
+   "mae": 0.3420478105545044,
+   "p95": 0.49468994140625,
+   "p99": 0.52703857421875,
+   "max": 69.57623291015625,
+   "frac_gt1": 0.004351451848438865,
+   "frac_gt2": 0.0029730002456080894
+  },
+  "cr_full": {
+   "n": 1050454,
+   "mae": 0.3586476147174835,
+   "p95": 0.495269775390625,
+   "p99": 0.50982666015625,
+   "max": 21.33074951171875,
+   "frac_gt1": 0.0027064488306960607,
+   "frac_gt2": 0.001315621626458655
+  },
+  "cb_edge_cols_12": {
+   "n": 9228,
+   "mae": 1.0424785614013672,
+   "p95": 4.9867048263549805,
+   "p99": 10.487007141113281,
+   "max": 19.006103515625,
+   "frac_gt1": 0.17977893368010403,
+   "frac_gt2": 0.11540962288686606
+  },
+  "cr_edge_cols_12": {
+   "n": 9228,
+   "mae": 0.8029949069023132,
+   "p95": 2.6887238025665283,
+   "p99": 7.198305130004883,
+   "max": 21.33074951171875,
+   "frac_gt1": 0.1482444733420026,
+   "frac_gt2": 0.08029908972691807
+  }
+ },
+ "exact_store_model_vs_shotC": {
+  "cb_full": {
+   "n": 1050454,
+   "mae": 0.3145863711833954,
+   "p95": 0.49261474609375,
+   "p99": 0.50732421875,
+   "max": 0.5760498046875,
+   "frac_gt1": 0.0,
+   "frac_gt2": 0.0
+  },
+  "cr_full": {
+   "n": 1050454,
+   "mae": 0.3495303690433502,
+   "p95": 0.49383544921875,
+   "p99": 0.50103759765625,
+   "max": 0.5421142578125,
+   "frac_gt1": 0.0,
+   "frac_gt2": 0.0
+  }
+ },
+ "edge_semantics": {
+  "source": "6573 VideoDecoder.m px_store_p010_neutral / px_store_p010_neutral_luma / px_store_p010_neutral_chroma (patch comment 6449, shipping code)",
+  "luma_rule": "x in [12, W-13] (12..2719): direct read; x<12: mix(src[clamp(x,12,W-13)], src[x], x/12) = mostly src[12]; x>W-13 (2720..2731): mix(src[2719], src[x], (W-1-x)/12) = mostly src[2719]",
+  "chroma_rule": "2x2 average uses p=(clamp(2x,12,(W-1)-12), 2y) with y unclamped; each of the 4 reads clamps x,y to [0,W-1]/[0,H-1] (bottom rows replicate last row at y=H-1)",
+  "example_check": {
+   "col0_shot_vs_pred_col12_mae": 0.3009071350097656,
+   "col2731_shot_vs_pred_col2719_mae": 0.2641535997390747,
+   "col2731_shot_vs_pred_col2731_mae": 49.20183563232422
+  }
+ },
+ "conclusion": {
+  "root_cause": "Intentional 12-pixel horizontal edge blend in the shipping 6573 neutral P010 store kernel (patch 6449) \u2014 the P010 output intentionally cross-fades border columns toward the clamped interior column; final16.raw is dumped BEFORE the store. Not an export/stride/pitch/coordinate or comparison-script bug.",
+  "is_shipping_defect": false,
+  "side_effect": "Outer 12 columns of the P010 output are a blend toward column 12 / column 2719; visual effect limited to 12 px borders; P010 and final16 differ only there by design. No app change requested/needed.",
+  "status": "RESOLVED \u2014 intentional behavior, reproduced by exact store model"
+ }
+}

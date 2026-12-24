@@ -1,0 +1,152 @@
+{
+ "audit": "IQ-AUDIT-010",
+ "measurement_class": "display_capture_domain (cross-scene A/B/C comparison)",
+ "scenes": {
+  "A": {
+   "label": "day_park_palms_grass",
+   "description": "day park palms/grass, walking camera, strong forward motion",
+   "rtp_fps_mean": 59.4231,
+   "frames": 1186,
+   "duration_s": 19.9417,
+   "duplicate_low_frac_lt0.35": 0.4945,
+   "high_change_gt1_frac": 0.5038,
+   "content_update_rate_changes_ge0.35_per_s": 30.037,
+   "high_change_gt1_per_s": 29.937,
+   "unique_fps_at_thr0.35": 30.088,
+   "effective_new_frame_fraction_of_capture": 0.5055,
+   "fullres_diff_low_mean": 0.11859,
+   "fullres_diff_change_mean": 16.70832,
+   "fullres_diff_low_to_change_ratio": 0.0071,
+   "roi_detail_energy_laplacian_squared_mean": {
+    "vegetation_grass": 114.4653,
+    "vegetation_palms": 142.2073,
+    "path_distant": 162.0109
+   },
+   "roi_detail_energy_change_to_low_ratio": {
+    "vegetation_grass": 31.5109,
+    "vegetation_palms": 33.7046,
+    "path_distant": 27.7362
+   },
+   "roi_gradient_mean": {
+    "vegetation_grass": 5.3328,
+    "vegetation_palms": 3.8917,
+    "path_distant": 4.9807
+   },
+   "roi_pixel_temporal_std_p50": {
+    "vegetation_grass": 32.274,
+    "vegetation_palms": 63.0875,
+    "path_distant": 42.6337
+   },
+   "global_luma_hp11_std_codes": 0.1358,
+   "global_frame_luma_diff_mean_codes": 0.1324,
+   "camera_shift_1080p_px_per_frame_mean": 2.064780656583882,
+   "camera_speed_px_per_s_1080p": 122.7,
+   "object_residual_mean_codes": 3.286,
+   "cuts": 0,
+   "detail_change_is_motion_conditioned": true,
+   "temporal_detail_instability": "NOT_ESTABLISHED"
+  },
+  "B": {
+   "label": "day_city_street_hud",
+   "description": "day city street, mixed motion + HUD prompt 7.54-16.32 s",
+   "rtp_fps_mean": 59.4231,
+   "frames": 1186,
+   "duration_s": 19.9417,
+   "duplicate_low_frac_lt0.35": 0.6346,
+   "high_change_gt1_frac": 0.3519,
+   "content_update_rate_changes_ge0.35_per_s": 21.713,
+   "high_change_gt1_per_s": 20.911,
+   "unique_fps_at_thr0.35": 21.763,
+   "effective_new_frame_fraction_of_capture": 0.3654,
+   "fullres_diff_low_mean": 0.11285,
+   "fullres_diff_change_mean": 11.25801,
+   "fullres_diff_low_to_change_ratio": 0.01002,
+   "roi_detail_energy_laplacian_squared_mean": {
+    "road_surface": 38.3806,
+    "building_facade": 207.8395,
+    "vehicle_body": 58.9874,
+    "hud_prompt": 196.4267
+   },
+   "roi_detail_energy_change_to_low_ratio": {
+    "road_surface": 24.0596,
+    "building_facade": 28.5394,
+    "vehicle_body": 23.2688,
+    "hud_prompt": 31.2411
+   },
+   "roi_gradient_mean": {
+    "road_surface": 2.1785,
+    "building_facade": 5.0294,
+    "vehicle_body": 1.9989,
+    "hud_prompt": 2.9117
+   },
+   "roi_pixel_temporal_std_p50": {
+    "road_surface": 29.7577,
+    "building_facade": 35.0204,
+    "vehicle_body": 36.8436,
+    "hud_prompt": 42.0932
+   },
+   "global_luma_hp11_std_codes": 0.1297,
+   "global_frame_luma_diff_mean_codes": 0.0695,
+   "camera_shift_1080p_px_per_frame_mean": 2.4624552833766034,
+   "camera_speed_px_per_s_1080p": 146.33,
+   "object_residual_mean_codes": 1.743,
+   "cuts": 0,
+   "detail_change_is_motion_conditioned": true,
+   "temporal_detail_instability": "NOT_ESTABLISHED"
+  },
+  "C": {
+   "label": "day_tidemark_architecture",
+   "description": "day TIDEMARK architecture/sidewalk, near-static",
+   "rtp_fps_mean": 59.7489,
+   "frames": 1193,
+   "duration_s": 19.9502,
+   "duplicate_low_frac_lt0.35": 0.9413,
+   "high_change_gt1_frac": 0.0101,
+   "content_update_rate_changes_ge0.35_per_s": 3.509,
+   "high_change_gt1_per_s": 0.601,
+   "unique_fps_at_thr0.35": 3.559,
+   "effective_new_frame_fraction_of_capture": 0.0587,
+   "fullres_diff_low_mean": 0.18865,
+   "fullres_diff_change_mean": 1.36646,
+   "fullres_diff_low_to_change_ratio": 0.13806,
+   "roi_detail_energy_laplacian_squared_mean": {
+    "building_facade": 140.0274,
+    "vegetation_shrubs": 484.5806,
+    "sidewalk_pavement": 21.7387
+   },
+   "roi_detail_energy_change_to_low_ratio": {
+    "building_facade": 2.649,
+    "vegetation_shrubs": 1.71,
+    "sidewalk_pavement": 0.9683
+   },
+   "roi_gradient_mean": {
+    "building_facade": 2.8857,
+    "vegetation_shrubs": 6.8902,
+    "sidewalk_pavement": 1.1376
+   },
+   "roi_pixel_temporal_std_p50": {
+    "building_facade": 1.1589,
+    "vegetation_shrubs": 4.8884,
+    "sidewalk_pavement": 0.9098
+   },
+   "global_luma_hp11_std_codes": 0.0134,
+   "global_frame_luma_diff_mean_codes": 0.0065,
+   "camera_shift_1080p_px_per_frame_mean": 0.02186521241627493,
+   "camera_speed_px_per_s_1080p": 1.31,
+   "object_residual_mean_codes": 0.106,
+   "cuts": 0,
+   "detail_change_is_motion_conditioned": true,
+   "temporal_detail_instability": "NOT_PROVEN_ALL_LOCAL"
+  }
+ },
+ "summary": {
+  "new_information_rate": "A ~30 new-content updates/s (49.45% low/repeat transitions; unique 30.09 fps at <0.35 codes), B mixed 63.46% low/repeat (first 5 s like A, later more static), C 94.13% low-change/near-static (diff mean 0.12 codes). None delivers ~60 unique frames/s.",
+  "capture_vs_content": "A/B/C RTP gap events: 8/8/4 (missing nominal 60-Hz slots 10/10/5; 0.4-0.8% of ~1198) versus 586/752/1122 low-change transitions. Timestamp jitter cannot explain the 2-frame repeat pattern. Gap transitions are mostly high-change in A/B (7/8 each) and low/mid in C (0 high), so capture skips do not create the repeats.",
+  "attribution_limit": "Display stream alone cannot separate PS5 decoder/game 30fps cadence from iPad display/UI capture frame-doubling; needs original PS5 4K/pre-MetalFX or PC Remote Play source to attribute."
+ },
+ "interpretation_guard": {
+  "motion_conditioned_detail_change": "motion_conditioned_detail_change: lap_change, ROI frame differences and gradient/detail-energy changes are measured while camera/objects move and new content appears. The high-change/low-change ratios show that new frames alter the image while repeat frames do not add detail; they do NOT prove that stable structures lose detail, flicker or become unstable when projected under motion.",
+  "temporal_detail_instability": "temporal_detail_instability (loss/flicker of structurally unchanged detail after conditioning on motion): NOT_ESTABLISHED for moving scenes A/B. Only static C and fixed-prompt HUD phases provide low-activity evidence; this does not prove every local detail is stable.",
+  "safe_wording": "Report as motion-conditioned detail change; do not claim proven detail instability/loss without motion-conditioned reference."
+ }
+}

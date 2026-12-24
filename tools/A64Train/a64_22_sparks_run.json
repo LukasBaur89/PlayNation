@@ -1,0 +1,13 @@
+{
+ "clip": "netflix_sparks_6000",
+ "started": "2026-12-22 21:09:39",
+ "pipeline_pass": true,
+ "done": {
+  "ok": true,
+  "frame_count": 12,
+  "bytes": 201556032,
+  "device": "Apple M1 GPU",
+  "config": "shipping-default BGR10A2Unorm/HDR 1920x1080->2732x1537"
+ },
+ "finished": "2026-12-22 21:13:03"
+}

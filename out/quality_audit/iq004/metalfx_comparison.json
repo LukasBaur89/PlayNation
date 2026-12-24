@@ -1,0 +1,148 @@
+{
+ "audit": "IQ-AUDIT-004",
+ "title": "Comparison against actual 6573 MetalFX Spatial output (availability, live frozen-frame A/B, limitations)",
+ "requirement": "Compare against the actual 6573 MetalFX output, not only Lanczos. If offline dataset lacks that output, a comparison dataset from an already available 6573 capture is needed; no shipping build.",
+ "availability": {
+  "offline_9_clips": "NO stored full-resolution MetalFX outputs for the IQ-AUDIT-003 9 clips. The A64.23 materialized dataset contains only a 540x960 downscaled guide (bilinear downscale of M1 MetalFX output) for other 60-frame windows (Bonfire, Daylight1, Furniture, ...), not the same windows/frames and not full-resolution; therefore it cannot provide reference PSNR vs 2732x1537 target.",
+  "mitigation": "Used existing installed 6573 on iPad with its pre-existing diagnostic freeze+shotflag capture and the already compiled optional EASU path (pref px.easu, default off) to dump the SAME frozen frame after MetalFX Spatial (px.easu=0) and after EASU (px.easu=1): final16.raw (RGBA16F linear light, 2732x1537, 1000-nit units) and P010 shotY/C (display-referred output). No build, no install, no code change.",
+  "caveat": "This live A/B frame is current PS5 stream content (no 4K reference target), so it yields relative MetalFX-vs-EASU quality metrics (sharpness/HF/colour/chroma) but not PSNR against a reference. Reference-PSNR gates are evaluated offline against the 2732x1537 target on the 2 held-out clips using Lanczos as spatial reference; EASU is also far behind MetalFX in HF/gradient on the live frame.",
+  "baseline_restored": {
+   "prefs_after": {
+    "px.chromaPhaseFix": true,
+    "px.freeze": false,
+    "px.a61Minimal": true,
+    "px.scalerMode": 1,
+    "px.hdrLinear": true,
+    "px.easu": false
+   },
+   "perf_after_restore": "hdrLin=1 linActive=1 rcasMode=0 scalerMode=1 rP50=8.49ms uniqProc=29.98 edrCur=3.90 thermal=0; params.txt removed, diagnostics removed"
+  },
+  "capture_uses_linear_path": "On 6573 linear path (hdrLinear=1), px.easu reads the linear RGBA16F frame and writes saturated linear RGBA16F into _texRcas before neutral P010 store; therefore the live EASU test is the linear-light EASU domain, not PQ-coded."
+ },
+ "live_ab": {
+  "identical_outputs": false,
+  "final16_info": {
+   "metalfx": {
+    "final16_shape": [
+     1537,
+     2732,
+     3
+    ],
+    "min": 0.0,
+    "max": 0.51171875,
+    "mean_rgb_linear_1000nit": [
+     0.05645672604441643,
+     0.05333762988448143,
+     0.0440950021147728
+    ],
+    "nan": 0,
+    "gt1_frac": 0.0
+   },
+   "easu": {
+    "final16_shape": [
+     1537,
+     2732,
+     3
+    ],
+    "min": 0.0,
+    "max": 0.289306640625,
+    "mean_rgb_linear_1000nit": [
+     0.05593673139810562,
+     0.05287554860115051,
+     0.0438491627573967
+    ],
+    "nan": 0,
+    "gt1_frac": 0.0
+   }
+  },
+  "linear_diff": {
+   "rms": 0.0042352573946118355,
+   "mae": 0.001564956153742969,
+   "max": 0.2889404296875,
+   "psnr_db_lin_range1": 47.462404161839544
+  },
+  "pq_diff_codes": {
+   "rms": 7.973100662231445,
+   "mae": 4.707433700561523,
+   "p95_abs": 17.784997940063477,
+   "psnr_db_vs_pq_range": 42.164967647109755
+  },
+  "band_energy_pq_luma": {
+   "metalfx": {
+    "0.000-0.125": 0.9691458344459534,
+    "0.125-0.250": 0.02072937600314617,
+    "0.250-0.375": 0.00711113540455699,
+    "0.375-0.500": 0.001492939656600356,
+    "0.500-0.600": 0.0004972775932401419,
+    "0.600-0.710": 0.0006262700189836323,
+    "0.710-1.000": 0.0003970312245655805,
+    "hf_above_0.5": 0.0015205788367893547
+   },
+   "easu": {
+    "0.000-0.125": 0.9795599579811096,
+    "0.125-0.250": 0.015526765957474709,
+    "0.250-0.375": 0.003690392943099141,
+    "0.375-0.500": 0.0006548943347297609,
+    "0.500-0.600": 0.0002403964608674869,
+    "0.600-0.710": 0.00025311962235718966,
+    "0.710-1.000": 7.456928142346442e-05,
+    "hf_above_0.5": 0.000568085364648141
+   }
+  },
+  "gradient": {
+   "mean_grad_codes_metalfx": 15.581328392028809,
+   "mean_grad_codes_easu": 11.925108909606934,
+   "ratio_easu_over_metalfx": 0.765346109867096,
+   "p99_grad_metalfx": 89.92113494873047,
+   "p99_grad_easu": 77.36414337158203,
+   "edge_top5_ratio_easu_over_metalfx": 0.8189632296562195
+  },
+  "alignment_best_shift": {
+   "best_mae_codes": 4.928539276123047,
+   "dy": 0,
+   "dx": 0,
+   "mae_at_zero": 4.928539276123047
+  },
+  "p010_diff_codes": {
+   "y_mae": 4.784515857696533,
+   "y_rms": 7.977592945098877,
+   "y_psnr_db": 42.16007537945909,
+   "c_mae": 0.30777406692504883,
+   "c_rms": 0.5859900712966919,
+   "c_psnr_db": 64.83970725042072,
+   "c_p95_abs": 1.0
+  },
+  "chroma_stats": {
+   "cb_mean_metal": 488.975830078125,
+   "cb_mean_easu": 488.967529296875,
+   "cr_mean_metal": 519.5399780273438,
+   "cr_mean_easu": 519.6084594726562,
+   "cb_diff_mean": -0.008316404186189175,
+   "cr_diff_mean": 0.06850085407495499,
+   "cb_rms_diff": 0.6532164216041565,
+   "cr_rms_diff": 0.5099775195121765
+  },
+  "color_pq_means_codes": {
+   "metalfx_rgb": [
+    391.892822265625,
+    380.51611328125,
+    338.56201171875
+   ],
+   "easu_rgb": [
+    392.48077392578125,
+    381.09674072265625,
+    339.14093017578125
+   ]
+  },
+  "saturation_mean": {
+   "metalfx": 0.21107591688632965,
+   "easu": 0.20924261212348938
+  },
+  "interpretation": "Same frozen frame: EASU (linear) is visibly softer than 6573 MetalFX Spatial: mean gradient 11.93 vs 15.58 PQ codes (ratio 0.765), top-5% edge gradient ratio 0.819, HF energy above 0.5 cyc/1080p-px 0.000568 vs 0.001521 (-63%); no pixel shift (best shift 0,0); chroma nearly unchanged (Cb/Cr RMS diff 0.65/0.51 code, bias <0.1 code, saturation 0.2092 vs 0.2111); PQ diff RMS 7.97 codes (PSNR 42.16 dB) to MetalFX output.",
+  "crops": [
+   "live_metalfx_vs_easu_crop.png (1:1 MetalFX | EASU)",
+   "live_metalfx_vs_easu_full.jpg (full frame MetalFX | EASU)"
+  ]
+ },
+ "verdict": "MetalFX comparison: EASU is clearly inferior to the actual 6573 MetalFX Spatial output on the same frozen frame (visibly softer, 37% lower gradient energy, 63% lower HF energy above 0.5 cyc); reference-PSNR vs 6573 cannot be computed for the live frame, but offline EASU also loses -0.87 dB test mean vs Lanczos, while MetalFX is sharper than Lanczos (known 6573 baseline). No evidence of any EASU gain."
+}

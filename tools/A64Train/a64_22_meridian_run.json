@@ -1,0 +1,21 @@
+{
+ "clip": "netflix_meridian_11988",
+ "source": "meridian",
+ "started": "2026-12-22 21:53:04",
+ "hevc": {
+  "crf": 18.34,
+  "bytes": 224265,
+  "kbps": 8961.6,
+  "target_bytes": 224224,
+  "mode": "crf_search_target_bitrate"
+ },
+ "pipeline_pass": true,
+ "done": {
+  "ok": true,
+  "frame_count": 12,
+  "bytes": 201556032,
+  "device": "Apple M1 GPU",
+  "config": "shipping-default BGR10A2Unorm/HDR 1920x1080->2732x1537"
+ },
+ "finished": "2026-12-22 21:56:45"
+}

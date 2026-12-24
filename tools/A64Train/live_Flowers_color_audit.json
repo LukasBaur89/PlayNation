@@ -1,0 +1,63 @@
+{
+ "source": "live_hdr_Flowers",
+ "group_id": "live_hdr_Flowers",
+ "origin": "LIVE_HDR_UT_Austin",
+ "license": "LIVE HDR Copyright Notice (use/copy/modify/distribute for any purpose; notice retained)",
+ "source_file": "LIVE_HDR_MP4.zip::LIVE_HDR_MP4/4k_ref_Flowers.mp4",
+ "source_format": "HEVC Main10 3840x2160 yuv420p10le tv bt2020nc/smpte2084/bt2020, 4k reference variant",
+ "frames": [
+  484,
+  485,
+  486,
+  487,
+  488,
+  489,
+  490,
+  491,
+  492,
+  493,
+  494,
+  495
+ ],
+ "fps": "60",
+ "extraction": "ffmpeg select between(n,start,start+11); scale in_color_matrix=bt2020:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int -> rgb48le (BT.2020/PQ codes, full range)",
+ "frame_stats": {
+  "frames": 12,
+  "min": 0.0,
+  "max": 0.807644784450531,
+  "frac0_max": 0.013591780799897119,
+  "frac1_max": 0.0,
+  "per_frame_mean": [
+   0.49379,
+   0.49326,
+   0.493,
+   0.49348,
+   0.49402,
+   0.49389,
+   0.49384,
+   0.49347,
+   0.49298,
+   0.49274,
+   0.49211,
+   0.49195
+  ],
+  "luma_diffs": [
+   0.02814,
+   0.02858,
+   0.02992,
+   0.03076,
+   0.03085,
+   0.03092,
+   0.03017,
+   0.02978,
+   0.02941,
+   0.02904,
+   0.02901
+  ],
+  "mean": 0.49321071058511734
+ },
+ "output": "/mnt/d/a64data/tmp_regen/live_Flowers.rgb",
+ "output_bytes": 597196800,
+ "output_sha256": "3a074cedb10e0ee9f5dfd10dc06127a1ca90578dd2cdc37e2619fccdcc6340c2",
+ "duration_s": 44.0
+}

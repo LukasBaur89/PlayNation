@@ -1,0 +1,18 @@
+{
+  "name": "chiaki-ng",
+  "version": "1.9.8",
+  "dependencies": [
+    "pkgconf",
+    "sdl2",
+    "protobuf",
+    "openssl",
+    "hidapi",
+    "json-c",
+    "miniupnpc",
+    "opus",
+    "fftw3",
+    "lcms",
+    "speexdsp",
+    "vulkan"
+  ]
+}

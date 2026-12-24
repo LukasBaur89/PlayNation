@@ -1,0 +1,10 @@
+wsl: Failed to start the systemd user session for 'root'. See journalctl for more details.
+Traceback (most recent call last):
+  File "/mnt/e/pxplay/work/pylux-repo/tools/A64Train/a648_pipeline.py", line 383, in <module>
+    main()
+  File "/mnt/e/pxplay/work/pylux-repo/tools/A64Train/a648_pipeline.py", line 265, in main
+    check('stream_unique_fp16_%03d' % i, n_unique >= 512, 'unique=%d' % n_unique)
+  File "/mnt/e/pxplay/work/pylux-repo/tools/A64Train/a648_pipeline.py", line 152, in check
+    if not ok: raise RuntimeError('VALIDATION FAIL: %s %s' % (name, detail))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: VALIDATION FAIL: stream_unique_fp16_000 unique=431

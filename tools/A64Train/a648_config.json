@@ -1,0 +1,23 @@
+{
+ "script": "/mnt/e/pxplay/work/pylux-repo/tools/A64Train/a648_pipeline.py",
+ "script_sha256": "0c2024344b8333a96f509cccb6332d3ac59ce31048412d9eb21ab989c3e4e829",
+ "data_root": "/mnt/f/a64data/pairs/dvb60",
+ "frames": 60,
+ "profile_sha256": "cc9097df0df53ef1cb64f0770fa6cc829835aa717b507f2d97542ef971f9bdc4",
+ "numpy": "2.5.5",
+ "python": "3.12.3",
+ "torch_model_validation": {
+  "output_shape": [
+   1,
+   5,
+   540,
+   960
+  ],
+  "finite": true,
+  "residual_max_abs": 0.010668030008673668,
+  "mask_min": 0.5027498602867126,
+  "mask_max": 0.5125856399536133,
+  "effective_max_abs": 0.005408998113125563,
+  "addendum_formula_ok": true
+ }
+}

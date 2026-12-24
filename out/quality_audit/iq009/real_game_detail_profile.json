@@ -1,0 +1,644 @@
+{
+ "audit": "IQ-AUDIT-009",
+ "measurement_class": "display_capture_domain (frequency/detail from CoreDevice iPad display stream, 2736x1539 active content, 8-bit HEVC ~5.2-5.3 Mbit/s; NOT HDR signal, NOT 4K/Pre-MetalFX reference)",
+ "clips": {
+  "A": {
+   "label": "day_park_palms_grass",
+   "hevc_file": "iq008_stream/live_20261224_212526_clean.hevc",
+   "decoded_frames": 1186,
+   "detail_samples_every_n_frames": 45,
+   "samples": 27,
+   "decoded_minus_rtp_aus": 0,
+   "global": {
+    "luma_mean": 104.7690718349834,
+    "luma_std": 48.89086772462944,
+    "gradient_mean": 6.99988407558865,
+    "gradient_mean_p50_p90_p95_p99": [
+     4.318871489277592,
+     16.907272550794815,
+     23.080713907877605,
+     39.91381383825232
+    ],
+    "local_contrast_8x8": 12.330581453111437,
+    "radial_band_fraction_mean": {
+     "0.000-0.125": 0.9280925194422404,
+     "0.125-0.250": 0.06032654939702264,
+     "0.250-0.375": 0.009565430538107952,
+     "0.375-0.500": 0.0013653219416651322,
+     "0.500-0.600": 0.0003707781452922737,
+     "0.600-0.710": 0.00021311223315057792,
+     "0.710-1.000": 6.627494675976104e-05,
+     "hf_gt_0.25": 0.011580917804975697,
+     "hf_gt_0.375": 0.0020154872668677448
+    }
+   },
+   "rois": {
+    "vegetation_grass": {
+     "roi_xyxy_active": [
+      1500,
+      850,
+      2600,
+      1400
+     ],
+     "samples": 27,
+     "metrics": {
+      "frame": 585.0,
+      "frame_std_over_frames": 350.4996433664377,
+      "t_s": 9.844666666666667,
+      "t_s_std_over_frames": 5.898341719249322,
+      "pixels": 605000.0,
+      "pixels_std_over_frames": 0.0,
+      "luma_mean": 101.71061561065196,
+      "luma_mean_std_over_frames": 14.829378286122038,
+      "luma_std": 30.135411197127702,
+      "luma_std_std_over_frames": 3.6892629302312394,
+      "gradient": {
+       "mean": 7.558858765496148,
+       "mean_std_over_frames": 0.8348529431196194,
+       "p50": 6.2173965771993,
+       "p50_std_over_frames": 0.9772873954576631,
+       "p90": 15.579444955896449,
+       "p90_std_over_frames": 1.1399175891067916,
+       "p95": 19.088927657515914,
+       "p95_std_over_frames": 1.229221946818749,
+       "p99": 26.892603556315105,
+       "p99_std_over_frames": 1.729616286455753,
+       "max": 64.6510151050709,
+       "max_std_over_frames": 8.881209574235227
+      },
+      "local_contrast_8x8": 12.330891927083334,
+      "local_contrast_8x8_std_over_frames": 1.4465469573335925,
+      "radial_bands": {
+       "0.000-0.125": 0.8311453108434324,
+       "0.000-0.125_std_over_frames": 0.09362779815467487,
+       "0.125-0.250": 0.14467692975368765,
+       "0.125-0.250_std_over_frames": 0.07979692336495506,
+       "0.250-0.375": 0.020480995868436165,
+       "0.250-0.375_std_over_frames": 0.014271582244889057,
+       "0.375-0.500": 0.002365596140777968,
+       "0.375-0.500_std_over_frames": 0.0011648330095569391,
+       "0.500-0.600": 0.000745593389082286,
+       "0.500-0.600_std_over_frames": 0.00036041108368480387,
+       "0.600-0.710": 0.00042556767045796195,
+       "0.600-0.710_std_over_frames": 0.0001994423819585795,
+       "0.710-1.000": 0.0001599496316447147,
+       "0.710-1.000_std_over_frames": 7.517043915428808e-05,
+       "hf_gt_0.25": 0.024177702700399095,
+       "hf_gt_0.25_std_over_frames": 0.015418758803606455,
+       "hf_gt_0.375": 0.003696706831962931,
+       "hf_gt_0.375_std_over_frames": 0.0017896239154639101
+      }
+     }
+    },
+    "vegetation_palms": {
+     "roi_xyxy_active": [
+      1300,
+      80,
+      2400,
+      520
+     ],
+     "samples": 27,
+     "metrics": {
+      "frame": 585.0,
+      "frame_std_over_frames": 350.4996433664377,
+      "t_s": 9.844666666666667,
+      "t_s_std_over_frames": 5.898341719249322,
+      "pixels": 484000.0,
+      "pixels_std_over_frames": 0.0,
+      "luma_mean": 126.93302770125499,
+      "luma_mean_std_over_frames": 36.617537870250445,
+      "luma_std": 54.79855381060521,
+      "luma_std_std_over_frames": 5.933934323808787,
+      "gradient": {
+       "mean": 5.769249646751969,
+       "mean_std_over_frames": 2.8709937787867923,
+       "p50": 2.335812899801466,
+       "p50_std_over_frames": 1.5237309092609757,
+       "p90": 15.869088927904764,
+       "p90_std_over_frames": 8.360831387396427,
+       "p95": 22.634609549133867,
+       "p95_std_over_frames": 10.942966700293232,
+       "p99": 41.209097685637296,
+       "p99_std_over_frames": 9.340524500375293,
+       "max": 81.78099342628762,
+       "max_std_over_frames": 9.161040708341806
+      },
+      "local_contrast_8x8": 10.705695735083687,
+      "local_contrast_8x8_std_over_frames": 5.131201504162866,
+      "radial_bands": {
+       "0.000-0.125": 0.9708691349735966,
+       "0.000-0.125_std_over_frames": 0.01625672232198698,
+       "0.125-0.250": 0.023621480385945352,
+       "0.125-0.250_std_over_frames": 0.013459961369598563,
+       "0.250-0.375": 0.004576383359057622,
+       "0.250-0.375_std_over_frames": 0.0024109118710671225,
+       "0.375-0.500": 0.0006587146113074764,
+       "0.375-0.500_std_over_frames": 0.0003159335589553574,
+       "0.500-0.600": 0.0001614934728287928,
+       "0.500-0.600_std_over_frames": 8.810250890203853e-05,
+       "0.600-0.710": 8.726295733073062e-05,
+       "0.600-0.710_std_over_frames": 5.647697267137525e-05,
+       "0.710-1.000": 2.552474481692318e-05,
+       "0.710-1.000_std_over_frames": 1.591202584324114e-05,
+       "hf_gt_0.25": 0.005509379145341545,
+       "hf_gt_0.25_std_over_frames": 0.002869616422765034,
+       "hf_gt_0.375": 0.000932995786283923,
+       "hf_gt_0.375_std_over_frames": 0.0004682192510945206
+      }
+     }
+    },
+    "path_distant": {
+     "roi_xyxy_active": [
+      0,
+      500,
+      900,
+      760
+     ],
+     "samples": 27,
+     "metrics": {
+      "frame": 585.0,
+      "frame_std_over_frames": 350.4996433664377,
+      "t_s": 9.844666666666667,
+      "t_s_std_over_frames": 5.898341719249322,
+      "pixels": 234000.0,
+      "pixels_std_over_frames": 0.0,
+      "luma_mean": 90.52402864830641,
+      "luma_mean_std_over_frames": 13.254209051262404,
+      "luma_std": 43.68864746498142,
+      "luma_std_std_over_frames": 3.922407781510885,
+      "gradient": {
+       "mean": 7.419927226172553,
+       "mean_std_over_frames": 1.1362854436110992,
+       "p50": 4.342127826478746,
+       "p50_std_over_frames": 0.7120653179143197,
+       "p90": 18.130971025537562,
+       "p90_std_over_frames": 3.10306278521404,
+       "p95": 25.20184615806297,
+       "p95_std_over_frames": 4.152900339513276,
+       "p99": 41.17929557517723,
+       "p99_std_over_frames": 5.813042013519684,
+       "max": 89.45546185528791,
+       "max_std_over_frames": 7.1994166666755595
+      },
+      "local_contrast_8x8": 13.882504604480884,
+      "local_contrast_8x8_std_over_frames": 1.9211922910762822,
+      "radial_bands": {
+       "0.000-0.125": 0.9436088380990205,
+       "0.000-0.125_std_over_frames": 0.027526172425439,
+       "0.125-0.250": 0.04822250955772621,
+       "0.125-0.250_std_over_frames": 0.023645967934680698,
+       "0.250-0.375": 0.006723021329553039,
+       "0.250-0.375_std_over_frames": 0.003933921254654165,
+       "0.375-0.500": 0.000939298965493907,
+       "0.375-0.500_std_over_frames": 0.00043859123955852975,
+       "0.500-0.600": 0.0002742077297255121,
+       "0.500-0.600_std_over_frames": 0.0001202797707452179,
+       "0.600-0.710": 0.0001727468396118773,
+       "0.600-0.710_std_over_frames": 9.048563271932065e-05,
+       "0.710-1.000": 5.9371126553742215e-05,
+       "0.710-1.000_std_over_frames": 2.5957464277771297e-05,
+       "hf_gt_0.25": 0.008168645990938077,
+       "hf_gt_0.25_std_over_frames": 0.004513754063877509,
+       "hf_gt_0.375": 0.0014456246613850385,
+       "hf_gt_0.375_std_over_frames": 0.0006510190625185072
+      }
+     }
+    }
+   },
+   "decoder_stderr_lines": 0,
+   "ffmpeg_rc": 0,
+   "elapsed_s": 49.4,
+   "active_resolution": [
+    2736,
+    1539
+   ],
+   "capture_and_content_note": "Active content gray after exact crop (y=254 from raw 2736x2064; no resampling). Values describe the whole iPad display stream output including HEVC capture compression at ~5.2-5.3 Mbit/s, not the 6573 GPU output in isolation. 27 samples every 45 frames (~0.76 s)."
+  },
+  "B": {
+   "label": "day_city_street_hud",
+   "hevc_file": "iq008_stream/live2_20261224_212923_clean.hevc",
+   "decoded_frames": 1186,
+   "detail_samples_every_n_frames": 45,
+   "samples": 27,
+   "decoded_minus_rtp_aus": 0,
+   "global": {
+    "luma_mean": 98.67067187357286,
+    "luma_std": 51.531848577594744,
+    "gradient_mean": 5.245627624017221,
+    "gradient_mean_p50_p90_p95_p99": [
+     2.503420432408651,
+     13.446161623354312,
+     20.29973680001718,
+     37.849320305718315
+    ],
+    "local_contrast_8x8": 9.475069293269405,
+    "radial_band_fraction_mean": {
+     "0.000-0.125": 0.9696479086522702,
+     "0.125-0.250": 0.0247006142442977,
+     "0.250-0.375": 0.004673968810864069,
+     "0.375-0.500": 0.0005929760405302255,
+     "0.500-0.600": 0.00016898396926181804,
+     "0.600-0.710": 0.00017419291126080443,
+     "0.710-1.000": 4.132276417631483e-05,
+     "hf_gt_0.25": 0.005651444496093232,
+     "hf_gt_0.375": 0.0009774756852291627
+    }
+   },
+   "rois": {
+    "road_surface": {
+     "roi_xyxy_active": [
+      1300,
+      650,
+      2650,
+      1250
+     ],
+     "samples": 27,
+     "metrics": {
+      "frame": 585.0,
+      "frame_std_over_frames": 350.4996433664377,
+      "t_s": 9.844666666666667,
+      "t_s_std_over_frames": 5.898341719249322,
+      "pixels": 810000.0,
+      "pixels_std_over_frames": 0.0,
+      "luma_mean": 140.391544170096,
+      "luma_mean_std_over_frames": 14.970507075248928,
+      "luma_std": 36.36979895209266,
+      "luma_std_std_over_frames": 6.722637891694883,
+      "gradient": {
+       "mean": 3.2187389621028193,
+       "mean_std_over_frames": 0.8191396363361368,
+       "p50": 1.9221649368604024,
+       "p50_std_over_frames": 0.7756147629901821,
+       "p90": 7.240697949020951,
+       "p90_std_over_frames": 1.7018713603793223,
+       "p95": 10.403662028136077,
+       "p95_std_over_frames": 2.195306707168848,
+       "p99": 21.359385561060023,
+       "p99_std_over_frames": 5.101177375339512,
+       "max": 69.3230911537453,
+       "max_std_over_frames": 18.04735665852222
+      },
+      "local_contrast_8x8": 5.658614988680239,
+      "local_contrast_8x8_std_over_frames": 1.0881051138337583,
+      "radial_bands": {
+       "0.000-0.125": 0.9717623988787333,
+       "0.000-0.125_std_over_frames": 0.014598537037930083,
+       "0.125-0.250": 0.022739115516068758,
+       "0.125-0.250_std_over_frames": 0.01017961006866094,
+       "0.250-0.375": 0.004338069287499551,
+       "0.250-0.375_std_over_frames": 0.004619992525772462,
+       "0.375-0.500": 0.0006482722981470741,
+       "0.375-0.500_std_over_frames": 0.000478108937174257,
+       "0.500-0.600": 0.00023554082144983113,
+       "0.500-0.600_std_over_frames": 0.00014727881594392745,
+       "0.600-0.710": 0.0001803805345035572,
+       "0.600-0.710_std_over_frames": 0.00012291685429673195,
+       "0.710-1.000": 9.616389690092075e-05,
+       "0.710-1.000_std_over_frames": 7.565043789809784e-05,
+       "hf_gt_0.25": 0.005498426838500934,
+       "hf_gt_0.25_std_over_frames": 0.005220170243203276,
+       "hf_gt_0.375": 0.001160357551001383,
+       "hf_gt_0.375_std_over_frames": 0.0007714012220461432
+      }
+     }
+    },
+    "building_facade": {
+     "roi_xyxy_active": [
+      850,
+      0,
+      2500,
+      420
+     ],
+     "samples": 27,
+     "metrics": {
+      "frame": 585.0,
+      "frame_std_over_frames": 350.4996433664377,
+      "t_s": 9.844666666666667,
+      "t_s_std_over_frames": 5.898341719249322,
+      "pixels": 693000.0,
+      "pixels_std_over_frames": 0.0,
+      "luma_mean": 79.17993127037572,
+      "luma_mean_std_over_frames": 5.822177971789836,
+      "luma_std": 43.07987624899568,
+      "luma_std_std_over_frames": 1.3503353010412915,
+      "gradient": {
+       "mean": 7.592590279049343,
+       "mean_std_over_frames": 0.6949309562249083,
+       "p50": 3.6416131567071983,
+       "p50_std_over_frames": 0.6293337074203169,
+       "p90": 20.46586545308431,
+       "p90_std_over_frames": 2.1257222145361867,
+       "p95": 28.562569088406033,
+       "p95_std_over_frames": 2.748150102141962,
+       "p99": 45.51128472222222,
+       "p99_std_over_frames": 3.365228481641856,
+       "max": 86.95705187762225,
+       "max_std_over_frames": 4.701141489064356
+      },
+      "local_contrast_8x8": 14.08460345091643,
+      "local_contrast_8x8_std_over_frames": 1.0606108521902067,
+      "radial_bands": {
+       "0.000-0.125": 0.8708436091740926,
+       "0.000-0.125_std_over_frames": 0.026393432433607374,
+       "0.125-0.250": 0.10175567837776961,
+       "0.125-0.250_std_over_frames": 0.01848001851422589,
+       "0.250-0.375": 0.022750644754894352,
+       "0.250-0.375_std_over_frames": 0.006947985521404232,
+       "0.375-0.500": 0.002921628903735567,
+       "0.375-0.500_std_over_frames": 0.0011564033372331959,
+       "0.500-0.600": 0.000735369349260711,
+       "0.500-0.600_std_over_frames": 0.0002754704725079413,
+       "0.600-0.710": 0.0008637405839248526,
+       "0.600-0.710_std_over_frames": 0.0005238081079620773,
+       "0.710-1.000": 0.00012932613551836566,
+       "0.710-1.000_std_over_frames": 6.486259921628699e-05,
+       "hf_gt_0.25": 0.02740070972733385,
+       "hf_gt_0.25_std_over_frames": 0.008777929444895034,
+       "hf_gt_0.375": 0.004650064972439496,
+       "hf_gt_0.375_std_over_frames": 0.0019447153656825802
+      }
+     }
+    },
+    "vehicle_body": {
+     "roi_xyxy_active": [
+      0,
+      560,
+      900,
+      1000
+     ],
+     "samples": 27,
+     "metrics": {
+      "frame": 585.0,
+      "frame_std_over_frames": 350.4996433664377,
+      "t_s": 9.844666666666667,
+      "t_s_std_over_frames": 5.898341719249322,
+      "pixels": 396000.0,
+      "pixels_std_over_frames": 0.0,
+      "luma_mean": 68.58226646090534,
+      "luma_mean_std_over_frames": 24.130889722581205,
+      "luma_std": 32.92479723401547,
+      "luma_std_std_over_frames": 4.515406915458448,
+      "gradient": {
+       "mean": 3.062714382454201,
+       "mean_std_over_frames": 0.9154325574996444,
+       "p50": 0.9531590320445873,
+       "p50_std_over_frames": 0.40689302281692696,
+       "p90": 8.470872508154976,
+       "p90_std_over_frames": 3.060177878072321,
+       "p95": 14.172610618450024,
+       "p95_std_over_frames": 4.1991028159305825,
+       "p99": 28.249313990275066,
+       "p99_std_over_frames": 4.535184731214171,
+       "max": 83.76329195940936,
+       "max_std_over_frames": 11.756707421516895
+      },
+      "local_contrast_8x8": 6.192204086868851,
+      "local_contrast_8x8_std_over_frames": 1.6434422900695826,
+      "radial_bands": {
+       "0.000-0.125": 0.9746659353927329,
+       "0.000-0.125_std_over_frames": 0.009026406720213024,
+       "0.125-0.250": 0.021400186526416627,
+       "0.125-0.250_std_over_frames": 0.007522623806630682,
+       "0.250-0.375": 0.0033045225772420288,
+       "0.250-0.375_std_over_frames": 0.0014473899638858504,
+       "0.375-0.500": 0.0003544624449676593,
+       "0.375-0.500_std_over_frames": 0.00013308940783624923,
+       "0.500-0.600": 0.00012572886542464538,
+       "0.500-0.600_std_over_frames": 3.984508326687305e-05,
+       "0.600-0.710": 0.00011238101554530051,
+       "0.600-0.710_std_over_frames": 5.375053419901877e-05,
+       "0.710-1.000": 3.679201519709615e-05,
+       "0.710-1.000_std_over_frames": 1.5048514796705348e-05,
+       "hf_gt_0.25": 0.00393388691837673,
+       "hf_gt_0.25_std_over_frames": 0.0015784408979889497,
+       "hf_gt_0.375": 0.0006293643411347013,
+       "hf_gt_0.375_std_over_frames": 0.00020178113450777587
+      }
+     }
+    }
+   },
+   "decoder_stderr_lines": 0,
+   "ffmpeg_rc": 0,
+   "elapsed_s": 36.1,
+   "active_resolution": [
+    2736,
+    1539
+   ],
+   "capture_and_content_note": "Active content gray after exact crop (y=254 from raw 2736x2064; no resampling). Values describe the whole iPad display stream output including HEVC capture compression at ~5.2-5.3 Mbit/s, not the 6573 GPU output in isolation. 27 samples every 45 frames (~0.76 s)."
+  },
+  "C": {
+   "label": "day_tidemark_architecture",
+   "hevc_file": "iq008_stream/live3_clean.hevc",
+   "decoded_frames": 1193,
+   "detail_samples_every_n_frames": 45,
+   "samples": 27,
+   "decoded_minus_rtp_aus": 0,
+   "global": {
+    "luma_mean": 123.99939282608568,
+    "luma_std": 63.28658820382971,
+    "gradient_mean": 4.063661707772149,
+    "gradient_mean_p50_p90_p95_p99": [
+     0.7179546665262293,
+     12.697618731745967,
+     21.14357128849736,
+     40.327056602195455
+    ],
+    "local_contrast_8x8": 7.2988523377312555,
+    "radial_band_fraction_mean": {
+     "0.000-0.125": 0.9732674713487979,
+     "0.125-0.250": 0.018917914204023504,
+     "0.250-0.375": 0.006015699581001644,
+     "0.375-0.500": 0.0011185203372776785,
+     "0.500-0.600": 0.00027026889573015205,
+     "0.600-0.710": 0.00027919263488406106,
+     "0.710-1.000": 0.00013085949615709036,
+     "hf_gt_0.25": 0.007814540945050626,
+     "hf_gt_0.375": 0.001798841364048982
+    }
+   },
+   "rois": {
+    "building_facade": {
+     "roi_xyxy_active": [
+      0,
+      80,
+      1000,
+      520
+     ],
+     "samples": 27,
+     "metrics": {
+      "frame": 585.0,
+      "frame_std_over_frames": 350.4996433664377,
+      "t_s": 9.791,
+      "t_s_std_over_frames": 5.866273212816414,
+      "pixels": 440000.0,
+      "pixels_std_over_frames": 0.0,
+      "luma_mean": 96.92527239057239,
+      "luma_mean_std_over_frames": 0.6659170854990922,
+      "luma_std": 37.71188727219577,
+      "luma_std_std_over_frames": 0.05181035354340527,
+      "gradient": {
+       "mean": 4.334446960025364,
+       "mean_std_over_frames": 0.05013678443474225,
+       "p50": 1.1136623753441706,
+       "p50_std_over_frames": 0.022291025763124334,
+       "p90": 12.911176575554741,
+       "p90_std_over_frames": 0.29758297953980356,
+       "p95": 20.17501965275517,
+       "p95_std_over_frames": 0.3133772274971624,
+       "p99": 36.94987289993851,
+       "p99_std_over_frames": 0.30644196514535854,
+       "max": 93.1262777822989,
+       "max_std_over_frames": 2.2144283137851164
+      },
+      "local_contrast_8x8": 8.035439261683711,
+      "local_contrast_8x8_std_over_frames": 0.08518165463723894,
+      "radial_bands": {
+       "0.000-0.125": 0.949228635540715,
+       "0.000-0.125_std_over_frames": 0.0007865909675205867,
+       "0.125-0.250": 0.03785425562549521,
+       "0.125-0.250_std_over_frames": 0.0004579524330262385,
+       "0.250-0.375": 0.010489414549536176,
+       "0.250-0.375_std_over_frames": 0.00022262057469221063,
+       "0.375-0.500": 0.0013589471863168809,
+       "0.375-0.500_std_over_frames": 6.9374797917721e-05,
+       "0.500-0.600": 0.00036721509941681116,
+       "0.500-0.600_std_over_frames": 1.1690309329196328e-05,
+       "0.600-0.710": 0.0006292156392225513,
+       "0.600-0.710_std_over_frames": 4.096704569422113e-05,
+       "0.710-1.000": 7.230205436051754e-05,
+       "0.710-1.000_std_over_frames": 6.584257453292476e-06,
+       "hf_gt_0.25": 0.012917094528852936,
+       "hf_gt_0.25_std_over_frames": 0.00034300356537188346,
+       "hf_gt_0.375": 0.002427679979316761,
+       "hf_gt_0.375_std_over_frames": 0.0001243374533486879
+      }
+     }
+    },
+    "vegetation_shrubs": {
+     "roi_xyxy_active": [
+      1700,
+      330,
+      2650,
+      1050
+     ],
+     "samples": 27,
+     "metrics": {
+      "frame": 585.0,
+      "frame_std_over_frames": 350.4996433664377,
+      "t_s": 9.791,
+      "t_s_std_over_frames": 5.866273212816414,
+      "pixels": 684000.0,
+      "pixels_std_over_frames": 0.0,
+      "luma_mean": 87.2845086636344,
+      "luma_mean_std_over_frames": 0.507782739462741,
+      "luma_std": 51.391442936002335,
+      "luma_std_std_over_frames": 0.1309792320186258,
+      "gradient": {
+       "mean": 9.504557150381583,
+       "mean_std_over_frames": 0.11319400111536139,
+       "p50": 4.800528137772171,
+       "p50_std_over_frames": 0.10239249508456143,
+       "p90": 26.325286088166415,
+       "p90_std_over_frames": 0.4437429929818871,
+       "p95": 34.047757113421405,
+       "p95_std_over_frames": 0.6293441866795002,
+       "p99": 49.029734434904874,
+       "p99_std_over_frames": 0.9710886483778904,
+       "max": 95.5444643938983,
+       "max_std_over_frames": 4.783828396022952
+      },
+      "local_contrast_8x8": 15.19932746887207,
+      "local_contrast_8x8_std_over_frames": 0.16662618816168484,
+      "radial_bands": {
+       "0.000-0.125": 0.7139539144657276,
+       "0.000-0.125_std_over_frames": 0.005451739550730663,
+       "0.125-0.250": 0.19707809223069084,
+       "0.125-0.250_std_over_frames": 0.0024629398546099986,
+       "0.250-0.375": 0.0688500683064814,
+       "0.250-0.375_std_over_frames": 0.001658428467013361,
+       "0.375-0.500": 0.012067924805537419,
+       "0.375-0.500_std_over_frames": 0.000956489323775863,
+       "0.500-0.600": 0.0028909448172069257,
+       "0.500-0.600_std_over_frames": 0.0004545209065303863,
+       "0.600-0.710": 0.003122611072656043,
+       "0.600-0.710_std_over_frames": 0.000527546032442919,
+       "0.710-1.000": 0.0020353538798021705,
+       "0.710-1.000_std_over_frames": 0.0004098096789452864,
+       "hf_gt_0.25": 0.08896690288168395,
+       "hf_gt_0.25_std_over_frames": 0.003865770586911728,
+       "hf_gt_0.375": 0.020116834575202556,
+       "hf_gt_0.375_std_over_frames": 0.0023252370242740914
+      }
+     }
+    },
+    "sidewalk_pavement": {
+     "roi_xyxy_active": [
+      100,
+      950,
+      1300,
+      1500
+     ],
+     "samples": 27,
+     "metrics": {
+      "frame": 585.0,
+      "frame_std_over_frames": 350.4996433664377,
+      "t_s": 9.791,
+      "t_s_std_over_frames": 5.866273212816414,
+      "pixels": 660000.0,
+      "pixels_std_over_frames": 0.0,
+      "luma_mean": 179.72575112233443,
+      "luma_mean_std_over_frames": 0.4366082324141494,
+      "luma_std": 22.927985946571294,
+      "luma_std_std_over_frames": 0.4278094876611282,
+      "gradient": {
+       "mean": 1.7628707179316767,
+       "mean_std_over_frames": 0.027763687306199637,
+       "p50": 0.7071067690849304,
+       "p50_std_over_frames": 0.0,
+       "p90": 3.9592353856122053,
+       "p90_std_over_frames": 0.09818552311716316,
+       "p95": 6.977884698797156,
+       "p95_std_over_frames": 0.14861687125649758,
+       "p99": 20.960926055908203,
+       "p99_std_over_frames": 0.6859737911647464,
+       "max": 66.09145030268917,
+       "max_std_over_frames": 2.658622968816084
+      },
+      "local_contrast_8x8": 3.561499012841119,
+      "local_contrast_8x8_std_over_frames": 0.06425038898885262,
+      "radial_bands": {
+       "0.000-0.125": 0.9436568441214385,
+       "0.000-0.125_std_over_frames": 0.0023350549229559526,
+       "0.125-0.250": 0.046575686583916344,
+       "0.125-0.250_std_over_frames": 0.0017504343180768764,
+       "0.250-0.375": 0.008244572241825086,
+       "0.250-0.375_std_over_frames": 0.0005191649935715934,
+       "0.375-0.500": 0.0008460483794031596,
+       "0.375-0.500_std_over_frames": 8.234461657963054e-05,
+       "0.500-0.600": 0.0002922524748740856,
+       "0.500-0.600_std_over_frames": 2.6795919536684992e-05,
+       "0.600-0.710": 0.00027774825759007836,
+       "0.600-0.710_std_over_frames": 2.6581177793989965e-05,
+       "0.710-1.000": 0.00010682226881423655,
+       "0.710-1.000_std_over_frames": 1.0773269258846041e-05,
+       "hf_gt_0.25": 0.009767443622506646,
+       "hf_gt_0.25_std_over_frames": 0.000651644209072754,
+       "hf_gt_0.375": 0.0015228713806815601,
+       "hf_gt_0.375_std_over_frames": 0.00014042378603414048
+      }
+     }
+    }
+   },
+   "decoder_stderr_lines": 0,
+   "ffmpeg_rc": 0,
+   "elapsed_s": 34.7,
+   "active_resolution": [
+    2736,
+    1539
+   ],
+   "capture_and_content_note": "Active content gray after exact crop (y=254 from raw 2736x2064; no resampling). Values describe the whole iPad display stream output including HEVC capture compression at ~5.2-5.3 Mbit/s, not the 6573 GPU output in isolation. 27 samples every 45 frames (~0.76 s)."
+  }
+ },
+ "frequency_units": "Cycles per 1080p-equivalent pixel (full-scale radial bands): fx=(cycles/sample)*(W/1920), fy=(cycles/sample)*(H/1080); native active width 2736 gives Nyquist 0.7125 cyc/1080p-px. Bands up to 1.0 are retained for comparability; content above 0.7125 is not representable by the 2736-px active width.",
+ "note": "ROIs are in upright active-frame coordinates (x,y,x,y), after 180-degree rotation of raw HEVC. Frequency-band energy fractions are normalized to total AC power; high-frequency energy fraction >0.25/0.375 cyc/1080p-px quantifies fine detail. These are scene-dependent display-capture measurements, not a quality-gain test."
+}

@@ -1,0 +1,72 @@
+{
+ "audit": "IQ-AUDIT-012",
+ "measurement_class": "static_source_audit_read_only",
+ "source_commit": "80f8918",
+ "no_code_change": true,
+ "title": "Existing iOS capture/diagnostic paths evaluated for pre-VT HEVC availability",
+ "paths": {
+  "liveSnapshot": {
+   "file": "ios/Pylux/Bridge/VideoDecoder.m",
+   "lines": "13163, 1196-1197, 1907+",
+   "pre_or_post_vt": "post-VT",
+   "compressed_hevc": false,
+   "complete_access_units": false,
+   "frame_id": false,
+   "pts": false,
+   "no_app_change_activation": "px.liveSnapshot=1 (opt-in; default 0)",
+   "affects_production": false,
+   "evidence": "PXWriteLiveSnapshot((CVPixelBufferRef)imageBuffer) writes decoded JPEG from VT output; not AU bytes."
+  },
+  "PXCaptureSrcMeta6473": {
+   "file": "VideoDecoder.m",
+   "lines": "13159, 10319+",
+   "pre_or_post_vt": "post-VT",
+   "compressed_hevc": false,
+   "complete_access_units": false,
+   "frame_id": true,
+   "pts": false,
+   "no_app_change_activation": "automatic metadata sample (f0-f2 + every 120th decoded frame)",
+   "affects_production": false,
+   "evidence": "captures decoded buffer format/attachments, not bitstream."
+  },
+  "streamDiag": {
+   "file": "VideoDecoder.m",
+   "lines": "10158-10205, 13717, 10834",
+   "pre_or_post_vt": "at feedSample, metadata only",
+   "compressed_hevc": false,
+   "complete_access_units": false,
+   "frame_id": false,
+   "pts": false,
+   "no_app_change_activation": "px.streamDiag=1 (default 0)",
+   "affects_production": false,
+   "evidence": "PXStreamDiagPacket counts bytes/key/lost and timing/bitrate metadata; explicitly no bitstream or pixel export."
+  },
+  "PXStreamDiagPacket_logging": {
+   "lines": "13683-13685, 13775-13776",
+   "pre_or_post_vt": "feedSample",
+   "compressed_hevc": false,
+   "complete_access_units": false,
+   "note": "logs size/lost/recovered for first 3 and every 300th AU; no file dump; no frame bytes."
+  },
+  "dec.frameCallback": {
+   "lines": "13170-13171",
+   "pre_or_post_vt": "post-VT",
+   "compressed_hevc": false,
+   "complete_access_units": false,
+   "frame_id": true,
+   "pts": true,
+   "note": "optional decoded CVPixelBuffer callback, if set by caller; not raw HEVC."
+  },
+  "debug/testPattern/freeze": {
+   "lines": "5793-5802, 13179-13234, 13236+",
+   "pre_or_post_vt": "post-VT (renderer)",
+   "compressed_hevc": false,
+   "note": "diagnostic only; freeze=0/testPattern=0 production; no AU dump."
+  },
+  "saved core-device display stream": {
+   "note": "IQ-009/010 used CoreDevice display stream of iPad screen, which is post-render/post-display and not pre-VT; not raw PS5 bitstream."
+  }
+ },
+ "source_scan_result": "No existing write-to-file/dump of raw HEVC access units was found in the iOS feedSample path or elsewhere in ios/Pylux/Bridge/VideoDecoder.m; existing files are metadata/live JPEG/decoded-frame diagnostics only.",
+ "pre_vt_existing_dump": "NOT_AVAILABLE_WITHOUT_APP_CHANGE"
+}

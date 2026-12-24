@@ -1,0 +1,85 @@
+{
+ "audit": "IQ-AUDIT-006",
+ "measurement_class": "signal (P010 output chroma plane + internal linear RGB; no colorimetric reference target)",
+ "chroma_plane": {
+  "format": "P010 x420 biplanar, 10-bit codes, interleaved Cb/Cr (even=Cb, odd=Cr assumption per x420 layout)",
+  "shape": [
+   769,
+   4096
+  ],
+  "cb_stats_codes": {
+   "mean": 503.5740422712465,
+   "std": 16.18448131021135,
+   "min": 428.0,
+   "max": 551.0,
+   "p0.1": 433.0,
+   "p1": 451.0,
+   "p5": 472.0,
+   "p50": 506.0,
+   "p95": 523.0,
+   "p99": 526.0,
+   "p99.9": 535.0
+  },
+  "cr_stats_codes": {
+   "mean": 512.9118238399777,
+   "std": 6.670280212966832,
+   "min": 482.0,
+   "max": 563.0,
+   "p0.1": 496.0,
+   "p1": 503.0,
+   "p5": 505.0,
+   "p50": 512.0,
+   "p95": 522.0,
+   "p99": 546.0,
+   "p99.9": 553.0
+  },
+  "cb_mean_minus_neutral": -8.42596435546875,
+  "cr_mean_minus_neutral": 0.91180419921875,
+  "cb_std_vs_512": 16.184480667114258,
+  "cr_std_vs_512": 6.6702799797058105,
+  "cb_cr_rms_about_neutral": [
+   18.246484756469727,
+   6.732314586639404
+  ],
+  "fraction_within_2_codes": {
+   "cb": 0.11411637253987324,
+   "cr": 0.4050086914800648
+  },
+  "fraction_within_10_codes": {
+   "cb": 0.5408004538989808,
+   "cr": 0.949641773937745
+  },
+  "cb_codes_range": [
+   428.0,
+   551.0
+  ],
+  "cr_codes_range": [
+   482.0,
+   563.0
+  ]
+ },
+ "rgb_color_bias_proxy": {
+  "rgb_means_linear_1000nit": [
+   0.04961296170949936,
+   0.05090218037366867,
+   0.04654721915721893
+  ],
+  "rgb_mean_ratio_r_g": 0.9746726155281067,
+  "rgb_mean_ratio_b_g": 0.9144445061683655,
+  "sat_linear_mean": 0.3377329409122467,
+  "sat_linear_p95": 0.748630166053772,
+  "note": "no ground-truth color target; bias proxies only, not a color-accuracy measurement"
+ },
+ "chroma_siting": {
+  "source_stream": "PS5 live SPS VUI chroma_loc_info_present_flag=0 -> Left siting; 6573 px_yuv_to_rgba_lin chromaPhaseFix=1 shifts chroma +0.5 luma px",
+  "p010_output": "px_store_p010_neutral derives chroma from 2x2 even/even average (1336x769 -> Cb/Cr interleaved plane); output P010 tagged BT.2020/PQ/ITU_R_2020",
+  "measured_siting_error": null,
+  "note": "Siting correctness cannot be proven without a known pattern/ground truth; metadata/code-path description only; no siting defect observed in signal integrity check"
+ },
+ "p010_vs_final16_chroma_error": {
+  "cb_mean_abs_codes": 0.3881972134113312,
+  "cr_mean_abs_codes": 0.3641580045223236,
+  "cb_p95_abs_codes": 0.63958740234375,
+  "cr_p95_abs_codes": 0.500244140625
+ }
+}

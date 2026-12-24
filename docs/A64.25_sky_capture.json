@@ -1,0 +1,54 @@
+{
+ "started": "2026-12-24 02:00:15",
+ "prefs_before": {
+  "px.chromaPhaseFix": true,
+  "px.freeze": false,
+  "px.a61Minimal": true,
+  "px.scalerMode": 1,
+  "px.hdrLinear": true
+ },
+ "prefs_frozen": {
+  "px.chromaPhaseFix": true,
+  "px.freeze": true,
+  "px.a61Minimal": true,
+  "px.scalerMode": 1,
+  "px.hdrLinear": true
+ },
+ "shot_sdr": "D:\\a64data\\chroma_audit\\sky\\frozen_screenshot.png",
+ "shotmeta_ok": true,
+ "shotmeta": {
+  "fmt": 2,
+  "w": 2732,
+  "pitch": 5504,
+  "h": 1537,
+  "cpitch": 5504
+ },
+ "shotY_bytes": 8459648,
+ "shotC_bytes": 4232576,
+ "shot_sdr2": "D:\\a64data\\chroma_audit\\sky\\frozen_screenshot2.png",
+ "perf_frozen": {
+  "rP50": 8.38374998420477,
+  "rP95": 8.798624970950186,
+  "rP99": 8.896291721612215,
+  "edrCur": 3.903486728668213,
+  "scrPot": 16,
+  "bright": 0.75,
+  "refMode": 1,
+  "srcP50": 51.878173828125,
+  "srcP90": 158.879638671875,
+  "srcP99": 181.3180694580078,
+  "srcP999": 186.50253295898438,
+  "srcPct203": 0,
+  "hdrLin": 1,
+  "linActive": 1,
+  "chromaPhaseFix": null
+ },
+ "prefs_after": {
+  "px.chromaPhaseFix": true,
+  "px.freeze": false,
+  "px.a61Minimal": true,
+  "px.scalerMode": 1,
+  "px.hdrLinear": true
+ },
+ "finished": "2026-12-24 02:02:08"
+}

@@ -1,0 +1,557 @@
+{
+ "audit": "IQ-AUDIT-009",
+ "measurement_class": "display_capture_domain (HUD/text overlay from CoreDevice iPad display stream; SDR display capture, NOT HDR/4K reference)",
+ "hud_roi_upright_xyxy_active": [
+  260,
+  1170,
+  760,
+  1320
+ ],
+ "hud_roi_method": "wide bottom-left screen band covering entire prompt including button icons and text as it slides left; raw HEVC 180-rotated ROI rotated back for measurement",
+ "raw_crop_params": {
+  "x": 1976,
+  "y": 473,
+  "w": 500,
+  "h": 150,
+  "note": "full-frame coordinates in raw HEVC (active content y offset 254); equivalent upright active ROI [260,1170,760,1320]"
+ },
+ "detector": "fraction of ROI pixels with luma > 215 exceeds 0.01 for at least 2 consecutive frames",
+ "clips": {
+  "B": {
+   "label": "day_city_street_hud",
+   "frames": 1186,
+   "fps_rtp": 59.423069690473504,
+   "decoder_stderr_lines": 0,
+   "ffmpeg_rc": 0,
+   "presence_intervals_strict_gt0.01": [
+    {
+     "start_frame": 448,
+     "end_frame": 970,
+     "start_s": 7.539,
+     "end_s": 16.324,
+     "duration_s": 8.801
+    }
+   ],
+   "presence_intervals_sensitive_gt0.005": [
+    {
+     "start_frame": 446,
+     "end_frame": 972,
+     "start_s": 7.506,
+     "end_s": 16.357,
+     "duration_s": 8.869
+    }
+   ],
+   "presence_main_interval": {
+    "start_frame": 448,
+    "end_frame": 970,
+    "start_s": 7.539,
+    "end_s": 16.324,
+    "duration_s": 8.801
+   },
+   "presence_fraction_of_clip": 0.44097807757166946,
+   "features_during_presence": {
+    "luma_mean": {
+     "mean": 69.61530295202427,
+     "min": 65.93399810791016,
+     "max": 78.9618911743164,
+     "std": 2.0989225273055876
+    },
+    "luma_std": {
+     "mean": 37.27541850948881,
+     "min": 34.021141052246094,
+     "max": 39.07968521118164,
+     "std": 1.3306335584008067
+    },
+    "luma_p99": {
+     "mean": 221.04971319311665,
+     "min": 217.0,
+     "max": 222.0,
+     "std": 0.6951174391869968
+    },
+    "luma_max": {
+     "mean": 239.62332695984705,
+     "min": 235.0,
+     "max": 249.0,
+     "std": 2.6715681014398114
+    },
+    "bright200_frac": {
+     "mean": 0.032890809432759724,
+     "min": 0.017706666666666666,
+     "max": 0.03697333333333333,
+     "std": 0.004267998607431375
+    },
+    "bright215_frac": {
+     "mean": 0.019944321223709364,
+     "min": 0.01216,
+     "max": 0.02368,
+     "std": 0.0023480518983846834
+    },
+    "gradient_mean": {
+     "mean": 4.140801566964582,
+     "min": 2.5996639728546143,
+     "max": 4.725727558135986,
+     "std": 0.33185296239439444
+    },
+    "local_contrast_8x8": {
+     "mean": 11.746758939659163,
+     "min": 7.72747802734375,
+     "max": 12.788926124572754,
+     "std": 0.6180293703578625
+    }
+   },
+   "t10_reference": {
+    "frame": 594,
+    "t_s": 9.9961,
+    "luma_mean": 71.0114517211914,
+    "luma_std": 35.91928482055664,
+    "luma_p99": 222.0,
+    "luma_max": 238.0,
+    "bright200_frac": 0.036866666666666666,
+    "bright215_frac": 0.022333333333333334,
+    "gradient_mean": 4.586605548858643,
+    "local_contrast_8x8": 12.239206314086914,
+    "bright200_count": 2765,
+    "bright_centroid_upright_xy": [
+     222.9,
+     83.8
+    ],
+    "bright_bbox_upright_xyxy": [
+     76,
+     65,
+     362,
+     103
+    ]
+   },
+   "slide_tracking_bright200_centroid_upright_x_at_seconds": {
+    "8": 226.9,
+    "9": 222.7,
+    "10": 222.9,
+    "11": 222.8,
+    "12": 172.9,
+    "13": 153.4,
+    "14": 154.8,
+    "15": 154.8,
+    "16": 154.1
+   },
+   "interpretation": "HUD prompt EINBRECHEN (triangle + shield + text) appears ~7.5-7.8 s(7.54 s strict, 7.51 s sensitive), remains through ~16.3-16.4 s (16.32 strict, 16.36 sensitive), gone by 16.45 s (full-band check). It is not screen-fixed: after ~11.8 s it shifts left ~70 px and down ~38 px in active pixels (bright-pixel centroid upright ROI x 223->153, y 84->122 from t=10 to t=13 s, then holds until vanish), consistent with a world/camera-linked interaction prompt. During presence gradient_mean is ~4.1 codes vs ~0.4-1.7 outside; bright-pixel fraction >215 is ~2.0% of ROI (1.7-2.3%) vs ~0 outside.",
+   "readability": {
+    "crop_1to1": "out/quality_audit/iq009/crops/hud_prompt_B_t12s_1to1.png",
+    "crop_region_active_xyxy": [
+     260,
+     1190,
+     760,
+     1300
+    ],
+    "text_region_in_crop_xyxy": [
+     180,
+     40,
+     370,
+     105
+    ],
+    "visual": "EINBRECHEN fully legible in 1:1 crop at t=12s (sharp white glyph edges with dark outline over asphalt); button icons triangle/shield distinct",
+    "text_region_bright_fraction_gt180_at_t12": 0.1032,
+    "text_region_max_luma_at_t12": 237,
+    "roi_gradient_mean_t10": 4.586605548858643,
+    "note": "native 2736x1539 active stream; prompt height ~25-30 px text glyphs; legibility measured from 1:1 crop, no OCR performed",
+    "crop_1to1_repo_relative": "out/quality_audit/iq009/crops/hud_prompt_B_t12s_1to1.png"
+   },
+   "series_1s": [
+    {
+     "frame": 0,
+     "t_s": 0.0,
+     "luma_mean": 145.2911834716797,
+     "luma_std": 15.224952697753906,
+     "luma_p99": 213.0,
+     "luma_max": 224.0,
+     "bright200_frac": 0.03089333333333333,
+     "bright215_frac": 0.0008933333333333333,
+     "gradient_mean": 1.6679328680038452,
+     "local_contrast_8x8": 4.447657585144043,
+     "bright200_count": 2317,
+     "bright_centroid_upright_xy": [
+      422.2,
+      8.1
+     ],
+     "bright_bbox_upright_xyxy": [
+      297,
+      0,
+      494,
+      23
+     ]
+    },
+    {
+     "frame": 59,
+     "t_s": 0.9929,
+     "luma_mean": 133.7529754638672,
+     "luma_std": 10.510822296142578,
+     "luma_p99": 155.0,
+     "luma_max": 174.0,
+     "bright200_frac": 0.0,
+     "bright215_frac": 0.0,
+     "gradient_mean": 3.6411614418029785,
+     "local_contrast_8x8": 7.509944915771484,
+     "bright200_count": 0,
+     "bright_centroid_upright_xy": null,
+     "bright_bbox_upright_xyxy": null
+    },
+    {
+     "frame": 119,
+     "t_s": 2.0026,
+     "luma_mean": 131.6421661376953,
+     "luma_std": 12.102396965026855,
+     "luma_p99": 156.0,
+     "luma_max": 185.0,
+     "bright200_frac": 0.0,
+     "bright215_frac": 0.0,
+     "gradient_mean": 4.547613859176636,
+     "local_contrast_8x8": 9.370739936828613,
+     "bright200_count": 0,
+     "bright_centroid_upright_xy": null,
+     "bright_bbox_upright_xyxy": null
+    },
+    {
+     "frame": 178,
+     "t_s": 2.9955,
+     "luma_mean": 136.6015167236328,
+     "luma_std": 7.982080459594727,
+     "luma_p99": 155.0,
+     "luma_max": 181.0,
+     "bright200_frac": 0.0,
+     "bright215_frac": 0.0,
+     "gradient_mean": 2.496394991874695,
+     "local_contrast_8x8": 5.525561332702637,
+     "bright200_count": 0,
+     "bright_centroid_upright_xy": null,
+     "bright_bbox_upright_xyxy": null
+    },
+    {
+     "frame": 238,
+     "t_s": 4.0052,
+     "luma_mean": 139.33384704589844,
+     "luma_std": 9.618692398071289,
+     "luma_p99": 162.0,
+     "luma_max": 185.0,
+     "bright200_frac": 0.0,
+     "bright215_frac": 0.0,
+     "gradient_mean": 2.8277177810668945,
+     "local_contrast_8x8": 6.400364398956299,
+     "bright200_count": 0,
+     "bright_centroid_upright_xy": null,
+     "bright_bbox_upright_xyxy": null
+    },
+    {
+     "frame": 297,
+     "t_s": 4.9981,
+     "luma_mean": 68.58080291748047,
+     "luma_std": 28.98915672302246,
+     "luma_p99": 156.0,
+     "luma_max": 187.0,
+     "bright200_frac": 0.0,
+     "bright215_frac": 0.0,
+     "gradient_mean": 1.5389404892921448,
+     "local_contrast_8x8": 4.666117191314697,
+     "bright200_count": 0,
+     "bright_centroid_upright_xy": null,
+     "bright_bbox_upright_xyxy": null
+    },
+    {
+     "frame": 357,
+     "t_s": 6.0078,
+     "luma_mean": 42.573211669921875,
+     "luma_std": 31.024917602539062,
+     "luma_p99": 112.0,
+     "luma_max": 122.0,
+     "bright200_frac": 0.0,
+     "bright215_frac": 0.0,
+     "gradient_mean": 1.6671072840690613,
+     "local_contrast_8x8": 5.643036842346191,
+     "bright200_count": 0,
+     "bright_centroid_upright_xy": null,
+     "bright_bbox_upright_xyxy": null
+    },
+    {
+     "frame": 416,
+     "t_s": 7.0006,
+     "luma_mean": 112.62275695800781,
+     "luma_std": 12.521429061889648,
+     "luma_p99": 138.0,
+     "luma_max": 144.0,
+     "bright200_frac": 0.0,
+     "bright215_frac": 0.0,
+     "gradient_mean": 0.3820630609989166,
+     "local_contrast_8x8": 1.3096187114715576,
+     "bright200_count": 0,
+     "bright_centroid_upright_xy": null,
+     "bright_bbox_upright_xyxy": null
+    },
+    {
+     "frame": 475,
+     "t_s": 7.9935,
+     "luma_mean": 71.00274658203125,
+     "luma_std": 35.98121643066406,
+     "luma_p99": 221.0,
+     "luma_max": 240.0,
+     "bright200_frac": 0.035866666666666665,
+     "bright215_frac": 0.021533333333333335,
+     "gradient_mean": 3.728853225708008,
+     "local_contrast_8x8": 10.603568077087402,
+     "bright200_count": 2690,
+     "bright_centroid_upright_xy": [
+      226.9,
+      81.9
+     ],
+     "bright_bbox_upright_xyxy": [
+      80,
+      63,
+      366,
+      101
+     ]
+    },
+    {
+     "frame": 535,
+     "t_s": 9.0032,
+     "luma_mean": 70.99916076660156,
+     "luma_std": 35.94805145263672,
+     "luma_p99": 221.0,
+     "luma_max": 235.0,
+     "bright200_frac": 0.036866666666666666,
+     "bright215_frac": 0.022346666666666667,
+     "gradient_mean": 4.407045483589172,
+     "local_contrast_8x8": 11.960850715637207,
+     "bright200_count": 2765,
+     "bright_centroid_upright_xy": [
+      222.7,
+      83.7
+     ],
+     "bright_bbox_upright_xyxy": [
+      76,
+      65,
+      362,
+      103
+     ]
+    },
+    {
+     "frame": 594,
+     "t_s": 9.9961,
+     "luma_mean": 71.0114517211914,
+     "luma_std": 35.91928482055664,
+     "luma_p99": 222.0,
+     "luma_max": 238.0,
+     "bright200_frac": 0.036866666666666666,
+     "bright215_frac": 0.022333333333333334,
+     "gradient_mean": 4.586605548858643,
+     "local_contrast_8x8": 12.239206314086914,
+     "bright200_count": 2765,
+     "bright_centroid_upright_xy": [
+      222.9,
+      83.8
+     ],
+     "bright_bbox_upright_xyxy": [
+      76,
+      65,
+      362,
+      103
+     ]
+    },
+    {
+     "frame": 654,
+     "t_s": 11.0058,
+     "luma_mean": 70.89737701416016,
+     "luma_std": 35.967811584472656,
+     "luma_p99": 222.0,
+     "luma_max": 237.0,
+     "bright200_frac": 0.036893333333333334,
+     "bright215_frac": 0.02236,
+     "gradient_mean": 4.640445709228516,
+     "local_contrast_8x8": 12.324122428894043,
+     "bright200_count": 2767,
+     "bright_centroid_upright_xy": [
+      222.8,
+      83.8
+     ],
+     "bright_bbox_upright_xyxy": [
+      76,
+      65,
+      362,
+      103
+     ]
+    },
+    {
+     "frame": 713,
+     "t_s": 11.9987,
+     "luma_mean": 69.60923767089844,
+     "luma_std": 36.61759948730469,
+     "luma_p99": 221.0,
+     "luma_max": 242.0,
+     "bright200_frac": 0.03605333333333333,
+     "bright215_frac": 0.02,
+     "gradient_mean": 4.116842269897461,
+     "local_contrast_8x8": 11.75748348236084,
+     "bright200_count": 2704,
+     "bright_centroid_upright_xy": [
+      172.9,
+      108.2
+     ],
+     "bright_bbox_upright_xyxy": [
+      28,
+      89,
+      314,
+      127
+     ]
+    },
+    {
+     "frame": 772,
+     "t_s": 12.9916,
+     "luma_mean": 67.78131866455078,
+     "luma_std": 38.605552673339844,
+     "luma_p99": 220.0,
+     "luma_max": 242.0,
+     "bright200_frac": 0.028786666666666665,
+     "bright215_frac": 0.01692,
+     "gradient_mean": 3.8787609338760376,
+     "local_contrast_8x8": 11.563652038574219,
+     "bright200_count": 2159,
+     "bright_centroid_upright_xy": [
+      153.4,
+      122.0
+     ],
+     "bright_bbox_upright_xyxy": [
+      0,
+      104,
+      259,
+      140
+     ]
+    },
+    {
+     "frame": 832,
+     "t_s": 14.0013,
+     "luma_mean": 67.50768280029297,
+     "luma_std": 38.619388580322266,
+     "luma_p99": 221.0,
+     "luma_max": 241.0,
+     "bright200_frac": 0.028186666666666665,
+     "bright215_frac": 0.01748,
+     "gradient_mean": 3.9921493530273438,
+     "local_contrast_8x8": 11.63135051727295,
+     "bright200_count": 2114,
+     "bright_centroid_upright_xy": [
+      154.8,
+      122.2
+     ],
+     "bright_bbox_upright_xyxy": [
+      0,
+      105,
+      258,
+      140
+     ]
+    },
+    {
+     "frame": 891,
+     "t_s": 14.9942,
+     "luma_mean": 67.58294677734375,
+     "luma_std": 38.61040496826172,
+     "luma_p99": 221.0,
+     "luma_max": 240.0,
+     "bright200_frac": 0.028173333333333335,
+     "bright215_frac": 0.017506666666666667,
+     "gradient_mean": 4.056326389312744,
+     "local_contrast_8x8": 11.708674430847168,
+     "bright200_count": 2113,
+     "bright_centroid_upright_xy": [
+      154.8,
+      122.2
+     ],
+     "bright_bbox_upright_xyxy": [
+      0,
+      105,
+      258,
+      140
+     ]
+    },
+    {
+     "frame": 951,
+     "t_s": 16.0039,
+     "luma_mean": 67.75724029541016,
+     "luma_std": 38.53509521484375,
+     "luma_p99": 221.0,
+     "luma_max": 237.0,
+     "bright200_frac": 0.02776,
+     "bright215_frac": 0.017986666666666668,
+     "gradient_mean": 4.010262846946716,
+     "local_contrast_8x8": 11.646441459655762,
+     "bright200_count": 2082,
+     "bright_centroid_upright_xy": [
+      154.1,
+      123.2
+     ],
+     "bright_bbox_upright_xyxy": [
+      0,
+      107,
+      256,
+      140
+     ]
+    },
+    {
+     "frame": 1010,
+     "t_s": 16.9968,
+     "luma_mean": 36.38951873779297,
+     "luma_std": 21.087862014770508,
+     "luma_p99": 120.0,
+     "luma_max": 138.0,
+     "bright200_frac": 0.0,
+     "bright215_frac": 0.0,
+     "gradient_mean": 0.6152191758155823,
+     "local_contrast_8x8": 1.924444556236267,
+     "bright200_count": 0,
+     "bright_centroid_upright_xy": null,
+     "bright_bbox_upright_xyxy": null
+    },
+    {
+     "frame": 1070,
+     "t_s": 18.0065,
+     "luma_mean": 37.1219482421875,
+     "luma_std": 19.06734848022461,
+     "luma_p99": 78.0,
+     "luma_max": 84.0,
+     "bright200_frac": 0.0,
+     "bright215_frac": 0.0,
+     "gradient_mean": 1.556316316127777,
+     "local_contrast_8x8": 4.862723350524902,
+     "bright200_count": 0,
+     "bright_centroid_upright_xy": null,
+     "bright_bbox_upright_xyxy": null
+    },
+    {
+     "frame": 1129,
+     "t_s": 18.9994,
+     "luma_mean": 36.95406723022461,
+     "luma_std": 20.218677520751953,
+     "luma_p99": 77.0,
+     "luma_max": 83.0,
+     "bright200_frac": 0.0,
+     "bright215_frac": 0.0,
+     "gradient_mean": 1.075567901134491,
+     "local_contrast_8x8": 3.635986566543579,
+     "bright200_count": 0,
+     "bright_centroid_upright_xy": null,
+     "bright_bbox_upright_xyxy": null
+    }
+   ]
+  },
+  "A": {
+   "label": "day_park_palms_grass",
+   "hud_detected": false,
+   "note": "no HUD/text overlay observed in contact sheets or sampled frames"
+  },
+  "C": {
+   "label": "day_tidemark_architecture",
+   "hud_detected": false,
+   "note": "no HUD/text overlay observed in contact sheets or sampled frames"
+  }
+ },
+ "recordit_comparison": {
+  "recordit": "No comparable EINBRECHEN prompt appears in the three RecordIt clips (night, day waterfront, city street) in the sampled frames; RecordIt active content is 1280x720 vs display stream 2736x1539 (2.1375x linear / 4.57x pixel area). No identical-scene RecordIt HUD exists, so no numeric cross-capture HUD readability comparison is possible.",
+  "display_stream_evidence_crop": "out/quality_audit/iq009/crops/hud_prompt_B_t12s_1to1.png",
+  "display_stream_roi_overlays": "out/quality_audit/iq009/crops/rois_{A,B,C}.jpg"
+ }
+}

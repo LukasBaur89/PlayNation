@@ -1,0 +1,22 @@
+OLD V1 20261221 step 8000 dev240 mae 0.012483 rel 0.0320 | dev12 check mae 0.012460 rel 0.0324
+OLD V1 20261222 step 8000 dev240 mae 0.012555 rel 0.0264 | dev12 check mae 0.012533 rel 0.0267
+OLD V1 20261223 step 8000 dev240 mae 0.012476 rel 0.0325 | dev12 check mae 0.012453 rel 0.0329
+OLD V2 20261221 step 8000 dev240 mae 0.012089 rel 0.0625 | dev12 check mae 0.012058 rel 0.0635
+OLD V2 20261222 step 8000 dev240 mae 0.012099 rel 0.0618 | dev12 check mae 0.012067 rel 0.0628
+OLD V2 20261223 step 8000 dev240 mae 0.012049 rel 0.0656 | dev12 check mae 0.012015 rel 0.0669
+NEW V2 20261221 step 21250 dev240 mae 0.011952 rel 0.0732
+NEW V2 20261222 step 22750 dev240 mae 0.011952 rel 0.0732
+NEW V2 20261223 step 18500 dev240 mae 0.011935 rel 0.0745
+Traceback (most recent call last):
+  File "/mnt/e/pxplay/work/pylux-repo/tools/A64Train/eval_a64_23_compare.py", line 101, in <module>
+    main()
+  File "/mnt/e/pxplay/work/pylux-repo/tools/A64Train/eval_a64_23_compare.py", line 75, in main
+    Xb, Tb, binfo = T23.load_groups(T23.BLIND_GROUPS, 'cpu', 12); bnames = [b['group'] for b in binfo]
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/mnt/e/pxplay/work/pylux-repo/tools/A64Train/train_a64_23.py", line 79, in load_groups
+    a = np.load(p / ('input_%03d.npy' % i)); b = np.load(p / ('target_%03d.npy' % i))
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/root/venvs/a64/lib/python3.12/site-packages/numpy/lib/_npyio_impl.py", line 454, in load
+    fid = stack.enter_context(open(os.fspath(file), "rb"))
+                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/mnt/d/a64data/materialized_new/live_hdr_firework_390/input_000.npy'

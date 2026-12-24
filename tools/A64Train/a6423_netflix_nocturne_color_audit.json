@@ -1,0 +1,590 @@
+{
+ "source": "netflix_nocturne",
+ "group_id": "netflix_nocturne",
+ "combo": "A64.23 60-frame combo = 5 windows x 12, interleaved order (k outer, window inner)",
+ "windows": [
+  4000,
+  6500,
+  9000,
+  22000,
+  26000
+ ],
+ "stride": 4,
+ "fps": 30.0,
+ "frame_order_source_frames": [
+  4000,
+  6500,
+  9000,
+  22000,
+  26000,
+  4004,
+  6504,
+  9004,
+  22004,
+  26004,
+  4008,
+  6508,
+  9008,
+  22008,
+  26008,
+  4012,
+  6512,
+  9012,
+  22012,
+  26012,
+  4016,
+  6516,
+  9016,
+  22016,
+  26016,
+  4020,
+  6520,
+  9020,
+  22020,
+  26020,
+  4024,
+  6524,
+  9024,
+  22024,
+  26024,
+  4028,
+  6528,
+  9028,
+  22028,
+  26028,
+  4032,
+  6532,
+  9032,
+  22032,
+  26032,
+  4036,
+  6536,
+  9036,
+  22036,
+  26036,
+  4040,
+  6540,
+  9040,
+  22040,
+  26040,
+  4044,
+  6544,
+  9044,
+  22044,
+  26044
+ ],
+ "conversion": "P3-D65/PQ -> linear P3->BT.2020 -> PQ OETF",
+ "frame_stats": {
+  "min": 7.309558895940427e-07,
+  "max": 0.8887317180633545,
+  "frac0_max": 1.366383744855967e-06,
+  "frac1_max": 0.0,
+  "per_frame_mean": [
+   0.5079,
+   0.44014,
+   0.24013,
+   0.22404,
+   0.27241,
+   0.50791,
+   0.44058,
+   0.24066,
+   0.22463,
+   0.27499,
+   0.5076,
+   0.44107,
+   0.24134,
+   0.22517,
+   0.27779,
+   0.50728,
+   0.4412,
+   0.24221,
+   0.22551,
+   0.27751,
+   0.50713,
+   0.4409,
+   0.24318,
+   0.22567,
+   0.28145,
+   0.50728,
+   0.44081,
+   0.24415,
+   0.22564,
+   0.28079,
+   0.50766,
+   0.44072,
+   0.24507,
+   0.22544,
+   0.28943,
+   0.50802,
+   0.44057,
+   0.24581,
+   0.22531,
+   0.29696,
+   0.50824,
+   0.44082,
+   0.24638,
+   0.22534,
+   0.30224,
+   0.50835,
+   0.44117,
+   0.24688,
+   0.22575,
+   0.30472,
+   0.50828,
+   0.52826,
+   0.24738,
+   0.2258,
+   0.31145,
+   0.50821,
+   0.5285,
+   0.24794,
+   0.22558,
+   0.31392
+  ],
+  "clamp_neg_px": 120,
+  "clamp_hi_px": 0,
+  "total_px": 1492992000,
+  "mean": 0.3446212813258171,
+  "combo_luma_diffs_first": [
+   0.14228,
+   0.24973,
+   0.16083,
+   0.14024,
+   0.24832,
+   0.14201,
+   0.24938,
+   0.16124,
+   0.14023,
+   0.24591,
+   0.14168,
+   0.249
+  ],
+  "combo_luma_diff_min": 0.07659
+ },
+ "files": [
+  {
+   "index": 4000,
+   "file": "nocturne_120fps_s01e04_vdm_hdr_p3d65_pq_20180307_02_3840x2160_dovi_4000nit_0004000.exr",
+   "location": "existing_F",
+   "bytes": 49801340,
+   "sha256": "4bf20434534e5fac92651b2875f92e0aeed107b7a6f6dd2e67da7ddabd43c17a"
+  },
+  {
+   "index": 6500,
+   "file": "0006500.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "a9c68f105128b849bf7db34135433245cd25d4115f301a0da3ca0000969646eb"
+  },
+  {
+   "index": 9000,
+   "file": "0009000.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "56b67ccbf749e32008c9cc2664d9c4ee2560c5800c1b72586a54fbb9587f929c"
+  },
+  {
+   "index": 22000,
+   "file": "0022000.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "3c1d572112d357914d1305cefe00fa85ddfb8e59b48cbaff6360accaacf021a7"
+  },
+  {
+   "index": 26000,
+   "file": "0026000.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "f260c15f6adf5c5906c860b10bb4536001dc98c4481cfa6451078613296e6a50"
+  },
+  {
+   "index": 4004,
+   "file": "nocturne_120fps_s01e04_vdm_hdr_p3d65_pq_20180307_02_3840x2160_dovi_4000nit_0004004.exr",
+   "location": "existing_F",
+   "bytes": 49801340,
+   "sha256": "e2a144ec5c00e784c40fde82dd6ded9d1aafc765a71f5f27315e4282dfeacc55"
+  },
+  {
+   "index": 6504,
+   "file": "0006504.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "d42a3704c1e0bd0a34a05f8dc893c64815fe1d18dc8123230558c5f1ef7ef349"
+  },
+  {
+   "index": 9004,
+   "file": "0009004.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "7ba97d46530ff1e168391319686e851c8fe8d9a17ce6ccb4960eab566ed78a20"
+  },
+  {
+   "index": 22004,
+   "file": "0022004.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "b923eaab9c06bcbbcec459a9cb45ff87070aa3cd4996a88ea3be686672936c5d"
+  },
+  {
+   "index": 26004,
+   "file": "0026004.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "d277f70ef2c8e741e8d587efe3239bb2e5c7c97797b817bcb288367d700fc513"
+  },
+  {
+   "index": 4008,
+   "file": "nocturne_120fps_s01e04_vdm_hdr_p3d65_pq_20180307_02_3840x2160_dovi_4000nit_0004008.exr",
+   "location": "existing_F",
+   "bytes": 49801340,
+   "sha256": "61c2eb0f24fcf41904696aa093b7c32763b01a7928b14cedbee74d39c3eb5a4c"
+  },
+  {
+   "index": 6508,
+   "file": "0006508.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "f363c5219ec7d231c961c53d8801b9c6760948d85a48cccb6bdf4426ba427923"
+  },
+  {
+   "index": 9008,
+   "file": "0009008.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "8d88ad2676efcdc87ac64e87d775fb84871910a89404603e76ac18fe9ad0e551"
+  },
+  {
+   "index": 22008,
+   "file": "0022008.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "df5a9e8de14e308132b8fff469eaaae90a4bae073515fff5a9c29b47964d709b"
+  },
+  {
+   "index": 26008,
+   "file": "0026008.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "454f2d9b7e0654b70d88861c4cfcf677d8a57034f08d44ef59a02eecf80d733d"
+  },
+  {
+   "index": 4012,
+   "file": "nocturne_120fps_s01e04_vdm_hdr_p3d65_pq_20180307_02_3840x2160_dovi_4000nit_0004012.exr",
+   "location": "existing_F",
+   "bytes": 49801340,
+   "sha256": "0c09d3df858984a472522fe1acac79f6ff698ba8c0f3fbe808e95321db12d07b"
+  },
+  {
+   "index": 6512,
+   "file": "0006512.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "e8991859bdf3bed752e445fbfce475a9801fb8f1bbc7bd46d307b2ae9a775244"
+  },
+  {
+   "index": 9012,
+   "file": "0009012.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "9372c8f4357f5c107347ea3c76c3ae1a505635a7dabf424666895112c8517798"
+  },
+  {
+   "index": 22012,
+   "file": "0022012.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "965e1a26c5837ce0d960c7719f000fc42018f0851a81aa699955b745f1bfcadd"
+  },
+  {
+   "index": 26012,
+   "file": "0026012.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "65125afef2630ae782f9375ad63dad12e1f2bb8cbe0b7e766bfb8f9fc9303c71"
+  },
+  {
+   "index": 4016,
+   "file": "nocturne_120fps_s01e04_vdm_hdr_p3d65_pq_20180307_02_3840x2160_dovi_4000nit_0004016.exr",
+   "location": "existing_F",
+   "bytes": 49801340,
+   "sha256": "cf69ad5aa8102eb26122a6f9429228feba352bb048405029ec3860fedc666066"
+  },
+  {
+   "index": 6516,
+   "file": "0006516.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "0f891e4d12446faa7eabc69e819d62c2d9544a7691b850f6c51a805fe0ca28af"
+  },
+  {
+   "index": 9016,
+   "file": "0009016.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "c7282c248f64ee0f6dea82e3ad761c7cbfff96ad18a5a37b92ddb7db8bfd42c7"
+  },
+  {
+   "index": 22016,
+   "file": "0022016.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "6c4bdaa408fe9cc30b7ec7e7d5d867eeb61b54ff5f79a911fff291b2452ce20e"
+  },
+  {
+   "index": 26016,
+   "file": "0026016.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "805e165940923b130efce61890c64faaa09d0ce0ced8008a148cf4f05ae67a13"
+  },
+  {
+   "index": 4020,
+   "file": "nocturne_120fps_s01e04_vdm_hdr_p3d65_pq_20180307_02_3840x2160_dovi_4000nit_0004020.exr",
+   "location": "existing_F",
+   "bytes": 49801340,
+   "sha256": "15fe667a6896de43b1b2ba4caa1f4dea33eaaeeb9244d93e4a5164c2ad56553b"
+  },
+  {
+   "index": 6520,
+   "file": "0006520.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "4f2dc087ae68e4c7e6e2bb9297bf5922114f90c173b44f25b3fe3aa332e7744e"
+  },
+  {
+   "index": 9020,
+   "file": "0009020.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "99498dda03ddebf7206e7323a7e100da9efbb00ebafb4665cc65f7fbd6ab5423"
+  },
+  {
+   "index": 22020,
+   "file": "0022020.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "991e6c0d48c7f393c69c93411b11e5dbf5860eece9609846e3c8c7d3436c6a29"
+  },
+  {
+   "index": 26020,
+   "file": "0026020.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "7fdf7177cfd242c4dba8334713130222611274e9bf7d642950354340371c53a8"
+  },
+  {
+   "index": 4024,
+   "file": "nocturne_120fps_s01e04_vdm_hdr_p3d65_pq_20180307_02_3840x2160_dovi_4000nit_0004024.exr",
+   "location": "existing_F",
+   "bytes": 49801340,
+   "sha256": "3ed48275824943638a9b08afa5f6ad2ac1c76ec9c4143c6055929d13e2802804"
+  },
+  {
+   "index": 6524,
+   "file": "0006524.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "0793757fb752a61d582a2fa29e24cc63cb610b58dadd535a21ccb82ae9169837"
+  },
+  {
+   "index": 9024,
+   "file": "0009024.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "2b2b63b8a89ea22e39f586f5d8a7228888af8a175def1aa2de41dee5c6dac322"
+  },
+  {
+   "index": 22024,
+   "file": "0022024.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "8a5c88c2d42ea0d297f6949575817b5713157be3f1a3be454d1ab44dce74be6b"
+  },
+  {
+   "index": 26024,
+   "file": "0026024.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "26fa05b6a2844bea5e7c4c911c221a2ee40c5198e6cf370897a94c130cf68a89"
+  },
+  {
+   "index": 4028,
+   "file": "nocturne_120fps_s01e04_vdm_hdr_p3d65_pq_20180307_02_3840x2160_dovi_4000nit_0004028.exr",
+   "location": "existing_F",
+   "bytes": 49801340,
+   "sha256": "5d094c222982a8fbe30dfa8b0132325854ed757eb20e512d298d2949b80a485c"
+  },
+  {
+   "index": 6528,
+   "file": "0006528.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "823fb0cc18e3019ed12948e0fa17218539925e406c712cc983fd3d82dae63cf6"
+  },
+  {
+   "index": 9028,
+   "file": "0009028.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "27603e5138b1f66e78d6f29f26d32fee6f6297d43b92164be3988e675b4fcd82"
+  },
+  {
+   "index": 22028,
+   "file": "0022028.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "6dff0ea02cebdd756d98cb854878a03e8fcd7372c0dea73ab2e91968134e3030"
+  },
+  {
+   "index": 26028,
+   "file": "0026028.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "0730e45566e4cd084dac579774e8b18b1a87afc9def72d05a92efb1538fd8f53"
+  },
+  {
+   "index": 4032,
+   "file": "nocturne_120fps_s01e04_vdm_hdr_p3d65_pq_20180307_02_3840x2160_dovi_4000nit_0004032.exr",
+   "location": "existing_F",
+   "bytes": 49801340,
+   "sha256": "08aa13dfc9914a62c5d5509aacacc3e998b616240abaa9cfed8e482a9690f071"
+  },
+  {
+   "index": 6532,
+   "file": "0006532.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "038de912258c6504c0c66ecd1affbaecafeb850e4cf336c1a0bde024526aa3c9"
+  },
+  {
+   "index": 9032,
+   "file": "0009032.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "fd44de3dcf7c678f654ac79b785bc25a3ef9744faadf5897c980bf36b6dd7fa8"
+  },
+  {
+   "index": 22032,
+   "file": "0022032.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "f39e3dc64c9b5566bf8b86105b997135d40f8af4dd7e47889c620a41fc385f37"
+  },
+  {
+   "index": 26032,
+   "file": "0026032.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "b3c4a940f651ad04f20ffdf2a5d9b02e59737bca0fc3dd63dfcb224dc123476d"
+  },
+  {
+   "index": 4036,
+   "file": "nocturne_120fps_s01e04_vdm_hdr_p3d65_pq_20180307_02_3840x2160_dovi_4000nit_0004036.exr",
+   "location": "existing_F",
+   "bytes": 49801340,
+   "sha256": "82732b89c8f8ef741395e4bdfdf3ac3982cb388e1e0385cc0bbfedf4b73df873"
+  },
+  {
+   "index": 6536,
+   "file": "0006536.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "5ef9c7be6054193a169817f7d29d7d00474fa03f8e43a68ab056d5f3786f4e0c"
+  },
+  {
+   "index": 9036,
+   "file": "0009036.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "7e2d0e605fdf2e0f03855f4f3e1852cfc9cf4b3bda836e095ecda705b9db9d0e"
+  },
+  {
+   "index": 22036,
+   "file": "0022036.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "4225760889f8bbc1a02fc81ef386bc249ea5cc2c491db1f4717b0608b5f6fa4d"
+  },
+  {
+   "index": 26036,
+   "file": "0026036.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "d8340f1a4024cd12c9259dde5f3da6d41ea32952bcebb4fd8935dc9964e163c4"
+  },
+  {
+   "index": 4040,
+   "file": "nocturne_120fps_s01e04_vdm_hdr_p3d65_pq_20180307_02_3840x2160_dovi_4000nit_0004040.exr",
+   "location": "existing_F",
+   "bytes": 49801340,
+   "sha256": "6fc82d8af1484b0a130e9494d5b3d2f69adaa2695ffd377528eb3a7adf42e706"
+  },
+  {
+   "index": 6540,
+   "file": "0006540.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "9c7a330f79bdc632440cbfda1be3e2c4ffc7bd2012e7dffc218bb49bf0cfaa3e"
+  },
+  {
+   "index": 9040,
+   "file": "0009040.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "96784d60023b9c38c806de6f033a8cb009d287d6051594a2af0b88a72e9a6464"
+  },
+  {
+   "index": 22040,
+   "file": "0022040.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "b37d94de8e68aa34b70237b5d2c194420d8d94ebc33452eb5abe00b760df2145"
+  },
+  {
+   "index": 26040,
+   "file": "0026040.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "3fb9fba5d8c283e4b30d2b5dc1e99227adae2a37bf9682086e59b37a1b24790f"
+  },
+  {
+   "index": 4044,
+   "file": "nocturne_120fps_s01e04_vdm_hdr_p3d65_pq_20180307_02_3840x2160_dovi_4000nit_0004044.exr",
+   "location": "existing_F",
+   "bytes": 49801340,
+   "sha256": "1b4dcfa35dee0d2ff7c6426305be278fcb852846c34ea26f239c06bf133b24e8"
+  },
+  {
+   "index": 6544,
+   "file": "0006544.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "2b90f02a4260a62f6dd9eb6ee593a24fbf861077e731f6eaeb01fc6f6274e82f"
+  },
+  {
+   "index": 9044,
+   "file": "0009044.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "2303d9cfa1284d4c66706a3e9536b283cb5f0749cd0307b8deae79976b087198"
+  },
+  {
+   "index": 22044,
+   "file": "0022044.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "87568cbdd3d962043b637e8d8a3546b094c4a370be10108e1f48a845a1001b96"
+  },
+  {
+   "index": 26044,
+   "file": "0026044.exr",
+   "location": "new_D",
+   "bytes": 49801340,
+   "sha256": "831f991c0248c27cd0110e9bea09f72dc1e1919c112b216d63995182f03b1ffd"
+  }
+ ],
+ "output": "/mnt/d/a64data/tmp_regen/a6423/netflix_nocturne_combo.rgb",
+ "output_bytes": 2985984000,
+ "output_sha256": "787629c8d0b1ce5baecfff424e7720979f9ee3ff0b525f7932b8c52e8fbc2bc8",
+ "duration_s": 463.5
+}

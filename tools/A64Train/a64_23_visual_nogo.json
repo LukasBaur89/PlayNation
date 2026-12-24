@@ -1,0 +1,89 @@
+{
+  "build": "A64.23 Preview 6582 (official GitHub CI, LukasBaur89/PlayNation run 51412564187)",
+  "model": "A64ResidualV2 V2 Seed 20261223 Step 18500, MLProgram FLOAT16 [1,5,540,960]->[1,4,540,960], weight.bin sha256 e94020200eacb6fd27312f25392d0dd16432247926011e21ac29603baa50763c",
+  "official_unsigned_ipa_sha256": "f2a4b12beeb17c5f6b9bef2c89a44b14cd7c1be42d5f2db73f238431681bdf38",
+  "official_signed_ipa_sha256": "365240e7be1417aace61a97333eb0e86b08c61d60bac4d25fdd1e8d057cb5ac4",
+  "user_observation_verbatim_de": "bild schaerfer aber kuenstlich ueberschaerft, feine strukturen verschwunden, flimmern bei bewegung, ghosting, objecte haben helle/dunkle saeume, details wirken unruhig, es wirkt sehr unnatuerlich",
+  "wlan_observation": {
+    "date": "2026-12-23 20:26:44-20:28:08 local",
+    "profile": "A64-Testprofil (px.a64Mode=1, hdrLinear=0, floatMid=0, a61Minimal=0, tempScaler=0, magicDenoiseOut=0, refine=0, detailAmt=0, texSpatialEnabled=0, texTemporalEnabled=0, piperOnA46=0, scalerMode=1, renderScalePct=100, freeze=0)",
+    "screenshots": 8,
+    "duration_s": 84,
+    "a64_applied_start": 6631,
+    "a64_applied_end": 9357,
+    "a64_applied_delta": 2726,
+    "a64_bypass_busy": 0,
+    "a64_bypass_err": 0,
+    "nonfinite_frames": 0,
+    "over33_start": 58,
+    "over33_end": 69,
+    "over33_total_ratio": 0.007375,
+    "totalP50_ms_range": [27.76, 27.96],
+    "totalP95_ms_range": [31.34, 31.39],
+    "totalP99_ms_range": [32.76, 33.16],
+    "inferP50_ms_range": [13.46, 13.52],
+    "inferP95_ms_range": [14.02, 14.04],
+    "rP50_ms_range": [10.2, 10.7],
+    "rP95_ms_range": [13.1, 13.4],
+    "uniqProc_range": [30.98, 34.98],
+    "decFps_range": [58.9, 60.9],
+    "thermal": 0,
+    "memory_mb_range": [301.5, 314.3],
+    "a64_tail_bin_bytes": 106760
+  },
+  "own_visual_findings_from_wlan_crops": [
+    "Vegetation/Gras/Baeume fleckig, malerisch/waechsern, feine Blatt-/Zweigstrukturen durch grobe Klumpen ersetzt",
+    "Figuren: Haut/Haare waechsern/plastikartig, blockige/posterisierte Flecken, helle/dunkle Kanten bzw. Doppelkonturen an Haaren/Schultern/Kleidung",
+    "Gelaender: Moire/Doppellinien (Geisterkanten); Wasser verschmiert/posterisiert, Reflexe instabil; helle/dunkle Saeume an Gelaender/Gehwegkanten; Schatten fleckig",
+    "Gesamteindruck: hochfrequente krisselige Ueberschaerfung, dunkle/fleckige Schatten, unnatuerlich",
+    "Flimmern/Ghosting in Bewegung aus 5-13s-Standbildern nicht sauber isolierbar, aber Doppelkonturen/Moire + Nutzer-Livebericht stuetzen es"
+  ],
+  "chatgpt_verdict": {
+    "decision": "VISUAL_NO_GO",
+    "summary": "A64.23 V2 Step 18500 ist in der aktuellen Form visuell gescheitert; 6582 nicht weiter als Preview verwenden; 6572 als Produktionsstand wiederherstellen; 6582 als reproduzierbaren Fehlerstand archivieren.",
+    "suspected_causes_priority": [
+      "zu aggressives Luma-Residual (+-0.12 entspricht ca. +-90 Codewerten bei 10 Bit; kein konservativer Guard)",
+      "fehlende räumliche Confidence-/Detailmaske (Modell veraendert auch bereits gute Strukturen)",
+      "fehlende zeitliche Stabilitaet/Temporalitaet im Training (frameweise unabhaengige Residuals -> Flimmern/Ghosting)",
+      "Trainingsziel/Datenverteilung (MAE-Optimierung, 60-Frame-Fenster, zu wenig Bewegung/Vegetation/Wasser/Gelaender/Haut; Nocturne +2.6% als Warnsignal)",
+      "C=24-Kapazitaet nicht nachgewiesenermassen Ursache; nicht zuerst erhoehen"
+    ],
+    "a64_24_priorities": [
+      "Residual deutlich konservativer: Limit +-0.015 bis +-0.02 statt +-0.12; Original-Luma bei Unsicherheit erhalten; keine automatische Kantenverstaerkung",
+      "Confidence-/Detailmaske (nicht einfache Kantenmaske): bei guten Details gegen 0, an Kanten Halo verhindern, bei Bewegung/Verdeckung konservativ",
+      "Temporale Konsistenz als Trainingsziel: benachbarte Frames, bewegte Objekte/Kameraschwenks, Motion-/Warp-Konsistenz, Occlusion/Disocclusion (kein blindes Residual-Copy -> Ghosting)",
+      "Verlustfunktion: Luma-Rekonstruktion + Gradienten-/Kantenerhalt + Texturerhalt + temporale Konsistenz + Strafe fuer unnoetig grosse Residuals",
+      "Trainingsdaten: mehr Kamerabewegung, Vegetation im Wind, Wasser/Reflexionen, feine Gelaender/Zaeune, Figuren mit Haaren/Kleidung, Schatten/ferne Texturen; Nocturne als Holdout-Gate behalten",
+      "Nicht zuerst: C erhoehen, weitere Shader-Schaerfung, Magic Denoise als Reparatur, GAN/Perceptual-Loss vor zeitlicher Stabilitaet, weitere Trainingsschritte auf demselben Datensatz ohne Zielaenderung"
+    ],
+    "next_steps_approved": [
+      "6582 beenden, 6572 + Produktions-Prefs wiederherstellen, Spatial aktiv/A64 aus pruefen",
+      "Offizielle 6582-IPA/SHA/weight/a64_tail/GitHub-Run und 8 Screenshots/Crops als visuellen Fehlerbericht archivieren",
+      "A64.23 V2 Step 18500 als VISUAL_NO_GO markieren; keine weiteren A64.23 Trainings/Builds/Installationen",
+      "A64.24 nur Planung/offline Residual-Diagnose; kein GPU-Training ohne Freigabe"
+    ],
+    "acceptance_gates_a64_24": [
+      "feine Texturen nicht verschwunden",
+      "Vegetation natuerlich, keine Wachsklumpen",
+      "Haut/Haare ohne Posterisation",
+      "Gelaender ohne Halos/Doppelkonturen",
+      "Wasser ohne kuenstliche Verschmierung",
+      "Bewegung ohne sichtbares Shimmering",
+      "kein Ghosting/Nachbilder",
+      "Gesamtbild natuerlich und sichtbar besser als 6572",
+      "kein relevanter Performance-Rueckschritt"
+    ]
+  },
+  "restored_state": {
+    "version": "6572",
+    "stream_ok": true,
+    "rP50": 8.477,
+    "rP95": 8.995,
+    "rP99": 9.035,
+    "uniqProc": 29.983,
+    "decFps": 59.967,
+    "thermal": 0,
+    "memMB": 246.5,
+    "prefs": {"px.a64Mode": false, "px.hdrLinear": true, "px.floatMid": false, "px.a61Minimal": true, "px.tempScaler": true, "px.magicDenoiseOut": 0.75, "px.refine": 0.3, "px.detailAmt": 0.3, "px.texSpatialEnabled": 0, "px.texTemporalEnabled": 0, "px.piperOnA46": 0, "px.scalerMode": 1, "px.freeze": false}
+  }
+}

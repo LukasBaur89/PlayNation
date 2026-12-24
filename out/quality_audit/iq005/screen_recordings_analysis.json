@@ -1,0 +1,98 @@
+{
+ "scene1_night_recordit.mp4": {
+  "file": "/mnt/f/a64data/iq005_input/screen_recordings/scene1_night_recordit.mp4",
+  "thumb_size": [
+   128,
+   96
+  ],
+  "samples": 217,
+  "active_rows_frac": [
+   0.125,
+   0.875
+  ],
+  "active_bbox_1to1_approx": [
+   0,
+   120,
+   1280,
+   720
+  ],
+  "mean_rgb_0_255": [
+   38.724815368652344,
+   31.44417953491211,
+   22.975961685180664
+  ],
+  "mean_luma_0_255": 32.380645751953125,
+  "luma_p5_p50_p95_p99": [
+   1.066999912261963,
+   23.069400787353516,
+   96.9654769897461,
+   135.44467163085938
+  ],
+  "frame_diff_mean_abs_luma": 13.03268814086914,
+  "color_note": "SDR BT.709/sRGB 8-bit screen recording of the iPad Remote Play display; brightness/gamma are display-capture artifacts (per user: video looks brighter than real stream) - not usable for HDR/nits/color calibration."
+ },
+ "scene2_day_waterfront_recordit.mp4": {
+  "file": "/mnt/f/a64data/iq005_input/screen_recordings/scene2_day_waterfront_recordit.mp4",
+  "thumb_size": [
+   128,
+   96
+  ],
+  "samples": 397,
+  "active_rows_frac": [
+   0.11458333333333333,
+   0.875
+  ],
+  "active_bbox_1to1_approx": [
+   0,
+   110,
+   1280,
+   730
+  ],
+  "mean_rgb_0_255": [
+   107.07563781738281,
+   111.73265838623047,
+   99.78506469726562
+  ],
+  "mean_luma_0_255": 109.87996673583984,
+  "luma_p5_p50_p95_p99": [
+   27.58588981628418,
+   101.18659973144531,
+   201.6337890625,
+   211.85560607910156
+  ],
+  "frame_diff_mean_abs_luma": 17.625932693481445,
+  "color_note": "SDR BT.709/sRGB 8-bit screen recording of the iPad Remote Play display; brightness/gamma are display-capture artifacts (per user: video looks brighter than real stream) - not usable for HDR/nits/color calibration."
+ },
+ "scene3_city_street_recordit.mp4": {
+  "file": "/mnt/f/a64data/iq005_input/screen_recordings/scene3_city_street_recordit.mp4",
+  "thumb_size": [
+   128,
+   96
+  ],
+  "samples": 227,
+  "active_rows_frac": [
+   0.11458333333333333,
+   0.875
+  ],
+  "active_bbox_1to1_approx": [
+   0,
+   110,
+   1280,
+   730
+  ],
+  "mean_rgb_0_255": [
+   90.9979476928711,
+   89.84258270263672,
+   84.45586395263672
+  ],
+  "mean_luma_0_255": 89.69929504394531,
+  "luma_p5_p50_p95_p99": [
+   18.00400161743164,
+   78.80339813232422,
+   192.31980895996094,
+   208.85560607910156
+  ],
+  "frame_diff_mean_abs_luma": 17.53524398803711,
+  "color_note": "SDR BT.709/sRGB 8-bit screen recording of the iPad Remote Play display; brightness/gamma are display-capture artifacts (per user: video looks brighter than real stream) - not usable for HDR/nits/color calibration."
+ }
+}

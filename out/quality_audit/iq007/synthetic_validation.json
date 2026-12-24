@@ -1,0 +1,115 @@
+{
+ "audit": "IQ-AUDIT-007",
+ "purpose": "synthetic tool validation ONLY \u2014 proves evaluator mechanics; NOT a real quality-gain claim",
+ "synthetic_pair": {
+  "ref": "C:\\Users\\Tt89\\AppData\\Local\\Temp\\iq007_syn_p0rqyyf4\\syn_ref.mp4",
+  "cap": "C:\\Users\\Tt89\\AppData\\Local\\Temp\\iq007_syn_p0rqyyf4\\syn_cap.mp4",
+  "grid": [
+   320,
+   180
+  ],
+  "cap_offset_s": 0.4,
+  "cap_degradation": "3x3 blur + noise sigma 0.006 + R*1.05+0.02/G*0.99/B*0.98",
+  "note": "SDR BT.709 synthetic clips; temporary files removed after run"
+ },
+ "unit_checks": {
+  "color_roundtrip": {
+   "smpte2084": {
+    "max_abs_err": 7.309559025783966e-07,
+    "pass": true,
+    "tolerance": 1e-05
+   },
+   "bt709": {
+    "max_abs_err": 0.0,
+    "pass": true,
+    "tolerance": 1e-05
+   },
+   "iec61966-2-1": {
+    "max_abs_err": 1.1102230246251565e-16,
+    "pass": true,
+    "tolerance": 1e-05
+   }
+  },
+  "metric_sanity": {
+   "ssim_identical": 1.0,
+   "ssim_noisy": 0.9976543279837505,
+   "psnr_identical": Infinity,
+   "psnr_noisy": 34.07815719629672,
+   "psnr_identical_is_inf": true,
+   "pass": true
+  },
+  "lpips_rule": {
+   "lpips": null,
+   "status": "NOT_MEASURED",
+   "backend": null,
+   "note": "No LPIPS backend/package/weights were available offline; no proxy is reported as LPIPS.",
+   "pass": true
+  }
+ },
+ "unit_checks_all_pass": true,
+ "evaluation_checks": {
+  "status_is_HDR_UNVERIFIED_for_SDR_synthetic": true,
+  "color_domain_is_SDR_BOTH": true,
+  "sdr_proxy_sr_evaluation_allowed_true_for_valid_SDR_pair": true,
+  "hdr_proxy_allowed_false_for_SDR": true,
+  "hdr_quality_allowed_false_for_SDR": true,
+  "ipad_pipeline_allowed_false_for_pc_proxy": true,
+  "production_not_approved": true,
+  "offset_detected_near_0_4s": true,
+  "mean_corr_high": true,
+  "psnr_finite_positive": true,
+  "ssim_between_0_and_1": true,
+  "red_bias_positive_detected": true,
+  "lpips_not_measured_not_faked": true,
+  "temporal_evaluated_frames": true
+ },
+ "evaluation_checks_all_pass": true,
+ "observed": {
+  "status": "HDR_UNVERIFIED",
+  "alignment_stats": {
+   "offset_start_s": 0.4,
+   "offset_end_s": 0.4,
+   "drift_ppm": 0.0,
+   "mean_corr": 0.998839259147644,
+   "overlap_fraction_of_ref": 0.9333
+  },
+  "detail_mean": {
+   "psnr_db": 34.86723912819437,
+   "ssim": 0.9749462962118054,
+   "hf_err_rel_ref": 0.8831914915743289,
+   "grad_energy_ratio": 1.035407487482947,
+   "edge_sharpness_ratio_top10pct": 0.836295253973958,
+   "halo_p95": 0.010929953322623956
+  },
+  "colour_mean": {
+   "rgb_mean_bias_R_codes": 22.157142751635227,
+   "rgb_mean_bias_G_codes": 1.0506028216619034,
+   "rgb_mean_bias_B_codes": -9.389229389254325,
+   "luma_bias_codes": 5.976208811158564,
+   "cb_bias_codes": -8.16702359966668,
+   "cr_bias_codes": 10.973100461465256
+  },
+  "temporal": {
+   "frames_analyzed": 6,
+   "flicker_error_mean_codes": 4.495696169883013,
+   "flicker_rel_motion": 0.1912676985219552,
+   "static_ghosting_mean_codes": 0.190154237599927,
+   "temporal_delta_corr_mean": 0.9817500710487366
+  },
+  "lpips": {
+   "lpips": null,
+   "status": "NOT_MEASURED",
+   "backend": null,
+   "note": "No LPIPS backend/package/weights were available offline; no proxy is reported as LPIPS."
+  },
+  "color_domain": "SDR_BOTH",
+  "release_flags": {
+   "sdr_proxy_sr_evaluation_allowed": true,
+   "hdr_proxy_sr_evaluation_allowed": false,
+   "hdr_quality_evaluation_allowed": false,
+   "ipad_pipeline_evaluation_allowed": false,
+   "production_training_approved": false
+  }
+ },
+ "all_pass": true
+}

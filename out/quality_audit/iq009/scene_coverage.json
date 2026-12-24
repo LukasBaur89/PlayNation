@@ -1,0 +1,110 @@
+{
+ "audit": "IQ-AUDIT-009",
+ "measurement_class": "display_capture_domain",
+ "clips": {
+  "A": {
+   "label": "day_park_palms_grass",
+   "duration_s": 19.94,
+   "scene": "Daytime palm-lined park/lawn promenade; character walking away from camera; palm trunks/grass, distant street/people, camera moving forward.",
+   "lighting": "bright daylight, hard shadows",
+   "domains": [
+    "vegetation (grass, palm fronds/trunks)",
+    "walking camera/object motion",
+    "ground/sidewalk edges",
+    "distant city/street"
+   ],
+   "hud": false,
+   "water": false,
+   "night": false
+  },
+  "B": {
+   "label": "day_city_street_hud",
+   "duration_s": 19.94,
+   "scene": "Daytime city street walk; cars/vans/parked vehicles, palm trees, high-rise facades, traffic, camera follows character; HUD prompt EINBRECHEN visible.",
+   "lighting": "bright daylight, shadows",
+   "domains": [
+    "road surface/asphalt",
+    "building facades/towers",
+    "vehicles",
+    "vegetation/palms",
+    "HUD prompt",
+    "walking camera + moving traffic/objects"
+   ],
+   "hud": true,
+   "hud_intervals_s": [
+    [
+     7.54,
+     16.32
+    ]
+   ],
+   "water": false,
+   "night": false,
+   "hud_note": "EINBRECHEN prompt appears 7.54 s and is gone by ~16.45 s (sensitive first/last pixels 7.51-16.36 s); shifts ~70 px left and ~38 px down around 11.8-13 s (not fixed-position HUD)."
+  },
+  "C": {
+   "label": "day_tidemark_architecture",
+   "duration_s": 19.95,
+   "scene": "Daytime TIDEMARK building sidewalk: concrete facade/garage/columns, purple column, shrubs, pavement/manholes; character stands nearly still; frame diff mean 0.12 codes, 94.1% consecutive pairs <0.35 codes; near-static detail reference.",
+   "lighting": "bright daylight",
+   "domains": [
+    "building facade/architecture",
+    "vegetation/shrubs",
+    "sidewalk/pavement",
+    "slight character motion"
+   ],
+   "hud": false,
+   "water": false,
+   "night": false
+  }
+ },
+ "coverage_matrix": {
+  "vegetation": {
+   "A": true,
+   "B": true,
+   "C": true
+  },
+  "road_pavement": {
+   "A": false,
+   "B": true,
+   "C": true
+  },
+  "buildings_facades": {
+   "A": false,
+   "B": true,
+   "C": true
+  },
+  "hud_text": {
+   "A": false,
+   "B": true,
+   "C": false
+  },
+  "strong_camera_motion": {
+   "A": true,
+   "B": true,
+   "C": false
+  },
+  "static_scene": {
+   "A": false,
+   "B": false,
+   "C": true
+  },
+  "water_reflections": {
+   "A": false,
+   "B": false,
+   "C": false
+  },
+  "night_lighting": {
+   "A": false,
+   "B": false,
+   "C": false
+  }
+ },
+ "gaps_for_future_targeted_capture": [
+  "night lighting / low-light vegetation (not in display-stream clips; only older RecordIt night clip and photo-mode night frame exist)",
+  "water / reflections and moving specular highlights",
+  "close-up fine natural surface/texture sequences (foliage, bark, fabric)",
+  "controlled camera pan across building facade/road markings for motion-detail reference"
+ ],
+ "gap_status": "Recommendations only; no additional capture, build, model or filter is approved automatically. Per protocol, ask ChatGPT with prefix \"$deep-research Websuche \" before any new run.",
+ "coverage_matrix_notes": "A/B/C cover daytime vegetation, street/asphalt, vehicles, building facades, strong camera motion, and a near-static architecture/pavement scene. HUD present only in B. No water, no night, no true close-up macro texture sequence."
+}

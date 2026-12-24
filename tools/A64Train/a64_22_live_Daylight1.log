@@ -1,0 +1,27 @@
+[crf-search] it=1 crf=17.00 bytes=376823 target=224000
+[crf-search] it=2 crf=21.50 bytes=204795 target=224000
+[crf-search] it=3 crf=19.25 bytes=279028 target=224000
+[crf-search] it=4 crf=20.38 bytes=238685 target=224000
+[crf-search] it=5 crf=20.94 bytes=221334 target=224000
+[crf-search] it=6 crf=20.66 bytes=229848 target=224000
+[crf-search] it=7 crf=20.80 bytes=225421 target=224000
+[crf-search] it=8 crf=20.87 bytes=223467 target=224000
+[hevc] final crf=20.87 bytes=223467 (8938.7 kbps) target=8960.0 kbps
+[ffmpeg] sizes src=74649600 yuv=74649600 ref=302334048
+[zsign] 0
+[install SpatialExport] 1 0
+[launch export] ['Process launched with pid 25478']
+[done] {"ok": true, "frame_count": 12, "bytes": 201556032} selftest=True
+[pipeline] frame 10 / 12 res_abs 0.005545 corr 0.9994
+PASS True frames 12 checks 268 alignment 12 dur 40.45 run 20261223_002351
+STATS {"stream_yprime": {"min": 0.02669091895222664, "max": 0.76255863904953, "mean": 0.5125602086385092, "std": 0.17292843014001846, "clip_low_frac": 0.0, "clip_high_frac": 0.0, "rgb_clip_any_frac": 1.7066400891632372e-05, "unique_fp16_ch0_min": 608, "top2_frac_max": 0.022503858024691358, "corr_guide_min": 0.999334990978241, "corr_guide_mean": 0.9994461337725321}, "shader_parity": {"frames_checked": 2, "a64_pre_max_abs": 1.1920928955078125e-07, "a64_pre_mean_abs": 2.6527288143896044e-09, "ship_shader_max_abs": 0.0007878541946411133, "ship_shader_mean_abs": 0.0005663923220708966, "a64_pre_factor": 1023.984375, "ship_shader_factor": 1023.0, "note": "A64-Pre-Kernel nutzt Faktor 65535/64=1023.984375 (exakte Code-Domaene, deckt sich mit Python); Shipping px_yuv_to_rgba nutzt unveraendert 1023.0 (0,1%-Naeherung, 6572 unangetastet)"}}
+OUTDIR /mnt/f/a64data/pipeline_runs/a648_20261223_002351
+
+[restore timeout] 1 TimeoutExpired
+[restore timeout] 2 TimeoutExpired
+[restore timeout] 3 TimeoutExpired
+[restore timeout] 4 TimeoutExpired
+[restore timeout] 5 TimeoutExpired
+[restore timeout] 6 TimeoutExpired
+[copied run] a648_20261223_002351
+A64_22_LIVE_DAYLIGHT1_DONE True

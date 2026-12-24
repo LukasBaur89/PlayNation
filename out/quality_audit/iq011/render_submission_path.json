@@ -1,0 +1,75 @@
+{
+ "audit": "IQ-AUDIT-011",
+ "measurement_class": "static_source_audit_read_only (no code/build/runtime change)",
+ "source_file": "ios/Pylux/Bridge/VideoDecoder.m",
+ "source_commit": "d41650a",
+ "title": "Render submission path of the active 6573 configuration (HDR linear + MetalFX Spatial + neutral P010 store)",
+ "active_configuration_evidence": {
+  "runtime_path_json": "out/quality_audit/runtime_path.json stages 4-7: a61Minimal=true skips RCAS/Detail/Denoise/EdgeAA/Refine; MetalFX Spatial input 1920x1080 RGBA16Float -> output 2732x1537 RGBA16Float, colorProcessingMode Linear; neutral store P010 2732x1537; AVSampleBufferDisplayLayer 1:1 on 2732x2048 panel.",
+  "code_path_for_10bit": "px.superRes>0 enters upscale branch line 13257; tenBit detected lines 5842-5844; magic=(superRes==3||4)&&!tenBit line 5868 -> false for HDR 10-bit, so MetalFX Spatial path (_scaler) is used.",
+  "runtime_perf_sample": "A64.24_6573_device_test perf_after: decFps 59.9648, uniqProc 29.9824, scalerMode 1, hdrLin 1, renderMs 8.796; runtime_path baseline: decFps 59.97, uniqProc 29.98, rP50 8.4 ms."
+ },
+ "path_steps": [
+  {
+   "step": 1,
+   "name": "Unique frame offer",
+   "lines": "13315-13324",
+   "detail": "Non-duplicate decoded frame gets ownerUid and is offered to PXFSRMailboxOffer with raw PTS."
+  },
+  {
+   "step": 2,
+   "name": "Mailbox / queue serialization",
+   "lines": "12476-12504",
+   "detail": "Lock PXDupOutLock; if g_fsrBusy6431 submit now via PXFSRSubmitOne, else latest pending stored in g_mboxPB (previous pending displaced -> continuity ring, g_pUniqRepl6474/g_fsDrop)."
+  },
+  {
+   "step": 3,
+   "name": "FSR submission entry (uniqProc measurement)",
+   "lines": "12401-12405",
+   "detail": "g_pUniqProc6474++ if uid!=0; dispatch_async(gPXFSRQueue, ^{ PXCreateFSRBufferAsync(input, completion); }). Serial queue com.playnation.fsr created at 12383-12389."
+  },
+  {
+   "step": 4,
+   "name": "Output size selection",
+   "lines": "12236-12263",
+   "detail": "superRes>0; multiplier 2.0 for superRes 2/3/4 (1.5 for 1); panelNative for superRes>=3 clamps to screen bounds 1366x1024pt@2x=2732x2048 -> video 1920x1080 maps to 2732x1537; caps 4096x2304; render scale clamp lines12264-12281."
+  },
+  {
+   "step": 5,
+   "name": "Renderer call",
+   "lines": "12294 / 5791-5803",
+   "detail": "[[PXFSRRenderer shared] render:src width:ow height:oh sharpness:1.0 completion:completion]; render checks px.freeze (production false; if true reuses frozen src) and @synchronized(self) serializes GPU encode."
+  },
+  {
+   "step": 6,
+   "name": "GPU processing active path",
+   "lines": "5841-5890 / 6410-6425 / 6778-6781 / 8425-8431",
+   "detail": "Detect tenBit -> magic false; px.scalerMode=1 gives spatialModeScaler; MetalFX Spatial scaler _scaler colorTexture=srcTex (or 1080p intermediate depending temp path), outputTexture=_texRcas, [_scaler encodeToCommandBuffer:cb]. a61Minimal=true skips RCAS/detail/denoise stages; neutral store writes P010 output; 10-bit output attachments BT.2020/PQ/ITU_R_2020 set at 8425-8431."
+  },
+  {
+   "step": 7,
+   "name": "Async GPU completion",
+   "lines": "8306-8473",
+   "detail": "addCompletedHandler (not waitUntilCompleted in production async path); on success completion(out) at 8471; on doneCb.error completion(nil) and logs [FSR] GPU error (8421). Render stats update g_s1/s2/rend ring."
+  },
+  {
+   "step": 8,
+   "name": "Mailbox completion/drain and enqueue",
+   "lines": "12405-12473",
+   "detail": "Completion drains g_recInflight6475 and continuity ring; stores lastOutPB/lastOutUid for immediate duplicate reuse; enqueues unique output via PXEnqueueFrameEx tag 1 (12439) or pace queue path (12437); enqueues each duplicate PTS with same out buffer tag 2 (12443) counting g_pDupReuse6475; continuity entries tag 3 (12446); then recursively submits pending mailbox via PXFSRSubmitOne (12472)."
+  },
+  {
+   "step": 9,
+   "name": "AVSampleBufferDisplayLayer",
+   "lines": "12301-12377",
+   "detail": "Creates CMSampleBuffer, enforces monotonic PTS, timebase lead (default px.tbLeadMs=100 ms), rejects too-late/future/not-ready, enqueues sample; layer displays 1:1 full-screen (runtime_path stage 7)."
+  }
+ ],
+ "where_uniqueness_is_measured": "Before GPU encode: classification on VideoToolbox output imageBuffer at line 13263; uniqProc counted at PXFSRSubmitOne entry line 12402, before dispatch_async work calls MetalFX. It is not a MetalFX output uniqueness measurement.",
+ "frame_repetition_origin_in_app": "For confirmed duplicates, app intentionally does not call GPU; it re-enqueues the owner unique frame processed output buffer with the duplicate PTS (duplicate reuse path lines 12443/12456/13340), so the display layer receives a 60-Hz timeline with repeated identical rendered frames for input duplicates. This mechanism does not create new detail; it preserves presentation cadence.",
+ "no_code_change": true,
+ "finding_class": "APP_CLASSIFIED_UNIQUE_VT_OUTPUT",
+ "terminology_precision": {
+  "note": "uniqProc increments at PXFSRSubmitOne entry before async GPU/MetalFX work: semantic name unique_frame_submit_entry, NOT unique_frame_gpu_completed."
+ }
+}

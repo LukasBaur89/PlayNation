@@ -1,0 +1,96 @@
+{
+ "audit": "IQ-AUDIT-005",
+ "tool": "validate_capture.py",
+ "generated": "2026-12-24 18:35:36",
+ "status": "AWAITING_CAPTURE",
+ "expected_scenes": {
+  "vegetation": {
+   "duration_s": [
+    20,
+    30
+   ],
+   "description": "Gras, Blaetter, Palmen, feine Strukturen"
+  },
+  "architecture": {
+   "duration_s": [
+    20,
+    30
+   ],
+   "description": "Pflaster, Strassen, Gebaeudefassaden, kleine Details und Text"
+  },
+  "motion_water": {
+   "duration_s": [
+    20,
+    30
+   ],
+   "description": "Wasser, Kameraschwenks, bewegte Objekte"
+  }
+ },
+ "capture_protocol": {
+  "ps5_reference": "PS5 manual gameplay recording 3840x2160 if available (Settings > Captures and Broadcasts > Captures; Media Gallery > copy to USB). Do not edit/re-encode.",
+  "remote_play_capture": "Windows PC official PS Remote Play app (1080p/60fps, HDR if full chain available) captured by OBS (1920x1080, 60fps, no scaling, MKV, HEVC Main10, P010, Rec.2100 PQ when HDR works; otherwise SDR labelled HDR_UNVERIFIED).",
+  "naming": "IQ005/<scene>/ps5_reference_4k.<ext> + remoteplay_pc.<ext>; scenes vegetation, architecture, motion_water; 20-30 s each; sync pattern 2s still / 3s pan / 2s still / reverse pan.",
+  "origin": "PC capture = REAL_GAME_PROXY (not identical to iPad-stream decoder frames); final production training requires later approved iPad frame export."
+ },
+ "scene_order_expected": [
+  "vegetation",
+  "architecture",
+  "motion_water"
+ ],
+ "single_side_recordings": {
+  "scene1_night_recordit.mp4": {
+   "file": {
+    "path": "/mnt/f/a64data/iq005_input/screen_recordings/scene1_night_recordit.mp4",
+    "name": "scene1_night_recordit.mp4",
+    "size_bytes": 21689612,
+    "sha256": "2192949beec396fd8c416157d78a5cc86ccfbe445aac6aa8502341054c7ef7ce"
+   },
+   "status": "HDR_UNVERIFIED",
+   "single_side": true,
+   "pair_status": "NONE",
+   "allowed_use": "visual_motion_reference_only_not_training"
+  },
+  "scene2_day_waterfront_recordit.mp4": {
+   "file": {
+    "path": "/mnt/f/a64data/iq005_input/screen_recordings/scene2_day_waterfront_recordit.mp4",
+    "name": "scene2_day_waterfront_recordit.mp4",
+    "size_bytes": 39035826,
+    "sha256": "a60959d04a80e286bd853636439a310f3d6797ee9e1e352a1eb040d62d439b49"
+   },
+   "status": "HDR_UNVERIFIED",
+   "single_side": true,
+   "pair_status": "NONE",
+   "allowed_use": "visual_motion_reference_only_not_training"
+  },
+  "scene3_city_street_recordit.mp4": {
+   "file": {
+    "path": "/mnt/f/a64data/iq005_input/screen_recordings/scene3_city_street_recordit.mp4",
+    "name": "scene3_city_street_recordit.mp4",
+    "size_bytes": 22612481,
+    "sha256": "53ffc67ac058a7e9d3f88611e586d8fd5ccbe3cdd20165b29a73f4e721c2642c"
+   },
+   "status": "HDR_UNVERIFIED",
+   "single_side": true,
+   "pair_status": "NONE",
+   "allowed_use": "visual_motion_reference_only_not_training"
+  }
+ },
+ "capture_status_detail": "AWAITING_PROPER_PAIRS",
+ "status_use_table": {
+  "PROXY_ONLY": "proxy-SR evaluation only (accepted_sr=true is NOT an approval for productive M1 training)",
+  "VALID_PAIR": "validated original data (eligible for approved training only after separate go)",
+  "HDR_UNVERIFIED": "no HDR training evidence; SDR proxy fallback only if explicitly labelled, not an HDR dataset",
+  "REJECTED": "no use"
+ },
+ "captures": {},
+ "hashes": {},
+ "selftest": {
+  "root": "/mnt/f/a64data/iq005_selftest",
+  "ran": true,
+  "scenes": [
+   "architecture",
+   "motion_water",
+   "vegetation"
+  ]
+ }
+}

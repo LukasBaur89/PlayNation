@@ -1,0 +1,245 @@
+{
+ "audit": "IQ-AUDIT-011",
+ "measurement_class": "static_source_audit_read_only (no code/build/runtime change)",
+ "source_file": "ios/Pylux/Bridge/VideoDecoder.m",
+ "source_commit": "d41650a",
+ "title": "Counter provenance for decFps / uniqProc / duplicate-skip telemetry in 6573 source",
+ "runtime_evidence": {
+  "out/quality_audit/runtime_path.json baseline_state": {
+   "decFps": 59.97,
+   "uniqueProcPerSec": 29.98,
+   "rP50": 8.4,
+   "hdrLinear": true,
+   "a61Minimal": true,
+   "scalerMode": 1
+  },
+  "docs/A64.24_6573_device_test.json perf_after": {
+   "decFps": 59.964801468559365,
+   "uniqProc": 29.982400734279683,
+   "dupUniqGlobal": 29.982400734279683,
+   "renderMs": 8.796458248980343,
+   "scalerMode": 1,
+   "hdrLin": 1
+  },
+  "docs/A64.24_6573_device_test.json perf_A2": {
+   "decFps": 59.72211437602935,
+   "uniqProc": 29.861057188014676,
+   "dupUniqGlobal": 29.861057188014676
+  },
+  "notes": "Available perf extracts list a subset of perf.json fields. decFps/uniqProc are measured before any app GPU processing; dupUniqGlobal counts frames failing the global pixel duplicate criterion."
+ },
+ "counters": {
+  "decFps": {
+   "global": "g_pDec6473",
+   "declared_line": 10143,
+   "incremented_line": 13160,
+   "increment_context": "outputCallback() VideoToolbox decompression output callback, immediately after status==noErr && imageBuffer check, before frameCallback / filtered buffer / duplicate classifier / GPU / display enqueue",
+   "increment_condition": "every successfully delivered decoded CVPixelBuffer; failed decode returns at 13149-13157 before increment",
+   "perf_expression_line": 10784,
+   "perf_expression": "(g_pDec6473 - g_pSecLastDec6473) / dt",
+   "window_reset_line": 10840,
+   "meaning": "decoded VideoToolbox output frames per second (iPad decoder output), ~59.97/s in 6573 runtime",
+   "includes": [
+    "frames later classified duplicate",
+    "frames later dropped/replaced by mailbox or display layer",
+    "frames in static scenes"
+   ],
+   "excludes": [
+    "failed VideoToolbox outputs",
+    "network packets before decoder",
+    "display-layer presentations"
+   ],
+   "not": "not an input bitstream frame count, not a GPU-processed count, not a displayed count",
+   "semantic_note": "decoder_callbacks_per_sec; not unique frame count; app classifier splits ~30 unique/~30 duplicate"
+  },
+  "uniqOffer": {
+   "global": "g_pUniqOffer6474",
+   "declared_line": 10151,
+   "incremented_lines": [
+    13322,
+    13353,
+    13205,
+    13220
+   ],
+   "context": "unique branch (!confirmedDup6475) offers raw decoded imageBuffer to PXFSRMailboxOffer; fallback unmatched duplicate treated as unique; test-pattern branches are diagnostic only (not active in production testPat=0)",
+   "perf_expression_line": 10785,
+   "meaning": "unique candidates offered to app mailbox per second (before potential mailbox replacement)"
+  },
+  "uniqProc": {
+   "global": "g_pUniqProc6474",
+   "declared_line": 10151,
+   "incremented_line": 12402,
+   "increment_context": "PXFSRSubmitOne(): at function entry, if uid6475 != 0, before dispatch_async to FSR queue and before PXCreateFSRBufferAsync / MetalFX / store",
+   "perf_expression_line": 10785,
+   "perf_expression": "(g_pUniqProc6474 - g_pSecLastUniqProc6474) / dt",
+   "window_reset_line": 10841,
+   "meaning": "unique decoded frames actually submitted into the app upscale/GPU pipeline queue per second (~29.98/s in 6573 runtime)",
+   "measured_at": "pre-GPU submission point in PXFSRSubmitOne, AFTER pixel duplicate classification of the VideoToolbox output frame, BEFORE MetalFX Spatial / px_yuv_to_rgba_lin / store / display enqueue",
+   "not_after_metalfx": true,
+   "excludes": [
+    "confirmed duplicates (they reuse owner output)",
+    "pending unique frames replaced in mailbox before submission (uniqRepl)",
+    "frames rejected by display layer later"
+   ],
+   "caveats": [
+    "incremented once per submission, not per completed GPU output",
+    "GPU failure completion(nil) or later display drops do not decrement this counter",
+    "includes diagnostic test-pattern offers if testPat>0 (production off)"
+   ],
+   "semantic_name": "unique_frame_submit_entry",
+   "not_semantic_name": "unique_frame_gpu_completed"
+  },
+  "uniqRepl": {
+   "global": "g_pUniqRepl6474",
+   "declared_line": 10151,
+   "incremented_line": 12481,
+   "context": "PXFSRMailboxOffer while GPU busy and a pending unique already exists: pending mailbox owner replaced by newer offer",
+   "perf_expression_line": 10785,
+   "meaning": "offers that displaced a pending unique before processing; paired with mailboxReplace (g_fsDrop, line 12493); not GPU-processed"
+  },
+  "dupOffer": {
+   "global": "g_pDupOffer6474",
+   "declared_line": 10151,
+   "incremented_line": 13325,
+   "context": "confirmedDup6475 branch: duplicate frame skipped for GPU; owner output reused/enqueued with duplicate PTS",
+   "perf_expression_line": 10785,
+   "meaning": "duplicates taking the reuse path per second (intentional display repetition, not new GPU frame)"
+  },
+  "dupRepl": {
+   "global": "g_pDupRepl6474",
+   "declared_line": 10151,
+   "incremented_lines": [],
+   "perf_expression_line": 10785,
+   "note": "DEAD/always-zero counter in current source: declared, read in perf.json and reset window, but never incremented anywhere in VideoDecoder.m. Do not use dupRepl as evidence."
+  },
+  "strictFps_and_dupConf": {
+   "global_counts": [
+    "g_confCnt6478"
+   ],
+   "incremented_line": 12572,
+   "reset_line": 10853,
+   "context": "PXClassifyFrame6478: globalOK && localOK increments g_confCnt6478",
+   "perf_expressions_line": [
+    10785,
+    10794
+   ],
+   "perf_keys": [
+    "strictFps",
+    "dupConf"
+   ],
+   "meaning": "classifier-confirmed duplicate candidates per second (global+local pixel criteria), BEFORE audit override / actual duplicate path",
+   "caveat": "not identical to actual skipped/reused duplicates: auditForced uniques (g_pAuditForced6478) are decided later; unmatched/overflow/display drops not reflected"
+  },
+  "dupGlobalOK": {
+   "global": "g_globalOKCnt6478",
+   "incremented_line": 12572,
+   "perf_key": "dupGlobalOK",
+   "perf_line": 10794,
+   "meaning": "frames passing global duplicate criterion (may still fail local veto)"
+  },
+  "dupLocalRej": {
+   "global": "g_localRejCnt6478",
+   "incremented_line": 12572,
+   "perf_key": "dupLocalRej",
+   "perf_line": 10794,
+   "meaning": "globalOK but rejected by local-change veto"
+  },
+  "dupUniqGlobal": {
+   "global": "g_uniqByGlobalCnt6478",
+   "incremented_line": 12573,
+   "perf_key": "dupUniqGlobal",
+   "perf_line": 10794,
+   "meaning": "frames failing global duplicate pixel criterion per second; runtime perf_after ~29.98/s matches uniqProc ~29.98/s"
+  },
+  "auditForced": {
+   "global": "g_pAuditForced6478",
+   "incremented_line": 13303,
+   "perf_key": "auditForced",
+   "perf_line": 10794,
+   "meaning": "classifier-confirmed duplicate overridden to unique when >8 consecutive duplicates or >=100 ms no unique and mailbox empty (prevents freeze on static content)"
+  },
+  "auditDeferred": {
+   "global": "g_pAuditDeferred6479",
+   "incremented_line": 13304,
+   "perf_key": "auditDeferred",
+   "perf_line": 10832,
+   "meaning": "audit override delayed because mailbox still has pending unique"
+  },
+  "dupReuse": {
+   "globals": [
+    "g_pDupReuse6475",
+    "g_pDupReuseImm6475"
+   ],
+   "incremented_lines": [
+    12443,
+    12456,
+    13342
+   ],
+   "perf_keys": [
+    "dupReuse",
+    "dupReuseImm"
+   ],
+   "perf_line": 10831,
+   "meaning": "duplicate outputs enqueued by reusing owner processed buffer (queued after completion or immediate lastOut reuse)"
+  },
+  "dupQueued": {
+   "global": "g_pDupQueued6475",
+   "incremented_line": 13338,
+   "perf_key": "dupQueued",
+   "meaning": "duplicate PTS appended to pending/inflight owner list"
+  },
+  "dupDropped": {
+   "global": "g_pDupDropped6475",
+   "incremented_lines": [
+    12487,
+    12491
+   ],
+   "perf_key": "dupDropped",
+   "meaning": "queued duplicate PTS dropped when mailbox displaces an owner or no fallback output exists"
+  },
+  "dupOverflow": {
+   "global": "g_pDupOverflow6475",
+   "incremented_line": 13344,
+   "perf_key": "dupOverflow",
+   "meaning": "owner duplicate list exceeded 8 entries; duplicate dropped"
+  },
+  "dupUnmatched": {
+   "global": "g_pDupUnmatched6475",
+   "incremented_line": 13346,
+   "perf_key": "dupUnmatched",
+   "meaning": "confirmed duplicate could not match pending/inflight/lastOut owner -> treated as fallback unique (lines 13345-13354)"
+  },
+  "avEnq": {
+   "global": "g_pAvEnq",
+   "incremented_line": 12371,
+   "perf_key": "avEnq",
+   "meaning": "samples accepted by PXEnqueueFrameEx for AVSampleBufferDisplayLayer"
+  },
+  "avDrop": {
+   "global": "g_pAvDrop",
+   "incremented_lines": [
+    12357,
+    12361
+   ],
+   "perf_keys": [
+    "avDrop",
+    "lateFps",
+    "notReadyFps"
+   ],
+   "meaning": "display-layer enqueue drops: too late (>1/30 s behind timebase) or layer not ready"
+  },
+  "dupPtsReject": {
+   "global": "g_dbgDupPts6466",
+   "incremented_line": 12354,
+   "perf_key": "dupPtsRejFps",
+   "meaning": "sample dropped because PTS <= last enqueued PTS (non-monotonic PTS)"
+  }
+ },
+ "conclusion": "Finding class APP_CLASSIFIED_UNIQUE_VT_OUTPUT. The 6573 runtime decFps~59.96/s counts successful VideoToolbox decoded callbacks; decoder callbacks are NOT unique frames. The app pixel classifier labels ~30/s as new content and ~30/s as duplicates at the raw decoder output. uniqProc~29.98/s is unique_frame_submit_entry (at PXFSRSubmitOne entry before async GPU/MetalFX), NOT unique_frame_gpu_completed and not measured after MetalFX. Upstream origin of the ~30fps cadence remains unknown.",
+ "finding_class": "APP_CLASSIFIED_UNIQUE_VT_OUTPUT",
+ "terminology_precision": {
+  "A_decoder_callbacks_are_not_unique_frames": "VideoToolbox delivers ~60 successful decoded callbacks/s (decFps), but the app pixel classifier labels ~30/s as new content and ~30/s as duplicates. This is NOT the same as a decoder delivering only 30 frames/s.",
+  "B_uniqProc_means_unique_frame_submit_entry": "uniqProc increments at PXFSRSubmitOne entry before async GPU/MetalFX work: semantic name unique_frame_submit_entry, NOT unique_frame_gpu_completed.",
+  "C_upstream_origin_unknown": "The ~30-fps cadence is proven at the iPad VideoToolbox output before app GPU; its origin in PS5 game/encoder/Remote-Play transport/VideoToolbox is not attributable with available data."
+ }
+}

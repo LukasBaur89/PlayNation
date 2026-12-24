@@ -1,0 +1,60 @@
+{
+ "started": "2026-12-23 19:21:05",
+ "start_version": "6572",
+ "installed": "6582",
+ "a64_ready": true,
+ "a64": {
+  "inferP95": 13.98003101348877,
+  "inferP99": 14.150023460388184,
+  "nonFinitePx": 0,
+  "totalMax": 34.94000434875488,
+  "loadMs": 326.6739845275879,
+  "warmMs": 384.9060535430908,
+  "enable": 1,
+  "busyNow": 1,
+  "totalP50": 27.93598175048828,
+  "warmPassMs": [
+   27.66096591949463,
+   10.84601879119873,
+   19.70803737640381
+  ],
+  "state": 2,
+  "nonFiniteFrames": 0,
+  "inferMax": 14.605998992919922,
+  "totalP95": 31.18300437927246,
+  "applied": 607,
+  "totalP99": 32.31096267700195,
+  "inferN": 607,
+  "over33_33": 4,
+  "inferP50": 13.479948043823242,
+  "n": 607,
+  "bypassErr": 0,
+  "bypassBusy": 0,
+  "warmN": 3
+ },
+ "shot": "E:\\pxplay\\work\\out\\a64\\shot_6582_exact_a64.png",
+ "perf_end": {
+  "rP50": 10.886750067584217,
+  "rP95": 13.35016661323607,
+  "uniqProc": 29.980693375395074,
+  "decFps": 59.96138675079015,
+  "thermal": 0,
+  "memMB": 277.00091552734375,
+  "scalerMode": 1,
+  "hdrLin": 0
+ },
+ "prefs_restored": true,
+ "restored_version": "6572",
+ "after_stream": true,
+ "after_state": {
+  "rP50": 8.257125038653612,
+  "rP95": 9.021208388730884,
+  "uniqProc": 29.984319066078317,
+  "decFps": 59.968638132156634,
+  "thermal": 0,
+  "memMB": 247.09461975097656,
+  "scalerMode": 1,
+  "hdrLin": 1
+ },
+ "finished": "2026-12-23 19:23:35"
+}

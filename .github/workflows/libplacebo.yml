@@ -1,0 +1,36 @@
+name: libplacebo iOS
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: libplacebo + shaderc bauen
+        run: |
+          set -o pipefail
+          chmod +x ci/build_libplacebo_ios.sh
+          bash ci/build_libplacebo_ios.sh 2>&1 | tee build-libplacebo.log
+
+      - name: Build-Log hochladen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: libplacebo-build-log
+          path: build-libplacebo.log
+          if-no-files-found: warn
+
+      - name: Artefakt hochladen
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: libplacebo-ios
+          path: ios-prefix
+          if-no-files-found: error

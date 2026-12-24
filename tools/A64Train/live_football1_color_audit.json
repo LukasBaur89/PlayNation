@@ -1,0 +1,63 @@
+{
+ "source": "live_hdr_football1",
+ "group_id": "live_hdr_football1",
+ "origin": "LIVE_HDR_UT_Austin",
+ "license": "LIVE HDR Copyright Notice (use/copy/modify/distribute for any purpose; notice retained)",
+ "source_file": "LIVE_HDR_MP4.zip::LIVE_HDR_MP4/4k_ref_football1.mp4",
+ "source_format": "HEVC Main10 3840x2160 yuv420p10le tv bt2020nc/smpte2084/bt2020, 4k reference variant",
+ "frames": [
+  455,
+  456,
+  457,
+  458,
+  459,
+  460,
+  461,
+  462,
+  463,
+  464,
+  465,
+  466
+ ],
+ "fps": "50",
+ "extraction": "ffmpeg select between(n,start,start+11); scale in_color_matrix=bt2020:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int -> rgb48le (BT.2020/PQ codes, full range)",
+ "frame_stats": {
+  "frames": 12,
+  "min": 0.0,
+  "max": 1.0,
+  "frac0_max": 4.0187757201646094e-08,
+  "frac1_max": 3.2150205761316875e-07,
+  "per_frame_mean": [
+   0.43467,
+   0.43464,
+   0.43459,
+   0.43461,
+   0.43464,
+   0.43466,
+   0.4346,
+   0.43459,
+   0.43458,
+   0.43462,
+   0.43461,
+   0.43455
+  ],
+  "luma_diffs": [
+   0.01339,
+   0.01334,
+   0.01338,
+   0.01336,
+   0.01343,
+   0.01355,
+   0.01346,
+   0.01359,
+   0.01357,
+   0.01363,
+   0.01372
+  ],
+  "mean": 0.4346136674284935
+ },
+ "output": "/mnt/d/a64data/tmp_regen/live_football1.rgb",
+ "output_bytes": 597196800,
+ "output_sha256": "bb886dc1d5b08c3d28d2ccfa59688ce6f1553042cd8aac403743c69cc36f3cb9",
+ "duration_s": 39.1
+}

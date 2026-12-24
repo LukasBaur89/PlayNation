@@ -1,0 +1,43 @@
+{
+ "source": "cosmos",
+ "frames": 12,
+ "size": [
+  2048,
+  858
+ ],
+ "matrix_p3_to_2020": [
+  [
+   0.7538330343617217,
+   0.19859736905261646,
+   0.047569596585661844
+  ],
+  [
+   0.045743848965358276,
+   0.9417772198116936,
+   0.012478931222948117
+  ],
+  [
+   -0.001210340354518394,
+   0.017601717301089996,
+   0.9836086230534282
+  ]
+ ],
+ "frame_stats": {
+  "frames": 12,
+  "in_min": -0.039520263671875,
+  "in_max": 1.23046875,
+  "out_min": 7.309558895940427e-07,
+  "out_max": 0.9998073577880859,
+  "below0_px": 143459,
+  "above1_px": 86614,
+  "clamp_neg_px": 11001,
+  "clamp_hi_px": 0,
+  "out_of_01_lin_px": 11001,
+  "total_px": 63258624
+ },
+ "conversion": "clip 0..1 (PQ-Code) -> PQ EOTF -> lineare P3-D65 -> M -> lineare BT.2020 -> clamp 0..1 -> PQ OETF -> RGB48LE",
+ "output": "/mnt/f/a64data/tmp_regen/cosmos_bt2020.rgb",
+ "output_bytes": 126517248,
+ "output_sha256": "ba134ccefc933a84ad1736ec4213c9bb55c468acff38c0c0161b934eb6e33ecf",
+ "duration_s": 15.1
+}

@@ -1,0 +1,152 @@
+data train (72, 5, 540, 960) (72, 4, 540, 960) dev [(12, 5, 540, 960), (12, 5, 540, 960), (12, 5, 540, 960), (12, 5, 540, 960)] cuda NVIDIA GeForce GTX 1060
+PAIR_INIT {"shared_hidden_and_residual_bitidentical": true, "v1_state_sha256": "fc537e993a4e0afe95628a6abfb493f9001371225d7d91908b5fb47fdf2d5fb0", "v2_state_sha256": "e1bf85929afdff68a6501fbc0e1aa0e46efcf1ad2aa35d83362b807176daa836", "mask_channel_sha256": "490b0cb8f48dd54bb878ba6c1856ba5bb219d585932ac6ba59e52a398b949044"} SCHEDULE_SHA256 07ce5b12fe8525f3cd7d0367392c0369bda50425ff88fe34d80fe9448797a47f first [[4, 4, 242, 364], [1, 9, 253, 548], [3, 2, 373, 262], [5, 1, 186, 529], [0, 1, 343, 346], [2, 6, 214, 512], [4, 6, 178, 431], [5, 1, 384, 743]]
+/mnt/e/pxplay/work/pylux-repo/tools/A64Train/train_a64_22.py:238: FutureWarning: `torch.cuda.amp.GradScaler(args...)` is deprecated. Please use `torch.amp.GradScaler('cuda', args...)` instead.
+  scaler = torch.cuda.amp.GradScaler(enabled=True)
+EVAL step 0 {"mean_group_mae": 0.011227510491153225, "mean_group_zero_baseline": 0.0085572570678778, "mean_group_rmse": 0.015457007190404432, "rel_improvement_vs_zero_mean_groups": -0.31204548397862375, "worst_frame_mae": 0.014199378900229931}
+/mnt/e/pxplay/work/pylux-repo/tools/A64Train/train_a64_22.py:259: FutureWarning: `torch.cuda.amp.autocast(args...)` is deprecated. Please use `torch.amp.autocast('cuda', args...)` instead.
+  with torch.cuda.amp.autocast(enabled=True):
+step 1 loss 0.009963 gn 0.0569 ms 2623.0 scale 65536.0
+step 100 loss 0.005728 gn 0.0053 ms 69.4 scale 65536.0
+step 200 loss 0.005978 gn 0.0007 ms 92.0 scale 65536.0
+DEV_EVAL {"step": 250, "mean_group_mae": 0.008424407909236228, "zero": 0.0085572570678778, "rel": 0.015524736207850998, "worst": 0.012085900641977787, "group_mae": {"netflix_nocturne": 0.003685011489627262, "live_hdr_CourtYard": 0.011011172163610658, "live_hdr_Flowers": 0.010133975651115179, "live_hdr_Chasing4": 0.008867472332591811}}
+NEW_BEST step 250 mae 0.008424407909236228
+step 300 loss 0.006957 gn 0.0006 ms 90.7 scale 65536.0
+step 400 loss 0.007216 gn 0.0013 ms 80.3 scale 65536.0
+step 500 loss 0.006414 gn 0.0013 ms 79.2 scale 65536.0
+DEV_EVAL {"step": 500, "mean_group_mae": 0.008423408362432383, "zero": 0.0085572570678778, "rel": 0.01564154312342181, "worst": 0.012082572095096111, "group_mae": {"netflix_nocturne": 0.003691484860610217, "live_hdr_CourtYard": 0.011004882787043849, "live_hdr_Flowers": 0.010130942876761159, "live_hdr_Chasing4": 0.008866322925314307}}
+NEW_BEST step 500 mae 0.008423408362432383
+step 600 loss 0.008601 gn 0.0004 ms 80.5 scale 65536.0
+step 700 loss 0.006233 gn 0.0050 ms 81.1 scale 65536.0
+DEV_EVAL {"step": 750, "mean_group_mae": 0.008400292354053818, "zero": 0.0085572570678778, "rel": 0.01834287699655479, "worst": 0.012043830007314682, "group_mae": {"netflix_nocturne": 0.0036772825793984034, "live_hdr_CourtYard": 0.010973363804320494, "live_hdr_Flowers": 0.010130012640729547, "live_hdr_Chasing4": 0.008820510391766826}}
+NEW_BEST step 750 mae 0.008400292354053818
+step 800 loss 0.009836 gn 0.0013 ms 79.4 scale 65536.0
+step 900 loss 0.004875 gn 0.0037 ms 78.8 scale 65536.0
+step 1000 loss 0.005633 gn 0.0007 ms 81.7 scale 65536.0
+DEV_EVAL {"step": 1000, "mean_group_mae": 0.008325216142111458, "zero": 0.0085572570678778, "rel": 0.02711627381598425, "worst": 0.011959265917539597, "group_mae": {"netflix_nocturne": 0.003630244308927407, "live_hdr_CourtYard": 0.010872825980186462, "live_hdr_Flowers": 0.01007926130356888, "live_hdr_Chasing4": 0.008718532975763083}}
+NEW_BEST step 1000 mae 0.008325216142111458
+step 1100 loss 0.006782 gn 0.0017 ms 79.7 scale 65536.0
+step 1200 loss 0.004530 gn 0.0059 ms 80.2 scale 65536.0
+DEV_EVAL {"step": 1250, "mean_group_mae": 0.008201078080067722, "zero": 0.0085572570678778, "rel": 0.04162303235543785, "worst": 0.011809621937572956, "group_mae": {"netflix_nocturne": 0.0035653436983314655, "live_hdr_CourtYard": 0.010715718769157926, "live_hdr_Flowers": 0.010004595232506594, "live_hdr_Chasing4": 0.008518654620274901}}
+NEW_BEST step 1250 mae 0.008201078080067722
+step 1300 loss 0.005198 gn 0.0076 ms 76.8 scale 65536.0
+step 1400 loss 0.006888 gn 0.0011 ms 80.4 scale 65536.0
+step 1500 loss 0.005697 gn 0.0060 ms 83.9 scale 65536.0
+DEV_EVAL {"step": 1500, "mean_group_mae": 0.008103154119453393, "zero": 0.0085572570678778, "rel": 0.05306641425194725, "worst": 0.01165260374546051, "group_mae": {"netflix_nocturne": 0.0035488532739691436, "live_hdr_CourtYard": 0.01055941559995214, "live_hdr_Flowers": 0.009951169524962703, "live_hdr_Chasing4": 0.008353178078929583}}
+NEW_BEST step 1500 mae 0.008103154119453393
+step 1600 loss 0.006239 gn 0.0007 ms 80.5 scale 65536.0
+step 1700 loss 0.005114 gn 0.0025 ms 79.5 scale 65536.0
+DEV_EVAL {"step": 1750, "mean_group_mae": 0.00800457583197082, "zero": 0.0085572570678778, "rel": 0.06458626070515416, "worst": 0.011502797715365887, "group_mae": {"netflix_nocturne": 0.003475906482587258, "live_hdr_CourtYard": 0.010414693504571915, "live_hdr_Flowers": 0.009906927744547525, "live_hdr_Chasing4": 0.008220775596176585}}
+NEW_BEST step 1750 mae 0.00800457583197082
+step 1800 loss 0.006407 gn 0.0010 ms 82.2 scale 65536.0
+step 1900 loss 0.006499 gn 0.0021 ms 80.5 scale 65536.0
+step 2000 loss 0.006771 gn 0.0082 ms 81.0 scale 131072.0
+DEV_EVAL {"step": 2000, "mean_group_mae": 0.007956819351723727, "zero": 0.0085572570678778, "rel": 0.07016707706585013, "worst": 0.011408889666199684, "group_mae": {"netflix_nocturne": 0.0034543741300391653, "live_hdr_CourtYard": 0.010327896025652686, "live_hdr_Flowers": 0.009894262999296188, "live_hdr_Chasing4": 0.008150744251906872}}
+NEW_BEST step 2000 mae 0.007956819351723727
+step 2100 loss 0.005798 gn 0.0066 ms 87.0 scale 131072.0
+step 2200 loss 0.007522 gn 0.0018 ms 92.2 scale 131072.0
+DEV_EVAL {"step": 2250, "mean_group_mae": 0.00791099860119478, "zero": 0.0085572570678778, "rel": 0.07552168429168049, "worst": 0.011333680711686611, "group_mae": {"netflix_nocturne": 0.003437510245324423, "live_hdr_CourtYard": 0.010250065165261427, "live_hdr_Flowers": 0.009877829036364952, "live_hdr_Chasing4": 0.008078589957828322}}
+NEW_BEST step 2250 mae 0.00791099860119478
+step 2300 loss 0.007305 gn 0.0039 ms 89.0 scale 131072.0
+step 2400 loss 0.008785 gn 0.0023 ms 91.2 scale 131072.0
+step 2500 loss 0.004559 gn 0.0097 ms 61.2 scale 131072.0
+DEV_EVAL {"step": 2500, "mean_group_mae": 0.007881361777738979, "zero": 0.0085572570678778, "rel": 0.07898503980627081, "worst": 0.011275067925453186, "group_mae": {"netflix_nocturne": 0.003447272232733667, "live_hdr_CourtYard": 0.010184292603905002, "live_hdr_Flowers": 0.009859080504005155, "live_hdr_Chasing4": 0.008034801770312091}}
+NEW_BEST step 2500 mae 0.007881361777738979
+step 2600 loss 0.006918 gn 0.0034 ms 90.2 scale 131072.0
+step 2700 loss 0.005620 gn 0.0008 ms 90.8 scale 131072.0
+DEV_EVAL {"step": 2750, "mean_group_mae": 0.007844625870347954, "zero": 0.0085572570678778, "rel": 0.08327799338936737, "worst": 0.01120451558381319, "group_mae": {"netflix_nocturne": 0.0034451373115492365, "live_hdr_CourtYard": 0.010115035188694796, "live_hdr_Flowers": 0.00984757742844522, "live_hdr_Chasing4": 0.007970753552702567}}
+NEW_BEST step 2750 mae 0.007844625870347954
+step 2800 loss 0.006179 gn 0.0015 ms 62.9 scale 131072.0
+step 2900 loss 0.005004 gn 0.0007 ms 114.5 scale 131072.0
+step 3000 loss 0.006789 gn 0.0028 ms 105.1 scale 131072.0
+DEV_EVAL {"step": 3000, "mean_group_mae": 0.007795924194700396, "zero": 0.0085572570678778, "rel": 0.0889692651673738, "worst": 0.01113948691636324, "group_mae": {"netflix_nocturne": 0.0034076047595590353, "live_hdr_CourtYard": 0.01005566492676735, "live_hdr_Flowers": 0.009831490305562815, "live_hdr_Chasing4": 0.007888936786912382}}
+NEW_BEST step 3000 mae 0.007795924194700396
+step 3100 loss 0.008725 gn 0.0034 ms 127.4 scale 131072.0
+step 3200 loss 0.005843 gn 0.0033 ms 107.3 scale 131072.0
+DEV_EVAL {"step": 3250, "mean_group_mae": 0.00776479264216808, "zero": 0.0085572570678778, "rel": 0.09260729453652494, "worst": 0.011080893687903881, "group_mae": {"netflix_nocturne": 0.003401037499619027, "live_hdr_CourtYard": 0.010001522954553366, "live_hdr_Flowers": 0.009829967670763532, "live_hdr_Chasing4": 0.007826642443736395}}
+NEW_BEST step 3250 mae 0.00776479264216808
+step 3300 loss 0.007157 gn 0.0036 ms 110.7 scale 131072.0
+step 3400 loss 0.007198 gn 0.0026 ms 105.8 scale 131072.0
+step 3500 loss 0.005370 gn 0.0031 ms 98.4 scale 131072.0
+DEV_EVAL {"step": 3500, "mean_group_mae": 0.0077411485350846005, "zero": 0.0085572570678778, "rel": 0.09537034195883909, "worst": 0.011036102660000324, "group_mae": {"netflix_nocturne": 0.0034077592426910996, "live_hdr_CourtYard": 0.00995242844025294, "live_hdr_Flowers": 0.00981228107896944, "live_hdr_Chasing4": 0.007792125378424923}}
+NEW_BEST step 3500 mae 0.0077411485350846005
+step 3600 loss 0.005833 gn 0.0156 ms 107.5 scale 131072.0
+step 3700 loss 0.006043 gn 0.0016 ms 104.4 scale 131072.0
+DEV_EVAL {"step": 3750, "mean_group_mae": 0.007722416926602212, "zero": 0.0085572570678778, "rel": 0.09755931540369489, "worst": 0.011018612422049046, "group_mae": {"netflix_nocturne": 0.0033880650104644396, "live_hdr_CourtYard": 0.00993091349179546, "live_hdr_Flowers": 0.009803186791638533, "live_hdr_Chasing4": 0.007767502412510415}}
+NEW_BEST step 3750 mae 0.007722416926602212
+step 3800 loss 0.006466 gn 0.0048 ms 73.3 scale 131072.0
+step 3900 loss 0.005517 gn 0.0020 ms 76.1 scale 131072.0
+step 4000 loss 0.007053 gn 0.0060 ms 68.4 scale 262144.0
+DEV_EVAL {"step": 4000, "mean_group_mae": 0.007683835938223638, "zero": 0.0085572570678778, "rel": 0.10206788492223828, "worst": 0.010949128307402134, "group_mae": {"netflix_nocturne": 0.003375968022737652, "live_hdr_CourtYard": 0.009873651511346301, "live_hdr_Flowers": 0.0098006761011978, "live_hdr_Chasing4": 0.007685048117612799}}
+NEW_BEST step 4000 mae 0.007683835938223638
+step 4100 loss 0.005632 gn 0.0063 ms 106.0 scale 262144.0
+step 4200 loss 0.005219 gn 0.0028 ms 102.6 scale 262144.0
+DEV_EVAL {"step": 4250, "mean_group_mae": 0.007665271128644235, "zero": 0.0085572570678778, "rel": 0.1042373662679712, "worst": 0.010920112952589989, "group_mae": {"netflix_nocturne": 0.0033699245541356504, "live_hdr_CourtYard": 0.009848504016796747, "live_hdr_Flowers": 0.009794968490799269, "live_hdr_Chasing4": 0.007647687452845275}}
+NEW_BEST step 4250 mae 0.007665271128644235
+step 4300 loss 0.004563 gn 0.0065 ms 61.5 scale 262144.0
+step 4400 loss 0.005475 gn 0.0077 ms 62.2 scale 262144.0
+step 4500 loss 0.006861 gn 0.0020 ms 87.5 scale 262144.0
+DEV_EVAL {"step": 4500, "mean_group_mae": 0.007633349906730776, "zero": 0.0085572570678778, "rel": 0.10796767630309756, "worst": 0.010877324268221855, "group_mae": {"netflix_nocturne": 0.0033576363154376545, "live_hdr_CourtYard": 0.009809946098054448, "live_hdr_Flowers": 0.009782840187350908, "live_hdr_Chasing4": 0.0075829770260800915}}
+NEW_BEST step 4500 mae 0.007633349906730776
+step 4600 loss 0.005993 gn 0.0015 ms 78.3 scale 262144.0
+step 4700 loss 0.005385 gn 0.0084 ms 81.6 scale 262144.0
+DEV_EVAL {"step": 4750, "mean_group_mae": 0.0076002457208232945, "zero": 0.0085572570678778, "rel": 0.11183622736389798, "worst": 0.010832308791577816, "group_mae": {"netflix_nocturne": 0.0033509837036641934, "live_hdr_CourtYard": 0.009775266982614994, "live_hdr_Flowers": 0.009772273479029536, "live_hdr_Chasing4": 0.0075024587179844575}}
+NEW_BEST step 4750 mae 0.0076002457208232945
+step 4800 loss 0.006678 gn 0.0044 ms 78.9 scale 262144.0
+step 4900 loss 0.006126 gn 0.0041 ms 54.8 scale 262144.0
+step 5000 loss 0.005220 gn 0.0021 ms 98.6 scale 262144.0
+DEV_EVAL {"step": 5000, "mean_group_mae": 0.007575823032918075, "zero": 0.0085572570678778, "rel": 0.11469025964451007, "worst": 0.010807760059833527, "group_mae": {"netflix_nocturne": 0.0033380647655576468, "live_hdr_CourtYard": 0.009747130330651999, "live_hdr_Flowers": 0.009778177055219809, "live_hdr_Chasing4": 0.007439919980242848}}
+NEW_BEST step 5000 mae 0.007575823032918075
+step 5100 loss 0.005912 gn 0.0017 ms 53.2 scale 262144.0
+step 5200 loss 0.006951 gn 0.0065 ms 64.7 scale 262144.0
+DEV_EVAL {"step": 5250, "mean_group_mae": 0.007560218558258688, "zero": 0.0085572570678778, "rel": 0.11651379661852057, "worst": 0.010791379027068615, "group_mae": {"netflix_nocturne": 0.003332149935886264, "live_hdr_CourtYard": 0.0097282025963068, "live_hdr_Flowers": 0.009771591828515133, "live_hdr_Chasing4": 0.007408929872326553}}
+NEW_BEST step 5250 mae 0.007560218558258688
+step 5300 loss 0.004827 gn 0.0042 ms 61.4 scale 262144.0
+step 5400 loss 0.006829 gn 0.0052 ms 63.0 scale 262144.0
+step 5500 loss 0.005357 gn 0.0059 ms 62.0 scale 262144.0
+DEV_EVAL {"step": 5500, "mean_group_mae": 0.007532974705100059, "zero": 0.0085572570678778, "rel": 0.11969750992087036, "worst": 0.010747652500867844, "group_mae": {"netflix_nocturne": 0.0033247220950822034, "live_hdr_CourtYard": 0.009702943420658508, "live_hdr_Flowers": 0.00975532860805591, "live_hdr_Chasing4": 0.007348904696603616}}
+NEW_BEST step 5500 mae 0.007532974705100059
+step 5600 loss 0.004702 gn 0.0037 ms 64.9 scale 262144.0
+step 5700 loss 0.004266 gn 0.0109 ms 98.7 scale 262144.0
+DEV_EVAL {"step": 5750, "mean_group_mae": 0.007520834216848017, "zero": 0.0085572570678778, "rel": 0.1211162458727929, "worst": 0.010730070993304253, "group_mae": {"netflix_nocturne": 0.0033216967325036726, "live_hdr_CourtYard": 0.009679777159666022, "live_hdr_Flowers": 0.009765050063530603, "live_hdr_Chasing4": 0.007316812911691765}}
+NEW_BEST step 5750 mae 0.007520834216848017
+step 5800 loss 0.005205 gn 0.0038 ms 59.4 scale 262144.0
+step 5900 loss 0.006182 gn 0.0025 ms 75.6 scale 262144.0
+step 6000 loss 0.006289 gn 0.0129 ms 68.1 scale 524288.0
+DEV_EVAL {"step": 6000, "mean_group_mae": 0.007520239072619006, "zero": 0.0085572570678778, "rel": 0.12118579435360755, "worst": 0.010716437362134457, "group_mae": {"netflix_nocturne": 0.0033430486219003797, "live_hdr_CourtYard": 0.009666566193724671, "live_hdr_Flowers": 0.009762025515859326, "live_hdr_Chasing4": 0.007309315958991647}}
+NEW_BEST step 6000 mae 0.007520239072619006
+step 6100 loss 0.006991 gn 0.0081 ms 71.5 scale 524288.0
+step 6200 loss 0.005361 gn 0.0072 ms 78.7 scale 524288.0
+DEV_EVAL {"step": 6250, "mean_group_mae": 0.0074869821837637565, "zero": 0.0085572570678778, "rel": 0.1250721902619517, "worst": 0.010673715732991695, "group_mae": {"netflix_nocturne": 0.003313666364798943, "live_hdr_CourtYard": 0.009637168530995647, "live_hdr_Flowers": 0.009752220318963131, "live_hdr_Chasing4": 0.0072448735202973085}}
+NEW_BEST step 6250 mae 0.0074869821837637565
+step 6300 loss 0.006712 gn 0.0014 ms 78.4 scale 524288.0
+step 6400 loss 0.006555 gn 0.0052 ms 71.6 scale 524288.0
+step 6500 loss 0.007446 gn 0.0035 ms 71.0 scale 524288.0
+DEV_EVAL {"step": 6500, "mean_group_mae": 0.007467887820287919, "zero": 0.0085572570678778, "rel": 0.12730355521036651, "worst": 0.010636067017912865, "group_mae": {"netflix_nocturne": 0.003307359254298111, "live_hdr_CourtYard": 0.009610239028309783, "live_hdr_Flowers": 0.009746578754857183, "live_hdr_Chasing4": 0.007207374243686597}}
+NEW_BEST step 6500 mae 0.007467887820287919
+step 6600 loss 0.004853 gn 0.0054 ms 73.1 scale 524288.0
+step 6700 loss 0.008603 gn 0.0050 ms 70.6 scale 524288.0
+DEV_EVAL {"step": 6750, "mean_group_mae": 0.007468127752266204, "zero": 0.0085572570678778, "rel": 0.12727551678913152, "worst": 0.010633090510964394, "group_mae": {"netflix_nocturne": 0.0033220075614129505, "live_hdr_CourtYard": 0.0095944720475624, "live_hdr_Flowers": 0.009757382174332937, "live_hdr_Chasing4": 0.007198649225756526}}
+step 6800 loss 0.005772 gn 0.0021 ms 69.1 scale 524288.0
+step 6900 loss 0.004035 gn 0.0076 ms 66.3 scale 524288.0
+step 7000 loss 0.005202 gn 0.0018 ms 69.3 scale 524288.0
+DEV_EVAL {"step": 7000, "mean_group_mae": 0.007448707964310112, "zero": 0.0085572570678778, "rel": 0.12954491080196184, "worst": 0.010601863265037537, "group_mae": {"netflix_nocturne": 0.003316733695100993, "live_hdr_CourtYard": 0.009567849105224013, "live_hdr_Flowers": 0.0097434528482457, "live_hdr_Chasing4": 0.007166796208669742}}
+NEW_BEST step 7000 mae 0.007448707964310112
+step 7100 loss 0.005909 gn 0.0032 ms 256.5 scale 524288.0
+step 7200 loss 0.004649 gn 0.0027 ms 106.5 scale 524288.0
+DEV_EVAL {"step": 7250, "mean_group_mae": 0.00742907921570198, "zero": 0.0085572570678778, "rel": 0.1318387239306822, "worst": 0.010600290261209011, "group_mae": {"netflix_nocturne": 0.0033032303714814284, "live_hdr_CourtYard": 0.009545117539043227, "live_hdr_Flowers": 0.009744655030469099, "live_hdr_Chasing4": 0.007123313921814163}}
+NEW_BEST step 7250 mae 0.00742907921570198
+step 7300 loss 0.004922 gn 0.0069 ms 59.1 scale 524288.0
+step 7400 loss 0.007681 gn 0.0011 ms 64.3 scale 524288.0
+step 7500 loss 0.006037 gn 0.0023 ms 97.9 scale 524288.0
+DEV_EVAL {"step": 7500, "mean_group_mae": 0.00741283138631843, "zero": 0.0085572570678778, "rel": 0.1337374432579933, "worst": 0.010584153234958649, "group_mae": {"netflix_nocturne": 0.003301036194898188, "live_hdr_CourtYard": 0.009530885998780528, "live_hdr_Flowers": 0.009726504484812418, "live_hdr_Chasing4": 0.007092898866782586}}
+NEW_BEST step 7500 mae 0.00741283138631843
+step 7600 loss 0.005081 gn 0.0029 ms 73.2 scale 524288.0
+step 7700 loss 0.005261 gn 0.0074 ms 71.3 scale 524288.0
+DEV_EVAL {"step": 7750, "mean_group_mae": 0.00740135107965519, "zero": 0.0085572570678778, "rel": 0.13507903047129965, "worst": 0.010588130913674831, "group_mae": {"netflix_nocturne": 0.0033021537431826196, "live_hdr_CourtYard": 0.009498854788641134, "live_hdr_Flowers": 0.009729460580274463, "live_hdr_Chasing4": 0.007074935206522544}}
+NEW_BEST step 7750 mae 0.00740135107965519
+step 7800 loss 0.005794 gn 0.0027 ms 71.5 scale 524288.0
+step 7900 loss 0.005076 gn 0.0062 ms 69.9 scale 524288.0
+step 8000 loss 0.006313 gn 0.0014 ms 69.9 scale 1048576.0
+DEV_EVAL {"step": 8000, "mean_group_mae": 0.007394017394593296, "zero": 0.0085572570678778, "rel": 0.13593604399838222, "worst": 0.010591743513941765, "group_mae": {"netflix_nocturne": 0.0033083751526040337, "live_hdr_CourtYard": 0.009479019170006117, "live_hdr_Flowers": 0.009732538678993782, "live_hdr_Chasing4": 0.007056136576769252}}
+NEW_BEST step 8000 mae 0.007394017394593296
+A64_22_RUN_DONE {"run": "V2_s20261222", "stopped_reason": "max_steps", "best_step": 8000, "best_dev_mean_group_mae": 0.007394017394593296, "best_ckpt": "/mnt/e/pxplay/work/a64_training/v2_20261222/A64ResidualV2_s20261222_best_dev.pt", "best_ckpt_sha256": "a5a1a2e07c21d6038f09a5bbc5392aeac4e0af7c3406b723c10d9ff2c9f76f46", "init_mae": 0.011227510491153225, "duration_s": 818.7}

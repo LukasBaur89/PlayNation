@@ -1,0 +1,63 @@
+{
+ "source": "live_hdr_firework",
+ "group_id": "live_hdr_firework",
+ "origin": "LIVE_HDR_UT_Austin",
+ "license": "LIVE HDR Copyright Notice (use/copy/modify/distribute for any purpose; notice retained)",
+ "source_file": "LIVE_HDR_MP4.zip::LIVE_HDR_MP4/4k_ref_firework.mp4",
+ "source_format": "HEVC Main10 3840x2160 yuv420p10le tv bt2020nc/smpte2084/bt2020, 4k reference variant",
+ "frames": [
+  390,
+  391,
+  392,
+  393,
+  394,
+  395,
+  396,
+  397,
+  398,
+  399,
+  400,
+  401
+ ],
+ "fps": "60",
+ "extraction": "ffmpeg select between(n,start,start+11); scale in_color_matrix=bt2020:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int -> rgb48le (BT.2020/PQ codes, full range)",
+ "frame_stats": {
+  "frames": 12,
+  "min": 0.0,
+  "max": 1.0,
+  "frac0_max": 0.0029449588477366254,
+  "frac1_max": 4.661779835390946e-06,
+  "per_frame_mean": [
+   0.29398,
+   0.29134,
+   0.28661,
+   0.27705,
+   0.26729,
+   0.25447,
+   0.23664,
+   0.212,
+   0.19129,
+   0.17312,
+   0.16449,
+   0.1476
+  ],
+  "luma_diffs": [
+   0.01129,
+   0.0124,
+   0.0154,
+   0.01724,
+   0.02442,
+   0.02355,
+   0.03125,
+   0.02729,
+   0.02486,
+   0.01944,
+   0.02402
+  ],
+  "mean": 0.2329895980656147
+ },
+ "output": "/mnt/d/a64data/tmp_regen/live_firework.rgb",
+ "output_bytes": 597196800,
+ "output_sha256": "2ab05f24c831cc065f392cc3c596b28f0dc1de39aa7fe47523404197f69bcaaf",
+ "duration_s": 43.0
+}

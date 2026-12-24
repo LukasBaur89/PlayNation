@@ -1,0 +1,590 @@
+{
+ "source": "netflix_chimera",
+ "group_id": "netflix_chimera",
+ "combo": "A64.23 60-frame combo = 5 windows x 12, interleaved order (k outer, window inner)",
+ "windows": [
+  500,
+  1582,
+  4316,
+  6402,
+  8200
+ ],
+ "stride": 1,
+ "fps": 23.976023976023978,
+ "frame_order_source_frames": [
+  500,
+  1582,
+  4316,
+  6402,
+  8200,
+  501,
+  1583,
+  4317,
+  6403,
+  8201,
+  502,
+  1584,
+  4318,
+  6404,
+  8202,
+  503,
+  1585,
+  4319,
+  6405,
+  8203,
+  504,
+  1586,
+  4320,
+  6406,
+  8204,
+  505,
+  1587,
+  4321,
+  6407,
+  8205,
+  506,
+  1588,
+  4322,
+  6408,
+  8206,
+  507,
+  1589,
+  4323,
+  6409,
+  8207,
+  508,
+  1590,
+  4324,
+  6410,
+  8208,
+  509,
+  1591,
+  4325,
+  6411,
+  8209,
+  510,
+  1592,
+  4326,
+  6412,
+  8210,
+  511,
+  1593,
+  4327,
+  6413,
+  8211
+ ],
+ "conversion": "P3-D65/PQ -> linear P3->BT.2020 -> PQ OETF + center crop at materialization",
+ "frame_stats": {
+  "min": 7.309558895940427e-07,
+  "max": 0.9997556805610657,
+  "frac0_max": 2.524293499228395e-06,
+  "frac1_max": 0.0,
+  "per_frame_mean": [
+   0.53933,
+   0.50488,
+   0.49185,
+   0.48773,
+   0.53711,
+   0.54692,
+   0.50599,
+   0.49179,
+   0.48406,
+   0.53574,
+   0.5543,
+   0.50726,
+   0.48996,
+   0.48202,
+   0.53558,
+   0.56119,
+   0.50856,
+   0.48843,
+   0.48345,
+   0.53493,
+   0.56446,
+   0.50839,
+   0.48844,
+   0.48734,
+   0.53395,
+   0.56402,
+   0.50728,
+   0.48908,
+   0.48894,
+   0.53381,
+   0.56326,
+   0.50638,
+   0.48975,
+   0.48881,
+   0.53214,
+   0.56278,
+   0.50546,
+   0.48849,
+   0.48917,
+   0.53109,
+   0.56235,
+   0.50405,
+   0.48653,
+   0.48975,
+   0.52988,
+   0.56204,
+   0.50331,
+   0.48405,
+   0.49105,
+   0.5303,
+   0.56173,
+   0.50255,
+   0.48245,
+   0.49138,
+   0.53045,
+   0.56142,
+   0.50203,
+   0.48204,
+   0.49404,
+   0.52936
+  ],
+  "clamp_neg_px": 117,
+  "clamp_hi_px": 0,
+  "total_px": 1592524800,
+  "mean": 0.5145811542868615,
+  "combo_luma_diffs_first": [
+   0.20563,
+   0.18583,
+   0.14028,
+   0.14952,
+   0.14878,
+   0.20002,
+   0.18604,
+   0.1394,
+   0.14863,
+   0.14221,
+   0.1904,
+   0.18686
+  ],
+  "combo_luma_diff_min": 0.13483
+ },
+ "files": [
+  {
+   "index": 500,
+   "file": "Chimera_DCI4k2398p_HDR_P3PQ_00500.tif",
+   "location": "existing_F",
+   "bytes": 53101658,
+   "sha256": "4ae33b8435ef49109f57b4e73d0719ef922adcadfe7fab8ee6016f252a62a6ae"
+  },
+  {
+   "index": 1582,
+   "file": "01582.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "21b0ddb219aab302abee0ae9f9a20350f521d5f6ad9a9e3626d5518e82816146"
+  },
+  {
+   "index": 4316,
+   "file": "04316.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "41dcbad914cfe25d9934c8784f13b6a7234e5e0d01a73d3fa607539fe5c86aa2"
+  },
+  {
+   "index": 6402,
+   "file": "06402.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "2094a83a7c2477b85bdf953fc7a1ebf7dff3b324c112528c9227a5859721e1bd"
+  },
+  {
+   "index": 8200,
+   "file": "08200.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "2c9dcc0ec9f13a7fdc2dd646dc50ab3e3deedde7025319378936ba42e57e0f39"
+  },
+  {
+   "index": 501,
+   "file": "Chimera_DCI4k2398p_HDR_P3PQ_00501.tif",
+   "location": "existing_F",
+   "bytes": 53101658,
+   "sha256": "6d169b6456f06402fdcc96e71ee8f8e690b9af0da7a9381deb7a3af7233d2780"
+  },
+  {
+   "index": 1583,
+   "file": "01583.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "df202e9fb4cea4bdc5c1e46031fa236be7c5c49494a42aa99ef844624b09f926"
+  },
+  {
+   "index": 4317,
+   "file": "04317.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "ee462761beaeefb696fc3305a878e51e30e333caff34909b4b2be5accd7917b8"
+  },
+  {
+   "index": 6403,
+   "file": "06403.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "929cfd02ca7111a08d94d5cb3dc6cd7e3253b36db3a95ec36987dec465a85607"
+  },
+  {
+   "index": 8201,
+   "file": "08201.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "440d378e4acbe1807d9038e4fd221d84fb9f245752b240729de06bd0455e5064"
+  },
+  {
+   "index": 502,
+   "file": "Chimera_DCI4k2398p_HDR_P3PQ_00502.tif",
+   "location": "existing_F",
+   "bytes": 53101658,
+   "sha256": "f82f99e784d6eaa7d13486a675016850293f9c8e11533b2ed86c5f36bde5e0b7"
+  },
+  {
+   "index": 1584,
+   "file": "01584.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "abdb7ba0daf790a5cb13b5bef311a9bc96ffaef39e3fb343a8ac34973243c61b"
+  },
+  {
+   "index": 4318,
+   "file": "04318.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "7583ce101aa51a10116e681ae49b2a4e68a285f4437c6ff3802824b44c0055d1"
+  },
+  {
+   "index": 6404,
+   "file": "06404.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "abbb50d5181d940f5c70fb0028b5afa891e0439287bea947842ea23fa123e4e7"
+  },
+  {
+   "index": 8202,
+   "file": "08202.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "0ff5817e99640fe619375b6834a0980192d9325564a4ac5192cf1e8b3d8a0e58"
+  },
+  {
+   "index": 503,
+   "file": "Chimera_DCI4k2398p_HDR_P3PQ_00503.tif",
+   "location": "existing_F",
+   "bytes": 53101658,
+   "sha256": "493f25af498d29390db2c0adb3016e2f128fa1bffb3c4f2c62bf42fc8546bfac"
+  },
+  {
+   "index": 1585,
+   "file": "01585.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "2038e947ba476d38bf437a73367ecbe8802f77b4e18b482e0621c4acdd250a75"
+  },
+  {
+   "index": 4319,
+   "file": "04319.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "902178b35578d475d46664b0f7831eaaa35a42afc556be278eb4d909d4e4fe19"
+  },
+  {
+   "index": 6405,
+   "file": "06405.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "3d597481fd80831de6ea92b42fb7812716ac3f935245b04cb2b3ab2f36540ac6"
+  },
+  {
+   "index": 8203,
+   "file": "08203.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "4a0206db0733f547b42d605846ced90f80cf2f15123d6936826458848378b721"
+  },
+  {
+   "index": 504,
+   "file": "Chimera_DCI4k2398p_HDR_P3PQ_00504.tif",
+   "location": "existing_F",
+   "bytes": 53101658,
+   "sha256": "f9b107db0e2e8a8424561f1ed463e12e78526cb9becff1f6e7e57f15fe9f1ca4"
+  },
+  {
+   "index": 1586,
+   "file": "01586.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "7115f9a012bc8101fb938dfdaaf9e0b053885f936868ae04f642dd905458fada"
+  },
+  {
+   "index": 4320,
+   "file": "04320.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "217fcbcfa2f5edd7f74c8638c095b2a539304398ae395b7b146dbc8e91e33af5"
+  },
+  {
+   "index": 6406,
+   "file": "06406.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "509f8076314f9f1da8cd26a378bf8a2c7381a4ee5cff9226e7d14b8e7988d237"
+  },
+  {
+   "index": 8204,
+   "file": "08204.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "65b40ba57bdffeeedfb3df3b67089085cb816aef51e195d23f41db0546f0686b"
+  },
+  {
+   "index": 505,
+   "file": "Chimera_DCI4k2398p_HDR_P3PQ_00505.tif",
+   "location": "existing_F",
+   "bytes": 53101658,
+   "sha256": "13761df2c0241adf619f4894239039d98d3a404a505f6b2c7f2d24e380bb33bc"
+  },
+  {
+   "index": 1587,
+   "file": "01587.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "122f9bb9ebfcbd26d68e31239ec1b3a4ff5ecae4abbef95b59be9f133806ec67"
+  },
+  {
+   "index": 4321,
+   "file": "04321.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "f1fc367a35550c72ad62201c539123c75717044aad41efb2116056ab9e8ee102"
+  },
+  {
+   "index": 6407,
+   "file": "06407.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "7a8864778fa6e3f8158ee74afccd7731de330f9a10ce4ac853d4fde79e318adc"
+  },
+  {
+   "index": 8205,
+   "file": "08205.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "e6dd7bca7458fc166df7cfe27cc652c182691a39c8a2cdde848e82f56fdecd0d"
+  },
+  {
+   "index": 506,
+   "file": "Chimera_DCI4k2398p_HDR_P3PQ_00506.tif",
+   "location": "existing_F",
+   "bytes": 53101658,
+   "sha256": "1b3a066ccdd87bbcf14d2abcc2487b711dfdda336d4b334c13481d6a572f8d60"
+  },
+  {
+   "index": 1588,
+   "file": "01588.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "47118186a77ff5371332c401b28aaa1a3646bc2bc9e46bb2fb1718c8ee93871b"
+  },
+  {
+   "index": 4322,
+   "file": "04322.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "53710873b0bea80a312e1110955fa1e9f181a2606ebbbe9bd302a849191d6afe"
+  },
+  {
+   "index": 6408,
+   "file": "06408.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "598836f57d38e853159bdf832971fc0ada6268a25bb8a51dd340667d0fcc365d"
+  },
+  {
+   "index": 8206,
+   "file": "08206.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "f7c91efcaffb3e202ec6faf6a9c1c2811a3824bea865ffd8982d955391ca0bcb"
+  },
+  {
+   "index": 507,
+   "file": "Chimera_DCI4k2398p_HDR_P3PQ_00507.tif",
+   "location": "existing_F",
+   "bytes": 53101658,
+   "sha256": "a352e71c016480cb343917a106810ed4617ae54d2a75c1e013d6952a00d48d03"
+  },
+  {
+   "index": 1589,
+   "file": "01589.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "86eef87fb6e4f6ec53053d0affdbbabf748122a742b00e92c3a8b5bcebaf05e6"
+  },
+  {
+   "index": 4323,
+   "file": "04323.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "313bcfb79c148ec55669a3074956e93435e0bc67f5ced6344cb7fb480f06ea4b"
+  },
+  {
+   "index": 6409,
+   "file": "06409.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "d78e57fe470e51c3d129f227973d207dc3e1d31238ba6bdd07841667235dd84d"
+  },
+  {
+   "index": 8207,
+   "file": "08207.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "ccd61834320f5571218536809517095da634ae7f08c6a7fe3356957257028f36"
+  },
+  {
+   "index": 508,
+   "file": "Chimera_DCI4k2398p_HDR_P3PQ_00508.tif",
+   "location": "existing_F",
+   "bytes": 53101658,
+   "sha256": "162f9779f306bd1bcea2815793c4c4e6f82304802bf73e06d7ed53ea820bd3d2"
+  },
+  {
+   "index": 1590,
+   "file": "01590.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "99b1218d39544e90e299b7ecd229ebf2aa7b65edd0ce31f80e6fdd6a14239bc7"
+  },
+  {
+   "index": 4324,
+   "file": "04324.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "f7bacd99389a9a1a562b1c33d81807e6169fd25f70c86c337e9ca9a1abdf0335"
+  },
+  {
+   "index": 6410,
+   "file": "06410.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "e91d56a17200f4115121b2ab90cc160d9ca926d9968e026194ddae612c9ae0e3"
+  },
+  {
+   "index": 8208,
+   "file": "08208.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "f8456a9f6bd3be6d1a2a8881afcfe832ea4683d4a1a0126400a66339794bc168"
+  },
+  {
+   "index": 509,
+   "file": "Chimera_DCI4k2398p_HDR_P3PQ_00509.tif",
+   "location": "existing_F",
+   "bytes": 53101658,
+   "sha256": "4d2ff103bcb76cc1908e3846dbc065512b886504a325678e38035dc19e9d874e"
+  },
+  {
+   "index": 1591,
+   "file": "01591.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "4289b277cef005d68dfef9989779946750037186039047c6b4870bbda487064f"
+  },
+  {
+   "index": 4325,
+   "file": "04325.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "fba4165d5e1a9c42e2ef15c225b349df1833659165cbba23d3ce85f7826f4a97"
+  },
+  {
+   "index": 6411,
+   "file": "06411.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "46e13b49db640c26efca452f19a92450dee42e0a15289ceb61602f3f3fc91274"
+  },
+  {
+   "index": 8209,
+   "file": "08209.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "389e7bb71a913f7998f9dbe1b0cfcaeef4b013c3b17045205e8def595086bb94"
+  },
+  {
+   "index": 510,
+   "file": "Chimera_DCI4k2398p_HDR_P3PQ_00510.tif",
+   "location": "existing_F",
+   "bytes": 53101658,
+   "sha256": "23c59caafb7b730be2d445f26473450e1e93034101f406df466c4d2ba7f8bed7"
+  },
+  {
+   "index": 1592,
+   "file": "01592.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "86a9db6909c8696b46772420f554c12b0684f9f21ab2957bc1c56fb845fc0ef7"
+  },
+  {
+   "index": 4326,
+   "file": "04326.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "c1ab44ee13e75879f7cc8704b3d29dae70a4faebfbf6509019cdaec8772e476b"
+  },
+  {
+   "index": 6412,
+   "file": "06412.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "41c140b8f7829fdea89c3beefee05ed13b824f115e9a24c1f51ca1143813f601"
+  },
+  {
+   "index": 8210,
+   "file": "08210.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "cf2184a31282bc4c9cdf3de2ff19f09d85da0e9836353afd882e4623f0395938"
+  },
+  {
+   "index": 511,
+   "file": "Chimera_DCI4k2398p_HDR_P3PQ_00511.tif",
+   "location": "existing_F",
+   "bytes": 53101658,
+   "sha256": "e115ce6c61208440e487e9b926ed7df83cc45cfee73f828c8f7564a4573d0f49"
+  },
+  {
+   "index": 1593,
+   "file": "01593.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "c601399d5a0e65ed56d1289dd86094de9161667c6e4cccc8eb385f2c8f6c7af4"
+  },
+  {
+   "index": 4327,
+   "file": "04327.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "2b48248a51b176f220d4cce78b0d4bc049d350a6f4b0339c73e62ae83928bc62"
+  },
+  {
+   "index": 6413,
+   "file": "06413.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "7843c3bffbebbac6b8d11325597554a35697e3208887f0a36420076fd129b39e"
+  },
+  {
+   "index": 8211,
+   "file": "08211.tif",
+   "location": "new_D",
+   "bytes": 53101658,
+   "sha256": "ba446df6313f1de342e790a1c24ad1d0d451d592b32f0f79147f770f0eb4ce73"
+  }
+ ],
+ "output": "/mnt/d/a64data/tmp_regen/a6423/netflix_chimera_combo.rgb",
+ "output_bytes": 3185049600,
+ "output_sha256": "930fc3f6eeec98a44896b2d307721705a6012b4332f877f5d97f166720f5f40f",
+ "duration_s": 274.4
+}

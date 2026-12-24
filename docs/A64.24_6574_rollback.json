@@ -1,0 +1,41 @@
+{
+ "started": "2026-12-24 01:44:54",
+ "ipa": "E:\\pxplay\\work\\out\\PlayNation-6573-signed.ipa",
+ "ipa_bytes": 31214219,
+ "ipa_sha256": "105e5ed0ea108037e3233260d2d146006244367083a6e1c7cc74cd4c65205e50",
+ "version_before": "6574",
+ "installed": "6573",
+ "prefs_after": {
+  "px.chromaPhaseFix": true,
+  "px.freeze": false,
+  "px.inlineLumaDetail": false,
+  "px.chromaBilateral": true,
+  "px.a61Minimal": true,
+  "px.scalerMode": 1,
+  "px.hdrLinear": true,
+  "px.tempScaler": true,
+  "px.bitrateMode": 2,
+  "px.bitrateValue": 80000
+ },
+ "perf_after": {
+  "rP50": 8.480666670948267,
+  "rP95": 8.880125009454787,
+  "rP99": 8.927874965593219,
+  "rMax": 9.00187506340444,
+  "renderMs": 7.4486249359324574,
+  "uniqProc": 29.873101936055495,
+  "decFps": 59.74620387211099,
+  "thermal": 0,
+  "memMB": 235.14154052734375,
+  "scalerMode": 1,
+  "hdrLin": 1,
+  "linActive": 1,
+  "rcasMode": 0,
+  "statW": null,
+  "statH": null,
+  "edrCur": 3.903486728668213,
+  "bright": 0.75
+ },
+ "version_after": "6573",
+ "finished": "2026-12-24 01:47:47"
+}

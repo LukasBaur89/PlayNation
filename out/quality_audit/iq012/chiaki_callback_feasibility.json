@@ -1,0 +1,59 @@
+{
+ "audit": "IQ-AUDIT-012",
+ "measurement_class": "static_source_audit_read_only",
+ "source_commit": "80f8918",
+ "no_code_change": true,
+ "title": "Desktop Chiaki callback feasibility for independent pre-decode AU reference",
+ "callback": "chiaki_ffmpeg_decoder_video_sample_cb / chiaki_pi_decoder_video_sample_cb via chiaki_session_set_video_sample_cb",
+ "data_available_at_callback": [
+  "buf pointer to complete HEVC AU",
+  "buf_size",
+  "frames_lost",
+  "frame_recovered"
+ ],
+ "not_available": [
+  "frame_index/PTS not passed in callback",
+  "no existing file dump in ffmpegdecoder.c before avcodec_send_packet",
+  "no prebuilt desktop client verified"
+ ],
+ "levels_for_future_measurement": [
+  {
+   "level": 1,
+   "name": "compressed HEVC input",
+   "metrics": [
+    "AUs/s",
+    "AU sizes/NAL types",
+    "frames_lost",
+    "key flags",
+    "arrival timing"
+   ],
+   "availability": "source callback has buf/size/lost/recovered; adding a dump wrapper would require code/build (not in IQ-012 scope)"
+  },
+  {
+   "level": 2,
+   "name": "independent decode (FFmpeg)",
+   "metrics": [
+    "decoded frames/s",
+    "pixel differences between consecutive frames",
+    "unique rate"
+   ],
+   "availability": "ffmpegdecoder.c exists in lib; standalone desktop capture not built"
+  },
+  {
+   "level": 3,
+   "name": "iPad VideoToolbox output",
+   "metrics": [
+    "decFps~59.97/s",
+    "pixel-classified unique ~30/s",
+    "uniqProc~29.98/s"
+   ],
+   "availability": "already measured IQ-010/011"
+  }
+ ],
+ "comparison_caveats": [
+  "PC client creates its own Remote Play session; may negotiate different resolution/codec/HDR/fps/bitrate than iPad",
+  "same content/camera moment not guaranteed; compare cadence/statistics, not pixel-identical frames",
+  "AGPL-3.0 reuse review required before any code incorporation"
+ ],
+ "feasibility_verdict": "SOURCE_FEASIBLE_BUT_REQUIRES_DIAGNOSTIC_WRAPPER_AND_BUILD; NOT_AVAILABLE_TODAY_WITHOUT_CHANGE"
+}

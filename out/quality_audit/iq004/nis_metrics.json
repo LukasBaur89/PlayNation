@@ -1,0 +1,8 @@
+{
+ "audit": "IQ-AUDIT-004",
+ "algorithm": "NVIDIA Image Scaling (directional spatial scaling with adaptive sharpening)",
+ "status": "NOT_INVESTIGATED_CONDITIONAL",
+ "reason": "ChatGPT IQ-AUDIT-004: NIS is to be fully examined only if EASU or the first comparison shows a relevant quality gain. EASU lost clearly against Lanczos and MetalFX in every domain (test PSNR -0.87 dB PQ / -2.48 dB linear vs Lanczos; HF error +21%/+48%; live A/B 37% lower gradient energy than MetalFX), so the condition is not met.",
+ "measurements": null,
+ "note": "Existing NIS path (px.nis) remains default off in 6573, untouched; no NIS run, no build, 6573 baseline unchanged."
+}

@@ -1,0 +1,78 @@
+{
+  "schema": "pylux.a64.v1.data_profile",
+  "version": "1.0-frozen",
+  "frozen_at": "2026-12-21",
+  "model": {
+    "name": "A64ResidualV1",
+    "channels": 24,
+    "params": 28229,
+    "gops": 29.11,
+    "status": "frozen; no C=20; no training on this dataset yet"
+  },
+  "stream_profile": {
+    "codec": "HEVC/H.265 Main10",
+    "profile_idc": 2,
+    "bit_depth": 10,
+    "chroma_format": "4:2:0",
+    "coded_resolution": [1920, 1080],
+    "coded_height_padded": 1088,
+    "yuv_range": "Video/Limited Range (FullRangeVideo=false)",
+    "color_primaries": "ITU_R_2020 (BT.2020)",
+    "transfer_function": "SMPTE_ST_2084_PQ",
+    "matrix_coefficients": "BT.2020 non-constant luminance",
+    "chroma_location": "Left",
+    "access_unit_payload_bitrate_avg_mbps": 8.9613,
+    "access_unit_payload_bitrate_p95_1s_mbps": 18.9295,
+    "bitrate_definition": "Access-Unit bytes (Annex-B incl. parameter NALs) in feedSample / monotone host arrival time; 1-s window P95 over 40 windows; NOT network wire rate",
+    "decode_output_fps": 59.92,
+    "uniq_proc_fps": 29.96,
+    "keyframe_distance_observed_frames": 1850,
+    "keyframes_observed": 2,
+    "frames_measured": 2367,
+    "duration_sec": 39.498,
+    "frames_lost": 0,
+    "limitations": [
+      "GOP 1850 is an observed distance between 2 IRAP keyframes, not a guaranteed constant GOP length",
+      "8.96/18.93 Mbps are Access-Unit payload rates, not confirmed network wire bitrates; do not derive jitter/loss simulation",
+      "Original PS5 PTS/DTS are unavailable in Chiaki video callback; stored timestamps are synthetic Host-Clock PTS",
+      "59.92 decode/output fps and 29.96 uniqProc fps must be modeled separately; do not assume 60 model inferences/s"
+    ]
+  },
+  "working_domain": {
+    "name": "BT2020_NCL_Yprime_ST2084",
+    "formula_yprime": "Y' = 0.2627*R' + 0.6780*G' + 0.0593*B' on PQ-coded RGB",
+    "residual_definition": "Y'_reference - Y'_spatial (same source frame, same domain)",
+    "linear_luminance": "QA diagnostic only (PQ EOTF first), not model training space",
+    "range_semantics": "YUV input Video/Limited; Metal RGB UNORM normalized 0..1 (full texture range); range=full in manifest refers only to normalized RGB working texture",
+    "post_note": "a64_post must apply Y'-domain correction preserving BT.2020 chrominance; no unchecked single-RGB-channel addition"
+  },
+  "tensor_schema": {
+    "input_shape": [1, 5, 540, 960],
+    "input_dtype": "float16",
+    "input_channels": [
+      "ch0..3: 2x2 pixel-unshuffle of 1080p stream luma Y' (PQ code normalized 0..1, full range after limited-range YUV->RGB+BT2020 luma)",
+      "ch4: Spatial-base Y' (BT2020 luma from real M1 MetalFX Spatial RGB output) downsampled bilinear to 960x540"
+    ],
+    "target_shape": [1, 4, 540, 960],
+    "target_dtype": "float16",
+    "target": "clamp(Y'_reference_2732x1537 - Y'_spatial_2732x1537, -0.12, +0.12) -> bilinear 1920x1080 -> pixel_unshuffle 2x2",
+    "output_shape": [1, 5, 540, 960],
+    "output_dtype": "float16",
+    "output": "4 residual channels tanh*0.12 + 1 reliability mask sigmoid",
+    "reference_alignment": "same source frame index as stream frame; clip-level split only",
+    "spatial_basis": "real M1 MTLFXSpatialScaler, shipping-default BGR10A2Unorm/.hdr 1920x1080->2732x1537, exported lossless RGB10",
+    "old_surrogates": "bilinear/bicubic spatial surrogates forbidden for production pairs; A64.6 smoke checkpoint quarantined non-commercial only"
+  },
+  "dataset_manifest_required_fields": [
+    "source_sequence", "source_url", "license", "license_scope", "commercial_training_allowed",
+    "color_space", "transfer_function", "matrix_coefficients", "range", "bit_depth", "pixel_format",
+    "width", "height", "fps", "frame_mapping", "split", "working_domain",
+    "simulated_profile", "timestamp_source", "original_pts_dts_available"
+  ],
+  "splits": "whole clips only; never frame-random split",
+  "status": {
+    "training": "not started / not approved on current pairs",
+    "shipping": "Build 6572 untouched",
+    "large_exports": "paused; F: must stay >= 4 GB free (currently 4.79 GB)"
+  }
+}

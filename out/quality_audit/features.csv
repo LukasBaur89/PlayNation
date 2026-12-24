@@ -1,0 +1,43 @@
+feature,pref_or_key,default_6573,runtime_status,classification,code_path,effect_or_evidence,notes
+HDR Output,hdr10,true,ACTIVE,ACTIVE,StreamSession/StreamVideoView/PX decoder,10-bit HDR stream + EDR layer,Basis
+HDR Linear Path,hdrLinear,true,ACTIVE,ACTIVE,VideoDecoder ensureTexturesSrcW/px_yuv_to_rgba_lin,RGBA16F linear PQ path + MetalFX Spatial + neutral store,Basis 6573
+Minimal Path,a61Minimal,true,ACTIVE,ACTIVE,VideoDecoder render,skips RCAS/Detail/HP/Denoise/EdgeAA/Refine; forces rcasPref=1.0,Kern der 6573 Baseline
+Scaler Mode,scalerMode,1,ACTIVE,ACTIVE,VideoDecoder render,1=Spatial 0=Temporal; temporal branch unused in baseline,Spatial fixed-function
+Chroma Phase Fix,chromaPhaseFix,true (code default YES),ACTIVE,ACTIVE,px_yuv_to_rgba_lin chromaMode=2,Left-sited bilinear chroma (+0.25 tx = +0.5 luma px),6573 Fix; 6572 fallback via 0
+Chroma Bilateral,chromaBilateral,true (only if phaseFix=0),INACTIVE,INACTIVE,px_yuv_to_rgba_lin chromaMode=1,legacy 5-tap bilateral; weight-collapse outliers on sharp colored HUD,fallback only
+Store Neutral Fast,storeNeutralFast,1,ACTIVE,ACTIVE,PXSelectStorePipe6523 + px_store_p010_neutral,neutral look fast path when all looks identity,Basis
+HDR Gain,hdrLinGain,1.0,INACTIVE,INACTIVE,px_yuv_to_rgba_lin rgb*=gain,linear exposure multiplier; neutral 1.0,no change without cause
+Float Intermediate,floatMid,false,INACTIVE,INACTIVE,ensureTexturesSrcW,probe for RGBA16F; baseline uses RGBA16F via hdrLinear anyway,duplicate concept
+Render Scale A41/A42,renderScalePctA41/renderScaleAutoA42,100/false,ACTIVE,ACTIVE,render outW/outH,output 100% 2732x1537,resolution fixed
+Bitrate Manual,bitrateMode=2/bitrateValue=80000,2/80000,ACTIVE,ACTIVE,StreamSession/SettingsView,requests 80 Mbit/s; PS5 delivers ~12.9 Mbit/s,target 97 Mbit/s; lever exhausted
+MetalFX Temporal,scalerMode=0,off,INACTIVE,INACTIVE,render temporal branch (Vision/MV/reactive),_tScaler with motion/depth/reactive estimation not run,UNKNOWN offline; 30 unique/s; needs motion/depth
+RCAS A46/px_rcas,fsr1Sharpness/texRCAS*,1.0 forced by a61Minimal,INACTIVE,INACTIVE,A47 gate map + _rcasA46Pipe/_rcasPipe,A46-only test P50 +3.75% P95 +22.8% P99 +30.2% NO-GO,do not retune
+A47/A48 Detail/HP,detailAmt/refine/texHP*/tempPiperAmt,detailAmt=0.3/refine=0.3/tempPiperAmt=0.6 (inert),INACTIVE,ACTIVE?->DEAD under a61,detail/HP pipelines,A47 removed detailAmt/refine/edgeAA; values inert in 6573,detailAmt test pixel-identical
+Piper AI/HP Feed,piperOnA46,0,INACTIVE,INACTIVE,render piper feed,off; baseline skip
+NIS,nis,false,INACTIVE,INACTIVE,_nisHandle px_nis_encode,"NVIDIA-style sharpening/scaling; not in baseline",UNKNOWN quality/perf offline
+SMAA,smaa,smaaPre=false,INACTIVE,INACTIVE,smaaPrePass,off; edge AA shader/texture exists,UNKNOWN; may blur or help aliasing
+MagicSR,superRes,0/inactive,INACTIVE,DEAD/UNKNOWN,PX_HAVE_MAGICSR code path,only 8-bit SDR; not usable for 10-bit HDR path,DORMANT
+Temporal Denoise,temporalDenoise,0.0,INACTIVE,INACTIVE,temporalDenoise pass,off; history based,UNKNOWN on 30 unique/s
+Deblock,deblock,0,INACTIVE,INACTIVE,px_deblock 8x8 codec edges,off,potential restoration candidate offline
+Dehaze,dehaze,0.0,INACTIVE,INACTIVE,px_dark/px_dehaze,off; not relevant HDR default,not quality default
+Frame Interp,frameInterp,false,INACTIVE,INACTIVE,mid-frame interpolation,off,not image quality
+Temporal AA,temporalAA,false,INACTIVE,INACTIVE,temporalAA pass,off,UNKNOWN
+PAE Color Adaptation,paeEnabled,false/0,INACTIVE,INACTIVE,px_store_p010_lin paeOn,off,color adaptation experiment
+Look Contrast,lookContrast,1.0,INACTIVE,INACTIVE,px_store_p010_lin/neutral switch,1.0 identity; global contrast pivot curve,sleeper; not exercised in neutral store
+Look Clarity,lookClarity,0.0,INACTIVE,INACTIVE,store kernel local clarity radius 6,0 off,potential local contrast
+Look Local Contrast,lookLocalContrast,0.0,INACTIVE,INACTIVE,store kernel 8-neighbor material contrast,0 off,potential local contrast
+Look Map,lookMapStrength,0.0,INACTIVE,INACTIVE,px_lookmap6494,0 off,HDR tone map curve not active
+Look Ref/RefTone,lookRefStrength/lookRefTone,0.0/0.0,INACTIVE,INACTIVE,px_lookref6513/looktone6516,0 off,photoreal reference transform dormant
+Look Toe,lookToe,0.0,INACTIVE,INACTIVE,px_store shadow toe,0 off,dormant
+Paper White,paperWhite,0.0,INACTIVE,INACTIVE,store kernel midtone bell,0 off,dormant
+Shadow Lift,shadowLift,0.0,INACTIVE,INACTIVE,store kernel shadows,0 off,dormant
+Saturation,saturation,1.0,INACTIVE,INACTIVE,store kernel linear saturation,1.0 identity,dormant
+White Balance,wbR/wbB,1.0/1.0,INACTIVE,INACTIVE,store kernel lum-neutral WB,neutral,dormant
+Tonemap,tonemap,0.0,INACTIVE,INACTIVE,px_pq_oetf shoulder,0 identity,dormant
+HDR Peaks,hdrPeak/hdrGamePeak,800/900,INACTIVE,INACTIVE,Placebo HDR calculator,not used by native 6573 path,DEAD in native path
+Store Split A28,storeSplitA28,0,INACTIVE,DIAGNOSTIC,split neutral luma/chroma kernels,0 off,diagnostic only
+Inline Luma Detail (6574),inlineLumaDetail,not in 6573 (6574-only build),REJECTED,NO-GO,px_yuv_to_rgba_lin cross filter,6574 alpha0.45/L0.04 failed sharpness +0.81/+1.96% & halos P95 4.93,archived only
+Visual Detail/Cool (6575),visualDetail/visualHighlightCool,not in 6573,REJECTED,NO-GO,px_yuv_to_rgba_lin detail + highlight cool,user 'sieht kuenstlich aus alles'; overshoot P95 ~11; cool too subtle,archived 6575
+A64 AI Residual,a64Mode,false,INACTIVE,DEAD/NO-GO,CoreML A64ResidualV2 pre/post kernels,6582 VISUAL_NO_GO; infer ~13.7ms; total P50 ~28ms; 1.4% over33,see postmortem
+HDR Linear Probe,hdrLinearOK/floatMidOK,true/true,ACTIVE,DIAGNOSTIC,ensureTexturesSrcW probes,floatMetalFX support probes,cached
+Bitrate Mode/Value,bitrateMode/bitrateValue,2/80000,ACTIVE,ACTIVE,SettingsView/StreamSession,manual bitrate request,PS5 limited ~12.9

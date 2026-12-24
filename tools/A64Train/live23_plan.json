@@ -1,0 +1,8 @@
+[
+ {"group": "live_hdr_Bonfire", "name": "Bonfire", "fps": "60", "windows": [300, 82, 181, 284, 395], "split": "train"},
+ {"group": "live_hdr_Furniture", "name": "Furniture", "fps": "60", "windows": [326, 1, 140, 295, 445], "split": "train"},
+ {"group": "live_hdr_Daylight1", "name": "Daylight1", "fps": "60", "windows": [112, 69, 226, 354, 429], "split": "train"},
+ {"group": "live_hdr_CourtYard", "name": "CourtYard", "fps": "60", "windows": [496, 8, 298, 344, 460], "split": "dev"},
+ {"group": "live_hdr_Flowers", "name": "Flowers", "fps": "60", "windows": [484, 159, 332, 497, 637], "split": "dev"},
+ {"group": "live_hdr_Chasing4", "name": "Chasing4", "fps": "60", "windows": [357, 1, 233, 341, 432], "split": "dev"}
+]
