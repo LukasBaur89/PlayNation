@@ -1,0 +1,571 @@
+{
+ "audit": "IQ-AUDIT-009",
+ "measurement_class": "display_capture_domain (motion/intensity from CoreDevice iPad display stream, 2736x1539 active content; not HDR signal)",
+ "clips": {
+  "A": {
+   "label": "day_park_palms_grass",
+   "frames": 1186,
+   "duration_s": 19.9417,
+   "rtp_fps": 59.4231,
+   "frame_diff_mean_p50_p95_p99_max_codes": [
+    5.665351419633584,
+    5.460450172424316,
+    16.135565948486327,
+    19.558401107788086,
+    21.771595001220703
+   ],
+   "camera_shift_1080p_px_per_frame_mean_p50_p90_p95_p99_max": [
+    2.064780656583882,
+    0.04244322517822334,
+    9.288671365972851,
+    11.088196502249161,
+    24.623200400070573,
+    31.64936318838118
+   ],
+   "camera_shift_mean_px_per_s_before_filter": 122.69566743424969,
+   "camera_moving_fraction_gt_0_5_1_2_px_per_frame": {
+    "gt_0.5": 0.29620253164556964,
+    "gt_1": 0.21856540084388185,
+    "gt_2": 0.15527426160337554
+   },
+   "global_shift_direction_mean_dx_dy_1080p_px_per_frame": [
+    0.25250161791401987,
+    -0.21701033834104286
+   ],
+   "object_residual_diff_mean_p50_p95_p99_max_codes": [
+    3.285951526831459,
+    2.9863507747650146,
+    9.22558879852295,
+    11.341192741394044,
+    12.342117309570312
+   ],
+   "object_moving_fraction_gt_2_gt_5_codes": {
+    "gt_2": 0.5037974683544304,
+    "gt_5": 0.4337552742616034
+   },
+   "static_fraction_frame_diff_lt_0_5_codes": 0.4962025316455696,
+   "luma_mean_codes": 104.70015415493995,
+   "luma_mean_min_max_codes": [
+    93.56787872314453,
+    129.38323974609375
+   ],
+   "luma_flicker_highpass_11f": {
+    "hp_std_codes": 0.13581012052875077,
+    "hp_p95_abs_codes": 0.2807539159601298,
+    "hp_max_abs_codes": 0.7203140258789062
+   },
+   "cuts_or_large_jumps_gt_max_18_or_local": [],
+   "n_cut_candidates": 0,
+   "per_second": {
+    "frame_diff_mean_codes": [
+     5.644945926641674,
+     9.373099960454827,
+     7.641914965113392,
+     3.0479306855615844,
+     4.984153218498492,
+     6.109799886978689,
+     7.8020619126076225,
+     7.355400702365054,
+     6.113501318177934,
+     5.832363250422834,
+     5.045332990580838,
+     4.370776484691305,
+     4.547642378507466,
+     4.584161618869492,
+     4.164009690608752,
+     4.648662835748282,
+     4.548155028719338,
+     4.798215095858461,
+     5.106370085047092,
+     7.715123299082085
+    ],
+    "camera_shift_mean_1080p_px_per_frame": [
+     2.549315689955021,
+     11.524842986950302,
+     7.6085896006394025,
+     0.2781971057808642,
+     2.5052626118551355,
+     2.3866275551879466,
+     5.472752124076167,
+     4.274034776138155,
+     0.6983291453203014,
+     0.5412520613786616,
+     0.26706676844342825,
+     0.12302648417503369,
+     0.2149704362195117,
+     0.22523064205010931,
+     0.12438806972240041,
+     0.15621074207484376,
+     0.13808871097271175,
+     0.17040062980408102,
+     0.33191807314666055,
+     1.7014065900771256
+    ],
+    "object_residual_mean_codes": [
+     3.270689933928286,
+     4.890729886111685,
+     4.219936790396847,
+     1.7693726122569218,
+     2.3939657172745985,
+     3.3284585030465306,
+     2.962696505040601,
+     3.7494654085855776,
+     4.142871428827629,
+     3.7108928049286383,
+     3.200314357647277,
+     2.7782053259346866,
+     2.7458566884381717,
+     2.9218479987387784,
+     2.602477831095651,
+     2.739293341867239,
+     2.7698098094040082,
+     2.975562132589156,
+     3.289326644478327,
+     5.3766755258631225
+    ],
+    "luma_mean_codes": [
+     100.07219276428222,
+     98.30577952067057,
+     118.84935335253105,
+     128.79964714050294,
+     122.97731730977043,
+     113.9541187286377,
+     105.64302368164063,
+     103.00415764480341,
+     102.43499018351237,
+     102.14931763195601,
+     99.59261309305826,
+     100.48821208516105,
+     101.004172261556,
+     98.07340126037597,
+     96.952088152776,
+     99.08061294555664,
+     101.10524549640593,
+     98.7921516418457,
+     100.39858933745838,
+     102.01816491913377
+    ]
+   },
+   "method": "thumbnails 342x192 active content; phase correlation on 171x96 active thumbnails with subpixel peak; camera shift converted to 1920-width 1080p-equivalent px/frame; object residual after integer global shift",
+   "elapsed_s": 9.5,
+   "camera_pan_speed_1080p_px_per_s": 122.7,
+   "cadence_caveat": "Computed on all decoded frames including repeated pairs; duplicate pairs contribute ~0 camera shift and low object residual, so per-frame means are diluted by the measured content cadence (A ~50% repeats, B mixed, C near-static). Time-based speed (px/s) is unaffected by repeats. No scene cuts detected (0)."
+  },
+  "B": {
+   "label": "day_city_street_hud",
+   "frames": 1186,
+   "duration_s": 19.9417,
+   "rtp_fps": 59.4231,
+   "frame_diff_mean_p50_p95_p99_max_codes": [
+    2.857639529528676,
+    0.13075657188892365,
+    14.052305603027342,
+    21.555110015869143,
+    23.056758880615234
+   ],
+   "camera_shift_1080p_px_per_frame_mean_p50_p90_p95_p99_max": [
+    2.4624552833766034,
+    0.006539289552453161,
+    2.6852725855196535,
+    10.975769639868641,
+    64.91117487184029,
+    67.55366585834406
+   ],
+   "camera_shift_mean_px_per_s_before_filter": 146.32672654961624,
+   "camera_moving_fraction_gt_0_5_1_2_px_per_frame": {
+    "gt_0.5": 0.21772151898734177,
+    "gt_1": 0.14430379746835442,
+    "gt_2": 0.11814345991561181
+   },
+   "global_shift_direction_mean_dx_dy_1080p_px_per_frame": [
+    -1.73212739478793,
+    -0.006220315876047354
+   ],
+   "object_residual_diff_mean_p50_p95_p99_max_codes": [
+    1.742972284592217,
+    0.09856855124235153,
+    7.333141136169433,
+    13.503907661437992,
+    14.86463737487793
+   ],
+   "object_moving_fraction_gt_2_gt_5_codes": {
+    "gt_2": 0.31561181434599156,
+    "gt_5": 0.1291139240506329
+   },
+   "static_fraction_frame_diff_lt_0_5_codes": 0.6362869198312237,
+   "luma_mean_codes": 98.76588083559908,
+   "luma_mean_min_max_codes": [
+    87.49351501464844,
+    108.1050033569336
+   ],
+   "luma_flicker_highpass_11f": {
+    "hp_std_codes": 0.1297354416396324,
+    "hp_p95_abs_codes": 0.26388272372158283,
+    "hp_max_abs_codes": 0.881140969016343
+   },
+   "cuts_or_large_jumps_gt_max_18_or_local": [],
+   "n_cut_candidates": 0,
+   "per_second": {
+    "frame_diff_mean_codes": [
+     10.36204365166141,
+     8.111012540268318,
+     4.881945715330463,
+     2.768857443572014,
+     3.0256657513275664,
+     2.684819960305704,
+     2.744262511434499,
+     3.436387011052769,
+     1.0349320784217078,
+     0.0882084039641389,
+     0.09440562301670533,
+     2.678022713657507,
+     2.5577110797827824,
+     0.18020528913929396,
+     0.0682949048661006,
+     0.08121985135998545,
+     3.8997380643500947,
+     5.752636157556326,
+     0.9435670014761854,
+     1.7685500629533115
+    ],
+    "camera_shift_mean_1080p_px_per_frame": [
+     25.740274776359215,
+     13.641201509307145,
+     1.6369200169863023,
+     0.2422082562299168,
+     0.3133978316222775,
+     0.20587505841952072,
+     0.1780689887793792,
+     1.7652206590400106,
+     0.1484323367280141,
+     0.03508069565123425,
+     0.05062784925525851,
+     0.5241184040353076,
+     0.5887328457401143,
+     0.02799739833601284,
+     0.010921318386932825,
+     0.024884128696324923,
+     1.0713419638670103,
+     2.8924973929859044,
+     0.12279275625689022,
+     0.15204750252045637
+    ],
+    "object_residual_mean_codes": [
+     6.4673667514235005,
+     4.072569028876911,
+     2.859787975094029,
+     1.6090708699743796,
+     1.8603423969558208,
+     1.6772208202292875,
+     1.875773641286256,
+     2.2423837391509247,
+     0.9730033472006977,
+     0.07297748700802913,
+     0.0778526516739275,
+     1.7514438835147303,
+     1.5870062106987153,
+     0.12304435557447413,
+     0.05049764791607837,
+     0.06547635256868227,
+     2.532076601452718,
+     3.1721986032449205,
+     0.6231575913135505,
+     1.1701382600905552
+    ],
+    "luma_mean_codes": [
+     105.36397094726563,
+     102.98867111206054,
+     105.54889553883037,
+     107.17673683166504,
+     105.27138469258293,
+     100.89381790161133,
+     96.41495107014974,
+     96.75290367251537,
+     91.49386901855469,
+     95.06788322573803,
+     95.11473553975424,
+     95.20161950783651,
+     97.41098963419596,
+     98.71185150146485,
+     98.91799451484054,
+     99.23176994323731,
+     98.16781341052446,
+     94.34197235107422,
+     95.02143322053503,
+     96.09368414627879
+    ]
+   },
+   "method": "thumbnails 342x192 active content; phase correlation on 171x96 active thumbnails with subpixel peak; camera shift converted to 1920-width 1080p-equivalent px/frame; object residual after integer global shift",
+   "elapsed_s": 9.7,
+   "camera_pan_speed_1080p_px_per_s": 146.33,
+   "cadence_caveat": "Computed on all decoded frames including repeated pairs; duplicate pairs contribute ~0 camera shift and low object residual, so per-frame means are diluted by the measured content cadence (A ~50% repeats, B mixed, C near-static). Time-based speed (px/s) is unaffected by repeats. No scene cuts detected (0)."
+  },
+  "C": {
+   "label": "day_tidemark_architecture",
+   "frames": 1193,
+   "duration_s": 19.9502,
+   "rtp_fps": 59.7489,
+   "frame_diff_mean_p50_p95_p99_max_codes": [
+    0.1200369798309551,
+    0.08963054418563843,
+    0.3769318103790286,
+    0.9961630648374544,
+    1.095668911933899
+   ],
+   "camera_shift_1080p_px_per_frame_mean_p50_p90_p95_p99_max": [
+    0.02186521241627493,
+    0.0033003628139838996,
+    0.057538127394210374,
+    0.11386778850295139,
+    0.17809768566492698,
+    0.22274718267486515
+   ],
+   "camera_shift_mean_px_per_s_before_filter": 1.306422390138769,
+   "camera_moving_fraction_gt_0_5_1_2_px_per_frame": {
+    "gt_0.5": 0.0,
+    "gt_1": 0.0,
+    "gt_2": 0.0
+   },
+   "global_shift_direction_mean_dx_dy_1080p_px_per_frame": [
+    -0.004045613494057371,
+    -0.0031561665272109643
+   ],
+   "object_residual_diff_mean_p50_p95_p99_max_codes": [
+    0.10564656502298699,
+    0.07151209563016891,
+    0.3585030168294907,
+    0.9624302208423614,
+    1.2329636812210083
+   ],
+   "object_moving_fraction_gt_2_gt_5_codes": {
+    "gt_2": 0.0,
+    "gt_5": 0.0
+   },
+   "static_fraction_frame_diff_lt_0_5_codes": 0.9563758389261745,
+   "luma_mean_codes": 123.97134064309056,
+   "luma_mean_min_max_codes": [
+    122.37808990478516,
+    124.65803527832031
+   ],
+   "luma_flicker_highpass_11f": {
+    "hp_std_codes": 0.013435215706502784,
+    "hp_p95_abs_codes": 0.02766161831941924,
+    "hp_max_abs_codes": 0.11705710671164127
+   },
+   "cuts_or_large_jumps_gt_max_18_or_local": [],
+   "n_cut_candidates": 0,
+   "per_second": {
+    "frame_diff_mean_codes": [
+     0.4049588893954563,
+     0.39735167010415656,
+     0.15157544470857828,
+     0.0990037628552103,
+     0.1391069180574656,
+     0.1089470645422504,
+     0.11036412646741761,
+     0.0772605585092205,
+     0.09668717591363626,
+     0.0691753983022257,
+     0.08438642126469252,
+     0.07010910173649189,
+     0.06012782220010801,
+     0.08480877501618428,
+     0.07893061661646546,
+     0.06541184445456365,
+     0.07024955347490808,
+     0.08364552947750781,
+     0.08118096107209567,
+     0.06673554500581272
+    ],
+    "camera_shift_mean_1080p_px_per_frame": [
+     0.016472367043808927,
+     0.049164032180311734,
+     0.060390768457892575,
+     0.03582302433540007,
+     0.06222073214254517,
+     0.023048708607436522,
+     0.0336297969268987,
+     0.011679605067269009,
+     0.014465057044658506,
+     0.005661920283400948,
+     0.012160584610586637,
+     0.006407196051571538,
+     0.006501348403323605,
+     0.025445044453687404,
+     0.015806611491446274,
+     0.010915457869173074,
+     0.011073485874434751,
+     0.012804723149406892,
+     0.009350043597082242,
+     0.013392989388541478
+    ],
+    "object_residual_mean_codes": [
+     0.3472344875325828,
+     0.40953460618742005,
+     0.1474959691740878,
+     0.0892567659601948,
+     0.13070866886579705,
+     0.09108568552364886,
+     0.09018682767540061,
+     0.0618008477752683,
+     0.07810382997607425,
+     0.05534543018426727,
+     0.06631552404196554,
+     0.05691224750823448,
+     0.04789448922577624,
+     0.07068548358177698,
+     0.06642741974186113,
+     0.05236126285641241,
+     0.05763407225034219,
+     0.06987802402030259,
+     0.06748219108397582,
+     0.05539721279140059
+    ],
+    "luma_mean_codes": [
+     123.03616701761881,
+     122.95768587706519,
+     123.64435627421395,
+     124.11682942708333,
+     124.3562702116419,
+     124.58445564645235,
+     124.40299787677702,
+     124.11703198750814,
+     123.97703339623624,
+     123.8234112849001,
+     123.85524699727043,
+     124.01292317708334,
+     124.04734502073194,
+     124.00587163206006,
+     124.0212857605981,
+     124.07757377624512,
+     123.98118878974289,
+     124.13572692871094,
+     124.1805663812356,
+     124.0985528353987
+    ]
+   },
+   "method": "thumbnails 342x192 active content; phase correlation on 171x96 active thumbnails with subpixel peak; camera shift converted to 1920-width 1080p-equivalent px/frame; object residual after integer global shift",
+   "elapsed_s": 8.9,
+   "camera_pan_speed_1080p_px_per_s": 1.31,
+   "cadence_caveat": "Computed on all decoded frames including repeated pairs; duplicate pairs contribute ~0 camera shift and low object residual, so per-frame means are diluted by the measured content cadence (A ~50% repeats, B mixed, C near-static). Time-based speed (px/s) is unaffected by repeats. No scene cuts detected (0)."
+  }
+ },
+ "recordit_comparison": {
+  "comparability": "RecordIt clips and display-stream clips show different scenes/content and durations (RecordIt 54-99 s, 720p active; display stream ~20 s, 1539p active); no same-scene motion comparison is possible. RecordIt also contains a second re-encode that masks exact repeat frames.",
+  "recordit_temporal_cadence": {
+   "scene1_night": {
+    "fps": 59.624,
+    "frames": 3233,
+    "duration_s": 54.223,
+    "dup_fraction_lt_0.35": 0.3533,
+    "diff_even_vs_odd_mean": [
+     2.694,
+     3.781
+    ],
+    "autocorr_lag1_lag2": [
+     -0.476,
+     0.966
+    ]
+   },
+   "scene2_day_waterfront": {
+    "fps": 59.663,
+    "frames": 5918,
+    "duration_s": 99.19,
+    "dup_fraction_lt_0.35": 0.3412,
+    "diff_even_vs_odd_mean": [
+     6.008,
+     3.953
+    ],
+    "autocorr_lag1_lag2": [
+     -0.572,
+     0.968
+    ]
+   },
+   "scene3_city_street": {
+    "fps": 59.585,
+    "frames": 3378,
+    "duration_s": 56.692,
+    "dup_fraction_lt_0.35": 0.3663,
+    "diff_even_vs_odd_mean": [
+     3.035,
+     4.727
+    ],
+    "autocorr_lag1_lag2": [
+     -0.504,
+     0.969
+    ]
+   }
+  },
+  "display_stream_cadence": {
+   "A": {
+    "fps": 59.423,
+    "frames": 1186,
+    "duration_s": 19.942,
+    "dup_fraction_lt_0.35": 0.4945,
+    "diff_even_vs_odd_mean": [
+     4.456,
+     6.876
+    ],
+    "autocorr_lag1_lag2": [
+     -0.814,
+     0.971
+    ]
+   },
+   "B": {
+    "fps": 59.423,
+    "frames": 1186,
+    "duration_s": 19.942,
+    "dup_fraction_lt_0.35": 0.6346,
+    "diff_even_vs_odd_mean": [
+     2.513,
+     3.203
+    ],
+    "autocorr_lag1_lag2": [
+     -0.307,
+     0.957
+    ]
+   },
+   "C": {
+    "fps": 59.749,
+    "frames": 1193,
+    "duration_s": 19.95,
+    "dup_fraction_lt_0.35": 0.9413,
+    "diff_even_vs_odd_mean": [
+     0.209,
+     0.031
+    ],
+    "autocorr_lag1_lag2": [
+     -0.361,
+     0.985
+    ]
+   }
+  },
+  "motion_detail_note": "Both capture methods show 2-frame periodicity consistent with ~30 fps game content in ~60 fps streams. The display stream preserves exact repeated frames (mean diff 0.06 codes), so true motion can be separated from repeats; RecordIt repeat pairs are contaminated by re-encode noise. Display-stream spatial motion-detail capacity (Nyquist 0.7125 cyc/1080p-px) is 2.14x the 720p RecordIt limit (0.3333), so fine moving detail is better preserved by the display-stream capture; no numeric same-scene motion-quality claim is made.",
+  "display_stream_motion_summary": {
+   "A": {
+    "frame_diff_mean_codes": 5.665351419633584,
+    "camera_shift_mean_px_per_frame_1080p": 2.064780656583882,
+    "camera_speed_1080p_px_per_s": 122.7,
+    "object_residual_mean_codes": 3.285951526831459,
+    "luma_flicker_hp_std_codes": 0.13581012052875077,
+    "cuts": 0
+   },
+   "B": {
+    "frame_diff_mean_codes": 2.857639529528676,
+    "camera_shift_mean_px_per_frame_1080p": 2.4624552833766034,
+    "camera_speed_1080p_px_per_s": 146.33,
+    "object_residual_mean_codes": 1.742972284592217,
+    "luma_flicker_hp_std_codes": 0.1297354416396324,
+    "cuts": 0
+   },
+   "C": {
+    "frame_diff_mean_codes": 0.1200369798309551,
+    "camera_shift_mean_px_per_frame_1080p": 0.02186521241627493,
+    "camera_speed_1080p_px_per_s": 1.31,
+    "object_residual_mean_codes": 0.10564656502298699,
+    "luma_flicker_hp_std_codes": 0.013435215706502784,
+    "cuts": 0
+   }
+  }
+ }
+}
