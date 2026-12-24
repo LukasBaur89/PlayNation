@@ -1,0 +1,154 @@
+{
+ "audit": "IQ-AUDIT-010",
+ "title": "Temporal Cadence & Detail Stability Audit of CoreDevice Display Streams A/B/C",
+ "status": "COMPLETE",
+ "decision": "DISPLAY_CAPTURE_TEMPORAL_REFERENCE_ONLY",
+ "audit_complete": true,
+ "measurement_class": "display_capture_domain (temporal cadence, repeated frames, ROI detail stability, flicker; includes iPad display/HEVC capture chain, not isolated PS5 GPU output)",
+ "answers": {
+  "q1_delivers_60fps_new_info": {
+   "answer": "NO for A/B/C display streams",
+   "evidence": {
+    "stream_nominal_fps": {
+     "A": 59.4231,
+     "B": 59.4231,
+     "C": 59.7489
+    },
+    "new_content_updates_ge0.35_per_s": {
+     "A": 30.037,
+     "B": 21.713,
+     "C": 3.509
+    },
+    "high_changes_gt1_per_s": {
+     "A": 29.937,
+     "B": 20.911,
+     "C": 0.601
+    },
+    "unique_fps_at_thr0.35": {
+     "A": 30.088,
+     "B": 21.763,
+     "C": 3.559
+    },
+    "low_repeat_or_lowchange_fraction": {
+     "A": 0.4945,
+     "B": 0.6346,
+     "C": 0.9413
+    },
+    "fullres_mean_abs_diff_repeat_vs_change_codes": {
+     "A": [
+      0.11859,
+      16.70832
+     ],
+     "B": [
+      0.11285,
+      11.25801
+     ],
+     "C": [
+      0.18865,
+      1.36646
+     ]
+    },
+    "alternation_rate_adjacent_pairs": {
+     "A": 0.989,
+     "B": 0.7137,
+     "C": 0.1167
+    }
+   },
+   "verdict": "A is ~30 fps content in a 59.42 fps stream: 586/1185 transitions <0.35 codes (49.45%) repeat near-identical pixels (full-res mean 0.119 codes vs 16.71 for changed frames, ratio 0.007), 597 transitions >1.0 codes, alternation 0.989, dominant period 2.01 frames; unique 30.09 fps. B is mixed: 63.46% low, 417 high; first 5 s like 30 fps pairs, later segments static (unique 21.76 fps average). C is near-static: 94.13% low-change, frame diff mean 0.12 codes, only 12 transitions >1.0 codes (all first 5 s; 1.0%). The streams do not carry ~60 independent image updates/s."
+  },
+  "q2_which_regions_lose_detail_stability": {
+   "answer": "Motion-conditioned detail change is largest in moving A/B ROIs (lap_change high/low ratios A 27.7-33.7x, B 23.3-31.2x; ROI frame-diff ratios 107-155x for A/B except road/vehicle ~107-109x; high-change frames change detail strongly). This is expected with camera/object motion and new content and does NOT prove temporal detail instability or flicker after motion conditioning. Temporal detail instability is NOT_ESTABLISHED for A/B; static C shows low residual temporal std/lap_change (facade Std 5.9, pavement 1.3; 38.7%/55.1% pixels <1 code std) and fixed HUD phases are stable (gradient 4.25+-0.30, lap_change 0.265), but this does not prove every local detail is stable. Global luma flicker is low everywhere (HP11 std 0.013-0.136 codes).",
+   "detail_energy_per_frame_roi": {
+    "A": {
+     "vegetation_grass": 114.4653,
+     "vegetation_palms": 142.2073,
+     "path_distant": 162.0109
+    },
+    "B": {
+     "road_surface": 38.3806,
+     "building_facade": 207.8395,
+     "vehicle_body": 58.9874,
+     "hud_prompt": 196.4267
+    },
+    "C": {
+     "building_facade": 140.0274,
+     "vegetation_shrubs": 484.5806,
+     "sidewalk_pavement": 21.7387
+    }
+   },
+   "lap_change_change_to_low_ratio": {
+    "A": {
+     "vegetation_grass": 31.5109,
+     "vegetation_palms": 33.7046,
+     "path_distant": 27.7362
+    },
+    "B": {
+     "road_surface": 24.0596,
+     "building_facade": 28.5394,
+     "vehicle_body": 23.2688,
+     "hud_prompt": 31.2411
+    },
+    "C": {
+     "building_facade": 2.649,
+     "vegetation_shrubs": 1.71,
+     "sidewalk_pavement": 0.9683
+    }
+   },
+   "pixel_temporal_std_p50_codes": {
+    "A": {
+     "vegetation_grass": 32.274,
+     "vegetation_palms": 63.0875,
+     "path_distant": 42.6337
+    },
+    "B": {
+     "road_surface": 29.7577,
+     "building_facade": 35.0204,
+     "vehicle_body": 36.8436,
+     "hud_prompt": 42.0932
+    },
+    "C": {
+     "building_facade": 1.1589,
+     "vegetation_shrubs": 4.8884,
+     "sidewalk_pavement": 0.9098
+    }
+   },
+   "note": "A/B all ROI pixels have temporal std >5 codes because the camera moves; C static proportions: facade 38.7% <1 code std, sidewalk 55.1%, shrubs 27.3%. HUD fixed phases gradient 4.25 +/- 0.30 (non-HUD 2.27 +/- 1.21), lap_change fixed mean 0.265/p95 1.00 vs non-HUD 1.69.",
+   "question_restated": "Which regions show motion-conditioned detail change, and is temporal detail instability proven after motion conditioning?",
+   "motion_conditioned_detail_change": "Established/measured; see roi_detail_stability.json.",
+   "temporal_detail_instability_after_motion_conditioning": "NOT_ESTABLISHED for A/B; NOT_PROVEN_ALL_LOCAL for static C."
+  },
+  "q3_temporal_ai_outlook": {
+   "answer": "NOT PROMISING for 60fps reconstruction; remains blocked.",
+   "reason": "Only ~30 unique content updates/s in A and fewer/much lower activity in B/C; roughly half (A) or more (B/C) of frames add negligible new high-frequency detail. Temporal reconstruction on repeated frames cannot recover information that was never delivered; true 60fps ground truth is absent. Combined with NO-GO IQ-003 temporal oracle/flow (oracle +0.08 dB, flow +0.03 dB, HF reduction <0.4%) and IQ-004 spatial SR NO-GO, there is no evidence to justify temporal model work or training."
+  }
+ },
+ "attribution_limit": "From the display stream alone, the ~30 Hz update cadence cannot be assigned definitively to PS5 game/decoder 30 fps rendering vs an iPad display/video-pipeline or CoreDevice capture frame-doubling stage. What is proven is what reaches the display stream: ~30 unique updates/s with exact near-repeats in between. Resolving attribution needs original PS5 4K/USB or PC Remote Play captured pre-iPad frames.",
+ "gates": {
+  "audit_complete": true,
+  "display_capture_temporal_analysis_allowed": true,
+  "production_training_approved": false,
+  "model_training_approved": false,
+  "build_install_runtime_change_approved": false,
+  "new_capture_approved": false,
+  "hdr_quality_evaluation_allowed": false,
+  "ipad_pipeline_evaluation_allowed": false,
+  "sdr_proxy_sr_evaluation_allowed": false,
+  "hdr_proxy_sr_evaluation_allowed": false
+ },
+ "shipping_baseline": "6573 unchanged active (HDR-linear-PQ + MetalFX Spatial + neutral P010 store); no build/install/runtime/UI/prefs/training changes; D-F skipped per ChatGPT decision.",
+ "files": [
+  "cadence_analysis.json",
+  "frame_duplicate_analysis.json",
+  "roi_detail_stability.json",
+  "temporal_flicker.json",
+  "motion_analysis.json",
+  "scene_comparison.json",
+  "go_no_go.json"
+ ],
+ "verdict_text": "IQ-AUDIT-010 complete on CoreDevice display streams A/B/C. The display stream delivers ~59.4-59.75 nominal fps but only ~30 new content updates/s in A (586/1185 near-identical repeats; full-res residual 0.119 vs 16.71 codes), mixed in B and near-static in C; RTP timestamp gaps (8/8/4 events; 0.4-0.8% slots; 24 kHz empirical clock) cannot explain this periodicity. Detail-energy/edge changes are motion-conditioned (largest in moving A/B; repeats add no new detail); temporal detail instability after motion conditioning is NOT_ESTABLISHED (static C and HUD fixed phases are stable, global luma flicker 0.013-0.136 codes). Temporal AI reconstruction of 60fps is not justified by ~30fps unique information; all production/training/build/capture gates remain false; 6573 unchanged.",
+ "terminology_correction": {
+  "motion_conditioned_detail_change": "motion_conditioned_detail_change: lap_change, ROI frame differences and gradient/detail-energy changes are measured while camera/objects move and new content appears. The high-change/low-change ratios show that new frames alter the image while repeat frames do not add detail; they do NOT prove that stable structures lose detail, flicker or become unstable when projected under motion.",
+  "temporal_detail_instability": "temporal_detail_instability (loss/flicker of structurally unchanged detail after conditioning on motion): NOT_ESTABLISHED for moving scenes A/B. Only static C and fixed-prompt HUD phases provide low-activity evidence; this does not prove every local detail is stable.",
+  "safe_wording": "Report as motion-conditioned detail change; do not claim proven detail instability/loss without motion-conditioned reference."
+ }
+}

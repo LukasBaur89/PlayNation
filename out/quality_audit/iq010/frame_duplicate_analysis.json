@@ -1,0 +1,232 @@
+{
+ "audit": "IQ-AUDIT-010",
+ "measurement_class": "display_capture_domain (frame duplicates / repeated-frame residual at full active resolution)",
+ "clips": {
+  "A": {
+   "label": "day_park_palms_grass",
+   "frames": 1186,
+   "transitions": 1185,
+   "threshold_counts": {
+    "0.15": {
+     "count": 496,
+     "fraction": 0.4186,
+     "unique_fps": 34.601
+    },
+    "0.35": {
+     "count": 586,
+     "fraction": 0.4945,
+     "unique_fps": 30.088
+    },
+    "1.0": {
+     "count": 588,
+     "fraction": 0.4962,
+     "unique_fps": 29.987
+    }
+   },
+   "fullres_diff_by_class": {
+    "low_lt0.35": {
+     "count": 586,
+     "mean": 0.1186,
+     "std": 0.1549
+    },
+    "mid_0.35_1.0": {
+     "count": 2,
+     "mean": 0.5773,
+     "std": 0.0316
+    },
+    "change_gt1.0": {
+     "count": 597,
+     "mean": 16.7083,
+     "std": 3.4467
+    }
+   },
+   "low_fullres_stats": {
+    "mean": 0.11859,
+    "median": 0.03504,
+    "p95": 0.45068,
+    "max": 0.69494
+   },
+   "change_fullres_stats": {
+    "mean": 16.70832,
+    "median": 15.81711,
+    "p95": 22.71982,
+    "max": 25.72692
+   },
+   "low_to_change_fullres_diff_ratio": 0.0071,
+   "cadence_pattern": {
+    "low_low_DD": 0,
+    "change_change_CC": 13,
+    "low_change_CD": 585,
+    "change_low_DC": 586,
+    "same_type_pairs": 13,
+    "alternating_pairs": 1171,
+    "alternation_rate_of_adjacent_pairs": 0.989
+   },
+   "cadence_diff_autocorr_lag1_to_6": [
+    -0.814,
+    0.971,
+    -0.79,
+    0.943,
+    -0.768,
+    0.914
+   ],
+   "content_update_rates": {
+    "changes_ge0.35_per_s": 30.037,
+    "high_gt1.0_per_s": 29.937,
+    "unique_fps_at_thr0.35": 30.088,
+    "unique_fps_at_thr0.15": 34.601
+   }
+  },
+  "B": {
+   "label": "day_city_street_hud",
+   "frames": 1186,
+   "transitions": 1185,
+   "threshold_counts": {
+    "0.15": {
+     "count": 634,
+     "fraction": 0.535,
+     "unique_fps": 27.681
+    },
+    "0.35": {
+     "count": 752,
+     "fraction": 0.6346,
+     "unique_fps": 21.763
+    },
+    "1.0": {
+     "count": 768,
+     "fraction": 0.6481,
+     "unique_fps": 20.961
+    }
+   },
+   "fullres_diff_by_class": {
+    "low_lt0.35": {
+     "count": 752,
+     "mean": 0.1128,
+     "std": 0.1485
+    },
+    "mid_0.35_1.0": {
+     "count": 16,
+     "mean": 1.5795,
+     "std": 0.4582
+    },
+    "change_gt1.0": {
+     "count": 417,
+     "mean": 11.258,
+     "std": 5.6716
+    }
+   },
+   "low_fullres_stats": {
+    "mean": 0.11285,
+    "median": 0.03569,
+    "p95": 0.39153,
+    "max": 0.85697
+   },
+   "change_fullres_stats": {
+    "mean": 11.25801,
+    "median": 9.36531,
+    "p95": 22.95917,
+    "max": 25.45755
+   },
+   "low_to_change_fullres_diff_ratio": 0.01002,
+   "cadence_pattern": {
+    "low_low_DD": 329,
+    "change_change_CC": 10,
+    "low_change_CD": 422,
+    "change_low_DC": 423,
+    "same_type_pairs": 339,
+    "alternating_pairs": 845,
+    "alternation_rate_of_adjacent_pairs": 0.7137
+   },
+   "cadence_diff_autocorr_lag1_to_6": [
+    -0.307,
+    0.957,
+    -0.27,
+    0.916,
+    -0.236,
+    0.875
+   ],
+   "content_update_rates": {
+    "changes_ge0.35_per_s": 21.713,
+    "high_gt1.0_per_s": 20.911,
+    "unique_fps_at_thr0.35": 21.763,
+    "unique_fps_at_thr0.15": 27.681
+   }
+  },
+  "C": {
+   "label": "day_tidemark_architecture",
+   "frames": 1193,
+   "transitions": 1192,
+   "threshold_counts": {
+    "0.15": {
+     "count": 827,
+     "fraction": 0.6938,
+     "unique_fps": 18.346
+    },
+    "0.35": {
+     "count": 1122,
+     "fraction": 0.9413,
+     "unique_fps": 3.559
+    },
+    "1.0": {
+     "count": 1180,
+     "fraction": 0.9899,
+     "unique_fps": 0.652
+    }
+   },
+   "fullres_diff_by_class": {
+    "low_lt0.35": {
+     "count": 1122,
+     "mean": 0.1886,
+     "std": 0.1949
+    },
+    "mid_0.35_1.0": {
+     "count": 58,
+     "mean": 0.9482,
+     "std": 0.2571
+    },
+    "change_gt1.0": {
+     "count": 12,
+     "mean": 1.3665,
+     "std": 0.0505
+    }
+   },
+   "low_fullres_stats": {
+    "mean": 0.18865,
+    "median": 0.04599,
+    "p95": 0.48854,
+    "max": 0.66665
+   },
+   "change_fullres_stats": {
+    "mean": 1.36646,
+    "median": 1.37519,
+    "p95": 1.43135,
+    "max": 1.45553
+   },
+   "low_to_change_fullres_diff_ratio": 0.13806,
+   "cadence_pattern": {
+    "low_low_DD": 1052,
+    "change_change_CC": 0,
+    "low_change_CD": 69,
+    "change_low_DC": 70,
+    "same_type_pairs": 1052,
+    "alternating_pairs": 139,
+    "alternation_rate_of_adjacent_pairs": 0.1167
+   },
+   "cadence_diff_autocorr_lag1_to_6": [
+    -0.361,
+    0.985,
+    -0.36,
+    0.981,
+    -0.357,
+    0.973
+   ],
+   "content_update_rates": {
+    "changes_ge0.35_per_s": 3.509,
+    "high_gt1.0_per_s": 0.601,
+    "unique_fps_at_thr0.35": 3.559,
+    "unique_fps_at_thr0.15": 18.346
+   }
+  }
+ },
+ "method": "342x192 thumbnail mean abs diff classifies transitions; full-resolution active gray (2736x1539) consecutive-frame mean absolute difference quantifies residual on repeat vs change classes. <0.35 codes = repeat/low-change; >1.0 = clear content change; 0.35-1.0 mid."
+}
