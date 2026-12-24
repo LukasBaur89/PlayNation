@@ -1,0 +1,71 @@
+{
+  "audit": "IQ-AUDIT-001",
+  "candidates": [
+    {
+      "id": "C1",
+      "name": "Temporale Rekonstruktion (Flow/Warp/History) als natuerlicher Detail- und Rauschhebel",
+      "priority": "P1",
+      "hypothesis": "Die 30 eindeutigen Frames/s enthalten redundante Kompressions-/Sensor-/Interpolationsinformation; Motion-kompensierte History-Akkumulation kann Rauschen/Blocking senken und feine Texturen stabilisieren, ohne Oversharpening.",
+      "expected_visible_gain": "natuerlichere Texturen (Gras/Blaetter/Pflaster), weniger Flimmern/Matsch, mehr Detailtiefe; DLSS-aehnlich durch Stabilitaet statt Ueberschaerfung",
+      "technical_approach": "Zuerst offline: Optical-Flow (leichtes Netz oder Blockmatching) + Warp + History-Blend mit Occlusion-/Warp-Fehler-Maske auf 1080p; spaeter MetalFX Temporal pruefen (braucht depth/motion; muesste geschaetzt werden) oder eigener History-Pass vor MetalFX Spatial; 30 unique/s beachten",
+      "data_requirements": "reale PS5-Frames (30 unique/s) mit Bewegung: Vegetation, Pflaster, Wasser, Himmel, dunkle Verlaeufe",
+      "offline_first_step": "Flow/Warp-Prototyp in Python auf vorhandenen Testclips/gespeicherten Frames; Ghosting-/Detailmetriken (warps, occlusions, temporal consistency) und Subjective Crops",
+      "performance_risk": "Mittel-Hoch: Flow+Pipeline zusaetzlich; muss unter ~2-4 ms GPU/ANE bleiben oder in bestehenden Pass; 30-Hz-Historie erfordert Pacing/Duplikat-Logik",
+      "evidence": "uniqProc ~29.98/s, dec ~60/s; Code hat alten Temporal/MV/Reactive-Pfad (A63.0) und Vision-Flow, aber inaktiv; 6573 Spatial fixed-function",
+      "gates": "kein Ghosting/Flimmern in Bewegung; Detail-/Texturruhe sichtbar besser bei 1:1; P50/P95/P99 stabil 60 dec/30 unique/thermal 0"
+    },
+    {
+      "id": "C2",
+      "name": "Neuronale Restauration + Detail-Rekonstruktion (A64-Rettung, neue Architektur/Daten/Loss)",
+      "priority": "P1",
+      "hypothesis": "Ein kleines FP16-CoreML-Restaurationsnetz (ESPCN/RFDN-artig) auf 1080p- oder Feature-Ebene kann Kompressionsartefakte (Blocking/Ringing) entfernen und vorhandene Details schaerfen, wenn es auf PS5-aehnlicher Degradation mit perceptual/gradient/temporal Lossen und Confidence-Maske trainiert wird; groessere Detail-Synthese erst danach.",
+      "expected_visible_gain": "hoechster potenzieller Sprung: echte Detailtiefe/Texturen, natuerlichere Kanten; kein Wachs/keine Halos",
+      "technical_approach": "Stufe 1: leichtes CNN (ESPCN/RFDN/IMDN) residual auf 1080p Luma/Chroma (nicht 540p 4-Phase) mit Confidence-Maske, Charbonnier + Multi-Scale-Gradient + LPIPS + Halo/Overshoot-Strafe + Temporal-Warp-Loss; Stufe 2: Multi-Scale-Detail mit Temporalitaet. CoreML FP16/ANE; Tiling nur bei Bedarf; INT8/6-bit nur messen",
+      "data_requirements": "reale 4K-HDR-HDMI-Referenz + synchroner Remote-Play-Stream (beste), sonst hochwertige 4K-HDR-/HDR-Quellen + synthetische PS5-Degradation (x265 Main10 ~13 Mbit/s, 4:2:0 Left-Siting, PQ/BT.2020) + Game-/HUD-/Textinhalte; alte DVB/Netflix-Kinodaten nur als Teilsatz",
+      "offline_first_step": "A64-Postmortem-Checks (Kanal-/Tensor-/CoreML-Paritaet, Fehlerkarten 6582), kleines ESPCN/RFDN-Baseline offline auf 1080p mit neuer Degradation trainieren/evaluieren; Latenzmodell auf M1 (GFLOPs) pruefen",
+      "performance_risk": "Hoch: alte C=24 540p-Residual Inferenz 13.7 ms P50 + P95 14.2 ms, gesamt P50 ~28 ms. Neues Modell muss deutlich kleiner/zielgerichteter sein (z.B. <5-8 ms Inferenz) und in freie 20+ ms Fenster passen",
+      "evidence": "A64.23 V2 28k params/29 GFLOPs, Dev-MAE 7.36% vs Zero, aber 6582 VISUAL_NO_GO (wax/painterly/halos/moire/water/ghosting) und 1.4% over33; E1 Dead-Zone Kollaps; Daten 8.96 Mbit/s synthetisch vs real 12.9 Mbit/s Game",
+      "gates": "sichtbar natuerlicher + detailreicher bei 1:1 (5 Szenentypen), keine kuenstlichen Texturen/Halos/Ghosting/Flimmern; P95/P99 stabil, 60 dec/30 unique, thermal 0; sonst Preview verwerfen"
+    },
+    {
+      "id": "C3",
+      "name": "HDR/QHDR: display-adaptives lokales Highlight-Management",
+      "priority": "P2",
+      "hypothesis": "Mit EDR-Headroom (aktuell 3.9 von Potenzial 16) und Quell-Histogramm kann lokales Highlight-Management plastischeres HDR liefern (Highlight-Differenzierung, kontrollierter Rolloff), wo die Quelle Highlights traegt; keine globale Gain-/Blaukurve.",
+      "expected_visible_gain": "bessere Himmels-/Wolken-/Highlight-Zeichnung und Plastizitaet in HDR-Szenen; kein Effekt in flachen Szenen",
+      "technical_approach": "Zuerst read-only/offline: Quell-Nits/Highlight-Verteilung je Szene, EDR-Headroom-Monitor; dann opt-in Preview mit lokalem Highlight-Tone-Mapping nur fuer hohe Nits/EDR-aware, keine Farbton-Verfaelschung; QHDR als eigener Modus erst mit messbarer Definition",
+      "data_requirements": "HDR-Szenen mit echten Highlights (>203 nits) und Farbverlaeufen; aktuelle Live-Szenen hatten oft <203 nits / Quellenlimit",
+      "offline_first_step": "Offline-Tonemapping-/Highlight-Metriken auf vorhandenen HDR-Frames/Source-Histogrammen; Klaerung QHDR-Begriff/Definition",
+      "performance_risk": "Mittel: lokales Tone-Mapping im Store/Compute-Pass moeglich (kein neuer Pass), aber Qualitaet schwer messbar ohne echte Highlights",
+      "evidence": "PQ-Kette neutral +-1 LSB; EDR 3.9/16; Sky-Frames max ~200-315 nits; Himmel warm-grau quellenbedingt",
+      "gates": "bessere Highlight-Differenzierung ohne Farbverschiebung/neue Halos; nur bei echten Highlights zeigen"
+    },
+    {
+      "id": "C4",
+      "name": "Reale PS5-Datenbasis (4K-HDR-HDMI vs Remote-Play-Stream) aufbauen",
+      "priority": "P1_enabler",
+      "hypothesis": "Ohne echte PS5-Game-Paare bleibt KI-Training Domänenraten; synchrones 4K-HDR-HDMI + Remote-Play-Capture liefert die einzige belastbare Referenz fuer Restauration/Detail-Synthese.",
+      "expected_visible_gain": "indirekt: Ermoeglicht erst belastbares Training/Bewertung fuer C2/C1",
+      "technical_approach": "Capture-Rig: PS5 HDMI 4K HDR (Capture-Karte) + Remote-Play-Stream mit Zeitstempeln; Alignment/Frame-Mapping; 5 Szenentypen; rechtliche Klaerung",
+      "data_requirements": "Hardware/Capture-Setup und Nutzerunterstuetzung; nicht im aktuellen Repo vorhanden",
+      "offline_first_step": "Machbarkeit/Verfuegbarkeit klaeren; solange keine echten Paare: synthetische PS5-Degradation aus 4K-Quellen + HUD-Overlays",
+      "performance_risk": "keins fuer Laufzeit",
+      "evidence": "A64.23 Daten nur synthetische Downscales/Kino; Nutzer will DLSS-5-artiges Ergebnis",
+      "gates": "Paare raeumlich/zeitlich aligned, HDR-Metadaten korrekt, diverse Szenen"
+    },
+    {
+      "id": "C5",
+      "name": "Dormant-Feature-Offline-Benchmarks (NIS/SMAA/TemporalDenoise/Deblock/PAE/Looks)",
+      "priority": "P3",
+      "hypothesis": "Einige existierende, aber deaktivierte Pfade koennten als Bausteine (z.B. Deblock/Deringing vor MetalFX oder NIS) offline Vorteile zeigen, ohne neue Architektur.",
+      "expected_visible_gain": "unklar/klein; nur als Evidenz-Screening",
+      "technical_approach": "Offline-Shader-Reproduktion / Benchmarks auf Testframes; keine Aktivierung ohne Nutzen-/Latenznachweis",
+      "data_requirements": "vorhandene Testframes/Shader-Code",
+      "offline_first_step": "Inventar-Status in features.csv verifizieren (Placebo/Dead/Active); je Kandidat messbarer Effekt + Kosten",
+      "performance_risk": "unterschiedlich",
+      "evidence": "features.csv; viele Altpfade aus fruehen Builds, teils durch a61Minimal/A47 ueberlagert",
+      "gates": "nur wenn sichtbarer, natuerlicher Gewinn ohne Halos/Flimmern und Latenz im Budget"
+    }
+  ],
+  "recommended_sequence": ["C4 (klaeren/enablern)", "C1 offline Prototyp", "C2 Stage-1 Restoration offline", "C5 Screening parallel", "C3 HDR/QHDR danach"]
+}
