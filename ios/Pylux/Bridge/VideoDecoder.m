@@ -1006,6 +1006,10 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.chromaBilateral"];
         } else if ([k isEqualToString:@"chromaPhaseFix"] || [k isEqualToString:@"px.chromaPhaseFix"]) { // 6573: Left-sited Chroma im HDR-Linear-Pfad phasenkorrigiert
             [ud2 setBool:([v intValue] != 0) forKey:@"px.chromaPhaseFix"];
+        } else if ([k isEqualToString:@"visualDetail"] || [k isEqualToString:@"px.visualDetail"]) { // 6575: opt-in Visual-Quality-Test Detail (Default 0)
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.visualDetail"];
+        } else if ([k isEqualToString:@"visualHighlightCool"] || [k isEqualToString:@"px.visualHighlightCool"]) { // 6575: opt-in Highlight-Cool-Look (Default 0)
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.visualHighlightCool"];
         } else if ([k isEqualToString:@"smaaQuality"] || [k isEqualToString:@"px.smaaQuality"]) {
             int q = [v intValue];
             if (q < 0) q = 0;
@@ -2075,17 +2079,33 @@ static NSString *PXFSRShaderSource(void) {
 "kernel void px_yuv_to_rgba_lin(texture2d<float, access::sample> texY [[texture(0)]],\n"
      "                           texture2d<float, access::sample> texC [[texture(1)]],\n"
      "                           texture2d<float, access::write> outTex [[texture(2)]],\n"
+     "                           texture2d<float, access::read> texYr [[texture(3)]], // 6575: gleiche yTex als read-Binding fuer Luma-Nachbarn\n"
      "                           constant uint2 &size [[buffer(0)]],\n"
      "                           constant int &tenBit [[buffer(1)]],\n"
      "                           constant int &use2020 [[buffer(2)]],\n"
      "                           constant int &chromaMode [[buffer(3)]],\n"
           "                           constant float &gain [[buffer(4)]],\n"
      "                           constant float2 &jit [[buffer(5)]], // 6453 Ein-Jitter\n"
+     "                           constant int &visualDetail [[buffer(6)]], // 6575: px.visualDetail (0/1)\n"
+     "                           constant int &visualCool [[buffer(7)]], // 6575: px.visualHighlightCool (0/1)\n"
 "                           uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
      "    float2 uv = (float2(gid) + 0.5 - jit) / float2(size);\n"
      "    float y = texY.sample(s, uv).r;\n"
+     "    if (visualDetail != 0) {\n"
+     "        // 6575: opt-in Visual-Detail: adaptiver Luma-Unsharp vor PQ-EOTF (alpha 1.0, L 0.08, Rauschschwelle + Kantenschutz)\n"
+     "        int2 pD = int2(gid); int2 mxD = int2(size) - 1; float ycD = y;\n"
+     "        float ylD = texYr.read(uint2(clamp(pD + int2(-1, 0), int2(0), mxD))).r;\n"
+     "        float yrD = texYr.read(uint2(clamp(pD + int2(1, 0), int2(0), mxD))).r;\n"
+     "        float yuD = texYr.read(uint2(clamp(pD + int2(0, -1), int2(0), mxD))).r;\n"
+     "        float ydD = texYr.read(uint2(clamp(pD + int2(0, 1), int2(0), mxD))).r;\n"
+     "        float dDetD = ycD - 0.25 * (ylD + yrD + yuD + ydD);\n"
+     "        float aDetD = abs(dDetD);\n"
+     "        float softD = smoothstep(0.0025, 0.008, aDetD);\n"
+     "        float guardD = 1.0 - 0.35 * smoothstep(0.06, 0.20, aDetD);\n"
+     "        y = ycD + clamp(dDetD, -0.08, 0.08) * softD * guardD;\n"
+     "    }\n"
      "    float2 c;\n"
      "    if (chromaMode == 2) {\n"
      "        // 6573: Left-sited Chroma (HEVC chroma_sample_loc_type=0): +0.25 Chroma-Texel = +0.5 Luma-Pixel horizontal, vertikal unveraendert (size.x = Luma-Breite).\n"
@@ -2134,6 +2154,13 @@ static NSString *PXFSRShaderSource(void) {
      "    }\n"
      "    rgb = float3(px_pq_eotf(rgb.r), px_pq_eotf(rgb.g), px_pq_eotf(rgb.b));\n"
      "    rgb *= gain; // 6327: Exposure des Linear-Pfads (Live-Regler)\n"
+     "    if (visualCool != 0) {\n"
+     "        // 6575: opt-in Highlight-Cool-Look (nur obere Helligkeiten; kein globaler WB/Gain; lineare RGB-Skalen nach PQ-EOTF)\n"
+     "        float LhD = dot(rgb, float3(0.2627, 0.6780, 0.0593)) * 1000.0; // Nits (1000-nit-Einheiten = 1.0)\n"
+     "        float whD = smoothstep(100.0, 320.0, LhD);\n"
+     "        rgb.r *= (1.0 - 0.03 * whD);\n"
+     "        rgb.b *= (1.0 + 0.08 * whD);\n"
+     "    }\n"
      "    outTex.write(float4(rgb, 1.0), gid); // 6326: linear (PQ-EOTF, 1000 cd/m2 = 1.0)\n"
      "}\n"
       "float3 px_look6489(float3 c, float contrast, float pivotNits) {\n"
@@ -5961,7 +5988,15 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
               jitEarly[1] = (rY - 0.5f) * jsgY * jsY;
           } }
         [enc setBytes:&jitEarly length:sizeof(jitEarly) atIndex:((_useLinYuv && _yuvLinPipe) ? 5 : 4)]; // 6453
-        if (_useLinYuv && _yuvLinPipe) { float gl = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.hdrLinGain"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 1.0f; [enc setBytes:&gl length:sizeof(gl) atIndex:4]; } // 6327 + 6464 Default 1.0 (absolute Nits)
+        if (_useLinYuv && _yuvLinPipe) {
+            float gl = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.hdrLinGain"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 1.0f; [enc setBytes:&gl length:sizeof(gl) atIndex:4]; // 6327 + 6464 Default 1.0 (absolute Nits)
+            // 6575: opt-in Visual-Quality-Test (Defaults 0 = identisch zu 6573): yTex als read-Binding (3), Flags an buffer(6/7)
+            int visualDetail = ([[NSUserDefaults standardUserDefaults] objectForKey:@"px.visualDetail"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.visualDetail"] : NO) ? 1 : 0;
+            int visualCool = ([[NSUserDefaults standardUserDefaults] objectForKey:@"px.visualHighlightCool"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.visualHighlightCool"] : NO) ? 1 : 0;
+            [enc setTexture:yTex atIndex:3];
+            [enc setBytes:&visualDetail length:sizeof(visualDetail) atIndex:6];
+            [enc setBytes:&visualCool length:sizeof(visualCool) atIndex:7];
+        }
         [self dispatch:enc pipe:(_useLinYuv && _yuvLinPipe) ? _yuvLinPipe : _yuvPipe w:sw h:sh]; // 6326
 
         [enc endEncoding];
