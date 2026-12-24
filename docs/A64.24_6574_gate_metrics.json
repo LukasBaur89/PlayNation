@@ -1,0 +1,96 @@
+{
+ "identical": {
+  "A1_A1b": true,
+  "A1_A2": true,
+  "A2_A2b": true,
+  "B1_B1b": true,
+  "B1_B2": true
+ },
+ "img_AB": {
+  "mean_abs": 0.5290881395339966,
+  "p95": 2.0,
+  "p99": 3.6666667461395264,
+  "max": 26.0,
+  "gt1": 0.09235895257156085,
+  "gt2": 0.035924739776579846,
+  "gt4": 0.007417808264850143,
+  "gt8": 0.00038198807168420544
+ },
+ "edges": {
+  "x": {
+   "n": 20733,
+   "width_A_mean": 4.619673252105713,
+   "width_B_mean": 4.582376003265381,
+   "width_A_median": 4.557281970977783,
+   "width_B_median": 4.485864162445068,
+   "sharp_gain_mean_pct": 0.8073568344116211,
+   "sharp_gain_median_pct": 1.5671133995056152,
+   "overshoot_mean": 1.8408626317977905,
+   "overshoot_p95": 4.92779541015625,
+   "overshoot_p99": 7.0,
+   "overshoot_max": 15.0,
+   "overshoot_frac_gt2": 0.3387370977534912
+  },
+  "y": {
+   "n": 18259,
+   "width_A_mean": 4.53132438659668,
+   "width_B_mean": 4.442367076873779,
+   "width_A_median": 4.464085578918457,
+   "width_B_median": 4.3655476570129395,
+   "sharp_gain_mean_pct": 1.9631624221801758,
+   "sharp_gain_median_pct": 2.207350730895996,
+   "overshoot_mean": 1.8836772441864014,
+   "overshoot_p95": 4.9278106689453125,
+   "overshoot_p99": 7.0,
+   "overshoot_max": 16.0,
+   "overshoot_frac_gt2": 0.3508803249057193
+  }
+ },
+ "grad_energy_ratio": 1.1001091003417969,
+ "grad_energy_ratio_gt8": 1.1015640497207642,
+ "flat": {
+  "n": 2266906,
+  "hp_meanA": 0.2776651680469513,
+  "hp_meanB": 0.31270042061805725,
+  "delta_hp_mean": 0.03503525257110596,
+  "hp_stdA": 0.38420119881629944,
+  "hp_stdB": 0.4397748112678528,
+  "delta_std": 0.055573612451553345,
+  "flat_mae_AB": 0.23354952037334442
+ },
+ "color": {
+  "spread_mean": 0.7003536820411682,
+  "spread_p99": 2.0,
+  "spread_max": 13.0,
+  "mean_dR": 0.016835814341902733,
+  "mean_dG": 0.011263885535299778,
+  "mean_dB": 0.005147789604961872
+ },
+ "quadrants": {
+  "TL": {
+   "mean_abs": 0.504085123538971,
+   "max": 18.0
+  },
+  "TR": {
+   "mean_abs": 0.5494965314865112,
+   "max": 26.0
+  },
+  "BL": {
+   "mean_abs": 0.5057984590530396,
+   "max": 16.0
+  },
+  "BR": {
+   "mean_abs": 0.5569668412208557,
+   "max": 18.0
+  }
+ },
+ "maxdiff_window": [
+  2092,
+  559,
+  1.0678306818008423,
+  26.0
+ ],
+ "crops": {
+  "maxdiff": "D:\\a64data\\chroma_audit\\build6574\\exp6\\crop_maxdiff.png"
+ }
+}
