@@ -1,0 +1,635 @@
+{
+ "audit": "IQ-AUDIT-009",
+ "measurement_class": "capture_stream_timing (RTP timestamps/decoded frames) + display_capture_domain (pixel frame cadence)",
+ "clips": {
+  "A": {
+   "label": "day_park_palms_grass",
+   "transport_cadence": {
+    "decoded_frames": 1186,
+    "rtp_access_units": 1186,
+    "decoded_minus_rtp_aus": 0,
+    "rtp_span_s": 19.94175,
+    "rtp_fps_mean": 59.4231,
+    "interval_ms_mean_median": [
+     16.828,
+     16.667
+    ],
+    "interval_ms_p5_p95_max": [
+     16.667,
+     16.667,
+     66.667
+    ],
+    "interval_within_5pct_of_median": 0.9907,
+    "tick_delta_histogram_top": [
+     {
+      "ticks": 400,
+      "count": 1170
+     },
+     {
+      "ticks": 800,
+      "count": 7
+     },
+     {
+      "ticks": 401,
+      "count": 3
+     },
+     {
+      "ticks": 600,
+      "count": 3
+     },
+     {
+      "ticks": 1600,
+      "count": 1
+     },
+     {
+      "ticks": 399,
+      "count": 1
+     }
+    ],
+    "gap_events_over_1_5x_median": 8,
+    "timestamp_missing_slots_total": 10,
+    "timestamp_missing_slots_first_interval": 3,
+    "timestamp_missing_slots_mid_clip": 7,
+    "nominal_60Hz_slots_over_span": 1197.5,
+    "missing_slot_fraction_of_nominal_60Hz": 0.0084,
+    "requested_duration_s": 30
+   },
+   "image_cadence": {
+    "frames": 1186,
+    "transitions": 1185,
+    "fps": 59.4231,
+    "duration_s": 19.9417,
+    "threshold_counts": {
+     "0.05": {
+      "duplicates": 411,
+      "duplicate_fraction": 0.3468,
+      "unique_frames": 775,
+      "unique_fps": 38.86,
+      "max_consecutive_duplicate_transitions": 1
+     },
+     "0.15": {
+      "duplicates": 496,
+      "duplicate_fraction": 0.4186,
+      "unique_frames": 690,
+      "unique_fps": 34.6,
+      "max_consecutive_duplicate_transitions": 1
+     },
+     "0.35": {
+      "duplicates": 586,
+      "duplicate_fraction": 0.4945,
+      "unique_frames": 600,
+      "unique_fps": 30.09,
+      "max_consecutive_duplicate_transitions": 1
+     }
+    },
+    "low_lt_0.35_stats": {
+     "count": 586,
+     "mean": 0.057,
+     "p95": 0.201,
+     "max": 0.344
+    },
+    "high_gt_1.0_stats": {
+     "count": 597,
+     "fraction": 0.5038,
+     "mean": 11.19
+    },
+    "mid_0.35_to_1.0_count": 2,
+    "diff_mean_median_p95_max": [
+     5.665,
+     5.46,
+     16.136,
+     21.772
+    ],
+    "diff_even_vs_odd_mean": [
+     4.456,
+     6.876
+    ],
+    "diff_even_over_odd": 0.648,
+    "diff_autocorr_lag1_to_6": [
+     -0.814,
+     0.971,
+     -0.79,
+     0.943,
+     -0.768,
+     0.914
+    ],
+    "dominant_period_peaks_frames": [
+     [
+      2.01,
+      1.0
+     ],
+     [
+      1185.0,
+      0.244
+     ],
+     [
+      395.0,
+      0.24
+     ],
+     [
+      592.5,
+      0.181
+     ]
+    ],
+    "per_5s": [
+     {
+      "start_s": 0,
+      "end_s": 5,
+      "mean_diff": 6.14,
+      "dup_fraction_lt_0.15": 0.431,
+      "dup_fraction_lt_0.35": 0.4882,
+      "high_gt_1_fraction": 0.5051
+     },
+     {
+      "start_s": 5,
+      "end_s": 10,
+      "mean_diff": 6.642,
+      "dup_fraction_lt_0.15": 0.4108,
+      "dup_fraction_lt_0.35": 0.4983,
+      "high_gt_1_fraction": 0.5017
+     },
+     {
+      "start_s": 10,
+      "end_s": 15,
+      "mean_diff": 4.541,
+      "dup_fraction_lt_0.15": 0.404,
+      "dup_fraction_lt_0.35": 0.4983,
+      "high_gt_1_fraction": 0.5017
+     },
+     {
+      "start_s": 15,
+      "end_s": 19.94,
+      "mean_diff": 5.336,
+      "dup_fraction_lt_0.15": 0.4286,
+      "dup_fraction_lt_0.35": 0.4932,
+      "high_gt_1_fraction": 0.5068
+     }
+    ],
+    "first_40_diffs": [
+     14.67,
+     18.33,
+     0.0,
+     20.76,
+     0.33,
+     20.52,
+     0.33,
+     19.57,
+     0.37,
+     18.14,
+     0.36,
+     15.1,
+     0.34,
+     11.74,
+     0.33,
+     6.54,
+     0.33,
+     5.79,
+     0.0,
+     5.62,
+     0.16,
+     5.93,
+     0.01,
+     6.08,
+     0.05,
+     6.3,
+     0.0,
+     6.44,
+     0.2,
+     6.55,
+     0.01,
+     6.51,
+     0.18,
+     6.83,
+     0.0,
+     6.75,
+     0.11,
+     6.86,
+     0.01,
+     7.11
+    ],
+    "pattern_preview_first_120_lt0.35=1_gt1=0_mid=dot": "00101010.0.0101010101010101010101010101010101010010101010101010101010101010101010100101010101010101010101010101010101010",
+    "finding": "Strict 2-frame repeat cadence: 49.45% of transitions <0.35 codes (true repeats mean 0.06 codes) alternate with changes >1.0 code (mean 11.19); dominant period 2.01 frames; ~30 visible updates/s in a 59.42 fps stream (30 fps content captured in ~60 Hz display stream; each unique frame repeated on the next capture frame)."
+   }
+  },
+  "B": {
+   "label": "day_city_street_hud",
+   "transport_cadence": {
+    "decoded_frames": 1186,
+    "rtp_access_units": 1186,
+    "decoded_minus_rtp_aus": 0,
+    "rtp_span_s": 19.94175,
+    "rtp_fps_mean": 59.4231,
+    "interval_ms_mean_median": [
+     16.828,
+     16.667
+    ],
+    "interval_ms_p5_p95_max": [
+     16.667,
+     16.667,
+     50.042
+    ],
+    "interval_within_5pct_of_median": 0.9907,
+    "tick_delta_histogram_top": [
+     {
+      "ticks": 400,
+      "count": 1171
+     },
+     {
+      "ticks": 800,
+      "count": 6
+     },
+     {
+      "ticks": 600,
+      "count": 3
+     },
+     {
+      "ticks": 401,
+      "count": 2
+     },
+     {
+      "ticks": 1200,
+      "count": 1
+     },
+     {
+      "ticks": 1201,
+      "count": 1
+     },
+     {
+      "ticks": 399,
+      "count": 1
+     }
+    ],
+    "gap_events_over_1_5x_median": 8,
+    "timestamp_missing_slots_total": 10,
+    "timestamp_missing_slots_first_interval": 2,
+    "timestamp_missing_slots_mid_clip": 8,
+    "nominal_60Hz_slots_over_span": 1197.5,
+    "missing_slot_fraction_of_nominal_60Hz": 0.0084,
+    "requested_duration_s": 60
+   },
+   "image_cadence": {
+    "frames": 1186,
+    "transitions": 1185,
+    "fps": 59.4231,
+    "duration_s": 19.9417,
+    "threshold_counts": {
+     "0.05": {
+      "duplicates": 502,
+      "duplicate_fraction": 0.4236,
+      "unique_frames": 684,
+      "unique_fps": 34.3,
+      "max_consecutive_duplicate_transitions": 3
+     },
+     "0.15": {
+      "duplicates": 634,
+      "duplicate_fraction": 0.535,
+      "unique_frames": 552,
+      "unique_fps": 27.68,
+      "max_consecutive_duplicate_transitions": 16
+     },
+     "0.35": {
+      "duplicates": 752,
+      "duplicate_fraction": 0.6346,
+      "unique_frames": 434,
+      "unique_fps": 21.76,
+      "max_consecutive_duplicate_transitions": 170
+     }
+    },
+    "low_lt_0.35_stats": {
+     "count": 752,
+     "mean": 0.059,
+     "p95": 0.208,
+     "max": 0.347
+    },
+    "high_gt_1.0_stats": {
+     "count": 417,
+     "fraction": 0.3519,
+     "mean": 7.98
+    },
+    "mid_0.35_to_1.0_count": 16,
+    "diff_mean_median_p95_max": [
+     2.858,
+     0.131,
+     14.052,
+     23.057
+    ],
+    "diff_even_vs_odd_mean": [
+     2.513,
+     3.203
+    ],
+    "diff_even_over_odd": 0.785,
+    "diff_autocorr_lag1_to_6": [
+     -0.307,
+     0.957,
+     -0.27,
+     0.916,
+     -0.236,
+     0.875
+    ],
+    "dominant_period_peaks_frames": [
+     [
+      2.0,
+      1.0
+     ],
+     [
+      1185.0,
+      0.902
+     ],
+     [
+      296.25,
+      0.701
+     ],
+     [
+      237.0,
+      0.503
+     ]
+    ],
+    "per_5s": [
+     {
+      "start_s": 0,
+      "end_s": 5,
+      "mean_diff": 5.817,
+      "dup_fraction_lt_0.15": 0.4613,
+      "dup_fraction_lt_0.35": 0.4916,
+      "high_gt_1_fraction": 0.5051
+     },
+     {
+      "start_s": 5,
+      "end_s": 10,
+      "mean_diff": 1.996,
+      "dup_fraction_lt_0.15": 0.5286,
+      "dup_fraction_lt_0.35": 0.6364,
+      "high_gt_1_fraction": 0.3603
+     },
+     {
+      "start_s": 10,
+      "end_s": 15,
+      "mean_diff": 1.117,
+      "dup_fraction_lt_0.15": 0.6162,
+      "dup_fraction_lt_0.35": 0.8114,
+      "high_gt_1_fraction": 0.1886
+     },
+     {
+      "start_s": 15,
+      "end_s": 19.94,
+      "mean_diff": 2.496,
+      "dup_fraction_lt_0.15": 0.534,
+      "dup_fraction_lt_0.35": 0.5986,
+      "high_gt_1_fraction": 0.3537
+     }
+    ],
+    "first_40_diffs": [
+     13.35,
+     14.01,
+     0.0,
+     16.43,
+     0.3,
+     18.06,
+     0.3,
+     19.48,
+     0.39,
+     20.0,
+     0.29,
+     20.38,
+     0.3,
+     20.7,
+     0.01,
+     20.45,
+     0.03,
+     20.23,
+     0.1,
+     20.4,
+     0.01,
+     20.2,
+     0.09,
+     19.93,
+     0.02,
+     20.05,
+     0.03,
+     20.15,
+     0.04,
+     20.22,
+     0.04,
+     20.49,
+     0.05,
+     20.84,
+     0.04,
+     21.03,
+     0.03,
+     21.59,
+     0.04,
+     21.95
+    ],
+    "pattern_preview_first_120_lt0.35=1_gt1=0_mid=dot": "00101010.010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010",
+    "finding": "Mixed cadence: 63.46% of all transitions <0.35 codes; first 5 s behaves like 30 fps repeated pairs (49.2% <0.35, 50.5% >1.0) and later 5 s segments are more static (63.6-81.1% <0.35, 18.9-36.0% >1.0); period-2 autocorrelation remains strong (lag2 +0.96) while the activity rate slows."
+   }
+  },
+  "C": {
+   "label": "day_tidemark_architecture",
+   "transport_cadence": {
+    "decoded_frames": 1193,
+    "rtp_access_units": 1193,
+    "decoded_minus_rtp_aus": 0,
+    "rtp_span_s": 19.950167,
+    "rtp_fps_mean": 59.7489,
+    "interval_ms_mean_median": [
+     16.737,
+     16.667
+    ],
+    "interval_ms_p5_p95_max": [
+     16.667,
+     16.667,
+     50.0
+    ],
+    "interval_within_5pct_of_median": 0.9966,
+    "tick_delta_histogram_top": [
+     {
+      "ticks": 400,
+      "count": 1185
+     },
+     {
+      "ticks": 401,
+      "count": 3
+     },
+     {
+      "ticks": 800,
+      "count": 2
+     },
+     {
+      "ticks": 1200,
+      "count": 1
+     },
+     {
+      "ticks": 801,
+      "count": 1
+     }
+    ],
+    "gap_events_over_1_5x_median": 4,
+    "timestamp_missing_slots_total": 5,
+    "timestamp_missing_slots_first_interval": 2,
+    "timestamp_missing_slots_mid_clip": 3,
+    "nominal_60Hz_slots_over_span": 1198.01,
+    "missing_slot_fraction_of_nominal_60Hz": 0.0042,
+    "requested_duration_s": 24
+   },
+   "image_cadence": {
+    "frames": 1193,
+    "transitions": 1192,
+    "fps": 59.7489,
+    "duration_s": 19.9502,
+    "threshold_counts": {
+     "0.05": {
+      "duplicates": 590,
+      "duplicate_fraction": 0.495,
+      "unique_frames": 603,
+      "unique_fps": 30.23,
+      "max_consecutive_duplicate_transitions": 2
+     },
+     "0.15": {
+      "duplicates": 827,
+      "duplicate_fraction": 0.6938,
+      "unique_frames": 366,
+      "unique_fps": 18.35,
+      "max_consecutive_duplicate_transitions": 47
+     },
+     "0.35": {
+      "duplicates": 1122,
+      "duplicate_fraction": 0.9413,
+      "unique_frames": 71,
+      "unique_fps": 3.56,
+      "max_consecutive_duplicate_transitions": 829
+     }
+    },
+    "low_lt_0.35_stats": {
+     "count": 1122,
+     "mean": 0.082,
+     "p95": 0.23,
+     "max": 0.349
+    },
+    "high_gt_1.0_stats": {
+     "count": 12,
+     "fraction": 0.0101,
+     "mean": 1.05
+    },
+    "mid_0.35_to_1.0_count": 58,
+    "diff_mean_median_p95_max": [
+     0.12,
+     0.09,
+     0.377,
+     1.096
+    ],
+    "diff_even_vs_odd_mean": [
+     0.209,
+     0.031
+    ],
+    "diff_even_over_odd": 6.801,
+    "diff_autocorr_lag1_to_6": [
+     -0.361,
+     0.985,
+     -0.36,
+     0.981,
+     -0.357,
+     0.973
+    ],
+    "dominant_period_peaks_frames": [
+     [
+      2.0,
+      1.0
+     ],
+     [
+      1192.0,
+      0.433
+     ],
+     [
+      596.0,
+      0.315
+     ],
+     [
+      397.33,
+      0.293
+     ]
+    ],
+    "per_5s": [
+     {
+      "start_s": 0,
+      "end_s": 5,
+      "mean_diff": 0.238,
+      "dup_fraction_lt_0.15": 0.505,
+      "dup_fraction_lt_0.35": 0.7726,
+      "high_gt_1_fraction": 0.0401
+     },
+     {
+      "start_s": 5,
+      "end_s": 10,
+      "mean_diff": 0.092,
+      "dup_fraction_lt_0.15": 0.6879,
+      "dup_fraction_lt_0.35": 0.9933,
+      "high_gt_1_fraction": 0.0
+     },
+     {
+      "start_s": 10,
+      "end_s": 15,
+      "mean_diff": 0.076,
+      "dup_fraction_lt_0.15": 0.7625,
+      "dup_fraction_lt_0.35": 1.0,
+      "high_gt_1_fraction": 0.0
+     },
+     {
+      "start_s": 15,
+      "end_s": 19.95,
+      "mean_diff": 0.074,
+      "dup_fraction_lt_0.15": 0.8209,
+      "dup_fraction_lt_0.35": 1.0,
+      "high_gt_1_fraction": 0.0
+     }
+    ],
+    "first_40_diffs": [
+     0.5,
+     0.0,
+     0.31,
+     0.0,
+     0.4,
+     0.02,
+     0.46,
+     0.03,
+     0.52,
+     0.06,
+     0.67,
+     0.13,
+     0.79,
+     0.16,
+     0.84,
+     0.0,
+     0.6,
+     0.03,
+     0.68,
+     0.01,
+     0.78,
+     0.0,
+     0.6,
+     0.06,
+     0.74,
+     0.0,
+     0.61,
+     0.0,
+     0.68,
+     0.01,
+     0.78,
+     0.01,
+     0.73,
+     0.0,
+     0.85,
+     0.01,
+     0.99,
+     0.0,
+     0.9,
+     0.01
+    ],
+    "pattern_preview_first_120_lt0.35=1_gt1=0_mid=dot": ".111.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.101.1.1.1.10101010101010101010101.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.111",
+    "finding": "Near-static scene: 94.13% of transitions <0.35 codes (frame-diff mean 0.12 codes; 5.9% >=0.35 and 1.0% >1.0); the small activity is concentrated in the first 5 s (77.3% <0.35, all 12 >1.0 transitions there) and later segments are 99.3-100% <0.35; residual even/odd parity (0.21 vs 0.03 codes) is sub-code 2-frame micro-fluctuation, not meaningful motion; treat as a static-detail reference."
+   }
+  }
+ },
+ "summary": "RTP timestamps give a ~59.4-59.75 fps nominal stream clock (most intervals 400 ticks = 16.667 ms at 24 kHz) with 4-8 non-uniform intervals (33.3/50/66.7 ms): 5-10 nominal 60 Hz slots absent in timestamps (2-3 of them in the first interval; 3-8 mid-clip), i.e. 0.4-0.8% of ~1198 slots. There are 0 RTP sequence gaps and decoded HEVC frames equal RTP AUs (1186/1186/1193), so the timestamp gaps are not packet loss or lost AUs in the HEVC file; they indicate capture-clock/encoder skips. RTP timestamps must not be confused with content cadence: pixel analysis shows repeated frame pairs (~30 fps updates) in A and mixed cadence in B, near-static C.",
+ "note": "HEVC access-unit timing comes from RTP timestamps grouped per AU; ffprobe on raw Annex-B HEVC guesses the wrong fps and is not used for timing. Pixel cadence uses 342x192 gray thumbnails of the active 2736x1539 content with mean absolute consecutive difference; threshold 0.35 codes sits above the 95th percentile of true repeat differences (~0.20-0.23) and far below real motion (>1.0)."
+}

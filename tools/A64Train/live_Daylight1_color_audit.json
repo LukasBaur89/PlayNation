@@ -1,0 +1,63 @@
+{
+ "source": "live_hdr_Daylight1",
+ "group_id": "live_hdr_Daylight1",
+ "origin": "LIVE_HDR_UT_Austin",
+ "license": "LIVE HDR Copyright Notice (use/copy/modify/distribute for any purpose; notice retained)",
+ "source_file": "LIVE_HDR_MP4.zip::LIVE_HDR_MP4/4k_ref_Daylight1.mp4",
+ "source_format": "HEVC Main10 3840x2160 yuv420p10le tv bt2020nc/smpte2084/bt2020, 4k reference variant",
+ "frames": [
+  112,
+  113,
+  114,
+  115,
+  116,
+  117,
+  118,
+  119,
+  120,
+  121,
+  122,
+  123
+ ],
+ "fps": "60",
+ "extraction": "ffmpeg select between(n,start,start+11); scale in_color_matrix=bt2020:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int -> rgb48le (BT.2020/PQ codes, full range)",
+ "frame_stats": {
+  "frames": 12,
+  "min": 0.0,
+  "max": 0.7906156778335571,
+  "frac0_max": 3.7776491769547325e-06,
+  "frac1_max": 0.0,
+  "per_frame_mean": [
+   0.49857,
+   0.49598,
+   0.49223,
+   0.48846,
+   0.48452,
+   0.48285,
+   0.48166,
+   0.48064,
+   0.47976,
+   0.47864,
+   0.47767,
+   0.47679
+  ],
+  "luma_diffs": [
+   0.01003,
+   0.01137,
+   0.01327,
+   0.01311,
+   0.01082,
+   0.0103,
+   0.01055,
+   0.01063,
+   0.01076,
+   0.01081,
+   0.01088
+  ],
+  "mean": 0.4848136107126872
+ },
+ "output": "/mnt/d/a64data/tmp_regen/live_Daylight1.rgb",
+ "output_bytes": 597196800,
+ "output_sha256": "904be1392d096543fedb5379210889c97965360fa20bf3de26a9cf54fc648556",
+ "duration_s": 34.5
+}

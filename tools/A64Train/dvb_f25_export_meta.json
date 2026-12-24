@@ -1,0 +1,15 @@
+{
+ "device": "Apple M1 GPU",
+ "config": "shipping-default BGR10A2Unorm/HDR 1920x1080->2732x1537",
+ "width": 2732,
+ "done": 1797887688.8008962,
+ "height": 1537,
+ "input_y_minmax": [
+  96,
+  753
+ ],
+ "ok": true,
+ "file": "spatial_base_rgb10.bin",
+ "t": 1797887688.7498832,
+ "bytes": 16796336
+}

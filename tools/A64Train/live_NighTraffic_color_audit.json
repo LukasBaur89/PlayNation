@@ -1,0 +1,63 @@
+{
+ "source": "live_hdr_NighTraffic",
+ "group_id": "live_hdr_NighTraffic",
+ "origin": "LIVE_HDR_UT_Austin",
+ "license": "LIVE HDR Copyright Notice (use/copy/modify/distribute for any purpose; notice retained)",
+ "source_file": "LIVE_HDR_MP4.zip::LIVE_HDR_MP4/4k_ref_NighTraffic.mp4",
+ "source_format": "HEVC Main10 3840x2160 yuv420p10le tv bt2020nc/smpte2084/bt2020, 4k reference variant",
+ "frames": [
+  68,
+  69,
+  70,
+  71,
+  72,
+  73,
+  74,
+  75,
+  76,
+  77,
+  78,
+  79
+ ],
+ "fps": "60",
+ "extraction": "ffmpeg select between(n,start,start+11); scale in_color_matrix=bt2020:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int -> rgb48le (BT.2020/PQ codes, full range)",
+ "frame_stats": {
+  "frames": 12,
+  "min": 0.0,
+  "max": 1.0,
+  "frac0_max": 0.0023490145961934158,
+  "frac1_max": 0.0001792775848765432,
+  "per_frame_mean": [
+   0.2872,
+   0.28749,
+   0.28733,
+   0.28761,
+   0.28777,
+   0.28741,
+   0.28768,
+   0.28783,
+   0.28815,
+   0.28836,
+   0.28866,
+   0.28859
+  ],
+  "luma_diffs": [
+   0.01121,
+   0.01224,
+   0.01207,
+   0.0125,
+   0.01308,
+   0.01326,
+   0.0136,
+   0.01404,
+   0.01473,
+   0.0153,
+   0.01561
+  ],
+  "mean": 0.287839670976003
+ },
+ "output": "/mnt/d/a64data/tmp_regen/live_NighTraffic.rgb",
+ "output_bytes": 597196800,
+ "output_sha256": "95b7358075115c11b0521389d06d698e5d5c8a59571c7643bd76e2744f121b80",
+ "duration_s": 32.6
+}

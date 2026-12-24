@@ -1,0 +1,19 @@
+{
+ "audit": "IQ-AUDIT-012",
+ "measurement_class": "static_source_audit_read_only",
+ "source_commit": "80f8918",
+ "no_code_change": true,
+ "title": "Passive network capture feasibility for PS5 Remote Play/Takion",
+ "verdict": "NO_GO_FOR_FIRST_PASS",
+ "reasons": [
+  "Remote Play video packets are encrypted via Takion/ChiakiGKCrypt session encryption; raw UDP capture is not readable HEVC",
+  "pairing key export is prohibited and insufficient without active session encryption state/keys",
+  "network packet timing/size could be observed later but does not answer decoded image uniqueness"
+ ],
+ "not_attempted": [
+  "packet capture",
+  "pairing key export",
+  "decryption"
+ ],
+ "decision": "deprioritized; only revisit as ancillary timing evidence if needed after local/desktop options."
+}

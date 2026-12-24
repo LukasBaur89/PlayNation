@@ -1,0 +1,82 @@
+import os, sys, time, json, subprocess, plistlib
+from pathlib import Path
+sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+WORK=Path(r'E:\pxplay\work'); OUT=WORK/'out'/'a64'
+RAW=Path(r'C:\Users\Tt89\AppData\Local\Temp\opencode\a64_23_restore'); RAW.mkdir(parents=True, exist_ok=True)
+UDID='00008103-000871D2020B001E'; BID='com.playnation.app.H73JD7H62N'; HOST='192.168.178.68'
+IPA_6572=WORK/'out'/'PlayNation-6572-signed.ipa'
+env=dict(os.environ,PYTHONWARNINGS='ignore',PYTHONIOENCODING='utf-8')
+RES={'started':time.strftime('%Y-%m-%d %H:%M:%S')}
+def run(c,t=120,inp=None):
+    try: return subprocess.run([sys.executable,'-m','pymobiledevice3']+c,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=t,env=env,input=inp)
+    except Exception as e:
+        class R: pass
+        r=R(); r.returncode=-99; r.stdout=''; r.stderr=str(e); return r
+def pull(remote,local,t=60):
+    local=Path(local)
+    if local.exists(): local.unlink()
+    run(['apps','pull',BID,remote,str(local),'--mobdev2-host',HOST],t); return local.exists()
+def perf(tag='now'):
+    p=RAW/('perf_%s.json'%tag)
+    if not pull('Documents/perf.json',p): return None
+    for _ in range(6):
+        try: return json.loads(p.read_text(encoding='utf-8',errors='replace'))
+        except Exception: time.sleep(0.3)
+    return None
+def prefs(tag='now'):
+    p=RAW/('prefs_%s.plist'%tag)
+    if not pull('Library/Preferences/%s.plist'%BID,p): return None
+    try: return plistlib.loads(p.read_bytes())
+    except Exception: return None
+def ins():
+    r=subprocess.run([sys.executable,str(WORK/'pn_state_mob.py')],capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=60,env=env)
+    for line in reversed(((r.stdout or '')+(r.stderr or '')).splitlines()):
+        line=line.strip()
+        if line.startswith('{'):
+            try: return str((json.loads(line).get('apps') or {}).get(BID,{}).get('version','?'))
+            except Exception: pass
+    return '?'
+def push(pairs,tag,wait=2.5):
+    pf=RAW/('params_%s.txt'%tag); pf.write_text('\n'.join(pairs)+'\n',encoding='utf-8')
+    rc=run(['apps','push',BID,str(pf),'Documents/params.txt','--mobdev2-host',HOST],60).returncode; time.sleep(wait); return rc
+def install(ipa,tag):
+    for a in range(4):
+        r=run(['apps','install',str(ipa),'--mobdev2-host',HOST],240); print('[install %s %d] rc=%s'%(tag,a+1,r.returncode),flush=True)
+        if r.returncode==0: return True
+        time.sleep(3)
+    return False
+def launch():
+    r=run(['developer','dvt','launch',BID,'--udid',UDID,'--remotepairing'],60); print('[launch]',((r.stdout or '')+(r.stderr or '')).strip().splitlines()[-1:],flush=True); time.sleep(7)
+def ensure_stream(timeout_s=120):
+    t0=time.time()
+    while time.time()-t0<timeout_s:
+        d=perf('chk')
+        if d and time.time()-(d.get('t') or 0)<12 and (d.get('rP50') or 0)>0 and (d.get('decFps') or 0)>1: return d
+        run(['developer','core-device','universal-hid-service','session','--udid',UDID,'--remotepairing'],60,inp='tap %d %d\nsleep 1\n'%(int(round(700/2048.0*65535)),int(round((2732.0-150)/2732.0*65535))))
+        time.sleep(4)
+    return None
+RESTORE=['px.a64Mode=0','px.hdrLinear=1','px.floatMid=0','px.a61Minimal=1','px.tempScaler=1','px.magicDenoiseOut=0.75','px.refine=0.3','px.detailAmt=0.3','px.texSpatialEnabled=0','px.texTemporalEnabled=0','px.piperOnA46=0','px.scalerMode=1','px.renderScaleAutoA42=0','px.renderScalePctA41=100','px.freeze=0']
+def want_restore(pl): return pl and pl.get('px.a64Mode') in (False,0) and pl.get('px.hdrLinear') in (True,1) and pl.get('px.a61Minimal') in (True,1) and pl.get('px.tempScaler') in (True,1) and abs((pl.get('px.magicDenoiseOut') or 0)-0.75)<1e-6 and abs((pl.get('px.refine') or 0)-0.3)<1e-6 and pl.get('px.freeze') in (False,0)
+try:
+    RES['start_version']=ins(); print('[start] version',RES['start_version'],flush=True)
+    if RES['start_version']=='6582':
+        ok=False
+        for i in range(5):
+            push(RESTORE,'restore_%d'%i,2.5); pl=prefs('r%d'%i)
+            if want_restore(pl): ok=True; break
+        RES['prefs_restored']=ok; print('[restore prefs]',ok,flush=True)
+    run(['developer','dvt','pkill','PlayNation','--udid',UDID,'--remotepairing'],60); time.sleep(2)
+    if ins()!='6572':
+        ok2=install(IPA_6572,'6572'); time.sleep(2)
+    else: ok2=True
+    RES['installed_6572']=ok2; print('[installed 6572]',ok2,flush=True)
+    launch(); d=ensure_stream(120)
+    RES['restored_version']=ins(); RES['stream_ok']=bool(d)
+    RES['after_state']={k:d.get(k) for k in ('rP50','rP95','rP99','uniqProc','decFps','thermal','memMB','scalerMode','hdrLin','hdrLinear','a64')} if d else None
+    pl=prefs('final'); RES['final_prefs']={k:pl.get(k) for k in ('px.a64Mode','px.hdrLinear','px.floatMid','px.a61Minimal','px.tempScaler','px.magicDenoiseOut','px.refine','px.detailAmt','px.texSpatialEnabled','px.texTemporalEnabled','px.piperOnA46','px.scalerMode','px.renderScalePct','px.freeze')} if pl else None
+    print('[FINAL]',json.dumps({'version':RES['restored_version'],'stream':RES['stream_ok'],'state':RES['after_state'],'prefs':RES['final_prefs']},ensure_ascii=False),flush=True)
+except Exception as e:
+    import traceback; traceback.print_exc(); RES['error']=str(e)
+RES['finished']=time.strftime('%Y-%m-%d %H:%M:%S')
+(OUT/'a64_23_restore_6572_final.json').write_text(json.dumps(RES,indent=1,ensure_ascii=False,default=str),encoding='utf-8')
+print('RESTORE_DONE',flush=True)

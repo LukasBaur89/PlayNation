@@ -1,0 +1,106 @@
+{
+ "audit": "IQ-AUDIT-006",
+ "generated": "2026-12-24 18:52:18",
+ "status": "NO_ACCEPTED_CAPTURE_PAIR (0 pairs; captures remain single-side only)",
+ "summary": "Available real-game material: one GTA-6 photo-mode final signal frame (final16 linear + P010) and three RecordIt SDR screen recordings (iPad display, 1280x960, 8-bit BT.709) plus sparse iPad display screenshots. None is a valid PS5-4K-reference + PC-Remote-Play pair.",
+ "gaps": [
+  {
+   "id": "G1_no_ps5_4k_reference",
+   "severity": "blocking_for_training",
+   "detail": "No PS5 4K reference recordings (manual 4K gameplay via Media Gallery/USB export) exist.",
+   "impact": "No high-resolution ground truth; PSNR/LPIPS/SR training/evaluation impossible."
+  },
+  {
+   "id": "G2_no_pc_remote_play_capture",
+   "severity": "blocking_for_pair",
+   "detail": "No PC official PS Remote Play + OBS MKV capture exists (the PC has neither PS Remote Play nor OBS installed; none was used).",
+   "impact": "No paired Remote-Play stream; no sync/geometry/drift QA possible."
+  },
+  {
+   "id": "G3_recordit_is_display_screen_recording",
+   "severity": "blocking_for_hdr_and_training",
+   "detail": "The 3 supplied clips are iPad display screen recordings (RecordIt): 1280x960 (content 1280x720 + letterbox), 59.6 fps, HEVC Main 8-bit yuvj420p BT.709/sRGB, ~3.1 Mbit/s, SDR.",
+   "impact": "HDR/PQ/10-bit unverified; screen-capture tonemapping makes the video look brighter than the actual stream (user note); cannot be used as HDR signal, color/exposure reference, or training/eval data."
+  },
+  {
+   "id": "G4_photo_frame_is_final_output_only",
+   "severity": "blocking_for_sr_reference",
+   "detail": "The GTA-6 photo-mode frame is the final 6573 output after MetalFX Spatial + neutral P010 store (P010 2732x1537 10-bit + final16 RGBA16F linear). There is no pre-MetalFX 1080p decoder input and no 4K reference target.",
+   "impact": "Signal/HDR/chroma/frequency profile is valid; cannot measure reconstruction error, MetalFX detail loss, or train/evaluate SR."
+  },
+  {
+   "id": "G5_photo_mode_game_processing_unknown",
+   "severity": "moderate",
+   "detail": "GTA-6 photo mode may apply in-game image processing/pausing; unknown and undocumented.",
+   "impact": "Do not over-generalize photo-mode signal statistics to normal gameplay."
+  },
+  {
+   "id": "G6_display_vs_signal",
+   "severity": "note_for_interpretation",
+   "detail": "All nits are nominal signal values derived from internal linear RGBA16F (1.0=1000 nits), not photometric panel measurements. perf edrCur=3.90 is an EDR headroom ratio, not 390 or 3900 physical nits.",
+   "impact": "Do not convert signal nits to physical display brightness; brightness judgments require photometric display measurement."
+  },
+  {
+   "id": "G7_no_raw_temporal_sequence",
+   "severity": "blocking_for_temporal_work",
+   "detail": "Only one raw final signal frame (photo mode) exists; remote captures are sparse display screenshots (0.17 fps) and RecordIt is SDR screen recording, not raw P010 sequence.",
+   "impact": "No temporal/flicker/decoder-stability analysis on raw PS5 signal."
+  },
+  {
+   "id": "G8_ipad_pre_metalfx_frames_missing",
+   "severity": "future_prerequisite",
+   "detail": "No original decoded P010 frames before MetalFX from the iPad app; a separate diagnostic export function would need approval.",
+   "impact": "Final production-grade training pairs still need a real PS5 4K reference + approved pre-MetalFX stream/decoder frame export."
+  },
+  {
+   "id": "G9_scene2_remote_capture_incomplete",
+   "severity": "minor",
+   "detail": "Remote screenshot sequence missed scene 2 except one frame with Control Center overlay; scene 3 screenshots later show the RecordIt app UI. RecordIt videos cover the full scenes though.",
+   "impact": "Remote screenshots are only partial visual documentation; no training impact."
+  }
+ ],
+ "what_data_is_sufficient_for": [
+  "Real-game single-frame signal/HDR/chroma/frequency profile (GTA-6 photo mode, tagged signal)",
+  "Real-game domain screening of three scenes (motion intensity, camera/object motion, cuts, duplicates, encoding artifact proxy, suitable windows for future capture)",
+  "Baseline reference for later comparison once proper 4K/PC pairs exist"
+ ],
+ "what_data_is_not_sufficient_for": [
+  "Any SR/restoration training or evaluation",
+  "PSNR/LPIPS/SSIM vs 4K reference",
+  "MetalFX quality loss/gain claims",
+  "HDR/color/exposure conclusions from RecordIt/screen recordings",
+  "Physical display brightness/photometric claims"
+ ],
+ "missing_for_training": "Two original files per scene: PS5 manual 4K gameplay recording exported to USB (unmodified) + Windows PC official PS Remote Play window captured by OBS to MKV (1920x1080, 60fps, no scaling, HEVC Main10/P010 if source truly HDR, else SDR labelled); same gameplay interval with motion sync pattern; no RecordIt/iPad screen recordings/screenshots as substitutes.",
+ "signal_profile_available": {
+  "luma_nits": {
+   "mean": 50.30525286961178,
+   "p0.1": 0.00013537406630348414,
+   "p1": 0.0010734021198004484,
+   "p5": 0.48375393003225325,
+   "p50": 14.013736248016357,
+   "p95": 169.75071716308594,
+   "p99": 197.83918014526367,
+   "p99.9": 228.59363233947818,
+   "max": 536.455322265625
+  },
+  "highlight_fraction": {
+   "gt_100nits": 0.2434037994953185,
+   "gt_203nits": 0.00555478290027063,
+   "gt_400nits": 9.525887074419087e-07,
+   "gt_600nits": 0.0,
+   "gt_1000nits": 0.0
+  },
+  "integrity": {
+   "signal_integrity": "PASS (no NaN/Inf, no clipping, range plausible)",
+   "p010_integrity": "PASS (Y within 64..940, C within 64..960)"
+  },
+  "p010_vs_final16_consistency": {
+   "y_code_diff_mean_abs": 0.4470880925655365,
+   "cb_code_diff_mean_abs": 0.3881972134113312,
+   "cr_code_diff_mean_abs": 0.3641580045223236
+  }
+ },
+ "accepted_training_pairs": 0,
+ "accepted_single_side_recordings": 3
+}

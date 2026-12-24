@@ -1,0 +1,114 @@
+{
+ "audit": "IQ-AUDIT-011",
+ "measurement_class": "static_source_audit_read_only (no code/build/runtime change)",
+ "source_file": "ios/Pylux/Bridge/VideoDecoder.m",
+ "source_commit": "d41650a",
+ "title": "Decoder callback path and frame handoff (VideoToolbox output -> pixel duplicate classifier -> mailbox/GPU/display)",
+ "active_path_assumptions": {
+  "stream": "PS5 HEVC Main10 1920x1080 PQ/BT.2020 (runtime_path.json) -> VideoToolbox P010 10-bit",
+  "prefs_observed_baseline": {
+   "px.hdrLinear": true,
+   "px.a61Minimal": true,
+   "px.scalerMode": 1,
+   "px.freeze": false,
+   "px.superRes": ">0 inferred from active MetalFX Spatial path and runtime uniqProc>0"
+  },
+  "test_patterns": "px.hdrTestPattern=0 expected production; all test-pattern branches at 13180-13234 diagnostic only"
+ },
+ "steps": [
+  {
+   "order": 1,
+   "name": "VideoToolbox output callback",
+   "lines": "13138-13158",
+   "detail": "outputCallback(... decompressionOutputRefCon, status, imageBuffer, presentationTimeStamp ...). If status != noErr or imageBuffer null: log/return before any frame counter or enqueue."
+  },
+  {
+   "order": 2,
+   "name": "Decoder frame counter",
+   "lines": "13160-13161",
+   "detail": "g_pDec6473 += 1 (perf decFps); dec.framesDecoded++ (frame sequence/UID source). This happens before content filters, duplicate classification and GPU."
+  },
+  {
+   "order": 3,
+   "name": "Diagnostics / optional callback",
+   "lines": "13162-13171",
+   "detail": "PXStreamDiagOutPts(); PXWriteLiveSnapshot(); optional dec.frameCallback(imageBuffer,presentationTimeStamp); logging. No content modification."
+  },
+  {
+   "order": 4,
+   "name": "Display layer availability / test patterns",
+   "lines": "13173-13234",
+   "detail": "If layer exists and testPat==0 (production): proceed. testPat 4..18 return early with synthetic test patterns (not production)."
+  },
+  {
+   "order": 5,
+   "name": "Optional filtered buffer + upscale mode gate",
+   "lines": "13236-13257",
+   "detail": "PXCreateFilteredBuffer(imageBuffer) called (filtered path); pxfUpscaleMode = px.superRes. Production MetalFX/FSR path requires pxfUpscaleMode > 0 (confirmed by runtime uniqProc>0 and MetalFX Spatial output)."
+  },
+  {
+   "order": 6,
+   "name": "Content-based duplicate classification on decoded frame",
+   "lines": "13263-13264 / 12506-12578",
+   "detail": "PXClassifyFrame6478(imageBuffer, &globalOK6478, &localOK6478, &hadPrev6475) compares current raw decoded imageBuffer against previous decoded frame grid. Classification input is the VideoToolbox output frame, not a MetalFX output, frame ID or timestamp."
+  },
+  {
+   "order": 7,
+   "name": "PTS preparation / optional 60 Hz grid",
+   "lines": "13265-13286",
+   "detail": "ptsDup6475 = presentationTimeStamp (fallback host clock). If px.ptsGrid != 0, remaps to 1/60 grid with PLL, slot skip and monotonic correction counters; otherwise raw PTS retained and grid inactive (g_gridActive6485=0)."
+  },
+  {
+   "order": 8,
+   "name": "Duplicate decision / audit refresh",
+   "lines": "13287-13308 / 13324-13355",
+   "detail": "dupEnable=px.dupSkip (default YES); dupMode=px.dupMode (default 0): mode0 confirmedDup=dupEnable && hadPrev && globalOK && localOK && ownerValid; mode1 requires nearRep mean8<=dupMax and !prevWasDup. Audit refresh (px.dupAudit default1) overrides confirmed duplicate to unique if dupRun>=8 or >=100 ms without unique and mailbox empty (auditForced); else deferred. No audit override -> duplicate path."
+  },
+  {
+   "order": 9,
+   "name": "Unique branch -> new UID, temporal accumulators, mailbox offer",
+   "lines": "13315-13324",
+   "detail": "if !confirmedDup: g_ownerUid6475=++g_nextUid6475; g_ownerValid=YES; PXUpdateInTemporal6490(imageBuffer); PXAccumulateSrcHist6492(imageBuffer); g_pUniqOffer6474++; PXFSRMailboxOffer(input, ptsDup6475, dec.framesDecoded, layer, ownerUid). This raw input buffer is retained and passed to GPU path."
+  },
+  {
+   "order": 10,
+   "name": "Duplicate branch -> no GPU, owner output reuse",
+   "lines": "13325-13355",
+   "detail": "else confirmedDup: g_pDupOffer6474++; duplicate PTS appended to pending/inflight owner record (max 8) or immediate reuse of g_pLastOutPB if same owner; otherwise unmatched fallback treated as unique (13345-13354). g_pDupOverflow/g_pDupUnmatched/g_pDupReuse6475 count edge cases."
+  },
+  {
+   "order": 11,
+   "name": "Mailbox submission (GPU pipeline entry)",
+   "lines": "12476-12504 / 12401-12474",
+   "detail": "PXFSRMailboxOffer: if GPU idle submit immediately via PXFSRSubmitOne; else store/latest-overwrite g_mboxPB (uniqRepl/fsDrop on displacement; continuity ring records displaced PTS). PXFSRSubmitOne increments g_pUniqProc6474 when uid!=0 at line 12402, then dispatch_async on serial com.playnation.fsr queue to PXCreateFSRBufferAsync. This is the measurement point of perf uniqProc."
+  },
+  {
+   "order": 12,
+   "name": "GPU upscale/filter + completion",
+   "lines": "12236-12295 / 5791-8473",
+   "detail": "PXCreateFSRBufferAsync chooses output size (MetalFX Spatial in active HDR path; see render_submission_path.json), calls PXFSRRenderer render:width:height:sharpness:completion:. Command buffer completion handler enqueues output through PXEnqueueFrameEx (unique) and duplicate/continuity PTS reuses same out buffer; next pending mailbox submitted via recursion PXFSRSubmitOne."
+  },
+  {
+   "order": 13,
+   "name": "Display layer enqueue",
+   "lines": "12301-12377 / 13173",
+   "detail": "PXEnqueueFrameEx creates CMSampleBuffer (timing duration 1/30, PTS=pts), enforces monotonic PTS and pacing/drop gates, enqueues to AVSampleBufferDisplayLayer. Displayed pixels come from this layer; CoreDevice display stream captures the iPad screen after compositing."
+  },
+  {
+   "order": 14,
+   "name": "Direct path if upscale off",
+   "lines": "13361-13389",
+   "detail": "If px.superRes <= 0, duplicate-skip block is bypassed: every decoded frame is packaged and enqueued directly to display layer with presentationTimeStamp. Not the observed 6573 path (uniqProc>0 and MetalFX Spatial active)."
+  }
+ ],
+ "key_answers": {
+  "where_is_dec_incremented": "line 13160, outputCallback, per successful VideoToolbox decoded frame",
+  "where_is_uniq_incremented": "classification/offer g_pUniqOffer6474 at lines 13322/13353; processed g_pUniqProc6474 at line 12402 (PXFSRSubmitOne)",
+  "uniq_basis": "actual pixel content (10-bit/8-bit luma grid comparison in PXClassifyFrame6478), not frame IDs and not timestamps",
+  "measurement_before_or_after_metalfx": "BEFORE MetalFX/FSR GPU render; classification is on raw VideoToolbox output; uniqProc is submission entry before async MetalFX render"
+ },
+ "finding_class": "APP_CLASSIFIED_UNIQUE_VT_OUTPUT",
+ "terminology_precision": {
+  "note": "uniqProc increments at PXFSRSubmitOne entry before async GPU/MetalFX work: semantic name unique_frame_submit_entry, NOT unique_frame_gpu_completed."
+ }
+}

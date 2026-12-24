@@ -1,0 +1,68 @@
+{
+ "audit": "IQ-AUDIT-012",
+ "measurement_class": "static_source_audit_read_only",
+ "source_commit": "80f8918",
+ "no_code_change": true,
+ "title": "Cadence attribution plan (three levels) after IQ-012 availability result",
+ "three_levels": [
+  {
+   "level": "L1 compressed HEVC AUs",
+   "what_to_measure": "AUs/s, NAL types, frame_index/PTS/arrival timing, AU byte sizes, frames_lost",
+   "how": "requires a pre-VT AU dump (minimal diagnostic function, separate approval) or a desktop/client capture wrapper"
+  },
+  {
+   "level": "L2 independent FFmpeg decode",
+   "what_to_measure": "decoded frames/s and consecutive-frame pixel comparison/unique rate",
+   "how": "decode captured Annex-B AUs with FFmpeg offline; compare to IQ-010 methodology"
+  },
+  {
+   "level": "L3 iPad VT output",
+   "what_to_measure": "decFps 59.96/s; app pixel classifier ~30 unique/s; uniqProc 29.98/s; display stream ~30 unique updates/s",
+   "how": "already established IQ-010/IQ-011"
+  }
+ ],
+ "decision_matrix": [
+  {
+   "L1": "30 unique AUs/s or 30 image updates/s",
+   "L2": "30 unique/s",
+   "L3": "30 unique/s",
+   "conclusion": "duplication already upstream at PS5/encoder/transport"
+  },
+  {
+   "L1": "60 AUs/s, images 60 unique/s",
+   "L2": "60 unique/s",
+   "L3": "30 unique/s",
+   "conclusion": "iPad decoder/output behavior to investigate"
+  },
+  {
+   "L1": "60 AUs/s",
+   "L2": "30 unique/s",
+   "L3": "30 unique/s",
+   "conclusion": "decoder/bitstream semantics investigate"
+  },
+  {
+   "L1": "60 AUs/s with 30 identical decoded images",
+   "L2": "30 unique/s",
+   "L3": "30 unique/s",
+   "conclusion": "PS5/encoder-side image duplication likely"
+  }
+ ],
+ "immediate_next_options": [
+  {
+   "priority": 1,
+   "option": "If a usable desktop Chiaki-ng binary/session can be run with AU dump wrapper (requires separate code/build approval if none exists) -> independent reference.",
+   "status": "source exists locally, no prebuilt runnable desktop binary; no modification made"
+  },
+  {
+   "priority": 2,
+   "option": "Separate narrow diagnostic approval for iOS feedSample opt-in AU capture (no shader/color/render changes, default off).",
+   "status": "not requested/not implemented in IQ-012; would be a later explicit approval"
+  },
+  {
+   "priority": 3,
+   "option": "Passive Takion capture",
+   "status": "NO-GO first pass (encrypted)"
+  }
+ ],
+ "stop_point": "Without AU capture capability, do not claim upstream attribution; no app change/build in this audit."
+}

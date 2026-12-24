@@ -1,0 +1,126 @@
+name: PlayNation Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_num:
+        description: "Build number"
+        required: false
+        default: "5000"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: github.event.inputs.build_num != 'probe' && github.event.inputs.build_num != 'spatialexport'
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # Abhaengigkeiten (chiaki/curl/nanopb) nicht in jedem Lauf neu kompilieren.
+      - name: Cache CMake-Build
+        uses: actions/cache@v4
+        with:
+          path: ios/build-iphoneos
+          key: cmake-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('lib/**', 'CMakeLists.txt', 'ios/CMakeLists.txt', 'third-party/**/CMakeLists.txt', 'ci/build_playnation.sh') }}
+          restore-keys: |
+            cmake-${{ runner.os }}-${{ runner.arch }}-
+
+      # Xcode-DerivedData: bei einer Aenderung an einer Datei wird nur die neu
+      # kompiliert und gelinkt, statt des ganzen Projekts.
+      - name: Cache Xcode-DerivedData
+        uses: actions/cache@v4
+        with:
+          path: ios/build-derived
+          key: dd-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: |
+            dd-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: PlayNation bauen
+        env:
+          BUILD_NUM: ${{ github.event.inputs.build_num }}
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_ENV_HINTS: "1"
+        run: |
+          set -o pipefail
+          chmod +x ci/build_playnation.sh
+          bash ci/build_playnation.sh 2>&1 | tee build-playnation.log
+
+      - name: Build-Log hochladen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playnation-build-log
+          path: build-playnation.log
+          if-no-files-found: warn
+
+      - name: IPA hochladen
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PlayNation-${{ github.event.inputs.build_num }}
+          path: out/PlayNation-unsigned.ipa
+          if-no-files-found: error
+
+  probe:
+    if: github.event.inputs.build_num == 'probe'
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: CoreMLProbe bauen
+        run: |
+          set -o pipefail
+          chmod +x ci/build_coremlprobe.sh
+          bash ci/build_coremlprobe.sh 2>&1 | tee build-coremlprobe.log
+
+      - name: Probe-Log hochladen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coremlprobe-log
+          path: build-coremlprobe.log
+          if-no-files-found: warn
+
+      - name: Probe-IPA hochladen
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: CoreMLProbe-ipa
+          path: out_probe/CoreMLProbe-unsigned.ipa
+          if-no-files-found: error
+
+  spatialexport:
+    if: github.event.inputs.build_num == 'spatialexport'
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: SpatialExport bauen
+        run: |
+          set -o pipefail
+          chmod +x ci/build_spatialexport.sh
+          bash ci/build_spatialexport.sh 2>&1 | tee build-spatialexport.log
+      - name: Export-Log hochladen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spatialexport-log
+          path: build-spatialexport.log
+          if-no-files-found: warn
+      - name: Export-IPA hochladen
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpatialExport-ipa
+          path: out_export/SpatialExport-unsigned.ipa
+          if-no-files-found: error

@@ -1,0 +1,204 @@
+{
+ "audit": "IQ-AUDIT-006",
+ "generated": "2026-12-24 18:52:18",
+ "measurement_classes": {
+  "signal": "derived from internal linear RGBA16F signal / P010 output of the running PS5 stream on 6573; nominal signal luminance (1000-nit units); NOT a photometric display measurement",
+  "display_capture_domain": "SDR 8-bit screen recording / iPad display screenshots; brightness/gamma are display/capture artifacts; NOT HDR signal and NOT ground truth",
+  "reference_visual_only": "visual/motion reference without paired reference or ground truth; no quality/P SNE claim"
+ },
+ "app_state": {
+  "version": "6573 (unchanged, active)",
+  "build_or_install_done": false,
+  "swift_metal_coreml_changes": false,
+  "capture_mechanism": "existing diagnostic px.freeze=1 + Documents/shotflag (no code change); params.txt and diag files removed after capture; prefs/perf verified restored",
+  "prefs_after": {
+   "px.chromaPhaseFix": true,
+   "px.freeze": false,
+   "px.a61Minimal": true,
+   "px.scalerMode": 1,
+   "px.hdrLinear": true,
+   "px.easu": false
+  },
+  "perf_after": {
+   "hdrLin": 1,
+   "linActive": 1,
+   "rcasMode": 0,
+   "scalerMode": 1,
+   "rP50": 8.565374999307096,
+   "rP95": 8.820708375424147,
+   "uniqProc": 29.98180063619143,
+   "edrCur": 3.9003677368164062,
+   "thermal": 0
+  }
+ },
+ "materials": {
+  "recordit_screen_recordings": [
+   {
+    "path": "F:\\a64data\\iq005_input\\screen_recordings\\scene1_night_recordit.mp4",
+    "exists": true,
+    "size_bytes": 21689612,
+    "sha256": "2192949beec396fd8c416157d78a5cc86ccfbe445aac6aa8502341054c7ef7ce",
+    "mtime": "2026-12-24 18:29:56",
+    "classification": "single_side=true, pair_status=NONE, status=HDR_UNVERIFIED, allowed_use=visual_motion_reference_only_not_training",
+    "measurement_class": "display_capture_domain",
+    "original_download": "C:\\Users\\Tt89\\Downloads\\RecordIt-*.mp4 (copied unchanged 24.12.2026 18:29)",
+    "scene": "scene1_night"
+   },
+   {
+    "path": "F:\\a64data\\iq005_input\\screen_recordings\\scene2_day_waterfront_recordit.mp4",
+    "exists": true,
+    "size_bytes": 39035826,
+    "sha256": "a60959d04a80e286bd853636439a310f3d6797ee9e1e352a1eb040d62d439b49",
+    "mtime": "2026-12-24 18:29:56",
+    "classification": "single_side=true, pair_status=NONE, status=HDR_UNVERIFIED, allowed_use=visual_motion_reference_only_not_training",
+    "measurement_class": "display_capture_domain",
+    "original_download": "C:\\Users\\Tt89\\Downloads\\RecordIt-*.mp4 (copied unchanged 24.12.2026 18:29)",
+    "scene": "scene2_day_waterfront"
+   },
+   {
+    "path": "F:\\a64data\\iq005_input\\screen_recordings\\scene3_city_street_recordit.mp4",
+    "exists": true,
+    "size_bytes": 22612481,
+    "sha256": "53ffc67ac058a7e9d3f88611e586d8fd5ccbe3cdd20165b29a73f4e721c2642c",
+    "mtime": "2026-12-24 18:29:55",
+    "classification": "single_side=true, pair_status=NONE, status=HDR_UNVERIFIED, allowed_use=visual_motion_reference_only_not_training",
+    "measurement_class": "display_capture_domain",
+    "original_download": "C:\\Users\\Tt89\\Downloads\\RecordIt-*.mp4 (copied unchanged 24.12.2026 18:29)",
+    "scene": "scene3_city_street"
+   }
+  ],
+  "gta6_photo_mode_frame": [
+   {
+    "path": "F:\\a64data\\iq005_photo_mode\\final16.raw",
+    "exists": true,
+    "size_bytes": 33592672,
+    "sha256": "6da93d31caf8e57b7919b74272ebb1fe9a22aa68ff0253bcdba9135b687321db",
+    "mtime": "2026-12-24 18:37:08",
+    "classification": "REAL_GAME_SINGLE_FRAME_REFERENCE (single frame, no 4K reference, no pair)",
+    "measurement_class": "signal"
+   },
+   {
+    "path": "F:\\a64data\\iq005_photo_mode\\shotY.raw",
+    "exists": true,
+    "size_bytes": 8459648,
+    "sha256": "38a1c2d58f2ee56082fbafb42a9a001dd774d703ccb76917ef35bacd16cb0abb",
+    "mtime": "2026-12-24 18:37:08",
+    "classification": "REAL_GAME_SINGLE_FRAME_REFERENCE (single frame, no 4K reference, no pair)",
+    "measurement_class": "signal"
+   },
+   {
+    "path": "F:\\a64data\\iq005_photo_mode\\shotC.raw",
+    "exists": true,
+    "size_bytes": 4232576,
+    "sha256": "86f67c460fc62539eb58009a6f8fdcb814271a7f5179cce4592fb4e2dccd716e",
+    "mtime": "2026-12-24 18:37:08",
+    "classification": "REAL_GAME_SINGLE_FRAME_REFERENCE (single frame, no 4K reference, no pair)",
+    "measurement_class": "signal"
+   },
+   {
+    "path": "F:\\a64data\\iq005_photo_mode\\shotmeta.json",
+    "exists": true,
+    "size_bytes": 54,
+    "sha256": "a7ba8f38cd59295e0bbfd25d79c1354c405587e9414feed573213ab68027e88e",
+    "mtime": "2026-12-24 18:37:08",
+    "classification": "REAL_GAME_SINGLE_FRAME_REFERENCE (single frame, no 4K reference, no pair)",
+    "measurement_class": "signal"
+   },
+   {
+    "path": "F:\\a64data\\iq005_photo_mode\\final16.json",
+    "exists": true,
+    "size_bytes": 156,
+    "sha256": "ac484baaac2f52b0b18dbde4140a1ba21863446d707080622242f48431fe1276",
+    "mtime": "2026-12-24 18:37:08",
+    "classification": "REAL_GAME_SINGLE_FRAME_REFERENCE (single frame, no 4K reference, no pair)",
+    "measurement_class": "signal"
+   },
+   {
+    "path": "F:\\a64data\\iq005_photo_mode\\capture.json",
+    "exists": true,
+    "size_bytes": 929,
+    "sha256": "ba1e09500cca66c89744cca6e1b4b6d9cb12752c310c00b1672a407ba4948e6d",
+    "mtime": "2026-12-24 18:38:35",
+    "classification": "REAL_GAME_SINGLE_FRAME_REFERENCE (single frame, no 4K reference, no pair)",
+    "measurement_class": "signal"
+   },
+   {
+    "path": "F:\\a64data\\iq005_photo_mode\\photo_mode_stats.json",
+    "exists": true,
+    "size_bytes": 1133,
+    "sha256": "3b5728fb90a6ebe8acc1510176a9d3f5f05aad79b5b75d5caed9dbdc1a46f492",
+    "mtime": "2026-12-24 18:41:48",
+    "classification": "REAL_GAME_SINGLE_FRAME_REFERENCE (single frame, no 4K reference, no pair)",
+    "measurement_class": "signal"
+   }
+  ],
+  "photo_mode_image_files": [
+   {
+    "path": "F:\\a64data\\iq005_photo_mode\\photo_mode_preview.jpg",
+    "exists": true,
+    "size_bytes": 175572,
+    "sha256": "18a6932db98f741ef745ec8edaefddf3c79b2f89036023c4e24eb6438c596ff7",
+    "mtime": "2026-12-24 18:41:47",
+    "classification": "REAL_GAME_SINGLE_FRAME_REFERENCE (render)",
+    "measurement_class": "display_capture_domain (gamma-2.2 preview of signal)"
+   },
+   {
+    "path": "F:\\a64data\\iq005_photo_mode\\photo_mode_crop_1to1.png",
+    "exists": true,
+    "size_bytes": 162815,
+    "sha256": "ad7fc00177b87152884d95ae6bfbff2861926d21ec8a60aaa415134563a67e92",
+    "mtime": "2026-12-24 18:41:47",
+    "classification": "REAL_GAME_SINGLE_FRAME_REFERENCE (render)",
+    "measurement_class": "display_capture_domain (gamma-2.2 preview of signal)"
+   },
+   {
+    "path": "F:\\a64data\\iq005_photo_mode\\rois_overlay.jpg",
+    "exists": true,
+    "size_bytes": 198324,
+    "sha256": "b5333767ea31d0473e2def4581b3391c0dc835f0bf1eb6b5f6db76952ebecaa9",
+    "mtime": "2026-12-24 18:52:18",
+    "classification": "REAL_GAME_SINGLE_FRAME_REFERENCE (render)",
+    "measurement_class": "display_capture_domain (gamma-2.2 preview of signal)"
+   }
+  ],
+  "remote_ipad_stream_screenshots": {
+   "method": "pymobiledevice3 developer dvt screenshot of iPad running 6573 Remote Play; SDR display capture; visual/motion reference only",
+   "night_scene": {
+    "frames": 14,
+    "duration_logged_s": 84.2,
+    "mean_consecutive_diff_0_255": 7.62,
+    "first_last_diff": 13.21,
+    "metadata": "F:\\a64data\\iq005_remote\\night_scene\\metadata.json",
+    "frames_dir": "F:\\a64data\\iq005_remote\\night_scene\\frames",
+    "raw_png_moved_to": "D:\\a64data\\iq005_remote_raw\\night_scene"
+   },
+   "scene2_day_waterfront": {
+    "frames": 1,
+    "note": "scene window too short; iPad Control Center overlay visible on right side",
+    "file": "F:\\a64data\\iq005_remote\\scene2_day_water\\screenshot_with_controlcenter_overlay.png"
+   },
+   "scene3_city_street": {
+    "frames": 16,
+    "usable_city_street_frames": "0..6",
+    "note": "from frame 7 on iPad switched to RecordIt app UI (player/file list); metadata",
+    "frames_dir": "F:\\a64data\\iq005_remote\\scene3_city_street\\frames",
+    "raw_png_moved_to": "D:\\a64data\\iq005_remote_raw\\scene3_city_street"
+   }
+  }
+ },
+ "scripts": [
+  "tools/IQAudit/iq006_photo_frame.py (photo frame signal/ROI analysis)",
+  "tools/IQAudit/iq006_recordit.py (RecordIt domain screening)",
+  "tools/quality_capture/remote_ipad_screens.py",
+  "tools/quality_capture/remote_ipad_process.py",
+  "tools/quality_capture/remote_photo_capture.py",
+  "tools/quality_capture/remote_photo_analyze.py",
+  "tools/quality_capture/screen_recording_analyze.py"
+ ],
+ "provenance_limitations": [
+  "RecordIt files are copies of the user-attached Downloads RecordIt-*.mp4 (iPad screen recorder, SDR 8-bit); they are not original PS5/PC capture files.",
+  "Photo-mode frame dumped from the already installed 6573 via its pre-existing diagnostic freeze/shotflag path; no new export function was built.",
+  "Photo mode may apply game-internal processing; not verified.",
+  "Remote screenshot captures happened while the user switched scenes live; scene2 was missed except one screenshot; scene3 later shows the RecordIt app UI."
+ ]
+}

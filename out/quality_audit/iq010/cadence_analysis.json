@@ -1,0 +1,780 @@
+{
+ "audit": "IQ-AUDIT-010",
+ "measurement_class": "capture_stream_timing + display_capture_domain (temporal cadence analysis of CoreDevice display streams A/B/C)",
+ "clips": {
+  "A": {
+   "label": "day_park_palms_grass",
+   "frames": 1186,
+   "rtp_packets_parsed": 11803,
+   "rtp_span_s": 19.94175,
+   "rtp_fps_mean": 59.4231,
+   "ticks_400_count": 1174,
+   "ticks_skipped_gt402_count": 11,
+   "timestamp_gap_events": [
+    {
+     "between_AU_0based": 1,
+     "t_s": 0.0,
+     "delta_ms": 66.667,
+     "missing_slots_approx": 3,
+     "image_diff_codes": 14.674,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 83,
+     "t_s": 1.425,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 17.113,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 577,
+     "t_s": 9.675,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 11.957,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 695,
+     "t_s": 11.658,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 8.878,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 970,
+     "t_s": 16.267,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 8.952,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 1002,
+     "t_s": 16.825,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 9.158,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 1082,
+     "t_s": 18.175,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 0.038,
+     "class": "low"
+    },
+    {
+     "between_AU_0based": 1097,
+     "t_s": 18.442,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 8.247,
+     "class": "high"
+    }
+   ],
+   "rtp_interval_by_class": {
+    "low": {
+     "count": 586,
+     "gap_gt600_count": 1,
+     "minor_25ms_count": 1,
+     "normal_400_or_401_count": 584,
+     "gap_fraction_of_class": 0.0017,
+     "minor_fraction_of_class": 0.0017,
+     "mean_rtp_interval_ms": 16.709
+    },
+    "mid": {
+     "count": 2,
+     "gap_gt600_count": 0,
+     "minor_25ms_count": 0,
+     "normal_400_or_401_count": 2,
+     "gap_fraction_of_class": 0.0,
+     "minor_fraction_of_class": 0.0,
+     "mean_rtp_interval_ms": 16.667
+    },
+    "high": {
+     "count": 597,
+     "gap_gt600_count": 7,
+     "minor_25ms_count": 2,
+     "normal_400_or_401_count": 588,
+     "gap_fraction_of_class": 0.0117,
+     "minor_fraction_of_class": 0.0034,
+     "mean_rtp_interval_ms": 16.946
+    }
+   },
+   "transition_classes": {
+    "low_lt0.35": 586,
+    "mid_0.35_1.0": 2,
+    "high_gt1.0": 597,
+    "low_fraction": 0.4945,
+    "change_ge0.35_fraction": 0.5055,
+    "high_fraction": 0.5038
+   },
+   "content_update_rates": {
+    "changes_ge0.35_per_s": 30.037,
+    "high_gt1.0_per_s": 29.937,
+    "unique_fps_at_thr0.35": 30.088,
+    "unique_fps_at_thr0.15": 34.601
+   },
+   "duplicate_runs_low": {
+    "count": 586,
+    "max": 1,
+    "mean": 1.0,
+    "histogram": {
+     "1": 586
+    }
+   },
+   "change_runs": {
+    "count": 586,
+    "max": 5,
+    "mean": 1.022,
+    "histogram": {
+     "2": 9,
+     "1": 576,
+     "5": 1
+    }
+   },
+   "adjacent_pair_pattern": {
+    "low_low_DD": 0,
+    "change_change_CC": 13,
+    "low_change_CD": 585,
+    "change_low_DC": 586,
+    "same_type_pairs": 13,
+    "alternating_pairs": 1171,
+    "alternation_rate_of_adjacent_pairs": 0.989
+   },
+   "diff_center_even_vs_odd_mean": [
+    4.4564,
+    6.8764
+   ],
+   "diff_autocorr_lag1_to_6": [
+    -0.814,
+    0.971,
+    -0.79,
+    0.943,
+    -0.768,
+    0.914
+   ],
+   "dominant_period_peaks_frames": [
+    [
+     2.01,
+     1.0
+    ],
+    [
+     1185.0,
+     0.244
+    ],
+    [
+     395.0,
+     0.24
+    ],
+    [
+     592.5,
+     0.181
+    ]
+   ],
+   "note": "Transitions index i is frame i -> i+1; low <0.35 codes is repeat/low-change, mid 0.35-1.0, high >1.0 is clear new content. RTP ticks index i is AU i -> i+1 at 24 kHz. Gap events use >1.5x median interval (>600 ticks, i.e. >25 ms), matching IQ-009: 8/8/4 gap events, 10/10/5 missing nominal 60-Hz slots; 25 ms (600-tick) nonuniform intervals are reported separately as minor jitter and are not counted as missing whole slots. ticks_skipped_gt402_count is the legacy count of all nonuniform >402-tick intervals.",
+   "nonuniform_events_all_gt402": [
+    {
+     "between_AU_0based": 1,
+     "t_s": 0.0,
+     "delta_ms": 66.667,
+     "missing_slots_approx": 3,
+     "image_diff_codes": 14.674,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 48,
+     "t_s": 0.833,
+     "delta_ms": 25.0,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 7.395,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 83,
+     "t_s": 1.425,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 17.113,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 577,
+     "t_s": 9.675,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 11.957,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 695,
+     "t_s": 11.658,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 8.878,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 893,
+     "t_s": 14.975,
+     "delta_ms": 25.0,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 0.005,
+     "class": "low"
+    },
+    {
+     "between_AU_0based": 970,
+     "t_s": 16.267,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 8.952,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 989,
+     "t_s": 16.6,
+     "delta_ms": 25.0,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 8.443,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 1002,
+     "t_s": 16.825,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 9.158,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 1082,
+     "t_s": 18.175,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 0.038,
+     "class": "low"
+    },
+    {
+     "between_AU_0based": 1097,
+     "t_s": 18.442,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 8.247,
+     "class": "high"
+    }
+   ],
+   "ticks_minor_jitter_25ms_count": 3,
+   "ticks_gap_events_gt600_count": 8,
+   "timestamp_gap_missing_slots_total": 10,
+   "timestamp_gap_missing_slots_mid_clip": 7,
+   "timestamp_gap_events_by_class": {
+    "low": {
+     "gap_gt600_count": 1,
+     "minor_25ms_count": 1
+    },
+    "mid": {
+     "gap_gt600_count": 0,
+     "minor_25ms_count": 0
+    },
+    "high": {
+     "gap_gt600_count": 7,
+     "minor_25ms_count": 2
+    }
+   }
+  },
+  "B": {
+   "label": "day_city_street_hud",
+   "frames": 1186,
+   "rtp_packets_parsed": 11490,
+   "rtp_span_s": 19.94175,
+   "rtp_fps_mean": 59.4231,
+   "ticks_400_count": 1174,
+   "ticks_skipped_gt402_count": 11,
+   "timestamp_gap_events": [
+    {
+     "between_AU_0based": 1,
+     "t_s": 0.0,
+     "delta_ms": 50.0,
+     "missing_slots_approx": 2,
+     "image_diff_codes": 13.345,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 191,
+     "t_s": 3.208,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 6.335,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 198,
+     "t_s": 3.342,
+     "delta_ms": 50.042,
+     "missing_slots_approx": 2,
+     "image_diff_codes": 5.42,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 403,
+     "t_s": 6.792,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 5.478,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 478,
+     "t_s": 8.058,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 0.036,
+     "class": "low"
+    },
+    {
+     "between_AU_0based": 701,
+     "t_s": 11.792,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 8.518,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 1059,
+     "t_s": 17.792,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 10.747,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 1074,
+     "t_s": 18.058,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 4.112,
+     "class": "high"
+    }
+   ],
+   "rtp_interval_by_class": {
+    "low": {
+     "count": 752,
+     "gap_gt600_count": 1,
+     "minor_25ms_count": 1,
+     "normal_400_or_401_count": 750,
+     "gap_fraction_of_class": 0.0013,
+     "minor_fraction_of_class": 0.0013,
+     "mean_rtp_interval_ms": 16.7
+    },
+    "mid": {
+     "count": 16,
+     "gap_gt600_count": 0,
+     "minor_25ms_count": 0,
+     "normal_400_or_401_count": 16,
+     "gap_fraction_of_class": 0.0,
+     "minor_fraction_of_class": 0.0,
+     "mean_rtp_interval_ms": 16.667
+    },
+    "high": {
+     "count": 417,
+     "gap_gt600_count": 7,
+     "minor_25ms_count": 2,
+     "normal_400_or_401_count": 408,
+     "gap_fraction_of_class": 0.0168,
+     "minor_fraction_of_class": 0.0048,
+     "mean_rtp_interval_ms": 17.066
+    }
+   },
+   "transition_classes": {
+    "low_lt0.35": 752,
+    "mid_0.35_1.0": 16,
+    "high_gt1.0": 417,
+    "low_fraction": 0.6346,
+    "change_ge0.35_fraction": 0.3654,
+    "high_fraction": 0.3519
+   },
+   "content_update_rates": {
+    "changes_ge0.35_per_s": 21.713,
+    "high_gt1.0_per_s": 20.911,
+    "unique_fps_at_thr0.35": 21.763,
+    "unique_fps_at_thr0.15": 27.681
+   },
+   "duplicate_runs_low": {
+    "count": 423,
+    "max": 170,
+    "mean": 1.778,
+    "histogram": {
+     "1": 406,
+     "2": 14,
+     "5": 1,
+     "143": 1,
+     "170": 1
+    }
+   },
+   "change_runs": {
+    "count": 423,
+    "max": 3,
+    "mean": 1.024,
+    "histogram": {
+     "2": 8,
+     "1": 414,
+     "3": 1
+    }
+   },
+   "adjacent_pair_pattern": {
+    "low_low_DD": 329,
+    "change_change_CC": 10,
+    "low_change_CD": 422,
+    "change_low_DC": 423,
+    "same_type_pairs": 339,
+    "alternating_pairs": 845,
+    "alternation_rate_of_adjacent_pairs": 0.7137
+   },
+   "diff_center_even_vs_odd_mean": [
+    2.5129,
+    3.2029
+   ],
+   "diff_autocorr_lag1_to_6": [
+    -0.307,
+    0.957,
+    -0.27,
+    0.916,
+    -0.236,
+    0.875
+   ],
+   "dominant_period_peaks_frames": [
+    [
+     2.0,
+     1.0
+    ],
+    [
+     1185.0,
+     0.902
+    ],
+    [
+     296.25,
+     0.701
+    ],
+    [
+     237.0,
+     0.503
+    ]
+   ],
+   "note": "Transitions index i is frame i -> i+1; low <0.35 codes is repeat/low-change, mid 0.35-1.0, high >1.0 is clear new content. RTP ticks index i is AU i -> i+1 at 24 kHz. Gap events use >1.5x median interval (>600 ticks, i.e. >25 ms), matching IQ-009: 8/8/4 gap events, 10/10/5 missing nominal 60-Hz slots; 25 ms (600-tick) nonuniform intervals are reported separately as minor jitter and are not counted as missing whole slots. ticks_skipped_gt402_count is the legacy count of all nonuniform >402-tick intervals.",
+   "nonuniform_events_all_gt402": [
+    {
+     "between_AU_0based": 1,
+     "t_s": 0.0,
+     "delta_ms": 50.0,
+     "missing_slots_approx": 2,
+     "image_diff_codes": 13.345,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 146,
+     "t_s": 2.45,
+     "delta_ms": 25.0,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 7.079,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 191,
+     "t_s": 3.208,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 6.335,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 198,
+     "t_s": 3.342,
+     "delta_ms": 50.042,
+     "missing_slots_approx": 2,
+     "image_diff_codes": 5.42,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 403,
+     "t_s": 6.792,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 5.478,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 478,
+     "t_s": 8.058,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 0.036,
+     "class": "low"
+    },
+    {
+     "between_AU_0based": 701,
+     "t_s": 11.792,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 8.518,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 800,
+     "t_s": 13.458,
+     "delta_ms": 25.0,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 0.043,
+     "class": "low"
+    },
+    {
+     "between_AU_0based": 1030,
+     "t_s": 17.3,
+     "delta_ms": 25.0,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 12.133,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 1059,
+     "t_s": 17.792,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 10.747,
+     "class": "high"
+    },
+    {
+     "between_AU_0based": 1074,
+     "t_s": 18.058,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 4.112,
+     "class": "high"
+    }
+   ],
+   "ticks_minor_jitter_25ms_count": 3,
+   "ticks_gap_events_gt600_count": 8,
+   "timestamp_gap_missing_slots_total": 10,
+   "timestamp_gap_missing_slots_mid_clip": 8,
+   "timestamp_gap_events_by_class": {
+    "low": {
+     "gap_gt600_count": 1,
+     "minor_25ms_count": 1
+    },
+    "mid": {
+     "gap_gt600_count": 0,
+     "minor_25ms_count": 0
+    },
+    "high": {
+     "gap_gt600_count": 7,
+     "minor_25ms_count": 2
+    }
+   }
+  },
+  "C": {
+   "label": "day_tidemark_architecture",
+   "frames": 1193,
+   "rtp_packets_parsed": 11739,
+   "rtp_span_s": 19.950167,
+   "rtp_fps_mean": 59.7489,
+   "ticks_400_count": 1188,
+   "ticks_skipped_gt402_count": 4,
+   "timestamp_gap_events": [
+    {
+     "between_AU_0based": 1,
+     "t_s": 0.0,
+     "delta_ms": 50.0,
+     "missing_slots_approx": 2,
+     "image_diff_codes": 0.501,
+     "class": "mid"
+    },
+    {
+     "between_AU_0based": 322,
+     "t_s": 5.383,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 0.148,
+     "class": "low"
+    },
+    {
+     "between_AU_0based": 883,
+     "t_s": 14.75,
+     "delta_ms": 33.375,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 0.027,
+     "class": "low"
+    },
+    {
+     "between_AU_0based": 1155,
+     "t_s": 19.3,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 0.119,
+     "class": "low"
+    }
+   ],
+   "rtp_interval_by_class": {
+    "low": {
+     "count": 1122,
+     "gap_gt600_count": 3,
+     "minor_25ms_count": 0,
+     "normal_400_or_401_count": 1119,
+     "gap_fraction_of_class": 0.0027,
+     "minor_fraction_of_class": 0.0,
+     "mean_rtp_interval_ms": 16.711
+    },
+    "mid": {
+     "count": 58,
+     "gap_gt600_count": 1,
+     "minor_25ms_count": 0,
+     "normal_400_or_401_count": 57,
+     "gap_fraction_of_class": 0.0172,
+     "minor_fraction_of_class": 0.0,
+     "mean_rtp_interval_ms": 17.241
+    },
+    "high": {
+     "count": 12,
+     "gap_gt600_count": 0,
+     "minor_25ms_count": 0,
+     "normal_400_or_401_count": 12,
+     "gap_fraction_of_class": 0.0,
+     "minor_fraction_of_class": 0.0,
+     "mean_rtp_interval_ms": 16.667
+    }
+   },
+   "transition_classes": {
+    "low_lt0.35": 1122,
+    "mid_0.35_1.0": 58,
+    "high_gt1.0": 12,
+    "low_fraction": 0.9413,
+    "change_ge0.35_fraction": 0.0587,
+    "high_fraction": 0.0101
+   },
+   "content_update_rates": {
+    "changes_ge0.35_per_s": 3.509,
+    "high_gt1.0_per_s": 0.601,
+    "unique_fps_at_thr0.35": 3.559,
+    "unique_fps_at_thr0.15": 18.346
+   },
+   "duplicate_runs_low": {
+    "count": 70,
+    "max": 829,
+    "mean": 16.029,
+    "histogram": {
+     "3": 3,
+     "1": 60,
+     "31": 1,
+     "103": 1,
+     "5": 2,
+     "7": 1,
+     "73": 1,
+     "829": 1
+    }
+   },
+   "change_runs": {
+    "count": 70,
+    "max": 1,
+    "mean": 1.0,
+    "histogram": {
+     "1": 70
+    }
+   },
+   "adjacent_pair_pattern": {
+    "low_low_DD": 1052,
+    "change_change_CC": 0,
+    "low_change_CD": 69,
+    "change_low_DC": 70,
+    "same_type_pairs": 1052,
+    "alternating_pairs": 139,
+    "alternation_rate_of_adjacent_pairs": 0.1167
+   },
+   "diff_center_even_vs_odd_mean": [
+    0.2093,
+    0.0308
+   ],
+   "diff_autocorr_lag1_to_6": [
+    -0.361,
+    0.985,
+    -0.36,
+    0.981,
+    -0.357,
+    0.973
+   ],
+   "dominant_period_peaks_frames": [
+    [
+     2.0,
+     1.0
+    ],
+    [
+     1192.0,
+     0.433
+    ],
+    [
+     596.0,
+     0.315
+    ],
+    [
+     397.33,
+     0.293
+    ]
+   ],
+   "note": "Transitions index i is frame i -> i+1; low <0.35 codes is repeat/low-change, mid 0.35-1.0, high >1.0 is clear new content. RTP ticks index i is AU i -> i+1 at 24 kHz. Gap events use >1.5x median interval (>600 ticks, i.e. >25 ms), matching IQ-009: 8/8/4 gap events, 10/10/5 missing nominal 60-Hz slots; 25 ms (600-tick) nonuniform intervals are reported separately as minor jitter and are not counted as missing whole slots. ticks_skipped_gt402_count is the legacy count of all nonuniform >402-tick intervals.",
+   "nonuniform_events_all_gt402": [
+    {
+     "between_AU_0based": 1,
+     "t_s": 0.0,
+     "delta_ms": 50.0,
+     "missing_slots_approx": 2,
+     "image_diff_codes": 0.501,
+     "class": "mid"
+    },
+    {
+     "between_AU_0based": 322,
+     "t_s": 5.383,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 0.148,
+     "class": "low"
+    },
+    {
+     "between_AU_0based": 883,
+     "t_s": 14.75,
+     "delta_ms": 33.375,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 0.027,
+     "class": "low"
+    },
+    {
+     "between_AU_0based": 1155,
+     "t_s": 19.3,
+     "delta_ms": 33.333,
+     "missing_slots_approx": 1,
+     "image_diff_codes": 0.119,
+     "class": "low"
+    }
+   ],
+   "ticks_minor_jitter_25ms_count": 0,
+   "ticks_gap_events_gt600_count": 4,
+   "timestamp_gap_missing_slots_total": 5,
+   "timestamp_gap_missing_slots_mid_clip": 3,
+   "timestamp_gap_events_by_class": {
+    "low": {
+     "gap_gt600_count": 3,
+     "minor_25ms_count": 0
+    },
+    "mid": {
+     "gap_gt600_count": 1,
+     "minor_25ms_count": 0
+    },
+    "high": {
+     "gap_gt600_count": 0,
+     "minor_25ms_count": 0
+    }
+   }
+  }
+ },
+ "timestamp_clock_note": "CoreDevice RTP timestamps empirically use a 24 kHz clock (400 ticks = 16.667 ms at ~60 fps), not the RFC 7798 default 90 kHz. 24 kHz is used consistently here and in IQ-009."
+}

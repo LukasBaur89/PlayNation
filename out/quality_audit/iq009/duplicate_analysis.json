@@ -1,0 +1,807 @@
+{
+ "audit": "IQ-AUDIT-009",
+ "measurement_class": "display_capture_domain (pixel frame repetition on active content; not HDR/4K signal)",
+ "method": "Decode each clip to gray, crop to active content and area-scale to 342x192 (display stream 2736x1539 active; RecordIt 1280x720 active). Consecutive-frame mean absolute luma difference in 0-255 codes. Threshold 0.35 codes separates true repeated frames (p95 of low group 0.20-0.27) from real motion (>1.0 codes); 0.15 is reported as a strict/low-noise sensitivity threshold. RTP sequence/timestamp integrity is separate (rtp_timing.json, frame_cadence.json).",
+ "primary_duplicate_threshold_codes": 0.35,
+ "thresholds_codes": [
+  0.05,
+  0.15,
+  0.35,
+  1.0
+ ],
+ "clips": {
+  "A": {
+   "label": "day_park_palms_grass",
+   "frames": 1186,
+   "transitions": 1185,
+   "fps": 59.4231,
+   "duration_s": 19.9417,
+   "threshold_counts": {
+    "0.05": {
+     "duplicates": 411,
+     "duplicate_fraction": 0.3468,
+     "unique_frames": 775,
+     "unique_fps": 38.86,
+     "max_consecutive_duplicate_transitions": 1
+    },
+    "0.15": {
+     "duplicates": 496,
+     "duplicate_fraction": 0.4186,
+     "unique_frames": 690,
+     "unique_fps": 34.6,
+     "max_consecutive_duplicate_transitions": 1
+    },
+    "0.35": {
+     "duplicates": 586,
+     "duplicate_fraction": 0.4945,
+     "unique_frames": 600,
+     "unique_fps": 30.09,
+     "max_consecutive_duplicate_transitions": 1
+    }
+   },
+   "low_lt_0.35_stats": {
+    "count": 586,
+    "mean": 0.057,
+    "p95": 0.201,
+    "max": 0.344
+   },
+   "high_gt_1.0_stats": {
+    "count": 597,
+    "fraction": 0.5038,
+    "mean": 11.19
+   },
+   "mid_0.35_to_1.0_count": 2,
+   "diff_mean_median_p95_max": [
+    5.665,
+    5.46,
+    16.136,
+    21.772
+   ],
+   "diff_even_vs_odd_mean": [
+    4.456,
+    6.876
+   ],
+   "diff_even_over_odd": 0.648,
+   "diff_autocorr_lag1_to_6": [
+    -0.814,
+    0.971,
+    -0.79,
+    0.943,
+    -0.768,
+    0.914
+   ],
+   "dominant_period_peaks_frames": [
+    [
+     2.01,
+     1.0
+    ],
+    [
+     1185.0,
+     0.244
+    ],
+    [
+     395.0,
+     0.24
+    ],
+    [
+     592.5,
+     0.181
+    ]
+   ],
+   "per_5s": [
+    {
+     "start_s": 0,
+     "end_s": 5,
+     "mean_diff": 6.14,
+     "dup_fraction_lt_0.15": 0.431,
+     "dup_fraction_lt_0.35": 0.4882,
+     "high_gt_1_fraction": 0.5051
+    },
+    {
+     "start_s": 5,
+     "end_s": 10,
+     "mean_diff": 6.642,
+     "dup_fraction_lt_0.15": 0.4108,
+     "dup_fraction_lt_0.35": 0.4983,
+     "high_gt_1_fraction": 0.5017
+    },
+    {
+     "start_s": 10,
+     "end_s": 15,
+     "mean_diff": 4.541,
+     "dup_fraction_lt_0.15": 0.404,
+     "dup_fraction_lt_0.35": 0.4983,
+     "high_gt_1_fraction": 0.5017
+    },
+    {
+     "start_s": 15,
+     "end_s": 19.94,
+     "mean_diff": 5.336,
+     "dup_fraction_lt_0.15": 0.4286,
+     "dup_fraction_lt_0.35": 0.4932,
+     "high_gt_1_fraction": 0.5068
+    }
+   ],
+   "first_40_diffs": [
+    14.67,
+    18.33,
+    0.0,
+    20.76,
+    0.33,
+    20.52,
+    0.33,
+    19.57,
+    0.37,
+    18.14,
+    0.36,
+    15.1,
+    0.34,
+    11.74,
+    0.33,
+    6.54,
+    0.33,
+    5.79,
+    0.0,
+    5.62,
+    0.16,
+    5.93,
+    0.01,
+    6.08,
+    0.05,
+    6.3,
+    0.0,
+    6.44,
+    0.2,
+    6.55,
+    0.01,
+    6.51,
+    0.18,
+    6.83,
+    0.0,
+    6.75,
+    0.11,
+    6.86,
+    0.01,
+    7.11
+   ],
+   "pattern_preview_first_120_lt0.35=1_gt1=0_mid=dot": "00101010.0.0101010101010101010101010101010101010010101010101010101010101010101010100101010101010101010101010101010101010",
+   "finding": "Strict 2-frame repeat cadence: 49.45% of transitions <0.35 codes (true repeats mean 0.06 codes) alternate with changes >1.0 code (mean 11.19); dominant period 2.01 frames; ~30 visible updates/s in a 59.42 fps stream (30 fps content captured in ~60 Hz display stream; each unique frame repeated on the next capture frame)."
+  },
+  "B": {
+   "label": "day_city_street_hud",
+   "frames": 1186,
+   "transitions": 1185,
+   "fps": 59.4231,
+   "duration_s": 19.9417,
+   "threshold_counts": {
+    "0.05": {
+     "duplicates": 502,
+     "duplicate_fraction": 0.4236,
+     "unique_frames": 684,
+     "unique_fps": 34.3,
+     "max_consecutive_duplicate_transitions": 3
+    },
+    "0.15": {
+     "duplicates": 634,
+     "duplicate_fraction": 0.535,
+     "unique_frames": 552,
+     "unique_fps": 27.68,
+     "max_consecutive_duplicate_transitions": 16
+    },
+    "0.35": {
+     "duplicates": 752,
+     "duplicate_fraction": 0.6346,
+     "unique_frames": 434,
+     "unique_fps": 21.76,
+     "max_consecutive_duplicate_transitions": 170
+    }
+   },
+   "low_lt_0.35_stats": {
+    "count": 752,
+    "mean": 0.059,
+    "p95": 0.208,
+    "max": 0.347
+   },
+   "high_gt_1.0_stats": {
+    "count": 417,
+    "fraction": 0.3519,
+    "mean": 7.98
+   },
+   "mid_0.35_to_1.0_count": 16,
+   "diff_mean_median_p95_max": [
+    2.858,
+    0.131,
+    14.052,
+    23.057
+   ],
+   "diff_even_vs_odd_mean": [
+    2.513,
+    3.203
+   ],
+   "diff_even_over_odd": 0.785,
+   "diff_autocorr_lag1_to_6": [
+    -0.307,
+    0.957,
+    -0.27,
+    0.916,
+    -0.236,
+    0.875
+   ],
+   "dominant_period_peaks_frames": [
+    [
+     2.0,
+     1.0
+    ],
+    [
+     1185.0,
+     0.902
+    ],
+    [
+     296.25,
+     0.701
+    ],
+    [
+     237.0,
+     0.503
+    ]
+   ],
+   "per_5s": [
+    {
+     "start_s": 0,
+     "end_s": 5,
+     "mean_diff": 5.817,
+     "dup_fraction_lt_0.15": 0.4613,
+     "dup_fraction_lt_0.35": 0.4916,
+     "high_gt_1_fraction": 0.5051
+    },
+    {
+     "start_s": 5,
+     "end_s": 10,
+     "mean_diff": 1.996,
+     "dup_fraction_lt_0.15": 0.5286,
+     "dup_fraction_lt_0.35": 0.6364,
+     "high_gt_1_fraction": 0.3603
+    },
+    {
+     "start_s": 10,
+     "end_s": 15,
+     "mean_diff": 1.117,
+     "dup_fraction_lt_0.15": 0.6162,
+     "dup_fraction_lt_0.35": 0.8114,
+     "high_gt_1_fraction": 0.1886
+    },
+    {
+     "start_s": 15,
+     "end_s": 19.94,
+     "mean_diff": 2.496,
+     "dup_fraction_lt_0.15": 0.534,
+     "dup_fraction_lt_0.35": 0.5986,
+     "high_gt_1_fraction": 0.3537
+    }
+   ],
+   "first_40_diffs": [
+    13.35,
+    14.01,
+    0.0,
+    16.43,
+    0.3,
+    18.06,
+    0.3,
+    19.48,
+    0.39,
+    20.0,
+    0.29,
+    20.38,
+    0.3,
+    20.7,
+    0.01,
+    20.45,
+    0.03,
+    20.23,
+    0.1,
+    20.4,
+    0.01,
+    20.2,
+    0.09,
+    19.93,
+    0.02,
+    20.05,
+    0.03,
+    20.15,
+    0.04,
+    20.22,
+    0.04,
+    20.49,
+    0.05,
+    20.84,
+    0.04,
+    21.03,
+    0.03,
+    21.59,
+    0.04,
+    21.95
+   ],
+   "pattern_preview_first_120_lt0.35=1_gt1=0_mid=dot": "00101010.010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010101010",
+   "finding": "Mixed cadence: 63.46% of all transitions <0.35 codes; first 5 s behaves like 30 fps repeated pairs (49.2% <0.35, 50.5% >1.0) and later 5 s segments are more static (63.6-81.1% <0.35, 18.9-36.0% >1.0); period-2 autocorrelation remains strong (lag2 +0.96) while the activity rate slows."
+  },
+  "C": {
+   "label": "day_tidemark_architecture",
+   "frames": 1193,
+   "transitions": 1192,
+   "fps": 59.7489,
+   "duration_s": 19.9502,
+   "threshold_counts": {
+    "0.05": {
+     "duplicates": 590,
+     "duplicate_fraction": 0.495,
+     "unique_frames": 603,
+     "unique_fps": 30.23,
+     "max_consecutive_duplicate_transitions": 2
+    },
+    "0.15": {
+     "duplicates": 827,
+     "duplicate_fraction": 0.6938,
+     "unique_frames": 366,
+     "unique_fps": 18.35,
+     "max_consecutive_duplicate_transitions": 47
+    },
+    "0.35": {
+     "duplicates": 1122,
+     "duplicate_fraction": 0.9413,
+     "unique_frames": 71,
+     "unique_fps": 3.56,
+     "max_consecutive_duplicate_transitions": 829
+    }
+   },
+   "low_lt_0.35_stats": {
+    "count": 1122,
+    "mean": 0.082,
+    "p95": 0.23,
+    "max": 0.349
+   },
+   "high_gt_1.0_stats": {
+    "count": 12,
+    "fraction": 0.0101,
+    "mean": 1.05
+   },
+   "mid_0.35_to_1.0_count": 58,
+   "diff_mean_median_p95_max": [
+    0.12,
+    0.09,
+    0.377,
+    1.096
+   ],
+   "diff_even_vs_odd_mean": [
+    0.209,
+    0.031
+   ],
+   "diff_even_over_odd": 6.801,
+   "diff_autocorr_lag1_to_6": [
+    -0.361,
+    0.985,
+    -0.36,
+    0.981,
+    -0.357,
+    0.973
+   ],
+   "dominant_period_peaks_frames": [
+    [
+     2.0,
+     1.0
+    ],
+    [
+     1192.0,
+     0.433
+    ],
+    [
+     596.0,
+     0.315
+    ],
+    [
+     397.33,
+     0.293
+    ]
+   ],
+   "per_5s": [
+    {
+     "start_s": 0,
+     "end_s": 5,
+     "mean_diff": 0.238,
+     "dup_fraction_lt_0.15": 0.505,
+     "dup_fraction_lt_0.35": 0.7726,
+     "high_gt_1_fraction": 0.0401
+    },
+    {
+     "start_s": 5,
+     "end_s": 10,
+     "mean_diff": 0.092,
+     "dup_fraction_lt_0.15": 0.6879,
+     "dup_fraction_lt_0.35": 0.9933,
+     "high_gt_1_fraction": 0.0
+    },
+    {
+     "start_s": 10,
+     "end_s": 15,
+     "mean_diff": 0.076,
+     "dup_fraction_lt_0.15": 0.7625,
+     "dup_fraction_lt_0.35": 1.0,
+     "high_gt_1_fraction": 0.0
+    },
+    {
+     "start_s": 15,
+     "end_s": 19.95,
+     "mean_diff": 0.074,
+     "dup_fraction_lt_0.15": 0.8209,
+     "dup_fraction_lt_0.35": 1.0,
+     "high_gt_1_fraction": 0.0
+    }
+   ],
+   "first_40_diffs": [
+    0.5,
+    0.0,
+    0.31,
+    0.0,
+    0.4,
+    0.02,
+    0.46,
+    0.03,
+    0.52,
+    0.06,
+    0.67,
+    0.13,
+    0.79,
+    0.16,
+    0.84,
+    0.0,
+    0.6,
+    0.03,
+    0.68,
+    0.01,
+    0.78,
+    0.0,
+    0.6,
+    0.06,
+    0.74,
+    0.0,
+    0.61,
+    0.0,
+    0.68,
+    0.01,
+    0.78,
+    0.01,
+    0.73,
+    0.0,
+    0.85,
+    0.01,
+    0.99,
+    0.0,
+    0.9,
+    0.01
+   ],
+   "pattern_preview_first_120_lt0.35=1_gt1=0_mid=dot": ".111.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.101.1.1.1.10101010101010101010101.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.1.111",
+   "finding": "Near-static scene: 94.13% of transitions <0.35 codes (frame-diff mean 0.12 codes; 5.9% >=0.35 and 1.0% >1.0); the small activity is concentrated in the first 5 s (77.3% <0.35, all 12 >1.0 transitions there) and later segments are 99.3-100% <0.35; residual even/odd parity (0.21 vs 0.03 codes) is sub-code 2-frame micro-fluctuation, not meaningful motion; treat as a static-detail reference."
+  }
+ },
+ "recordit_comparison": {
+  "measurement_class": "display_capture_domain (secondary screen-recording re-encode; different scenes/content/durations than display stream)",
+  "clips": {
+   "scene1_night": {
+    "file": "recordit_clips/scene1_night_recordit.mp4",
+    "encoded_resolution": [
+     1280,
+     960
+    ],
+    "active_crop": [
+     1280,
+     720
+    ],
+    "codec": "hevc",
+    "pix_fmt": "yuvj420p",
+    "fps": 59.624,
+    "frames": 3233,
+    "duration_s": 54.223,
+    "bitrate_bps": 3131966,
+    "threshold_counts": {
+     "0.05": {
+      "duplicates": 650,
+      "duplicate_fraction": 0.2011,
+      "unique_fps": 47.64
+     },
+     "0.15": {
+      "duplicates": 1004,
+      "duplicate_fraction": 0.3106,
+      "unique_fps": 41.11
+     },
+     "0.35": {
+      "duplicates": 1142,
+      "duplicate_fraction": 0.3533,
+      "unique_fps": 38.56
+     },
+     "0.5": {
+      "duplicates": 1227,
+      "duplicate_fraction": 0.3796,
+      "unique_fps": 37.0
+     },
+     "1.0": {
+      "duplicates": 1537,
+      "duplicate_fraction": 0.4756,
+      "unique_fps": 31.28
+     }
+    },
+    "diff_mean_median_p95": [
+     3.238,
+     1.153,
+     11.433
+    ],
+    "diff_even_vs_odd_mean": [
+     2.694,
+     3.781
+    ],
+    "diff_even_over_odd": 0.713,
+    "diff_autocorr_lag1_to_6": [
+     -0.476,
+     0.966,
+     -0.463,
+     0.937,
+     -0.458,
+     0.913
+    ],
+    "first_40_diffs": [
+     0.25,
+     0.08,
+     0.32,
+     0.66,
+     0.08,
+     0.29,
+     0.43,
+     0.31,
+     0.07,
+     0.41,
+     0.04,
+     0.24,
+     0.16,
+     0.18,
+     0.02,
+     0.29,
+     0.01,
+     0.25,
+     0.07,
+     0.34,
+     0.01,
+     0.4,
+     0.01,
+     0.36,
+     0.06,
+     0.38,
+     0.0,
+     0.42,
+     0.01,
+     0.67,
+     0.0,
+     0.35,
+     0.0,
+     0.43,
+     0.0,
+     0.51,
+     0.06,
+     0.55,
+     0.01,
+     0.53
+    ],
+    "pattern_preview_first_140_lt0.35=1_gt1=0_mid=dot": "111.11.11.11111111111.1.1.1.1.111.1.1.1.1.1.1.1.1.1.1111111.1.1010101.1.1.101010101010000000.0.0.01010.01010.01010.01010101010.01010.01010.0"
+   },
+   "scene2_day_waterfront": {
+    "file": "recordit_clips/scene2_day_waterfront_recordit.mp4",
+    "encoded_resolution": [
+     1280,
+     960
+    ],
+    "active_crop": [
+     1280,
+     720
+    ],
+    "codec": "hevc",
+    "pix_fmt": "yuvj420p",
+    "fps": 59.663,
+    "frames": 5918,
+    "duration_s": 99.19,
+    "bitrate_bps": 3080944,
+    "threshold_counts": {
+     "0.05": {
+      "duplicates": 1057,
+      "duplicate_fraction": 0.1786,
+      "unique_fps": 49.01
+     },
+     "0.15": {
+      "duplicates": 1604,
+      "duplicate_fraction": 0.2711,
+      "unique_fps": 43.49
+     },
+     "0.35": {
+      "duplicates": 2019,
+      "duplicate_fraction": 0.3412,
+      "unique_fps": 39.31
+     },
+     "0.5": {
+      "duplicates": 2059,
+      "duplicate_fraction": 0.348,
+      "unique_fps": 38.91
+     },
+     "1.0": {
+      "duplicates": 2243,
+      "duplicate_fraction": 0.3791,
+      "unique_fps": 37.05
+     }
+    },
+    "diff_mean_median_p95": [
+     4.981,
+     2.043,
+     16.174
+    ],
+    "diff_even_vs_odd_mean": [
+     6.008,
+     3.953
+    ],
+    "diff_even_over_odd": 1.52,
+    "diff_autocorr_lag1_to_6": [
+     -0.572,
+     0.968,
+     -0.562,
+     0.946,
+     -0.553,
+     0.929
+    ],
+    "first_40_diffs": [
+     0.02,
+     0.05,
+     0.05,
+     2.24,
+     5.46,
+     6.86,
+     6.78,
+     5.97,
+     5.46,
+     4.24,
+     3.87,
+     2.73,
+     3.0,
+     1.38,
+     1.55,
+     1.72,
+     0.66,
+     0.81,
+     1.88,
+     0.16,
+     0.11,
+     0.88,
+     0.01,
+     0.11,
+     0.76,
+     0.08,
+     0.01,
+     0.49,
+     0.0,
+     0.91,
+     0.0,
+     0.13,
+     0.01,
+     0.38,
+     0.0,
+     0.25,
+     0.16,
+     0.25,
+     0.01,
+     0.41
+    ],
+    "pattern_preview_first_140_lt0.35=1_gt1=0_mid=dot": "1110000000000000..011.11.11.1.111.11111.11111.11111.1111111.11111111111111111111111111111.1111111111.1.111.1.1..01010.0.010.01010.01010.0101"
+   },
+   "scene3_city_street": {
+    "file": "recordit_clips/scene3_city_street_recordit.mp4",
+    "encoded_resolution": [
+     1280,
+     960
+    ],
+    "active_crop": [
+     1280,
+     720
+    ],
+    "codec": "hevc",
+    "pix_fmt": "yuvj420p",
+    "fps": 59.585,
+    "frames": 3378,
+    "duration_s": 56.692,
+    "bitrate_bps": 3123446,
+    "threshold_counts": {
+     "0.05": {
+      "duplicates": 635,
+      "duplicate_fraction": 0.188,
+      "unique_fps": 48.38
+     },
+     "0.15": {
+      "duplicates": 1045,
+      "duplicate_fraction": 0.3094,
+      "unique_fps": 41.15
+     },
+     "0.35": {
+      "duplicates": 1237,
+      "duplicate_fraction": 0.3663,
+      "unique_fps": 37.77
+     },
+     "0.5": {
+      "duplicates": 1259,
+      "duplicate_fraction": 0.3728,
+      "unique_fps": 37.38
+     },
+     "1.0": {
+      "duplicates": 1480,
+      "duplicate_fraction": 0.4383,
+      "unique_fps": 33.48
+     }
+    },
+    "diff_mean_median_p95": [
+     3.881,
+     1.397,
+     14.281
+    ],
+    "diff_even_vs_odd_mean": [
+     3.035,
+     4.727
+    ],
+    "diff_even_over_odd": 0.642,
+    "diff_autocorr_lag1_to_6": [
+     -0.504,
+     0.969,
+     -0.492,
+     0.938,
+     -0.483,
+     0.911
+    ],
+    "first_40_diffs": [
+     0.03,
+     0.06,
+     0.11,
+     1.01,
+     0.05,
+     0.0,
+     0.31,
+     0.0,
+     0.04,
+     0.48,
+     0.05,
+     0.01,
+     0.52,
+     0.0,
+     0.05,
+     0.26,
+     0.04,
+     0.0,
+     0.28,
+     0.0,
+     0.04,
+     0.3,
+     0.04,
+     0.01,
+     0.29,
+     0.01,
+     0.04,
+     0.15,
+     0.05,
+     0.72,
+     0.06,
+     0.01,
+     0.09,
+     0.23,
+     0.17,
+     0.0,
+     0.54,
+     0.01,
+     0.52,
+     0.28
+    ],
+    "pattern_preview_first_140_lt0.35=1_gt1=0_mid=dot": "111011111.11.1111111111111111.111111.1.1.1010.01010010.01010101010.01010.01010.01010.01010101010.01010.01010.01010001010101001010.0101000101"
+   }
+  },
+  "note": "RecordIt clips are 54.2-99.2 s, 1280x960 HEVC yuvj420p 8-bit ~3.1 Mbit/s with 1280x720 active content, 59.58-59.67 fps. All three show period-2 alternation (lag-1 autocorrelation -0.48 to -0.57, lag-2 +0.91 to +0.97) consistent with ~30 fps content captured at ~60 fps, but the second re-encode adds noise that raises the difference between true repeat pairs: only 34.1-36.6% of transitions fall <0.35 codes versus 49.5% in display-stream clip A. Therefore RecordIt cannot reliably separate repeats from motion; duplicate threshold counts in RecordIt are not directly comparable as true duplicate fractions."
+ },
+ "interpretation": "The display stream exposes exact frame repetitions: clip A is cleanly ~30 fps content in a ~59.4 fps stream (nearly perfect high/low alternation, dominant period 2.0 frames, duplicated pairs differ by 0.06 codes on average); clip B starts like A then becomes more static; clip C is nearly static. These are measured screen-pixel properties of the captured game content and include the iPad display/HEVC capture chain; they do not identify the PS5 GPU frame-generation mechanism."
+}

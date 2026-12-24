@@ -1,0 +1,144 @@
+{
+ "audit": "IQ-AUDIT-006",
+ "measurement_class": "signal (internal linear final16 RGBA16F before P010 store + P010 output; NOT a display photometric measurement)",
+ "source_files": {
+  "final16.raw": "F:\\a64data\\iq005_photo_mode\\final16.raw",
+  "shotY.raw": "F:\\a64data\\iq005_photo_mode\\shotY.raw",
+  "shotC.raw": "F:\\a64data\\iq005_photo_mode\\shotC.raw",
+  "shotmeta.json": {
+   "fmt": 2,
+   "w": 2732,
+   "pitch": 5504,
+   "h": 1537,
+   "cpitch": 5504
+  },
+  "final16.json": {
+   "format": "RGBA16F",
+   "pitch": 21856,
+   "layout": "RGBA_half_native_le",
+   "frozen": true,
+   "h": 1537,
+   "legacyBlit": 0,
+   "w": 2732,
+   "bytesPerPixel": 8,
+   "stage": "final_pre_store"
+  }
+ },
+ "signal_integrity": {
+  "shape": [
+   1537,
+   2732,
+   3
+  ],
+  "nan_count": 0,
+  "inf_count": 0,
+  "linear_min": 0.0,
+  "linear_max": 0.5595703125,
+  "linear_frac_lt0": 0.0,
+  "linear_frac_gt1": 0.0,
+  "alpha_min_max_mean": [
+   1.0,
+   1.0,
+   1.0
+  ],
+  "channel_stats_linear_1000nit": {
+   "R": {
+    "mean": 0.049612964014991844,
+    "std": 0.06063119318587174,
+    "min": 0.0,
+    "max": 0.5595703125,
+    "p0.1": 0.0,
+    "p1": 1.430511474609375e-06,
+    "p5": 0.0006546974182128906,
+    "p50": 0.01451873779296875,
+    "p95": 0.1690673828125,
+    "p99": 0.2022705078125,
+    "p99.9": 0.236083984375
+   },
+   "G": {
+    "mean": 0.050902181351873604,
+    "std": 0.06249562175016179,
+    "min": 0.0,
+    "max": 0.52880859375,
+    "p0.1": 5.960464477539063e-08,
+    "p1": 9.5367431640625e-07,
+    "p5": 0.0004062652587890625,
+    "p50": 0.01422119140625,
+    "p95": 0.1710205078125,
+    "p99": 0.1982421875,
+    "p99.9": 0.2305908203125
+   },
+   "B": {
+    "mean": 0.04654721553503523,
+    "std": 0.06432486879537466,
+    "min": 0.0,
+    "max": 0.521484375,
+    "p0.1": 0.0,
+    "p1": 7.152557373046875e-07,
+    "p5": 0.0003101825714111328,
+    "p50": 0.00823974609375,
+    "p95": 0.18310546875,
+    "p99": 0.1978759765625,
+    "p99.9": 0.219482421875
+   }
+  },
+  "channel_means_ratio_r_g": 0.9746726155281067,
+  "channel_means_ratio_b_g": 0.9144445061683655,
+  "channel_deviation_max_abs": 0.1636149138212204,
+  "unexpected_range": false,
+  "clipping_linear_gt1": 0,
+  "clipping_pq_ge_0.999": 0
+ },
+ "p010_integrity": {
+  "raw_u16_max_y": 42493,
+  "raw_u16_max_c": 36077,
+  "y10_min_max": [
+   64.0,
+   663.0
+  ],
+  "y10_le_64_frac": 0.002139276089737667,
+  "y10_ge_940_frac": 0.0,
+  "c10_min_max": [
+   428.0,
+   563.0
+  ],
+  "c10_eq_64_frac": 0.0,
+  "c10_eq_960_frac": 0.0,
+  "c10_outside_64_960": 0,
+  "c_plane_shape": [
+   769,
+   1366
+  ],
+  "active_x420_raw_shape_c": [
+   769,
+   2732
+  ],
+  "pitch_padding_px": 20
+ },
+ "final16_to_p010_consistency": {
+  "note": "predicted from final16 via neutral store model (PQ OETF, BT.2020 NCL, 2x2 even/even chroma avg); quantization/siting/rounding differences expected to be ~1 code",
+  "y_code_diff_mean_abs": 0.4470880925655365,
+  "y_code_diff_p95_abs": 0.6873779296875,
+  "y_code_diff_max_abs": 352.7591857910156,
+  "y_code_diff_bias": -0.13676123321056366,
+  "y_corr": 0.9996482265017971,
+  "cb_code_diff_mean_abs": 0.3881972134113312,
+  "cb_code_diff_p95_abs": 0.63958740234375,
+  "cr_code_diff_mean_abs": 0.3641580045223236,
+  "cr_code_diff_p95_abs": 0.500244140625,
+  "cb_code_diff_bias": 0.05382863059639931,
+  "cr_code_diff_bias": 0.009303189814090729,
+  "interior_excl_16px_side_borders": {
+   "y_mean_abs": 0.3018670380115509,
+   "y_p95_abs": 0.67401123046875,
+   "y_max_abs": 2.2830581665039062,
+   "frac_y_gt2": 0.0014140099761440034,
+   "frac_y_gt10": 0.0
+  },
+  "border_columns_note": "Larger final16-vs-P010 differences are confined to ~12 left (x=0..11) and ~12 right (x=2720..2731) border columns (~0.63% of pixels, max ~353 Y codes); interior (x=16..2715) matches within ~1 code. Observed border discrepancy is documented as open integrity note (edge handling of dump/store, no impact on central image analysis; edge ROIs exclude outer 16 px)."
+ },
+ "verdict": {
+  "signal_integrity": "PASS (no NaN/Inf, no clipping, range plausible)",
+  "p010_integrity": "PASS (Y within 64..940, C within 64..960)"
+ }
+}

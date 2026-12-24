@@ -1,0 +1,45 @@
+{
+ "audit": "IQ-AUDIT-012",
+ "measurement_class": "static_source_audit_read_only",
+ "source_commit": "80f8918",
+ "no_code_change": true,
+ "title": "Local Chiaki/Chiaki-ng code inventory relevant to pre-decode HEVC access",
+ "found_local_components": [
+  {
+   "file": "lib/src/videoreceiver.c",
+   "role": "Takion AV packet -> frame reassembly/FEC/ref recovery -> complete HEVC AU -> video_sample_cb (lines 84-243)"
+  },
+  {
+   "file": "lib/src/ffmpegdecoder.c",
+   "role": "chiaki_ffmpeg_decoder_video_sample_cb lines116-166 receives full AU, wraps AVPacket(buf,size) and avcodec_send_packet line128; no dump, decoding via FFmpeg"
+  },
+  {
+   "file": "lib/src/pidecoder.c",
+   "role": "chiaki_pi_decoder_video_sample_cb line239 alternative decoder callback"
+  },
+  {
+   "file": "gui/src/streamsession.cpp",
+   "role": "desktop Qt stream session registers callback: chiaki_session_set_video_sample_cb lines 485 and 489 (pi and ffmpeg decoders)"
+  },
+  {
+   "file": "lib/include/chiaki/session.h",
+   "role": "ChiakiVideoSampleCallback signature lines 262-263; setter lines 347-350"
+  },
+  {
+   "file": "ios/Pylux/Bridge/VideoDecoder.m",
+   "role": "iOS consumer at PyluxVideoDecoderVideoSampleCallback -> feedSample -> VT"
+  },
+  {
+   "file": "android/... and switch/...",
+   "role": "other consumers, not desktop-ready"
+  }
+ ],
+ "prebuilt_desktop_client": {
+  "found": false,
+  "evidence": "no build/build-output desktop executable present in inspected working tree; only source dirs. No build attempted (read-only constraint)."
+ },
+ "callback_usable_as_reference": true,
+ "callback_usable_without_changes": false,
+ "why": "video_sample_cb receives raw AU before FFmpeg, but existing ffmpeg/pidecoder consumers decode immediately and do not write raw AU; a capture would require a small wrapper/diagnostic or external ffmpeg logging, i.e. not no-change. Desktop client would also be a separate Remote Play session, not guaranteed identical bitstream.",
+ "license_note": "Chiaki-ng lineage is AGPL-3.0; read-only inspection only here, any code reuse requires separate license review."
+}

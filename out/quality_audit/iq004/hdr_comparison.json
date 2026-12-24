@@ -1,0 +1,458 @@
+{
+ "audit": "IQ-AUDIT-004",
+ "title": "HDR / Chroma comparison of EASU domains (PQ-coded vs linear-light) vs Lanczos and 4K reference (colour pairs Flowers, Porsche)",
+ "setup": {
+  "colour_pairs": "2 test clips (Flowers crf 17.0 -> 14.83 Mbit/s, Porsche crf 10.88) 12-frame yuv420p10le x265 Main10 encode/decode with real chroma; evaluated frames 0,3,6,9",
+  "target": "4K reference -> 2732x1537 RGB48 PQ BT.2020 full-range (ffmpeg scale lanczos, in_color_matrix bt2020/limited -> full)",
+  "input_to_upscaler": "decoded 1080p 10-bit 4:2:0 -> BT.2020 NCL YUV->RGB in PQ domain (bilinear chroma), RGB PQ normalized",
+  "domains": {
+   "easu_pq": "EASU RGB on PQ-coded RGB",
+   "easu_lin": "RGB PQ -> linear (1000-nit units) -> EASU RGB -> PQ OETF",
+   "lanczos": "Lanczos-3 RGB PQ -> 2732x1537"
+  },
+  "metrics": "luma Y=0.2627R+0.678G+0.0593B in PQ domain; chroma Cb=(B-Y)/1.8814, Cr=(R-Y)/1.4746 in PQ domain; highlights mask linear luminance > 203 nits (and >400 nits where present); linear luma ratio and clipping"
+ },
+ "clips": {
+  "Flowers": {
+   "encode": {
+    "bytes": 741678,
+    "kbps": 14833.6,
+    "crf": 17.0
+   },
+   "frames": [
+    0,
+    3,
+    6,
+    9
+   ],
+   "methods": {
+    "lanczos": {
+     "psnr_luma_db": 44.24769382279044,
+     "mae_luma_codes": 3.9403390288352966,
+     "psnr_cb_db": 39.60137656526195,
+     "psnr_cr_db": 44.93155262688163,
+     "cb_rms_codes": 9.396465063095093,
+     "cr_rms_codes": 5.083001136779785,
+     "cb_bias_codes": -0.28764958679676056,
+     "cr_bias_codes": 0.2291535697877407,
+     "rgb_psnr_db": [
+      39.90982776356308,
+      42.740904725765276,
+      33.62976073098177
+     ],
+     "rgb_mae_codes": [
+      6.24797511100769,
+      4.5557368993759155,
+      11.588353395462036
+     ],
+     "chroma_mag_ratio": 0.9979662746191025,
+     "linear_luma_mean_nits": 181.35547256469727,
+     "linear_luma_mean_nits_target": 177.77696990966797,
+     "linear_luma_ratio": 1.0201286971569061,
+     "frac_gt_203nits_target": 0.29082848131656647,
+     "hl_psnr_luma_db_gt_203": 44.93946196531713,
+     "hl_mae_luma_codes_gt_203": 3.712634265422821,
+     "hl_chroma_bias_cb_cr_gt_203": [
+      -0.7427571564912796,
+      0.5568578988313675
+     ],
+     "frac_gt_400nits_target": 0.08422366715967655,
+     "hl_psnr_luma_db_gt_400": 46.02988868466913,
+     "hl_mae_luma_codes_gt_400": 3.324375033378601,
+     "hl_chroma_bias_cb_cr_gt_400": [
+      -0.44274424761533737,
+      0.7153791040182114
+     ],
+     "frac_pq_clip_out": 0.0,
+     "frac_pq_clip_target": 0.0,
+     "max_nits_out": 2617.1675415039062
+    },
+    "easu_pq": {
+     "psnr_luma_db": 43.6655559560298,
+     "mae_luma_codes": 4.11895877122879,
+     "psnr_cb_db": 39.693217556209724,
+     "psnr_cr_db": 44.96991119837263,
+     "cb_rms_codes": 9.298034191131592,
+     "cr_rms_codes": 5.060573220252991,
+     "cb_bias_codes": -0.2790471240878105,
+     "cr_bias_codes": 0.22537058219313622,
+     "rgb_psnr_db": [
+      39.75931064248101,
+      42.29545886024707,
+      33.67534330551875
+     ],
+     "rgb_mae_codes": [
+      6.341555833816528,
+      4.713155746459961,
+      11.518383264541626
+     ],
+     "chroma_mag_ratio": 0.9982674717903137,
+     "linear_luma_mean_nits": 181.6789207458496,
+     "linear_luma_mean_nits_target": 177.77696990966797,
+     "linear_luma_ratio": 1.0219481587409973,
+     "frac_gt_203nits_target": 0.29082848131656647,
+     "hl_psnr_luma_db_gt_203": 44.31569429018388,
+     "hl_mae_luma_codes_gt_203": 3.9202494025230408,
+     "hl_chroma_bias_cb_cr_gt_203": [
+      -0.6664025038480759,
+      0.5528647601604462
+     ],
+     "frac_gt_400nits_target": 0.08422366715967655,
+     "hl_psnr_luma_db_gt_400": 45.40712087092449,
+     "hl_mae_luma_codes_gt_400": 3.4987378120422363,
+     "hl_chroma_bias_cb_cr_gt_400": [
+      -0.3841885104775429,
+      0.696969747543335
+     ],
+     "frac_pq_clip_out": 0.0,
+     "frac_pq_clip_target": 0.0,
+     "max_nits_out": 2397.0183715820312,
+     "psnr_luma_gain_vs_lanczos_db": -0.5821378667606396,
+     "cb_rms_ratio_vs_lanczos": 0.9895246913277961,
+     "cr_rms_ratio_vs_lanczos": 0.9955876625003073
+    },
+    "easu_lin": {
+     "psnr_luma_db": 43.18201187616335,
+     "mae_luma_codes": 4.172664046287537,
+     "psnr_cb_db": 39.339196493913406,
+     "psnr_cr_db": 44.91363635498668,
+     "cb_rms_codes": 9.680977582931519,
+     "cr_rms_codes": 5.093309044837952,
+     "cb_bias_codes": -0.817626491189003,
+     "cr_bias_codes": 0.2955233156681061,
+     "rgb_psnr_db": [
+      39.5553181500103,
+      41.94093718019374,
+      33.243775490147875
+     ],
+     "rgb_mae_codes": [
+      6.3763487339019775,
+      4.766457438468933,
+      11.778488159179688
+     ],
+     "chroma_mag_ratio": 1.0034083425998688,
+     "linear_luma_mean_nits": 181.01332473754883,
+     "linear_luma_mean_nits_target": 177.77696990966797,
+     "linear_luma_ratio": 1.018204003572464,
+     "frac_gt_203nits_target": 0.29082848131656647,
+     "hl_psnr_luma_db_gt_203": 44.485010332175435,
+     "hl_mae_luma_codes_gt_203": 3.8353492617607117,
+     "hl_chroma_bias_cb_cr_gt_203": [
+      -0.8428132683038712,
+      0.6023326963186264
+     ],
+     "frac_gt_400nits_target": 0.08422366715967655,
+     "hl_psnr_luma_db_gt_400": 45.76250015255228,
+     "hl_mae_luma_codes_gt_400": 3.392460584640503,
+     "hl_chroma_bias_cb_cr_gt_400": [
+      -0.47447196394205093,
+      0.7424592822790146
+     ],
+     "frac_pq_clip_out": 0.0,
+     "frac_pq_clip_target": 0.0,
+     "max_nits_out": 2294.5115356445312,
+     "psnr_luma_gain_vs_lanczos_db": -1.0656819466270875,
+     "cb_rms_ratio_vs_lanczos": 1.030278675855866,
+     "cr_rms_ratio_vs_lanczos": 1.0020279177164806
+    }
+   }
+  },
+  "Porsche": {
+   "encode": {
+    "bytes": 643654,
+    "kbps": 12873.1,
+    "crf": 10.88
+   },
+   "frames": [
+    0,
+    3,
+    6,
+    9
+   ],
+   "methods": {
+    "lanczos": {
+     "psnr_luma_db": 47.617165353367334,
+     "mae_luma_codes": 2.569303572177887,
+     "psnr_cb_db": 45.429437062047924,
+     "psnr_cr_db": 50.85521621859776,
+     "cb_rms_codes": 4.798316121101379,
+     "cr_rms_codes": 2.569696605205536,
+     "cb_bias_codes": 0.011834477772936225,
+     "cr_bias_codes": 0.039880442433059216,
+     "rgb_psnr_db": [
+      44.41554918441109,
+      47.04025008218884,
+      39.321688046893925
+     ],
+     "rgb_mae_codes": [
+      3.555476725101471,
+      2.699478566646576,
+      5.627746939659119
+     ],
+     "chroma_mag_ratio": 0.9986931085586548,
+     "linear_luma_mean_nits": 112.44047546386719,
+     "linear_luma_mean_nits_target": 110.0327205657959,
+     "linear_luma_ratio": 1.0218661427497864,
+     "frac_gt_203nits_target": 0.20374717563390732,
+     "hl_psnr_luma_db_gt_203": 48.35604787580448,
+     "hl_mae_luma_codes_gt_203": 2.409571647644043,
+     "hl_chroma_bias_cb_cr_gt_203": [
+      -0.14581415057182312,
+      0.4060714989900589
+     ],
+     "frac_gt_400nits_target": 0.018266841769218445,
+     "hl_psnr_luma_db_gt_400": 42.43877995122092,
+     "hl_mae_luma_codes_gt_400": 4.499157667160034,
+     "hl_chroma_bias_cb_cr_gt_400": [
+      1.791745126247406,
+      -0.3350983262062073
+     ],
+     "frac_pq_clip_out": 0.0,
+     "frac_pq_clip_target": 0.0,
+     "max_nits_out": 3810.5369262695312
+    },
+    "easu_pq": {
+     "psnr_luma_db": 46.71236037164288,
+     "mae_luma_codes": 2.708564341068268,
+     "psnr_cb_db": 45.52419806326926,
+     "psnr_cr_db": 50.927946166657435,
+     "cb_rms_codes": 4.7462159395217896,
+     "cr_rms_codes": 2.548336148262024,
+     "cb_bias_codes": 0.010896209860220551,
+     "cr_bias_codes": 0.04035345558077097,
+     "rgb_psnr_db": [
+      44.01869932971026,
+      46.232000334711145,
+      39.26277314069395
+     ],
+     "rgb_mae_codes": [
+      3.6520631909370422,
+      2.824540138244629,
+      5.635741353034973
+     ],
+     "chroma_mag_ratio": 0.9989763051271439,
+     "linear_luma_mean_nits": 112.54997444152832,
+     "linear_luma_mean_nits_target": 110.0327205657959,
+     "linear_luma_ratio": 1.0228637754917145,
+     "frac_gt_203nits_target": 0.20374717563390732,
+     "hl_psnr_luma_db_gt_203": 47.1376389013813,
+     "hl_mae_luma_codes_gt_203": 2.5800294280052185,
+     "hl_chroma_bias_cb_cr_gt_203": [
+      -0.14710604771971703,
+      0.4128224775195122
+     ],
+     "frac_gt_400nits_target": 0.018266841769218445,
+     "hl_psnr_luma_db_gt_400": 41.14737018401931,
+     "hl_mae_luma_codes_gt_400": 5.0786638259887695,
+     "hl_chroma_bias_cb_cr_gt_400": [
+      1.7937858700752258,
+      -0.3208383098244667
+     ],
+     "frac_pq_clip_out": 0.0,
+     "frac_pq_clip_target": 0.0,
+     "max_nits_out": 3638.13916015625,
+     "psnr_luma_gain_vs_lanczos_db": -0.9048049817244532,
+     "cb_rms_ratio_vs_lanczos": 0.989141986425098,
+     "cr_rms_ratio_vs_lanczos": 0.9916875568500028
+    },
+    "easu_lin": {
+     "psnr_luma_db": 45.39916196510549,
+     "mae_luma_codes": 2.8152780532836914,
+     "psnr_cb_db": 45.48268565527709,
+     "psnr_cr_db": 50.903343876548,
+     "cb_rms_codes": 4.76876175403595,
+     "cr_rms_codes": 2.5556108355522156,
+     "cb_bias_codes": -0.000233734113862738,
+     "cr_bias_codes": 0.024930271552875638,
+     "rgb_psnr_db": [
+      43.25055700527399,
+      45.047918262921854,
+      38.93856839809022
+     ],
+     "rgb_mae_codes": [
+      3.7449739575386047,
+      2.9291937947273254,
+      5.698779940605164
+     ],
+     "chroma_mag_ratio": 0.9984639883041382,
+     "linear_luma_mean_nits": 112.17141914367676,
+     "linear_luma_mean_nits_target": 110.0327205657959,
+     "linear_luma_ratio": 1.0194150507450104,
+     "frac_gt_203nits_target": 0.20374717563390732,
+     "hl_psnr_luma_db_gt_203": 46.741544703497595,
+     "hl_mae_luma_codes_gt_203": 2.579339921474457,
+     "hl_chroma_bias_cb_cr_gt_203": [
+      -0.1482970230281353,
+      0.39741116762161255
+     ],
+     "frac_gt_400nits_target": 0.018266841769218445,
+     "hl_psnr_luma_db_gt_400": 41.50756307674897,
+     "hl_mae_luma_codes_gt_400": 4.83276629447937,
+     "hl_chroma_bias_cb_cr_gt_400": [
+      1.8597639203071594,
+      -0.4118960276246071
+     ],
+     "frac_pq_clip_out": 0.0,
+     "frac_pq_clip_target": 0.0,
+     "max_nits_out": 3626.9669189453125,
+     "psnr_luma_gain_vs_lanczos_db": -2.2180033882618417,
+     "cb_rms_ratio_vs_lanczos": 0.9938406794551407,
+     "cr_rms_ratio_vs_lanczos": 0.9945185086734417
+    }
+   }
+  }
+ },
+ "aggregate_test": {
+  "lanczos": {
+   "psnr_luma_db": 45.93242958807889,
+   "mae_luma_codes": 3.254821300506592,
+   "psnr_cb_db": 42.515406813654934,
+   "psnr_cr_db": 47.8933844227397,
+   "cb_rms_codes": 7.097390592098236,
+   "cr_rms_codes": 3.8263488709926605,
+   "cb_bias_codes": -0.13790755451191217,
+   "cr_bias_codes": 0.13451700611039996,
+   "rgb_psnr_db": [
+    42.16268847398709,
+    44.89057740397706,
+    36.47572438893785
+   ],
+   "rgb_mae_codes": [
+    4.901725918054581,
+    3.6276077330112457,
+    8.608050167560577
+   ],
+   "chroma_mag_ratio": 0.9983296915888786,
+   "linear_luma_mean_nits": 146.89797401428223,
+   "linear_luma_mean_nits_target": 143.90484523773193,
+   "linear_luma_ratio": 1.0209974199533463,
+   "frac_gt_203nits_target": 0.2472878284752369,
+   "hl_psnr_luma_db_gt_203": 46.6477549205608,
+   "hl_mae_luma_codes_gt_203": 3.061102956533432,
+   "hl_chroma_bias_cb_cr_gt_203": [
+    -0.44428565353155136,
+    0.4814646989107132
+   ],
+   "frac_gt_400nits_target": 0.0512452544644475,
+   "hl_psnr_luma_db_gt_400": 44.23433431794503,
+   "hl_mae_luma_codes_gt_400": 3.9117663502693176,
+   "hl_chroma_bias_cb_cr_gt_400": [
+    0.6745004393160343,
+    0.19014038890600204
+   ],
+   "frac_pq_clip_out": 0.0,
+   "frac_pq_clip_target": 0.0,
+   "max_nits_out": 3213.8522338867188
+  },
+  "easu_pq": {
+   "psnr_luma_db": 45.18895816383634,
+   "mae_luma_codes": 3.413761556148529,
+   "psnr_cb_db": 42.60870780973949,
+   "psnr_cr_db": 47.94892868251503,
+   "cb_rms_codes": 7.022125065326691,
+   "cr_rms_codes": 3.8044546842575073,
+   "cb_bias_codes": -0.13407545711379498,
+   "cr_bias_codes": 0.1328620188869536,
+   "rgb_psnr_db": [
+    41.889004986095635,
+    44.263729597479106,
+    36.46905822310635
+   ],
+   "rgb_mae_codes": [
+    4.996809512376785,
+    3.768847942352295,
+    8.5770623087883
+   ],
+   "chroma_mag_ratio": 0.9986218884587288,
+   "linear_luma_mean_nits": 147.11444759368896,
+   "linear_luma_mean_nits_target": 143.90484523773193,
+   "linear_luma_ratio": 1.022405967116356,
+   "frac_gt_203nits_target": 0.2472878284752369,
+   "hl_psnr_luma_db_gt_203": 45.72666659578259,
+   "hl_mae_luma_codes_gt_203": 3.2501394152641296,
+   "hl_chroma_bias_cb_cr_gt_203": [
+    -0.40675427578389645,
+    0.48284361883997917
+   ],
+   "frac_gt_400nits_target": 0.0512452544644475,
+   "hl_psnr_luma_db_gt_400": 43.2772455274719,
+   "hl_mae_luma_codes_gt_400": 4.288700819015503,
+   "hl_chroma_bias_cb_cr_gt_400": [
+    0.7047986797988415,
+    0.18806571885943413
+   ],
+   "frac_pq_clip_out": 0.0,
+   "frac_pq_clip_target": 0.0,
+   "max_nits_out": 3017.5787658691406,
+   "psnr_luma_gain_vs_lanczos_db": -0.7434714242425464,
+   "cb_rms_ratio_vs_lanczos": 0.989333338876447,
+   "cr_rms_ratio_vs_lanczos": 0.993637609675155
+  },
+  "easu_lin": {
+   "psnr_luma_db": 44.290586920634425,
+   "mae_luma_codes": 3.493971049785614,
+   "psnr_cb_db": 42.41094107459524,
+   "psnr_cr_db": 47.908490115767336,
+   "cb_rms_codes": 7.224869668483734,
+   "cr_rms_codes": 3.8244599401950836,
+   "cb_bias_codes": -0.40893011265143286,
+   "cr_bias_codes": 0.16022679361049086,
+   "rgb_psnr_db": [
+    41.40293757764215,
+    43.4944277215578,
+    36.09117194411905
+   ],
+   "rgb_mae_codes": [
+    5.060661345720291,
+    3.8478256165981293,
+    8.738634049892426
+   ],
+   "chroma_mag_ratio": 1.0009361654520035,
+   "linear_luma_mean_nits": 146.5923719406128,
+   "linear_luma_mean_nits_target": 143.90484523773193,
+   "linear_luma_ratio": 1.0188095271587372,
+   "frac_gt_203nits_target": 0.2472878284752369,
+   "hl_psnr_luma_db_gt_203": 45.613277517836515,
+   "hl_mae_luma_codes_gt_203": 3.2073445916175842,
+   "hl_chroma_bias_cb_cr_gt_203": [
+    -0.4955551456660032,
+    0.4998719319701195
+   ],
+   "frac_gt_400nits_target": 0.0512452544644475,
+   "hl_psnr_luma_db_gt_400": 43.63503161465063,
+   "hl_mae_luma_codes_gt_400": 4.1126134395599365,
+   "hl_chroma_bias_cb_cr_gt_400": [
+    0.6926459781825542,
+    0.16528162732720375
+   ],
+   "frac_pq_clip_out": 0.0,
+   "frac_pq_clip_target": 0.0,
+   "max_nits_out": 2960.739227294922,
+   "psnr_luma_gain_vs_lanczos_db": -1.6418426674444646,
+   "cb_rms_ratio_vs_lanczos": 1.0120596776555033,
+   "cr_rms_ratio_vs_lanczos": 0.9982732131949612
+  }
+ },
+ "tests_gates": {
+  "luma_psnr_gain_vs_lanczos_mean_db_easu_pq": -0.7434714242425464,
+  "luma_psnr_gain_vs_lanczos_mean_db_easu_lin": -1.6418426674444646,
+  "chroma_cb_rms_ratio_vs_lanczos_mean_easu_pq": 0.989333338876447,
+  "chroma_cr_rms_ratio_vs_lanczos_mean_easu_pq": 0.993637609675155,
+  "chroma_cb_rms_ratio_vs_lanczos_mean_easu_lin": 1.0120596776555033,
+  "chroma_cr_rms_ratio_vs_lanczos_mean_easu_lin": 0.9982732131949612,
+  "chroma_bias_cb_cr_codes_abs_max_easu_pq": [
+   0.14497166697401553,
+   0.1328620188869536
+  ],
+  "chroma_mag_ratio_easu_pq": 0.9986218884587288,
+  "highlight_psnr_gt_203nits_lanczos": 46.6477549205608,
+  "highlight_psnr_gt_203nits_easu_pq": 45.72666659578259,
+  "highlight_psnr_gt_203nits_easu_lin": 45.613277517836515,
+  "linear_luma_ratio_easu_pq": 1.022405967116356,
+  "linear_luma_ratio_easu_lin": 1.0188095271587372,
+  "pq_clip_fraction_out_pq_domain": 0.0,
+  "pq_clip_fraction_out_lin_domain": 0.0,
+  "verdict_hdr_chroma_neutral_no_benefit": "PASS (no falsification) / FAIL (no improvement)"
+ },
+ "verdict": "Chroma/HDR: no visible colour falsification (chroma RMS within +-1% of Lanczos, bias |mean| < 0.2 code, chroma magnitude ratio ~1.000, linear luma ratio ~1.02 same as Lanczos, no PQ clipping); but no chroma/HDR benefit either; luma PSNR loses -0.74 dB (PQ) / -1.64 dB (linear) on test mean, highlights >203 nits similarly worse."
+}

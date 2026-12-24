@@ -1,0 +1,68 @@
+{
+ "audit": "IQ-AUDIT-011",
+ "title": "Decoder-to-Display Cadence Provenance Audit",
+ "status": "COMPLETE",
+ "method": "read-only static source-code audit of ios/Pylux/Bridge/VideoDecoder.m at d41650a + existing runtime perf extracts; no device capture, no code change, no build, no preference change",
+ "decision": "APP_CLASSIFIED_UNIQUE_VT_OUTPUT",
+ "summary": {
+  "decFps_point": "VideoToolbox outputCallback line 13160, after successful decode, before duplicate classification/GPU/display",
+  "uniq_classification": "pixel-based duplicate classifier PXClassifyFrame6478 on decoded frame (48x27 + 96x54 luma grids), called line 13263 before GPU",
+  "uniqProc_point": "entry of PXFSRSubmitOne line 12402, before MetalFX/FSR GPU encode; ~29.98/s runtime",
+  "duplicate_path": "confirmed duplicates skip GPU; owner processed PIXELBUFFER reused and re-enqueued with duplicate PTS to AVSampleBufferDisplayLayer (intentional repeat at display timeline); audit refresh forces unique after >=8 dups or >=100ms",
+  "app_level_result": "at iPad VideoToolbox output ~60 decoded fps split ~30 unique + ~30 pixel-duplicates; ~30 unique/s submitted to GPU; ~30/s repeated owner output frames sent to display layer timeline; matches IQ-010 display stream ~30 unique updates/s in A",
+  "not_proven": "origin of the ~30 fps cadence inside PS5 game/decoder vs PS5 Remote Play encoder/transport/VideoToolbox remains unresolved; no PS5 pre-encode/reference data; runtime presentation unique rate after display-layer drops not measured (avDrop/dupDropped/uniqRepl values absent from stored perf extract)",
+  "finding_class": "APP_CLASSIFIED_UNIQUE_VT_OUTPUT",
+  "decoder_callbacks_are_not_unique_frames": "VideoToolbox delivers ~60 successful decoded callbacks/s (decFps), but the app pixel classifier labels ~30/s as new content and ~30/s as duplicates. This is NOT the same as a decoder delivering only 30 frames/s.",
+  "uniqProc_semantic_name": "unique_frame_submit_entry (not unique_frame_gpu_completed)",
+  "upstream_origin": "unknown (PS5 game/encoder/Remote-Play transport vs VideoToolbox not attributable)"
+ },
+ "outcome_map": {
+  "30_unique_frames_already_at_decoder_output": {
+   "verdict": "CONFIRMED for the iPad VideoToolbox decoder output (before app GPU/MetalFX/store)",
+   "evidence": "g_pDec6473 counts all decoded frames (line13160) ~59.96/s while g_pUniqProc6474 counts only pixel-nonduplicate submissions (~29.98/s) before GPU; runtime dupUniqGlobal ~29.98/s; classifier uses decoded frame pixel grids.",
+   "caveat": "This proves duplication is already present at iPad decoder output, not that the PS5 GPU rendered only 30 unique frames. Origin inside PS5 game/Remote Play encoder/transport/decoder remains unresolved."
+  },
+  "60_unique_decoder_frames_but_30_display_updates": {
+   "verdict": "NOT SUPPORTED at iPad decoder output",
+   "evidence": "half of decoded frames are classified near-identical by pixel comparison before GPU; only ~30 unique/s reach PXFSRSubmitOne. The app duplicate-skip then intentionally repeats owner output at duplicate PTS. A hidden 60 unique/s source lost only at display is not supported by current runtime evidence."
+  },
+  "uniq_measured_after_metalfx": {
+   "verdict": "REFUTED",
+   "evidence": "uniqProc increments in PXFSRSubmitOne line 12402 before dispatch_async/PXCreateFSRBufferAsync/MetalFX; classification uses raw VideoToolbox imageBuffer line 13263."
+  },
+  "counter_measures_only_callback_or_frame_ids": {
+   "verdict": "PARTIALLY REFUTED / NUANCED",
+   "evidence": "uniq classification is actual pixel luma comparison (PXClassifyFrame6478), not frame IDs or timestamps. decFps itself counts decoder callbacks. uniqProc counts pre-GPU submissions, not completed or presented frames; strictFps/dupConf count classifier decisions before audit override; dupRepl is dead. Runtime perf extract lacks completion/display drop counters."
+  }
+ },
+ "gates": {
+  "audit_complete": true,
+  "read_only_source_analysis_allowed": true,
+  "production_training_approved": false,
+  "model_training_approved": false,
+  "build_install_runtime_change_approved": false,
+  "new_capture_approved": false,
+  "hdr_quality_evaluation_allowed": false,
+  "ipad_pipeline_evaluation_allowed": false,
+  "sdr_proxy_sr_evaluation_allowed": false,
+  "hdr_proxy_sr_evaluation_allowed": false
+ },
+ "restrictions": {
+  "further_D_F_captures": "not required",
+  "further_temporal_IIR_tests": "NO-GO",
+  "new_temporal_AI": "locked",
+  "new_single_frame_AI": "locked",
+  "further_spatial_filters": "NO-GO",
+  "build_or_install": "not approved",
+  "change_6573": "not approved"
+ },
+ "shipping_baseline": "6573 unchanged active; no code files modified in IQ-011; no build/installation/preference change",
+ "next_step": "No further audits without a concrete new technical lever. Any future temporal work needs a proven 60-fps source upstream of the iPad decoder or original PS5/PC 4K/HDR/pre-MetalFX reference; current data justify neither temporal model work nor training.",
+ "verdict_text": "IQ-AUDIT-011 complete read-only; finding class APP_CLASSIFIED_UNIQUE_VT_OUTPUT. 6573 decFps (~59.96/s) counts successful VideoToolbox decoded callbacks, which are NOT unique frames. PXClassifyFrame6478 compares actual pixel content of the raw decoded frame before any app GPU work: ~30/s are classified as new content, ~30/s as duplicates; confirmed duplicates skip GPU and re-emit the owner output buffer with a new PTS at the display layer. uniqProc (~29.98/s) is unique_frame_submit_entry incremented at PXFSRSubmitOne entry before async MetalFX Spatial/FSR; it is NOT unique_frame_gpu_completed and not measured after MetalFX. The ~30-fps cadence is therefore proven at the iPad VideoToolbox output before app GPU, not caused by MetalFX/store/display scaling; its upstream origin (PS5 game/encoder/transport/VideoToolbox) remains unknown. No code/build/training/prefs change; 6573 unchanged; audit series stops here.",
+ "finding_class": "APP_CLASSIFIED_UNIQUE_VT_OUTPUT",
+ "terminology_precision": {
+  "A_decoder_callbacks_are_not_unique_frames": "VideoToolbox delivers ~60 successful decoded callbacks/s (decFps), but the app pixel classifier labels ~30/s as new content and ~30/s as duplicates. This is NOT the same as a decoder delivering only 30 frames/s.",
+  "B_uniqProc_means_unique_frame_submit_entry": "uniqProc increments at PXFSRSubmitOne entry before async GPU/MetalFX work: semantic name unique_frame_submit_entry, NOT unique_frame_gpu_completed.",
+  "C_upstream_origin_unknown": "The ~30-fps cadence is proven at the iPad VideoToolbox output before app GPU; its origin in PS5 game/encoder/Remote-Play transport/VideoToolbox is not attributable with available data."
+ }
+}

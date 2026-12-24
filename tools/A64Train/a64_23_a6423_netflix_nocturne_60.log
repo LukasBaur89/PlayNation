@@ -1,0 +1,10 @@
+frame 10 / 60 res_abs 0.00342 corr 0.9997
+frame 20 / 60 res_abs 0.003401 corr 0.9997
+frame 30 / 60 res_abs 0.003393 corr 0.9997
+frame 40 / 60 res_abs 0.00338 corr 0.9997
+frame 50 / 60 res_abs 0.003383 corr 0.9997
+frame 60 / 60 res_abs 0.003401 corr 0.9997
+PASS True frames 60 checks 1228 alignment 60 dur 84.66 run 20261223_111944
+STATS {"stream_yprime": {"min": 0.0, "max": 0.9360747933387756, "mean": 0.3556727945804596, "std": 0.13078395053744316, "clip_low_frac": 8.037551440329219e-09, "clip_high_frac": 0.0, "rgb_clip_any_frac": 0.00011003675840192041, "unique_fp16_ch0_min": 572, "top2_frac_max": 0.032372685185185185, "corr_guide_min": 0.9993003010749817, "corr_guide_mean": 0.9997038702170055}, "shader_parity": {"frames_checked": 2, "a64_pre_max_abs": 1.1920928955078125e-07, "a64_pre_mean_abs": 2.4051342029096645e-09, "ship_shader_max_abs": 0.0009184479713439941, "ship_shader_mean_abs": 0.0004762407625094056, "a64_pre_factor": 1023.984375, "ship_shader_factor": 1023.0, "note": "A64-Pre-Kernel nutzt Faktor 65535/64=1023.984375 (exakte Code-Domaene, deckt sich mit Python); Shipping px_yuv_to_rgba nutzt unveraendert 1023.0 (0,1%-Naeherung, 6572 unangetastet)"}}
+OUTDIR /mnt/f/a64data/pipeline_runs/a648_20261223_111944
+wsl: Failed to start the systemd user session for 'root'. See journalctl for more details.

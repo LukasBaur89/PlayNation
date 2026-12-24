@@ -1,0 +1,49 @@
+{
+ "source": "netflix_sollevante",
+ "source_file": "SolLevante/hdr10/SolLevante_HDR10_r2020_ST2084_UHD_24fps_1000nit.mov",
+ "source_format": "ProRes 4444 XQ (ap4x), yuv444p12le, 3840x2160, 24fps, color_space=bt2020nc, transfer=smpte2084, primaries=bt2020, 6314 frames",
+ "frames": [
+  2160,
+  2161,
+  2162,
+  2163,
+  2164,
+  2165,
+  2166,
+  2167,
+  2168,
+  2169,
+  2170,
+  2171
+ ],
+ "extraction": "HTTP Range via ffmpeg -ss 90.0 -frames:v 12; scale=in_color_matrix=bt2020:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format=rgb48le (PQ-Codes, full range)",
+ "frame_stats": {
+  "frames": 12,
+  "size": [
+   3840,
+   2160
+  ],
+  "min": 0.006698710843920708,
+  "max": 0.7555199265480042,
+  "frac0_max": 0.0,
+  "frac1_max": 0.0,
+  "per_frame_mean": [
+   0.44846,
+   0.45224,
+   0.46667,
+   0.4719,
+   0.45688,
+   0.3929,
+   0.387,
+   0.38823,
+   0.38322,
+   0.37666,
+   0.37843,
+   0.38107
+  ],
+  "mean": 0.41530587524175644
+ },
+ "output_sha256": "ce7e8866bbe4c2c377952beab9464c1b863725aef77d8a6d58d14e278c1a9ebb",
+ "output_bytes": 597196800,
+ "note": "Quelle bereits BT.2020/PQ (HDR10 1000nit Master); keine P3-Konvertierung noetig"
+}

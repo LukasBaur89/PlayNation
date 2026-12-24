@@ -1,0 +1,568 @@
+{
+ "audit": "IQ-AUDIT-010",
+ "measurement_class": "display_capture_domain (temporal stability / flicker / edge fluctuation; includes iPad display capture chain)",
+ "method": "Global luma mean per frame (full active gray). High-pass = frame luma minus centered 11-frame moving average (interior); ROI temporal pixel stats on stride-2 pixels: temporal std over all frames, per-pixel mean abs frame-to-frame diff, low-activity (lowest quartile temporal std) vs high-activity (highest quartile) diff. lap_change by transition class (low <0.35, mid 0.35-1.0, high >1.0 codes thumbnail diff).",
+ "clips": {
+  "A": {
+   "label": "day_park_palms_grass",
+   "frames": 1186,
+   "global_luma": {
+    "mean": 104.69891795545149,
+    "std": 9.142582721729516,
+    "min": 93.57857189676595,
+    "max": 129.38402058183144,
+    "hp11_std": 0.13576792854603548,
+    "hp11_p95_abs": 0.2811099132980317,
+    "hp11_max_abs": 0.7198575561020135,
+    "hp11_mean_abs": 0.09940888732745234,
+    "frame_to_frame_luma_diff_mean": 0.1324493940321965
+   },
+   "global_luma_lowpassed_range_codes": [
+    107.483,
+    103.59
+   ],
+   "rois": {
+    "vegetation_grass": {
+     "luma_mean_flicker": {
+      "mean": 101.51244314105334,
+      "std": 13.86606160961648,
+      "min": 83.77148760330579,
+      "max": 136.59745785123968,
+      "hp11_std": 0.20277809527065002,
+      "hp11_p95_abs": 0.4341312546956999,
+      "hp11_max_abs": 0.9512130728775361,
+      "hp11_mean_abs": 0.15093101626826544,
+      "frame_to_frame_luma_diff_mean": 0.2166235687136034
+     },
+     "luma_std_series": {
+      "mean": 29.6881,
+      "std_over_frames": 3.7649,
+      "min": 22.9545,
+      "max": 37.379,
+      "p5": 24.3411,
+      "p95": 36.4323,
+      "cv": 0.1268
+     },
+     "lap_energy_hp11_std": 2.018239277526695,
+     "gradient_hp11_std": 0.04290780270483021,
+     "lap_change_by_class": {
+      "low_lt0.35": {
+       "count": 586,
+       "mean": 0.2152,
+       "std": 0.3131
+      },
+      "mid_0.35_1.0": {
+       "count": 2,
+       "mean": 0.4095,
+       "std": 0.1896
+      },
+      "change_gt1.0": {
+       "count": 597,
+       "mean": 6.7802,
+       "std": 0.6991
+      }
+     }
+    },
+    "vegetation_palms": {
+     "luma_mean_flicker": {
+      "mean": 127.46018521351023,
+      "std": 36.13052733290032,
+      "min": 69.11156818181819,
+      "max": 190.29970661157026,
+      "hp11_std": 0.41503379973919335,
+      "hp11_p95_abs": 0.8773699755822655,
+      "hp11_max_abs": 3.223598610067654,
+      "hp11_mean_abs": 0.21815851065257066,
+      "frame_to_frame_luma_diff_mean": 0.299759913868257
+     },
+     "luma_std_series": {
+      "mean": 55.0032,
+      "std_over_frames": 6.0327,
+      "min": 38.926,
+      "max": 64.6893,
+      "p5": 42.3156,
+      "p95": 60.904,
+      "cv": 0.1097
+     },
+     "lap_energy_hp11_std": 1.5058863253534318,
+     "gradient_hp11_std": 0.025153437825422474,
+     "lap_change_by_class": {
+      "low_lt0.35": {
+       "count": 586,
+       "mean": 0.153,
+       "std": 0.2634
+      },
+      "mid_0.35_1.0": {
+       "count": 2,
+       "mean": 0.7308,
+       "std": 0.0763
+      },
+      "change_gt1.0": {
+       "count": 597,
+       "mean": 5.1563,
+       "std": 2.2286
+      }
+     }
+    },
+    "path_distant": {
+     "luma_mean_flicker": {
+      "mean": 91.58217793055735,
+      "std": 12.221457597828316,
+      "min": 57.54693162393163,
+      "max": 115.97097435897436,
+      "hp11_std": 0.41762810663818467,
+      "hp11_p95_abs": 0.8986086829836744,
+      "hp11_max_abs": 2.7790423465423473,
+      "hp11_mean_abs": 0.24852467605146186,
+      "frame_to_frame_luma_diff_mean": 0.23747927440585676
+     },
+     "luma_std_series": {
+      "mean": 44.4241,
+      "std_over_frames": 2.7954,
+      "min": 28.5157,
+      "max": 51.228,
+      "p5": 39.1651,
+      "p95": 47.7569,
+      "cv": 0.0629
+     },
+     "lap_energy_hp11_std": 3.9988894514161393,
+     "gradient_hp11_std": 0.03657797138361095,
+     "lap_change_by_class": {
+      "low_lt0.35": {
+       "count": 586,
+       "mean": 0.2276,
+       "std": 0.34
+      },
+      "mid_0.35_1.0": {
+       "count": 2,
+       "mean": 0.4952,
+       "std": 0.3485
+      },
+      "change_gt1.0": {
+       "count": 597,
+       "mean": 6.3136,
+       "std": 1.2254
+      }
+     }
+    }
+   }
+  },
+  "B": {
+   "label": "day_city_street_hud",
+   "frames": 1186,
+   "global_luma": {
+    "mean": 98.77116008830482,
+    "std": 4.444158073353197,
+    "min": 87.50089011243726,
+    "max": 108.11236292078475,
+    "hp11_std": 0.129665900505716,
+    "hp11_p95_abs": 0.2637114730803738,
+    "hp11_max_abs": 0.8812082039228954,
+    "hp11_mean_abs": 0.06273057721305528,
+    "frame_to_frame_luma_diff_mean": 0.06947864300126552
+   },
+   "global_luma_lowpassed_range_codes": [
+    103.215,
+    97.246
+   ],
+   "rois": {
+    "road_surface": {
+     "luma_mean_flicker": {
+      "mean": 141.8968018112548,
+      "std": 11.561774064280526,
+      "min": 73.1474962962963,
+      "max": 155.11603456790124,
+      "hp11_std": 0.3061327013943682,
+      "hp11_p95_abs": 0.6374046015712764,
+      "hp11_max_abs": 2.6975553310886653,
+      "hp11_mean_abs": 0.11644239255747181,
+      "frame_to_frame_luma_diff_mean": 0.15373129030577717
+     },
+     "luma_std_series": {
+      "mean": 36.0911,
+      "std_over_frames": 7.0076,
+      "min": 20.2074,
+      "max": 55.6578,
+      "p5": 24.891,
+      "p95": 45.0331,
+      "cv": 0.1942
+     },
+     "lap_energy_hp11_std": 0.4453039516763042,
+     "gradient_hp11_std": 0.01511268615030196,
+     "lap_change_by_class": {
+      "low_lt0.35": {
+       "count": 752,
+       "mean": 0.1074,
+       "std": 0.1803
+      },
+      "mid_0.35_1.0": {
+       "count": 16,
+       "mean": 1.4554,
+       "std": 0.4298
+      },
+      "change_gt1.0": {
+       "count": 417,
+       "mean": 2.5852,
+       "std": 0.7319
+      }
+     }
+    },
+    "building_facade": {
+     "luma_mean_flicker": {
+      "mean": 78.85205747063505,
+      "std": 5.317033160176956,
+      "min": 56.98335497835498,
+      "max": 98.34834632034632,
+      "hp11_std": 0.29279282057923434,
+      "hp11_p95_abs": 0.46980509641873525,
+      "hp11_max_abs": 2.95756434474616,
+      "hp11_mean_abs": 0.10576273245753769,
+      "frame_to_frame_luma_diff_mean": 0.1022641204084241
+     },
+     "luma_std_series": {
+      "mean": 42.9481,
+      "std_over_frames": 1.4151,
+      "min": 35.7569,
+      "max": 46.2707,
+      "p5": 40.6705,
+      "p95": 45.147,
+      "cv": 0.033
+     },
+     "lap_energy_hp11_std": 1.8756411553718015,
+     "gradient_hp11_std": 0.022736113172281306,
+     "lap_change_by_class": {
+      "low_lt0.35": {
+       "count": 752,
+       "mean": 0.2183,
+       "std": 0.3022
+      },
+      "mid_0.35_1.0": {
+       "count": 16,
+       "mean": 1.5037,
+       "std": 0.3664
+      },
+      "change_gt1.0": {
+       "count": 417,
+       "mean": 6.2297,
+       "std": 2.2419
+      }
+     }
+    },
+    "vehicle_body": {
+     "luma_mean_flicker": {
+      "mean": 66.6707111950023,
+      "std": 20.932169026741033,
+      "min": 46.259661616161615,
+      "max": 152.71047474747473,
+      "hp11_std": 0.3627816622053339,
+      "hp11_p95_abs": 0.5172112603305692,
+      "hp11_max_abs": 3.865852846648295,
+      "hp11_mean_abs": 0.12739322531124478,
+      "frame_to_frame_luma_diff_mean": 0.1656027021267527
+     },
+     "luma_std_series": {
+      "mean": 32.8401,
+      "std_over_frames": 4.6866,
+      "min": 26.3584,
+      "max": 47.9101,
+      "p5": 26.9399,
+      "p95": 40.7223,
+      "cv": 0.1427
+     },
+     "lap_energy_hp11_std": 1.2809695665069498,
+     "gradient_hp11_std": 0.01622692448646415,
+     "lap_change_by_class": {
+      "low_lt0.35": {
+       "count": 752,
+       "mean": 0.1164,
+       "std": 0.1753
+      },
+      "mid_0.35_1.0": {
+       "count": 16,
+       "mean": 0.9946,
+       "std": 0.3618
+      },
+      "change_gt1.0": {
+       "count": 417,
+       "mean": 2.7083,
+       "std": 0.8549
+      }
+     }
+    },
+    "hud_prompt": {
+     "luma_mean_flicker": {
+      "mean": 79.25728849915683,
+      "std": 34.3651050803289,
+      "min": 30.661133333333332,
+      "max": 147.77852,
+      "hp11_std": 0.56713333059034,
+      "hp11_p95_abs": 1.1487787878787845,
+      "hp11_max_abs": 4.463728484848488,
+      "hp11_mean_abs": 0.2527861482168632,
+      "frame_to_frame_luma_diff_mean": 0.3418523206751053
+     },
+     "luma_std_series": {
+      "mean": 27.1845,
+      "std_over_frames": 11.0589,
+      "min": 6.9573,
+      "max": 44.3982,
+      "p5": 9.2591,
+      "p95": 38.6451,
+      "cv": 0.4068
+     },
+     "lap_energy_hp11_std": 6.173449232818222,
+     "gradient_hp11_std": 0.04682789318318341,
+     "lap_change_by_class": {
+      "low_lt0.35": {
+       "count": 752,
+       "mean": 0.1134,
+       "std": 0.2354
+      },
+      "mid_0.35_1.0": {
+       "count": 16,
+       "mean": 1.5206,
+       "std": 1.064
+      },
+      "change_gt1.0": {
+       "count": 417,
+       "mean": 3.5442,
+       "std": 2.1156
+      }
+     }
+    }
+   },
+   "hud_stability": {
+    "roi": [
+     260,
+     1170,
+     760,
+     1320
+    ],
+    "fixed_prompt_intervals_s": [
+     [
+      8.0,
+      11.5
+     ],
+     [
+      13.3,
+      16.0
+     ]
+    ],
+    "non_hud_intervals_s": [
+     [
+      0.5,
+      6.5
+     ],
+     [
+      17.2,
+      19.5
+     ]
+    ],
+    "gradient_mean_fixed_prompt": {
+     "mean": 4.2465,
+     "std_over_frames": 0.2955,
+     "min": 3.6949,
+     "max": 4.7257,
+     "p5": 3.8595,
+     "p95": 4.6408,
+     "cv": 0.0696
+    },
+    "gradient_mean_non_hud": {
+     "mean": 2.2684,
+     "std_over_frames": 1.2053,
+     "min": 0.4162,
+     "max": 4.6089,
+     "p5": 0.6917,
+     "p95": 4.3835,
+     "cv": 0.5314
+    },
+    "lap_change_fixed_prompt": {
+     "mean": 0.2649,
+     "std_over_frames": 1.0838,
+     "min": 0.0,
+     "max": 7.294,
+     "p5": 0.0,
+     "p95": 1.0029,
+     "cv": 4.0909
+    },
+    "lap_change_non_hud": {
+     "mean": 1.6926,
+     "std_over_frames": 1.9737,
+     "min": 0.0,
+     "max": 6.6009,
+     "p5": 0.0,
+     "p95": 6.0364,
+     "cv": 1.1661
+    },
+    "luma_mean_fixed_prompt": {
+     "mean": 69.4275,
+     "std_over_frames": 1.6236,
+     "min": 67.5067,
+     "max": 71.0551,
+     "p5": 67.5136,
+     "p95": 71.0194,
+     "cv": 0.0234
+    },
+    "luma_mean_non_hud": {
+     "mean": 88.6496,
+     "std_over_frames": 46.5798,
+     "min": 30.6611,
+     "max": 140.6553,
+     "p5": 33.8844,
+     "p95": 138.9304,
+     "cv": 0.5254
+    },
+    "interpretation": "Fixed-prompt phases chosen from IQ-009 centroid plateau (8.0-11.5 s and 13.3-16.0 s); non-HUD baseline 0.5-6.5 s and 17.2-19.5 s. ROI includes moving scene background behind the overlay, so variation mixes background and HUD edges; lap_change on low/repeat frames isolates residual overlay/scene stability."
+   }
+  },
+  "C": {
+   "label": "day_tidemark_architecture",
+   "frames": 1193,
+   "global_luma": {
+    "mean": 123.98837344422408,
+    "std": 0.39528545048608277,
+    "min": 122.39595041589244,
+    "max": 124.67412836428302,
+    "hp11_std": 0.013409279171417864,
+    "hp11_p95_abs": 0.02800420072271505,
+    "hp11_max_abs": 0.11640050948940939,
+    "hp11_mean_abs": 0.0062962446679129865,
+    "frame_to_frame_luma_diff_mean": 0.006525023396110176
+   },
+   "global_luma_lowpassed_range_codes": [
+    123.611,
+    124.073
+   ],
+   "rois": {
+    "building_facade": {
+     "luma_mean_flicker": {
+      "mean": 96.92808453859635,
+      "std": 0.6758510688567032,
+      "min": 95.15556136363637,
+      "max": 97.80938636363636,
+      "hp11_std": 0.007934890022890646,
+      "hp11_p95_abs": 0.016682706611564367,
+      "hp11_max_abs": 0.04818780991737981,
+      "hp11_mean_abs": 0.005469113404078034,
+      "frame_to_frame_luma_diff_mean": 0.005895469798657802
+     },
+     "luma_std_series": {
+      "mean": 37.7144,
+      "std_over_frames": 0.0482,
+      "min": 37.4904,
+      "max": 37.7954,
+      "p5": 37.6162,
+      "p95": 37.7762,
+      "cv": 0.0013
+     },
+     "lap_energy_hp11_std": 0.27956409952818734,
+     "gradient_hp11_std": 0.00354126551808482,
+     "lap_change_by_class": {
+      "low_lt0.35": {
+       "count": 1122,
+       "mean": 0.0924,
+       "std": 0.1129
+      },
+      "mid_0.35_1.0": {
+       "count": 58,
+       "mean": 0.2652,
+       "std": 0.2318
+      },
+      "change_gt1.0": {
+       "count": 12,
+       "mean": 0.2447,
+       "std": 0.0955
+      }
+     }
+    },
+    "vegetation_shrubs": {
+     "luma_mean_flicker": {
+      "mean": 87.28197594520668,
+      "std": 0.5118771323706753,
+      "min": 86.60742105263158,
+      "max": 88.24898538011696,
+      "hp11_std": 0.008868067644363938,
+      "hp11_p95_abs": 0.017258133971279194,
+      "hp11_max_abs": 0.04121690590113758,
+      "hp11_mean_abs": 0.00676625589884692,
+      "frame_to_frame_luma_diff_mean": 0.006560020016484217
+     },
+     "luma_std_series": {
+      "mean": 51.3967,
+      "std_over_frames": 0.1186,
+      "min": 51.0333,
+      "max": 51.716,
+      "p5": 51.2683,
+      "p95": 51.5926,
+      "cv": 0.0023
+     },
+     "lap_energy_hp11_std": 3.9959576767290796,
+     "gradient_hp11_std": 0.02501617772716575,
+     "lap_change_by_class": {
+      "low_lt0.35": {
+       "count": 1122,
+       "mean": 1.2925,
+       "std": 1.2837
+      },
+      "mid_0.35_1.0": {
+       "count": 58,
+       "mean": 2.3783,
+       "std": 0.5956
+      },
+      "change_gt1.0": {
+       "count": 12,
+       "mean": 2.2102,
+       "std": 0.434
+      }
+     }
+    },
+    "sidewalk_pavement": {
+     "luma_mean_flicker": {
+      "mean": 179.75182463105492,
+      "std": 0.4689770844136277,
+      "min": 178.4928393939394,
+      "max": 180.9692893939394,
+      "hp11_std": 0.021512282351353853,
+      "hp11_p95_abs": 0.03754126721758268,
+      "hp11_max_abs": 0.20075192837464328,
+      "hp11_mean_abs": 0.011605495786265116,
+      "frame_to_frame_luma_diff_mean": 0.011671209579012153
+     },
+     "luma_std_series": {
+      "mean": 22.9028,
+      "std_over_frames": 0.5173,
+      "min": 20.8362,
+      "max": 24.0595,
+      "p5": 22.0349,
+      "p95": 23.9238,
+      "cv": 0.0226
+     },
+     "lap_energy_hp11_std": 0.10658385876060376,
+     "gradient_hp11_std": 0.0027467380121048938,
+     "lap_change_by_class": {
+      "low_lt0.35": {
+       "count": 1122,
+       "mean": 0.2176,
+       "std": 0.2249
+      },
+      "mid_0.35_1.0": {
+       "count": 58,
+       "mean": 0.3782,
+       "std": 0.1811
+      },
+      "change_gt1.0": {
+       "count": 12,
+       "mean": 0.2107,
+       "std": 0.0756
+      }
+     }
+    }
+   }
+  }
+ },
+ "interpretation_guard": {
+  "global_luma_flicker": "Measured low (high-pass 11-frame luma std 0.013-0.136 codes on A/B/C); evidence against strong global luma flicker.",
+  "local_detail_flicker_or_loss": "NOT_ESTABLISHED for moving A/B; static C and fixed-prompt HUD phases show low residual edge/luma variation, but this does not prove all local detail is stable.",
+  "motion_conditioned_note": "ROI luma/detail variation in A/B is dominated by camera/object motion and scene change; it must not be reported as proven temporal detail instability."
+ }
+}

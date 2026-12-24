@@ -1,0 +1,18 @@
+[crf-search] it=1 crf=17.00 bytes=895193 target=224224
+[crf-search] it=2 crf=21.50 bytes=543605 target=224224
+[crf-search] it=3 crf=23.75 bytes=414078 target=224224
+[crf-search] it=4 crf=24.88 bytes=357936 target=224224
+[crf-search] it=5 crf=25.44 bytes=331359 target=224224
+[crf-search] it=6 crf=25.72 bytes=319839 target=224224
+[crf-search] it=7 crf=25.86 bytes=314080 target=224224
+[crf-search] it=8 crf=25.93 bytes=310789 target=224224
+[hevc] final crf=25.93 bytes=310789 (12419.1 kbps) target=8960.0 kbps
+[ffmpeg] sizes src=74649600 yuv=74649600 ref=302334048
+[zsign] 0
+[install SpatialExport] 1 0
+[launch export] ['Process launched with pid 25325']
+[done] {"ok": true, "frame_count": 12, "bytes": 201556032} selftest=True
+[pipeline] 
+[restore 6572] 1 0 :00:01 2026-12-22 23:10:37 DESKTOP-RP5E5D0 pymobiledevice3.services.installation_proxy[13572] INFO Installation succeed.
+[relaunch 6572] ['Process launched with pid 25331']
+A64_22_LIVE_LIGHT2_DONE False

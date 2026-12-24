@@ -1,0 +1,63 @@
+{
+ "source": "live_hdr_Porsche",
+ "group_id": "live_hdr_Porsche",
+ "origin": "LIVE_HDR_UT_Austin",
+ "license": "LIVE HDR Copyright Notice (use/copy/modify/distribute for any purpose; notice retained)",
+ "source_file": "LIVE_HDR_MP4.zip::LIVE_HDR_MP4/4k_ref_Porsche.mp4",
+ "source_format": "HEVC Main10 3840x2160 yuv420p10le tv bt2020nc/smpte2084/bt2020, 4k reference variant",
+ "frames": [
+  126,
+  127,
+  128,
+  129,
+  130,
+  131,
+  132,
+  133,
+  134,
+  135,
+  136,
+  137
+ ],
+ "fps": "60",
+ "extraction": "ffmpeg select between(n,start,start+11); scale in_color_matrix=bt2020:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int -> rgb48le (BT.2020/PQ codes, full range)",
+ "frame_stats": {
+  "frames": 12,
+  "min": 0.0,
+  "max": 0.9458457231521606,
+  "frac0_max": 3.874099794238683e-05,
+  "frac1_max": 0.0,
+  "per_frame_mean": [
+   0.42183,
+   0.42258,
+   0.42313,
+   0.42372,
+   0.42433,
+   0.42479,
+   0.42535,
+   0.42603,
+   0.4267,
+   0.42712,
+   0.42772,
+   0.42829
+  ],
+  "luma_diffs": [
+   0.01305,
+   0.012,
+   0.01192,
+   0.01199,
+   0.01146,
+   0.011,
+   0.01309,
+   0.01325,
+   0.0129,
+   0.0137,
+   0.01421
+  ],
+  "mean": 0.42513397336006165
+ },
+ "output": "/mnt/d/a64data/tmp_regen/live_Porsche.rgb",
+ "output_bytes": 597196800,
+ "output_sha256": "61f0aaa603085b405b8636fa015b6fb8a7150baf9251f2bddf927b9171680906",
+ "duration_s": 34.7
+}

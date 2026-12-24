@@ -1,0 +1,332 @@
+{
+ "started": "2026-12-22 01:26:50",
+ "clips": [
+  {
+   "name": "E",
+   "start": 1600,
+   "export": {
+    "config": "shipping-default BGR10A2Unorm/HDR 1920x1080->2732x1537",
+    "frame_bytes_in": 6220800,
+    "y_min_per_frame": [
+     64,
+     65,
+     66,
+     69,
+     64,
+     65,
+     66,
+     66,
+     64,
+     65,
+     66,
+     68
+    ],
+    "frames_written": 12,
+    "height": 1537,
+    "frame_count": 12,
+    "bytes": 201556032,
+    "y_max_per_frame": [
+     738,
+     735,
+     753,
+     747,
+     765,
+     745,
+     746,
+     746,
+     755,
+     740,
+     745,
+     744
+    ],
+    "frame_bytes_out": 16796336,
+    "device": "Apple M1 GPU",
+    "channel_selftest": {
+     "expected_hex": [
+      "0xC00003FF",
+      "0xC00FFC00",
+      "0xFFF00000",
+      "0xC0000000"
+     ],
+     "passed": true,
+     "raw_hex": [
+      "0xC00003FF",
+      "0xC00FFC00",
+      "0xFFF00000",
+      "0xC0000000"
+     ],
+     "note": "logical RGBA write to BGR10A2Unorm -> texture.read -> packed R|G<<10|B<<20|A<<30"
+    },
+    "ok": true,
+    "input": "Documents/A64Stream60.yuv",
+    "file": "spatial_base_rgb10_60.bin",
+    "width": 2732,
+    "t": 1797899300.566965,
+    "done": 1797899301.043857
+   },
+   "pipeline_pass": true
+  },
+  {
+   "name": "F",
+   "start": 1650,
+   "export": {
+    "input": "Documents/A64Stream60.yuv",
+    "frame_count": 12,
+    "bytes": 201556032,
+    "frame_bytes_out": 16796336,
+    "device": "Apple M1 GPU",
+    "t": 1797899481.1653528,
+    "frame_bytes_in": 6220800,
+    "y_max_per_frame": [
+     735,
+     749,
+     735,
+     737,
+     740,
+     733,
+     742,
+     727,
+     732,
+     743,
+     747,
+     738
+    ],
+    "file": "spatial_base_rgb10_60.bin",
+    "height": 1537,
+    "done": 1797899481.6724648,
+    "channel_selftest": {
+     "note": "logical RGBA write to BGR10A2Unorm -> texture.read -> packed R|G<<10|B<<20|A<<30",
+     "passed": true,
+     "expected_hex": [
+      "0xC00003FF",
+      "0xC00FFC00",
+      "0xFFF00000",
+      "0xC0000000"
+     ],
+     "raw_hex": [
+      "0xC00003FF",
+      "0xC00FFC00",
+      "0xFFF00000",
+      "0xC0000000"
+     ]
+    },
+    "width": 2732,
+    "ok": true,
+    "config": "shipping-default BGR10A2Unorm/HDR 1920x1080->2732x1537",
+    "y_min_per_frame": [
+     66,
+     66,
+     64,
+     65,
+     64,
+     71,
+     71,
+     77,
+     76,
+     77,
+     77,
+     76
+    ],
+    "frames_written": 12
+   },
+   "pipeline_pass": true
+  },
+  {
+   "name": "G",
+   "start": 1750,
+   "export": {
+    "done": 1797899668.192615,
+    "channel_selftest": {
+     "raw_hex": [
+      "0xC00003FF",
+      "0xC00FFC00",
+      "0xFFF00000",
+      "0xC0000000"
+     ],
+     "passed": true,
+     "expected_hex": [
+      "0xC00003FF",
+      "0xC00FFC00",
+      "0xFFF00000",
+      "0xC0000000"
+     ],
+     "note": "logical RGBA write to BGR10A2Unorm -> texture.read -> packed R|G<<10|B<<20|A<<30"
+    },
+    "bytes": 201556032,
+    "ok": true,
+    "y_min_per_frame": [
+     75,
+     74,
+     70,
+     68,
+     66,
+     73,
+     65,
+     65,
+     66,
+     66,
+     65,
+     64
+    ],
+    "frame_count": 12,
+    "frames_written": 12,
+    "device": "Apple M1 GPU",
+    "file": "spatial_base_rgb10_60.bin",
+    "y_max_per_frame": [
+     738,
+     730,
+     743,
+     734,
+     738,
+     733,
+     733,
+     730,
+     740,
+     738,
+     734,
+     739
+    ],
+    "t": 1797899667.8048081,
+    "width": 2732,
+    "input": "Documents/A64Stream60.yuv",
+    "frame_bytes_out": 16796336,
+    "height": 1537,
+    "frame_bytes_in": 6220800,
+    "config": "shipping-default BGR10A2Unorm/HDR 1920x1080->2732x1537"
+   },
+   "pipeline_pass": true
+  },
+  {
+   "name": "H",
+   "start": 1900,
+   "export": {
+    "ok": true,
+    "frame_bytes_in": 6220800,
+    "done": 1797899855.338132,
+    "channel_selftest": {
+     "note": "logical RGBA write to BGR10A2Unorm -> texture.read -> packed R|G<<10|B<<20|A<<30",
+     "raw_hex": [
+      "0xC00003FF",
+      "0xC00FFC00",
+      "0xFFF00000",
+      "0xC0000000"
+     ],
+     "expected_hex": [
+      "0xC00003FF",
+      "0xC00FFC00",
+      "0xFFF00000",
+      "0xC0000000"
+     ],
+     "passed": true
+    },
+    "y_max_per_frame": [
+     738,
+     736,
+     733,
+     732,
+     753,
+     743,
+     742,
+     748,
+     763,
+     742,
+     737,
+     732
+    ],
+    "frame_bytes_out": 16796336,
+    "frames_written": 12,
+    "frame_count": 12,
+    "device": "Apple M1 GPU",
+    "config": "shipping-default BGR10A2Unorm/HDR 1920x1080->2732x1537",
+    "file": "spatial_base_rgb10_60.bin",
+    "input": "Documents/A64Stream60.yuv",
+    "height": 1537,
+    "width": 2732,
+    "t": 1797899854.944292,
+    "bytes": 201556032,
+    "y_min_per_frame": [
+     60,
+     63,
+     63,
+     65,
+     60,
+     67,
+     70,
+     70,
+     64,
+     70,
+     71,
+     73
+    ]
+   },
+   "pipeline_pass": true
+  },
+  {
+   "name": "I",
+   "start": 2100,
+   "export": {
+    "done": 1797900049.5816522,
+    "file": "spatial_base_rgb10_60.bin",
+    "width": 2732,
+    "frame_count": 12,
+    "frame_bytes_out": 16796336,
+    "bytes": 201556032,
+    "frame_bytes_in": 6220800,
+    "height": 1537,
+    "ok": true,
+    "y_min_per_frame": [
+     63,
+     71,
+     71,
+     70,
+     69,
+     71,
+     71,
+     74,
+     72,
+     73,
+     73,
+     71
+    ],
+    "t": 1797900049.0623279,
+    "input": "Documents/A64Stream60.yuv",
+    "config": "shipping-default BGR10A2Unorm/HDR 1920x1080->2732x1537",
+    "device": "Apple M1 GPU",
+    "y_max_per_frame": [
+     744,
+     727,
+     726,
+     726,
+     740,
+     735,
+     732,
+     726,
+     739,
+     728,
+     730,
+     730
+    ],
+    "frames_written": 12,
+    "channel_selftest": {
+     "passed": true,
+     "expected_hex": [
+      "0xC00003FF",
+      "0xC00FFC00",
+      "0xFFF00000",
+      "0xC0000000"
+     ],
+     "raw_hex": [
+      "0xC00003FF",
+      "0xC00FFC00",
+      "0xFFF00000",
+      "0xC0000000"
+     ],
+     "note": "logical RGBA write to BGR10A2Unorm -> texture.read -> packed R|G<<10|B<<20|A<<30"
+    }
+   },
+   "pipeline_pass": true
+  }
+ ],
+ "playnation_restored": true,
+ "finished": "2026-12-22 01:42:57"
+}

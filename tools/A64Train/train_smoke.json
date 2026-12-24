@@ -1,0 +1,65 @@
+{
+ "run": "A64.6_smoke_QUARANTINED_NONCOMMERCIAL_ONLY",
+ "python": "3.12.3",
+ "torch": "2.14.1+cu126",
+ "cuda": true,
+ "gpu": "NVIDIA GeForce GTX 1060",
+ "gpu_capability": [
+  6,
+  1
+ ],
+ "model": "A64ResidualV1 (C=24)",
+ "params": 28229,
+ "train_frames": 30,
+ "val_frames": 30,
+ "test_frames": 21,
+ "train_clips": [
+  "02c3ffe518d2a7511077ca2c1221b236",
+  "09fbab74b767d864bfcee81b03fcc2c5"
+ ],
+ "val_clips": [
+  "0b9d7294500a05f0a5bd79bce9e7ff89"
+ ],
+ "test_clips": [
+  "05e02d3fc5f0ebd75a1afeb7714798ed"
+ ],
+ "patch_lowres": 128,
+ "batch": 8,
+ "steps": 100,
+ "optimizer": "Adam lr=1e-3 eps=1e-4",
+ "dtype": "float16",
+ "loss": "L1(mask*res, target) + 0.02*L1(mask, 1)",
+ "res_scale": 0.12,
+ "data_surrogate": "native 1080p PQ -> bicubic 2732x1537 ref; stream 1080p->720p->1080p bicubic; Spatial surrogate bilinear 1080p->2732x1537; target residual downsampled+pixel_unshuffle",
+ "prep_seconds": 3.56,
+ "loss_first": 0.0136260986328125,
+ "loss_last": 0.0019931793212890625,
+ "loss_last10_mean": 0.00267,
+ "step_ms_p50": 36.66,
+ "step_ms_p95": 37.86,
+ "nonfinite_steps": 0,
+ "val_init": {
+  "val_l1_masked": 0.0038051605224609375,
+  "val_l1_residual_only": 0.007049560546875,
+  "val_mask_mean": 0.50634765625
+ },
+ "val_final": {
+  "val_l1_masked": 0.0010900497436523438,
+  "val_l1_residual_only": 0.00113677978515625,
+  "val_mask_mean": 0.89697265625
+ },
+ "test_init": {
+  "val_l1_masked": 0.0037364959716796875,
+  "val_l1_residual_only": 0.00699615478515625,
+  "val_mask_mean": 0.50830078125
+ },
+ "test_final": {
+  "val_l1_masked": 0.0010519027709960938,
+  "val_l1_residual_only": 0.0010728836059570312,
+  "val_mask_mean": 0.939453125
+ },
+ "max_memory_allocated_MB": 987.4,
+ "weights": "/mnt/f/a64data/quarantine/NONCOMMERCIAL_ONLY/A64ResidualV1_smoke.pt",
+ "license_notice": "Non-commercial research only: Beyond8Bits Crowd VIDEO FILES are separately distributed for non-commercial research; commercial use/training excluded. Dataset CSV/metadata/website are CC BY 4.0, but that does NOT relicense Crowd videos.",
+ "production_use_allowed": false
+}

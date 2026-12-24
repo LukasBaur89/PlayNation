@@ -1,0 +1,88 @@
+{
+ "audit": "IQ-AUDIT-005",
+ "generated": "2026-12-24 18:35:36",
+ "tooling_verdict": "GO (offline capture protocol + probe + auto-sync + QA implemented and self-tested)",
+ "capture_status": "AWAITING_REAL_PS5_CAPTURES",
+ "capture_status_detail": "AWAITING_PROPER_PAIRS (single-side screen recordings only, no PS5-reference/PC-proxy pair)",
+ "usage_rule": "PROXY_ONLY accepted_sr=true = proxy-SR evaluation/research ONLY; NOT a release for productive M1 training. Production training approval requires VALID_PAIR (iPad original frames) and a separate go.",
+ "captures": {},
+ "selftest": {
+  "architecture": {
+   "status": "HDR_UNVERIFIED",
+   "accepted_hdr": false,
+   "accepted_sr": false,
+   "allowed_use": "no_hdr_training_evidence (SDR proxy only if separately labelled; not an HDR dataset)",
+   "proxy_sr_evaluation_allowed": false,
+   "production_training_approved": false,
+   "reasons": [
+    "capture metadata does not confirm PQ+BT.2020+10-bit (HDR_UNVERIFIED)"
+   ]
+  },
+  "motion_water": {
+   "status": "REJECTED",
+   "accepted_hdr": false,
+   "accepted_sr": false,
+   "allowed_use": "no_use",
+   "proxy_sr_evaluation_allowed": false,
+   "production_training_approved": false,
+   "reasons": [
+    "content mismatch detected (mean correlation < 0.60)",
+    "synchronization/geometry gate failed: {\"mean_corr\": 0.1781696379184723, \"overlap_fraction_of_ref\": 0.0625, \"drift_ppm\": 0.0, \"frac_corr_ge_0.85\": 0.0, \"frac_corr_lt_0.60\": 1.0}"
+   ]
+  },
+  "vegetation": {
+   "status": "PROXY_ONLY",
+   "accepted_hdr": true,
+   "accepted_sr": true,
+   "allowed_use": "proxy_sr_evaluation_only (NOT a release for productive M1 training)",
+   "proxy_sr_evaluation_allowed": true,
+   "production_training_approved": false,
+   "reasons": [
+    "PC Remote Play proxy capture (REAL_GAME_PROXY): usable for research/proxy training, not final iPad-stream training"
+   ]
+  }
+ },
+ "single_side": {
+  "scene1_night_recordit.mp4": {
+   "status": "HDR_UNVERIFIED",
+   "single_side": true,
+   "pair_status": "NONE",
+   "allowed_use": "visual_motion_reference_only_not_training",
+   "accepted_hdr": false,
+   "accepted_sr": false,
+   "production_training_approved": false,
+   "reasons": [
+    "single-side screen recording only: no paired PS5 4K reference / PC Remote Play capture",
+    "metadata do not confirm PQ+BT.2020+10-bit (SDR BT.709 8-bit screen recording)"
+   ]
+  },
+  "scene2_day_waterfront_recordit.mp4": {
+   "status": "HDR_UNVERIFIED",
+   "single_side": true,
+   "pair_status": "NONE",
+   "allowed_use": "visual_motion_reference_only_not_training",
+   "accepted_hdr": false,
+   "accepted_sr": false,
+   "production_training_approved": false,
+   "reasons": [
+    "single-side screen recording only: no paired PS5 4K reference / PC Remote Play capture",
+    "metadata do not confirm PQ+BT.2020+10-bit (SDR BT.709 8-bit screen recording)"
+   ]
+  },
+  "scene3_city_street_recordit.mp4": {
+   "status": "HDR_UNVERIFIED",
+   "single_side": true,
+   "pair_status": "NONE",
+   "allowed_use": "visual_motion_reference_only_not_training",
+   "accepted_hdr": false,
+   "accepted_sr": false,
+   "production_training_approved": false,
+   "reasons": [
+    "single-side screen recording only: no paired PS5 4K reference / PC Remote Play capture",
+    "metadata do not confirm PQ+BT.2020+10-bit (SDR BT.709 8-bit screen recording)"
+   ]
+  }
+ },
+ "app_changes": "NONE - no build, no install, no new export function; 6573 remains active",
+ "next_action": "User records the three scene pairs per docs/IQ_AUDIT_005_CAPTURE_PROTOCOL.md and drops them into IQ005/<scene>/; then run: python tools/quality_capture/validate_capture.py --capture-root IQ005 --out-dir out/quality_audit/iq005. Only pairs with accepted_sr=true may enter research/proxy training; HDR_UNVERIFIED/REJECTED pairs must be redone; PC captures stay REAL_GAME_PROXY."
+}

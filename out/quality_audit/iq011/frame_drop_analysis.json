@@ -1,0 +1,77 @@
+{
+ "audit": "IQ-AUDIT-011",
+ "measurement_class": "static_source_audit_read_only (no code/build/runtime change)",
+ "source_file": "ios/Pylux/Bridge/VideoDecoder.m",
+ "source_commit": "d41650a",
+ "title": "Frame drop / repeat / merge paths between decoder output and display layer",
+ "sources": {
+  "decode_failure": {
+   "lines": "13149-13157",
+   "condition": "VideoToolbox status != noErr or imageBuffer null",
+   "effect": "frame discarded before g_pDec6473 increment; no enqueue",
+   "counter": "log only (status != -12909 logs error); decFps decreases; no dedicated drop counter in inspected path"
+  },
+  "duplicate_skip_repeat": {
+   "lines": "13324-13355",
+   "condition": "confirmedDup6475 after pixel classifier",
+   "effect": "NO new GPU frame; owner processed output buffer reused with duplicate PTS; intentional repeated frame on display timeline",
+   "counters": "dupOffer, dupReuse/dupReuseImm, dupQueued, dupOverflow (cap 8), dupUnmatched (fallback unique), dupDropped",
+   "note": "This is the primary source of repeated frames in the iPad display stream when decoded input already contains repeated pixels; does not add detail."
+  },
+  "audit_refresh_override": {
+   "lines": "13295-13307",
+   "condition": "duplicate run >=8 or >=100 ms without unique and no pending mailbox unique",
+   "effect": "duplicate decision overridden to unique -> processed by GPU (keeps static scenes updating)",
+   "counters": "auditForced, auditDeferred"
+  },
+  "mailbox_latest_wins_displacement": {
+   "lines": "12476-12494, 12483-12492, 12445-12448, 12458-12460",
+   "condition": "GPU busy and new unique arrives while a different pending unique exists in g_mboxPB",
+   "effect": "pending unique never GPU-processed; its PTS (and queued duplicate PTS if lastOutPB exists) moved into continuity ring (cap 16) and later displayed using the inflight/later out buffer (placeholder continuity frame with tag 3); uncovered duplicate PTS dropped",
+   "counters": "uniqRepl, mailboxReplace (g_fsDrop), dupDropped, contOverflow, contUniq/contDup, contRunMax, dupListMax",
+   "severity": "real drop/merge under GPU pressure; if GPU keeps up (6573 rP50 ~8.4 ms <16.7 ms) replacement is rare/absent in steady state; no runtime uniqRepl values in stored 6573 extract"
+  },
+  "gpu_completion_failure": {
+   "lines": "8306-8423 and 12405-12457",
+   "condition": "doneCb.error in render completion",
+   "effect": "completion(nil); caller fallback branch (else at 12453) enqueues raw input buffer for unique PTS and duplicates rather than processed output; uniqProc already incremented",
+   "counter": "log [FSR] GPU error only; no dedicated counter observed in inspected path"
+  },
+  "display_layer_drops": {
+   "lines": "12354-12361, 12374-12375",
+   "conditions": [
+    "PTS <= last enqueued PTS -> drop (g_dbgDupPts6466)",
+    "PTS +1/30s <= timebase now -> late drop (g_dbgLate6465, g_pAvDrop)",
+    "PTS - timebase >0.2s -> future drop (g_dbgFut6471)",
+    "layer not readyForMoreMediaData -> drop (g_dbgNotReady6465, g_pAvDrop)"
+   ],
+   "effect": "sample not enqueued to AVSampleBufferDisplayLayer; display skips it; decFps/uniqProc unaffected",
+   "perf_keys": "avEnq, avDrop, lateFps, notReadyFps, dupPtsRejFps, gapH0..gapH6"
+  },
+  "pts_grid_slot_skip": {
+   "lines": "13267-13282",
+   "condition": "px.ptsGrid nonzero (optional diagnostic grid; default 0 assumed in production)",
+   "effect": "PTS remapped to 60 Hz grid; slot skips counted; monotonic PTS violations fixed by forcing next slot",
+   "counters": "slotSkip, monotonicFix, phaseErrMs, gridSlot"
+  },
+  "freeze_and_test_patterns": {
+   "lines": "5793-5802 / 13179-13234",
+   "condition": "px.freeze=1 or hdrTestPattern>0",
+   "effect": "freeze reuses same frozen source frame in renderer; test patterns replace source frames; production baseline freeze=0, test pattern default 0 -> not active"
+  }
+ },
+ "runtime_evidence": {
+  "decFps": 59.97,
+  "uniqProc": 29.98,
+  "inferred_duplicate_rate_approx_per_s": 29.99,
+  "note": "Decoded frames ~59.97/s, unique submissions ~29.98/s -> roughly half of decoded frames are classified duplicate and take repeat/reuse path; available perf extract lacks avDrop/dupDropped/uniqRepl values, so exact runtime display drop count is NOT_MEASURED here."
+ },
+ "not_measured": [
+  "actual counts of avDrop, uniqRepl, dupDropped, GPU error in the stored IQ-009 clips (screen recording starts outside perf extraction)",
+  "presented unique frames at panel vs submitted unique frames"
+ ],
+ "finding_class": "APP_CLASSIFIED_UNIQUE_VT_OUTPUT",
+ "terminology_precision": {
+  "note": "uniqProc increments at PXFSRSubmitOne entry before async GPU/MetalFX work: semantic name unique_frame_submit_entry, NOT unique_frame_gpu_completed."
+ }
+}

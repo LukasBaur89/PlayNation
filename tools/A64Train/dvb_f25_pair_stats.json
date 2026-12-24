@@ -1,0 +1,87 @@
+{
+ "pair": "dvb_f25 (DVB_2160p50_HDR_with_2094-10_DM.ts frame at 0.5s / first select frame)",
+ "source": "DVB HDR test content PQ10 2160p50, CC BY 4.0 (EBU; attribution Frans de Jong/BBC/DVB)",
+ "spatial_config_shipping_default": "MTLFXSpatialScaler input/output BGR10A2Unorm, mode .hdr, 1920x1080 -> 2732x1537",
+ "simulated_remote_play_stream": "4K reference downscaled to 1920x1080 (Lanczos), yuv420p10le, HEVC 10-bit 20Mbps target, decoded one frame (x265 I-frame actual tiny size)",
+ "reference": "4K source frame -> RGB48 PQ BT.2020 full-range (scale bt2020/full) -> Lanczos 2732x1537",
+ "frame_alignment": "same source frame selected and decoded on both paths; exact index to be locked for multi-frame clip",
+ "spatial_rgb_stats": {
+  "r": {
+   "min": 0.00782,
+   "max": 0.8915,
+   "mean": 0.36039,
+   "std": 0.13219
+  },
+  "g": {
+   "min": 0.02151,
+   "max": 0.90127,
+   "mean": 0.3755,
+   "std": 0.13252
+  },
+  "b": {
+   "min": 0.03128,
+   "max": 0.91105,
+   "mean": 0.39434,
+   "std": 0.15464
+  },
+  "a": {
+   "min": 3.0,
+   "max": 3.0,
+   "mean": 3.0,
+   "std": 0.0
+  }
+ },
+ "ref_rgb_stats": {
+  "r": {
+   "min": 0.0,
+   "max": 0.76597,
+   "mean": 0.36124,
+   "std": 0.13267
+  },
+  "g": {
+   "min": 0.01115,
+   "max": 0.76353,
+   "mean": 0.37553,
+   "std": 0.13267
+  },
+  "b": {
+   "min": 0.0,
+   "max": 0.77711,
+   "mean": 0.39556,
+   "std": 0.15476
+  }
+ },
+ "luma_spatial": {
+  "min": 0.01977,
+  "max": 0.89928,
+  "mean": 0.37265,
+  "std": 0.13363
+ },
+ "luma_ref": {
+  "min": 0.01323,
+  "max": 0.76446,
+  "mean": 0.37296,
+  "std": 0.13385
+ },
+ "residual_raw": {
+  "min": -0.27163,
+  "max": 0.16765,
+  "mean": 0.00032,
+  "std": 0.0117
+ },
+ "residual_clamped": {
+  "min": -0.12,
+  "max": 0.12,
+  "mean": 0.00032,
+  "std": 0.01168
+ },
+ "residual_abs_mean": 0.007601,
+ "residual_nonzero_frac": 0.9987,
+ "residual_fraction_clamped": 0.0001,
+ "previews": [
+  "ref2732_preview.png",
+  "spatial_base_preview.png",
+  "residual_x4_preview.png"
+ ],
+ "note": "Erster technischer Export; keine Qualitaets-/Trainingsfreigabe, kein Volltraining. Nur ein Frame, 8-bit-PNG-Vorschau."
+}

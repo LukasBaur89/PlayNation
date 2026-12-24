@@ -1,0 +1,137 @@
+{
+ "audit": "IQ-AUDIT-009",
+ "title": "Real-Game Display Stream Domain Audit (CoreDevice iPad display stream, clips A/B/C)",
+ "status": "COMPLETE",
+ "decision": "DISPLAY_CAPTURE_RESEARCH_REFERENCE_ONLY",
+ "audit_go": true,
+ "meaning_of_go": "Clips A/B/C are valid research display-capture references (IPAD_DISPLAY_STREAM, display_capture_domain) for visual inspection, temporal/cadence analysis, HUD readability and capture-chain quality characterization. The transport/pixel audit may be cited with its stated limits.",
+ "gates": {
+  "capture_transport_valid": true,
+  "display_capture_visual_and_temporal_research_allowed": true,
+  "sdr_proxy_sr_evaluation_allowed": false,
+  "hdr_proxy_sr_evaluation_allowed": false,
+  "hdr_quality_evaluation_allowed": false,
+  "ipad_pipeline_evaluation_allowed": false,
+  "production_training_approved": false,
+  "production_training_blocked": true,
+  "build_install_runtime_change_approved": false,
+  "new_capture_approved": false,
+  "model_training_approved": false
+ },
+ "gate_reason": "No original PS5 4K USB export, no PC Remote Play OBS MKV, no original pre-MetalFX decoder frames, no HDR reference, 0 accepted pairs. Display stream is single-side, 8-bit HEVC, full-range SDR-like screen capture with UNKNOWN color metadata (HDR_UNVERIFIED), 2736x1539 active; it cannot authorize SR/HDR pipeline evaluation, training, builds or production changes.",
+ "shipping_baseline": {
+  "build": 6573,
+  "status": "active unchanged",
+  "description": "HDR-linear-PQ + MetalFX Spatial + neutral P010 store"
+ },
+ "production_code_changed": false,
+ "clips": {
+  "A": {
+   "label": "day_park_palms_grass",
+   "hevc_file": "iq008_stream/live_20261224_212526_clean.hevc",
+   "frames": 1186,
+   "duration_s": 19.942,
+   "rtp_fps": 59.423,
+   "transport_verdict": "VALID_CAPTURE_TRANSPORT: RTP sequence gaps=0; RTP timestamps give 1186 access units over 19.942 s (59.42 fps nominal); decoded HEVC frames=1186 equals RTP AUs; HEVC structure VPS/SPS/PPS + 1 IDR + 1185 TRAIL_R; ffmpeg decode 0 warning/error lines. Minor timestamp skips: 10 nominal 60 Hz slots absent (2-3 in first interval, 7 mid-clip; 0.84% of 1197.5 nominal slots) with no transport loss - capture-clock skips, not missing HEVC AUs.",
+   "active_resolution": [
+    2736,
+    1539
+   ],
+   "encoded_resolution": [
+    2736,
+    2064
+   ],
+   "codec": "HEVC Main yuvj420p 8-bit full-range (~5.2-5.3 Mbit/s)",
+   "gop": "1 VPS/SPS/PPS + 1 IDR_W_RADL + TRAIL_R only",
+   "rtp_seq_gaps": 0,
+   "rtp_timestamp_missing_slots": 10,
+   "decoded_minus_rtp_aus": 0,
+   "image_cadence": "Strict 2-frame repeat cadence: 49.45% of transitions <0.35 codes (true repeats mean 0.06 codes) alternate with changes >1.0 code (mean 11.19); dominant period 2.01 frames; ~30 visible updates/s in a 59.42 fps stream (30 fps content captured in ~60 Hz display stream; each unique frame repeated on the next capture frame).",
+   "global_gradient_mean_codes": 7.0,
+   "global_hf_gt0.25_fraction": 0.01158,
+   "global_hf_gt0.375_fraction": 0.00202,
+   "camera_pan_speed_1080p_px_per_s": 122.7,
+   "hud_detected": false
+  },
+  "B": {
+   "label": "day_city_street_hud",
+   "hevc_file": "iq008_stream/live2_20261224_212923_clean.hevc",
+   "frames": 1186,
+   "duration_s": 19.942,
+   "rtp_fps": 59.423,
+   "transport_verdict": "VALID_CAPTURE_TRANSPORT: RTP sequence gaps=0; RTP timestamps give 1186 access units over 19.942 s (59.42 fps nominal); decoded HEVC frames=1186 equals RTP AUs; HEVC structure VPS/SPS/PPS + 1 IDR + 1185 TRAIL_R; ffmpeg decode 0 warning/error lines. Minor timestamp skips: 10 nominal 60 Hz slots absent (2-3 in first interval, 8 mid-clip; 0.84% of 1197.5 nominal slots) with no transport loss - capture-clock skips, not missing HEVC AUs.",
+   "active_resolution": [
+    2736,
+    1539
+   ],
+   "encoded_resolution": [
+    2736,
+    2064
+   ],
+   "codec": "HEVC Main yuvj420p 8-bit full-range (~5.2-5.3 Mbit/s)",
+   "gop": "1 VPS/SPS/PPS + 1 IDR_W_RADL + TRAIL_R only",
+   "rtp_seq_gaps": 0,
+   "rtp_timestamp_missing_slots": 10,
+   "decoded_minus_rtp_aus": 0,
+   "image_cadence": "Mixed cadence: 63.46% of all transitions <0.35 codes; first 5 s behaves like 30 fps repeated pairs (49.2% <0.35, 50.5% >1.0) and later 5 s segments are more static (63.6-81.1% <0.35, 18.9-36.0% >1.0); period-2 autocorrelation remains strong (lag2 +0.96) while the activity rate slows.",
+   "global_gradient_mean_codes": 5.25,
+   "global_hf_gt0.25_fraction": 0.00565,
+   "global_hf_gt0.375_fraction": 0.00098,
+   "camera_pan_speed_1080p_px_per_s": 146.33,
+   "hud_detected": true
+  },
+  "C": {
+   "label": "day_tidemark_architecture",
+   "hevc_file": "iq008_stream/live3_clean.hevc",
+   "frames": 1193,
+   "duration_s": 19.95,
+   "rtp_fps": 59.749,
+   "transport_verdict": "VALID_CAPTURE_TRANSPORT: RTP sequence gaps=0; RTP timestamps give 1193 access units over 19.950 s (59.75 fps nominal); decoded HEVC frames=1193 equals RTP AUs; HEVC structure VPS/SPS/PPS + 1 IDR + 1192 TRAIL_R; ffmpeg decode 0 warning/error lines. Minor timestamp skips: 5 nominal 60 Hz slots absent (2-3 in first interval, 3 mid-clip; 0.42% of 1198.0 nominal slots) with no transport loss - capture-clock skips, not missing HEVC AUs.",
+   "active_resolution": [
+    2736,
+    1539
+   ],
+   "encoded_resolution": [
+    2736,
+    2064
+   ],
+   "codec": "HEVC Main yuvj420p 8-bit full-range (~5.2-5.3 Mbit/s)",
+   "gop": "1 VPS/SPS/PPS + 1 IDR_W_RADL + TRAIL_R only",
+   "rtp_seq_gaps": 0,
+   "rtp_timestamp_missing_slots": 5,
+   "decoded_minus_rtp_aus": 0,
+   "image_cadence": "Near-static scene: 94.13% of transitions <0.35 codes (frame-diff mean 0.12 codes; 5.9% >=0.35 and 1.0% >1.0); the small activity is concentrated in the first 5 s (77.3% <0.35, all 12 >1.0 transitions there) and later segments are 99.3-100% <0.35; residual even/odd parity (0.21 vs 0.03 codes) is sub-code 2-frame micro-fluctuation, not meaningful motion; treat as a static-detail reference.",
+   "global_gradient_mean_codes": 4.06,
+   "global_hf_gt0.25_fraction": 0.00781,
+   "global_hf_gt0.375_fraction": 0.0018,
+   "camera_pan_speed_1080p_px_per_s": 1.31,
+   "hud_detected": false
+  }
+ },
+ "findings": {
+  "stream_integrity": "All 3 clean HEVC files contain complete single-GOP streams: RTP seq gaps 0, decoded frames (ffprobe) 1186/1186/1193 == RTP AUs, VPS/SPS/PPS+1 IDR+1185/1185/1192 TRAIL_R, ffmpeg decode 0 warning/error-like lines. RTP timestamps ~59.42-59.75 fps with 4-8 intervals of 33-67 ms (5-10 absent nominal 60Hz slots, 0.4-0.8%; 2-3 at first interval, 3-8 mid-clip): capture-clock skips, not lost packets/AUs. No periodic IDR inside clip; any mid-GOP loss would have no intra refresh, but none detected.",
+  "frame_cadence_and_repeats": "Image content cadence is ~30 fps repeated pairs in A (49.45% transition pairs <0.35 codes, dominant period 2.0 frames, unique 30.09 fps), mixed in B (63.46% <0.35; early 5s like 30fps pairs then more static), near-static in C (94.13% <0.35; diff mean 0.12 codes; 1.0% >1.0). RTP timestamps are the stream clock (~59.4-59.75 fps), not content-update rate.",
+  "detail_profile": "Display_capture_domain detail is measurable: global gradient 7.00/5.25/4.06 codes; HF >0.25 cyc/1080p-px 1.16%/0.57%/0.78% and >0.375 0.20%/0.10%/0.18% global; ROIs show local structure: C shrubs 8.90% >0.25, B facade 2.74%, A grass 2.42%, C pavement 0.98%, A distant path 0.82%, A palms 0.55%, B road 0.55%, B vehicle 0.39%. Scene-dependent; includes capture compression.",
+  "capture_quality": "Display stream HEVC payload 5.33/5.17/5.30 Mbit/s. Block-edge ratios at bs8/16/32/64 stay <=1: e.g. bs8 0.979/0.987/0.977, no elevated block-grid signature detected. Flat-area Laplacian 1.46/1.50/0.86 codes. Luma flicker negligible (HP std 0.03-0.14 codes). These describe capture quality, not GPU output in isolation.",
+  "hud": "Clip B EINBRECHEN prompt + icons present 7.54-16.32 s (sensitive 7.51-16.36), absent by 16.45; shifts ~70px left/~38px down around 11.8-13 s. In native 1:1 crop text is legible (white fill >215 codes = 2.0% of HUD ROI during presence, gradient 4.1 mean vs 0.4-1.7 outside). No OCR score performed.",
+  "recordit_vs_display_stream": "CoreDevice display stream is clearly the superior research capture instrument: 2736x1539 active content (4.57x pixel area vs RecordIt 1280x720 active), effective Nyquist 0.7125 vs 0.3333 cyc/1080p-px, 5.17-5.33 Mbit/s HEVC payload vs ~3.1 Mbit/s RecordIt, 0.093-0.195% AC energy in 0.375-0.710 cyc/1080p-px vs 0.002-0.003% for RecordIt, no elevated 8-px block-edge ratio (0.977-0.987), exact repeated-frame visibility (A ~30 fps content in 59.4 fps stream), and a native 1:1 legible HUD prompt. Caveats: scenes/content differ between RecordIt and display-stream clips, so gradient/local-contrast means are not a same-scene quality comparison; both are SDR screen captures; display-stream color metadata is UNKNOWN (HDR_UNVERIFIED), 8-bit yuvj420p full-range; display-stream detail/capture metrics include one ~5.3 Mbit/s HEVC generation and cannot isolate 6573 GPU output; neither capture replaces 4K/HDR/pre-MetalFX references, and nothing here approves models, filters, training, builds or production changes."
+ },
+ "not_proven": [
+  "No HDR quality assessment: stream color metadata UNKNOWN, yuvj420p 8-bit full-range, HDR_UNVERIFIED; no HDR reference.",
+  "No 4K/Pre-MetalFX GPU evaluation: display stream is 2736x1539 active (~1440p-class 16:9), one HEVC generation ~5.3 Mbit/s; detail/blockiness include capture compression.",
+  "No same-scene RecordIt vs display-stream comparison: different scenes, durations, and no identical prompt; scene-dependent proxies not quality-gain evidence.",
+  "No production/training release: single_side=true, 0 accepted pairs, missing PS5 4K USB, PC OBS MKV and pre-MetalFX references.",
+  "No cause claim for timestamp gaps beyond capture-clock/encoder skips; no claim that RTP seq gap=0 alone proves no skipped frames (timestamps checked separately)."
+ ],
+ "gap_and_next_step": {
+  "stop_rule": "Per ChatGPT protocol, clip work stops here: no untargeted further recording, no builds/models/filters/training.",
+  "recommended_targeted_followups_if_requested": [
+   "night lighting / low-light vegetation (not in display-stream clips; only older RecordIt night clip and photo-mode night frame exist)",
+   "water / reflections and moving specular highlights",
+   "close-up fine natural surface/texture sequences (foliage, bark, fabric)",
+   "controlled camera pan across building facade/road markings for motion-detail reference"
+  ],
+  "requires_approval_prefix": "$deep-research Websuche "
+ },
+ "verdict_text": "IQ-AUDIT-009 audit complete. Clips A/B/C are valid IPAD_DISPLAY_STREAM display_capture_domain research references with clean RTP/HEVC transport (0 seq gaps, decoded frames = AUs, 0 decode errors), minor capture-clock skips (0.4-0.8% timestamp slots, no lost AUs), ~59.4-59.75 fps nominal stream with 2-frame repeated ~30 fps content cadence in A/mixed B/near-static C, measurable detail/HUD legibility and no elevated blockiness; RecordIt is a weaker capture (720p, 0.333 Nyquist, ~3.1 Mbit/s, duplicate-pair noise, no comparable HUD). No HDR/4K/pre-MetalFX reference, no SR/production/training approval; 6573 stays unchanged active."
+}

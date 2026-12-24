@@ -1,0 +1,51 @@
+{
+ "audit": "A56c Chroma-Phase- und Rekonstruktions-Audit (read-only, 6572, keine Code-/Pref-Aenderung)",
+ "timestamp": "2026-12-23",
+ "live_stream_truth": {
+  "source": "iPad perf.json (6572, laufender HDR-Stream), D:/a64data/chroma_audit/perf_now.json",
+  "spsHex": "420101022000000300b00000030000030096a003c0801107cadc2b92429527016a1220120800007d20001d4c03002f7bf00004bef6000a22d96878f4",
+  "perf_fields": {"spsW": 1920, "spsH": 1088, "spsBit": 10, "spsId": 0, "spsChg": 1, "vuiOK": 1, "vuiSig": 1, "vuiFull": 0, "vuiColDesc": 1, "vuiPrim": 9, "vuiXfer": 16, "vuiMat": 9, "hdrLin": 1, "linActive": 1, "scalerMode": 1, "rcasMode": 0},
+  "prefs_6572": {"px.chromaBilateral": true, "px.tempJitter": false, "px.tempScaler": true, "px.a61Minimal": true, "px.hdrLinear": true}
+ },
+ "sps_parse": {
+  "nal_unit_type": 33,
+  "profile": "Main 10 (general_profile_idc=2)",
+  "level_idc": 150,
+  "chroma_format_idc": 1,
+  "chroma_format": "4:2:0",
+  "pic_width_in_luma_samples": 1920,
+  "pic_height_in_luma_samples": 1088,
+  "conformance_window": {"left": 0, "right": 0, "top": 0, "bottom": 4, "note": "4 * 2 (SubHeightC=2) = 8 luma rows -> sichtbar 1920x1080"},
+  "bit_depth_luma_minus8": 2,
+  "bit_depth_chroma_minus8": 2,
+  "vui_present": true,
+  "video_full_range_flag": 0,
+  "colour_primaries": 9,
+  "transfer_characteristics": 16,
+  "matrix_coeffs": 9,
+  "chroma_loc_info_present_flag": 0,
+  "inferred_chroma_sample_loc_type_top_field": 0,
+  "inferred_chroma_sample_loc_type_bottom_field": 0,
+  "semantics": "H.265: chroma_loc_info_present_flag=0 -> chroma_sample_loc_type = 0 (Left). Fuer 4:2:0: horizontal co-sited mit even luma column (x=2i), vertikal mittig zwischen luma rows 2j/2j+1 (y=2j+0.5)."
+ },
+ "renderer_facts_6572": {
+  "file": "ios/Pylux/Bridge/VideoDecoder.m",
+  "yuv_shader": "px_yuv_to_rgba_lin (ca. Zeile 2073-2140)",
+  "texY": "R16Unorm, 1920x1080 (plane 0)",
+  "texC": "RG16Unorm, 960x540 (plane 1), bilinear sampler normalized/clamp_to_edge",
+  "uv_formula": "uv = (float2(gid) + 0.5 - jit) / float2(size) mit size=(1920,1080)",
+  "jit": "0: px.tempJitter=false -> jitEarly=(0,0); tempJitter wuerde nur mit tempScaler aktivem Pfad greifen",
+  "chroma_mode": "px.chromaBilateral=true -> chromaMode=1 (5-Tap-Zweig)",
+  "bilateral_taps": "4 diagonale Taps bei +/-(0.25/960, 0.25/540) normiert (= +/-(0.25 chroma texel, 0.25 chroma texel)); kein zentraler Tap; in flaechigen Bereichen (gleiche Gewichte) ergibt die 4-Tap-Mischung exakt den bilinearen Sample am Zentrum",
+  "bilateral_weight": "w = exp(-((Y_tap - Y_center)^2)/0.0015), Y in P010-normierten Einheiten (code/1023.984375)",
+  "sampling_grid_assumption": "Durch uv=(gx+0.5)/W, (gy+0.5)/H wird texC bei texel-center-Koordinate (gx/2 - 0.25, gy/2 - 0.25) bilinear abgetastet. Das entspricht Chroma-Sample-Position x=2i+0.5 (horizontal zwischen luma 2i/2i+1) und y=2j+0.5 (vertikal mittig) => Annahme 'Center'-Siting (Type 1) horizontal.",
+  "chroma_location_metadata": "App liest/setzt nirgends kCVImageBufferChromaLocationTopFieldKey / chroma_sample_loc_type; SPS-Parser 6474 parst VUI nur bis colour_description und liest chroma_loc_info nicht.",
+  "vertical_alignment": "vertikal stimmt die Annahme (y=2j+0.5) mit dem tatsaechlichen Type-0-Siting ueberein -> kein vertikaler Phasenfehler.",
+  "horizontal_mismatch": "tatsaechlich Type 0 (Left): Chroma texel i liegt bei luma x=2i (normiert (2i+0.5)/W), Sampler interpretiert ihn aber bei (2i+1)/W. Fehler = 0.5/W normiert = 0.25 chroma texel = 0.5 luma px horizontal. Korrektur ware Samplekoordinate +0.5 luma px in +x (bzw. chroma texel x +0.25)."
+ },
+ "open_items_before_decision": [
+  "Offline-Referenzvergleich (decodiertes P010 -> 4:4:4-Referenz mit korrekter Sample-Position + PQ/BT.2020-Dekodierung)",
+  "Metriken: Chroma-PSNR/MAE, 10-90%-Kantenbreite, Farbsaum/Overshoot, RGB-Differenz, 1:1-Crops",
+  "Erst danach Entscheidung GO (Shader-Korrektur im bestehenden Pass) oder NO-GO (kein sichtbarer Gewinn)"
+ ]
+}

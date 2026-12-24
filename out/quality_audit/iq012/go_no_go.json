@@ -1,0 +1,28 @@
+{
+ "audit": "IQ-AUDIT-012",
+ "title": "Pre-VideoToolbox Frame Provenance (read-only)",
+ "status": "COMPLETE",
+ "decision": "PRE_VT_HANDOFF_EXISTS_IN_MEMORY_NO_EXISTING_DUMP",
+ "methods": "read-only static source audit of lib/ + ios/ + gui/ at commit 80f8918; no device interaction, no code change, no build, no preferences",
+ "findings": {
+  "ios_pre_vt_handoff": "raw complete Annex-B HEVC AU available at lib/src/videoreceiver.c:220-222 -> PyluxVideoDecoderVideoSampleCallback/feedSample VideoDecoder.m:13680/13783 before VTDecompressionSessionDecodeFrame line13769",
+  "existing_ios_dump": "none found; liveSnapshot/PXCaptureSrcMeta/post-VT only; streamDiag metadata only; feedSample logs size/lost only",
+  "metadata_gaps": "frame_index exists in receiver but not passed to callback; original PTS not passed; iOS assigns host-clock PTS at feedSample line13754",
+  "desktop_chiaki": "source callbacks exist in lib/src/videoreceiver.c, ffmpegdecoder.c, pidecoder.c and gui/src/streamsession.cpp lines485/489; no prebuilt desktop binary in working tree; callback gets complete AU before FFmpeg avcodec_send_packet line128; capture wrapper/build needed",
+  "network_capture": "NO-GO first pass (Takion/ChiakiGKCrypt encrypted; no key export)"
+ },
+ "gates": {
+  "audit_complete": true,
+  "read_only_analysis_allowed": true,
+  "production_training_approved": false,
+  "model_training_approved": false,
+  "build_install_runtime_change_approved": false,
+  "new_capture_approved": false,
+  "hdr_quality_evaluation_allowed": false,
+  "ipad_pipeline_evaluation_allowed": false,
+  "sdr_proxy_sr_evaluation_allowed": false,
+  "hdr_proxy_sr_evaluation_allowed": false
+ },
+ "next_step_recommendation": "No upstream attribution possible with existing no-change path. If continuing toward the missing technical lever, seek separate explicit approval for the smallest pre-VT HEVC AU diagnostic capture (opt-in default off) or a desktop Chiaki reference wrapper; do not touch 6573 shipping/shaders/render; no training/audits without new lever.",
+ "shipping_baseline": "6573 unchanged active; no code/build/pref/training change"
+}

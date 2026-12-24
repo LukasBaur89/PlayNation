@@ -1,0 +1,94 @@
+{
+ "name": "A64ResidualV1",
+ "input": [
+  1,
+  5,
+  540,
+  960
+ ],
+ "output": [
+  1,
+  5,
+  540,
+  960
+ ],
+ "channels": 24,
+ "params_total": 28229,
+ "macs_total": 14556672000,
+ "gops_total": 29.11,
+ "pixels": 518400,
+ "res_scale": 0.12,
+ "gops_ratio_vs_v0": 0.456,
+ "layers": [
+  {
+   "layer": "conv0",
+   "in": 5,
+   "out": 24,
+   "k": 3,
+   "params": 1104,
+   "mac_per_px": 1080,
+   "macs": 559872000,
+   "gops": 1.12
+  },
+  {
+   "layer": "conv1",
+   "in": 24,
+   "out": 24,
+   "k": 3,
+   "params": 5208,
+   "mac_per_px": 5184,
+   "macs": 2687385600,
+   "gops": 5.375
+  },
+  {
+   "layer": "conv2",
+   "in": 24,
+   "out": 24,
+   "k": 3,
+   "params": 5208,
+   "mac_per_px": 5184,
+   "macs": 2687385600,
+   "gops": 5.375
+  },
+  {
+   "layer": "conv3",
+   "in": 24,
+   "out": 24,
+   "k": 3,
+   "params": 5208,
+   "mac_per_px": 5184,
+   "macs": 2687385600,
+   "gops": 5.375
+  },
+  {
+   "layer": "conv4",
+   "in": 24,
+   "out": 24,
+   "k": 3,
+   "params": 5208,
+   "mac_per_px": 5184,
+   "macs": 2687385600,
+   "gops": 5.375
+  },
+  {
+   "layer": "conv5",
+   "in": 24,
+   "out": 24,
+   "k": 3,
+   "params": 5208,
+   "mac_per_px": 5184,
+   "macs": 2687385600,
+   "gops": 5.375
+  },
+  {
+   "layer": "tail",
+   "in": 24,
+   "out": 5,
+   "k": 3,
+   "params": 1085,
+   "mac_per_px": 1080,
+   "macs": 559872000,
+   "gops": 1.12
+  }
+ ]
+}

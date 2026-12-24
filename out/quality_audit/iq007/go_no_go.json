@@ -1,0 +1,218 @@
+{
+ "audit": "IQ-AUDIT-007",
+ "edge_audit": "EDGE-001",
+ "generated": "2026-12-24 19:07:38",
+ "baseline_app": "6573 unchanged and active; no build, no install, no Swift/Metal/CoreML change, no training on real data",
+ "edge_001": {
+  "status": "RESOLVED \u2014 intentional shipping store edge blend, not a defect",
+  "root_cause": "px_store_p010_neutral (and luma/chroma split variants) edges: for x in 0..11 and x>W-13 the store blends border pixels toward clamped interior column 12 / W-13 with weight x/12 or (W-1-x)/12 (patch 6449). final16.raw is the pre-store dump; P010 is post-store. Initial IQ-006 model omitted this blend and therefore saw border differences.",
+  "not_a_bug_in": [
+   "pitch/stride (final16 pitch 21856 = 2732*8; P010 pitch 5504 bytes, 20 zero padding samples, left-aligned)",
+   "final16 dump size/layout",
+   "coordinate convention/row order (global shift tests fail)",
+   "RGB->Y/CbCr conversion (exact model matches everywhere)"
+  ],
+  "verification": {
+   "simple_model_without_edge_blend": {
+    "full": {
+     "n": 4199084,
+     "mae": 0.4470880925655365,
+     "p95": 0.6873779296875,
+     "p99": 1.7992324829101562,
+     "max": 352.7591857910156,
+     "frac_gt1": 0.01448196797206248,
+     "frac_gt2": 0.006340668583910206
+    },
+    "interior_x16_2715": {
+     "n": 4149900,
+     "mae": 0.3018670380115509,
+     "p95": 0.67401123046875,
+     "p99": 0.845489501953125,
+     "max": 2.2830581665039062,
+     "frac_gt1": 0.008615147352948264,
+     "frac_gt2": 0.0014140099761440034
+    },
+    "edge_columns_0_11_and_2720_2731": {
+     "n": 49184,
+     "mae": 12.700113296508789,
+     "p95": 70.6936264038086,
+     "p99": 163.9189910888672,
+     "max": 352.7591857910156,
+     "frac_gt1": 0.5094949577098243,
+     "frac_gt2": 0.4220274886141835
+    }
+   },
+   "exact_store_model_with_edge_blend": {
+    "Y": {
+     "full": {
+      "n": 4199084,
+      "mae": 0.29108816385269165,
+      "p95": 0.6612548828125,
+      "p99": 0.7709503173828125,
+      "max": 0.9286727905273438,
+      "frac_gt1": 0.0,
+      "frac_gt2": 0.0
+     },
+     "interior_x16_2715": {
+      "n": 4149900,
+      "mae": 0.2911214828491211,
+      "p95": 0.66119384765625,
+      "p99": 0.7705841064453125,
+      "max": 0.9286727905273438,
+      "frac_gt1": 0.0,
+      "frac_gt2": 0.0
+     },
+     "edge_columns_0_11_and_2720_2731": {
+      "n": 49184,
+      "mae": 0.28827497363090515,
+      "p95": 0.66741943359375,
+      "p99": 0.7989623546600342,
+      "max": 0.91424560546875,
+      "frac_gt1": 0.0,
+      "frac_gt2": 0.0
+     },
+     "per_column_mae_cols_0_to_15": [
+      0.3,
+      0.29,
+      0.299,
+      0.308,
+      0.302,
+      0.3,
+      0.311,
+      0.317,
+      0.312,
+      0.313,
+      0.302,
+      0.304,
+      0.3,
+      0.32,
+      0.303,
+      0.304
+     ],
+     "per_column_mae_cols_last_16": [
+      0.272,
+      0.273,
+      0.276,
+      0.264,
+      0.274,
+      0.285,
+      0.269,
+      0.262,
+      0.272,
+      0.275,
+      0.276,
+      0.263,
+      0.277,
+      0.289,
+      0.251,
+      0.264
+     ]
+    },
+    "Cb": {
+     "n": 1050454,
+     "mae": 0.3145863711833954,
+     "p95": 0.49261474609375,
+     "p99": 0.50732421875,
+     "max": 0.5760498046875,
+     "frac_gt1": 0.0,
+     "frac_gt2": 0.0
+    },
+    "Cr": {
+     "n": 1050454,
+     "mae": 0.3495303690433502,
+     "p95": 0.49383544921875,
+     "p99": 0.50103759765625,
+     "max": 0.5421142578125,
+     "frac_gt1": 0.0,
+     "frac_gt2": 0.0
+    }
+   },
+   "pitch_layout_checks": {
+    "final16_raw_bytes": 33592672,
+    "final16_expected_bytes": 33592672,
+    "final16_pitch": 21856,
+    "final16_expected_pitch": 21856,
+    "final16_pitch_aligned_256": 96,
+    "shotY_bytes": 8459648,
+    "shotY_expected_bytes": 8459648,
+    "shotY_pitch": 5504,
+    "shotY_row_samples": 2752,
+    "shotY_visible_width": 2732,
+    "shotY_padding_samples_per_row": 20,
+    "shotY_padding_all_zero": true,
+    "shotC_bytes": 4232576,
+    "shotC_expected_bytes": 4232576,
+    "shotC_rows": 769,
+    "shotC_row_samples": 2752,
+    "shotC_padding_samples_per_row": 20,
+    "shotC_padding_all_zero": true,
+    "x420_biplanar_layout_assumption": "Y plane uint16 rows pitch 5504 bytes; C plane uint16 rows interleaved Cb,Cr (even=Cb, odd=Cr)"
+   },
+   "edge_example_check": {
+    "col0_shot_vs_pred_col12_mae": 0.3009071350097656,
+    "col2731_shot_vs_pred_col2719_mae": 0.2641535997390747,
+    "col2731_shot_vs_pred_col2731_mae": 49.20183563232422
+   }
+  },
+  "shipping_effect": "Outer 12 horizontal pixel columns of the P010 output intentionally cross-fade toward interior; not visible in central area; no app change requested.",
+  "app_change": "NONE"
+ },
+ "iq007_framework": {
+  "status": "GO \u2014 tools implemented & synthetic-validated offline; ready for first proper PS5-4K-reference + PC-Remote-Play pair",
+  "tools": [
+   "tools/quality_capture/evaluate_pair.py",
+   "color_normalize.py",
+   "compare_detail.py",
+   "compare_temporal.py",
+   "edge_forensics.py"
+  ],
+  "synthetic_validation": {
+   "all_pass": true,
+   "unit_checks_all_pass": true,
+   "evaluation_checks_all_pass": true,
+   "purpose": "synthetic tool verification only; no real quality gain is claimed"
+  },
+  "lpips_rule": "LPIPS is null/NOT_MEASURED unless a real backend is executed; no proxy is ever labelled LPIPS",
+  "release_flags": {
+   "sdr_proxy_sr_evaluation_allowed": {
+    "approved_if": "probe_ok AND sync_ok AND geometry_ok AND both sources SDR (known transfer/primaries) AND origin=pc_proxy",
+    "meaning": "SDR proxy-SR evaluation/research; no HDR claims, NOT production approval"
+   },
+   "hdr_proxy_sr_evaluation_allowed": {
+    "approved_if": "probe_ok AND sync_ok AND geometry_ok AND both sources PQ+BT.2020+>=10bit AND origin=pc_proxy",
+    "meaning": "HDR proxy-SR evaluation/research; NOT production approval"
+   },
+   "hdr_quality_evaluation_allowed": {
+    "approved_if": "hdr_proxy_sr_evaluation_allowed AND matching HDR primaries AND known colour ranges on both files",
+    "meaning": "HDR quality evaluation with reliable HDR reference and luminance normalization"
+   },
+   "ipad_pipeline_evaluation_allowed": {
+    "approved_if": "probe_ok AND sync_ok AND geometry_ok AND origin in (ipad_pre_metalfx, ipad_original) AND non-mixed known colour domain (SDR_BOTH or HDR_BOTH)",
+    "meaning": "evaluate actual iPad input pipeline using original pre-MetalFX frames"
+   },
+   "production_training_approved": {
+    "approved_if": "status=VALID_PAIR (origin=ipad_original + HDR verified both) AND sync_ok AND geometry_ok AND explicit --production-approval",
+    "meaning": "production model training release; never automatic, never implied by proxy results"
+   },
+   "mixed_sdr_hdr": "A mixed SDR/HDR pair is never a valid HDR pair: all proxy/quality/training flags false; metrics diagnostic only"
+  },
+  "revision_note": "Release logic revised by IQ-AUDIT-008: SDR and HDR proxy evaluation separated (sdr_proxy_sr_evaluation_allowed / hdr_proxy_sr_evaluation_allowed / hdr_quality_evaluation_allowed / ipad_pipeline_evaluation_allowed / production_training_approved). See out/quality_audit/iq008/regression_results.json."
+ },
+ "current_data_state": {
+  "accepted_pairs": 0,
+  "real_pair_evaluations_run": 0,
+  "note": "Available GTA-6 Photo-Mode frame and RecordIt clips remain single-side only (HDR_UNVERIFIED); evaluate_pair.py has not been run on a real pair yet"
+ },
+ "next_step": {
+  "required_input": "Two original files per scene: PS5 4K manual gameplay recording (USB export, unmodified) + Windows PC PS Remote Play captured with OBS (MKV, 1920x1080 60fps, no scaling, HEVC Main10/P010 only if source truly HDR, else SDR labelled). No RecordIt/iPad screen recordings/screenshots as pair substitutes.",
+  "after_capture": "Run tools/quality_capture/validate_capture.py (IQ-005) and tools/quality_capture/evaluate_pair.py --origin pc_proxy --ref ... --cap ... --out ...; if status PROXY_ONLY + stage_proxy_sr_evaluation approved -> proxy-SR evaluation may begin; production training stays locked until VALID_PAIR (approved iPad pre-MetalFX frames) + explicit approval."
+ },
+ "decisions": {
+  "EDGE-001": "RESOLVED (no open border bug; intentional 12-px edge blend in store, reproduced <1 code)",
+  "IQ-AUDIT-007": "GO completed",
+  "further_unaimed_captures": "NO-GO",
+  "new_training": "LOCKED",
+  "6573": "UNCHANGED ACTIVE",
+  "build_install": "NOT APPROVED"
+ }
+}

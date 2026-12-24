@@ -1,0 +1,138 @@
+{
+ "simulator": "A64.7e offline profile simulator (no encode/export/training)",
+ "profile_version": "1.0-frozen",
+ "model": {
+  "name": "A64ResidualV1",
+  "channels": 24,
+  "params": 28229,
+  "gops": 29.11,
+  "status": "frozen; no C=20; no training on this dataset yet"
+ },
+ "addendum": {
+  "output_shape": [
+   1,
+   5,
+   540,
+   960
+  ],
+  "delta_logits": 4,
+  "mask_logits": 1,
+  "effective_correction": "sigmoid(m) * (0.12 * tanh(delta))",
+  "equivalent_export": "ch0..3=0.12*tanh(delta); ch4=sigmoid(m)",
+  "addendum_present": true
+ },
+ "manifest_validation": {
+  "required_fields": 20,
+  "missing_required": [],
+  "passed": true
+ },
+ "schedule_measured_span": {
+  "duration_s": 39.498,
+  "decode_fps": 59.92,
+  "uniq_fps": 29.96,
+  "decode_count": 2366,
+  "uniq_count": 1183,
+  "decode_times_head": [
+   0.0,
+   0.016689,
+   0.033378
+  ],
+  "decode_times_tail": [
+   39.452603,
+   39.469292
+  ],
+  "unique_times_head": [
+   0.0,
+   0.033378,
+   0.066756
+  ],
+  "unique_times_tail": [
+   39.419226,
+   39.452603
+  ],
+  "rule": "separate event schedules; upstream unique-ID/decimation logic required; no hardcoded every-second-frame rule",
+  "timestamp_source": "host_clock_synthetic",
+  "original_pts_dts_available": false,
+  "network_simulation": "not derived from AU payload rate"
+ },
+ "schedule_short_test": {
+  "duration_s": 2.0,
+  "decode_fps": 59.92,
+  "uniq_fps": 29.96,
+  "decode_count": 119,
+  "uniq_count": 59,
+  "decode_times_head": [
+   0.0,
+   0.016689,
+   0.033378
+  ],
+  "decode_times_tail": [
+   1.952603,
+   1.969292
+  ],
+  "unique_times_head": [
+   0.0,
+   0.033378,
+   0.066756
+  ],
+  "unique_times_tail": [
+   1.902537,
+   1.935915
+  ],
+  "rule": "separate event schedules; upstream unique-ID/decimation logic required; no hardcoded every-second-frame rule",
+  "timestamp_source": "host_clock_synthetic",
+  "original_pts_dts_available": false,
+  "network_simulation": "not derived from AU payload rate"
+ },
+ "encode_template": {
+  "note": "argument template only; x265 ABR target is an approximation, measured AU rate is validated separately",
+  "ffmpeg": [
+   "ffmpeg",
+   "-f",
+   "rawvideo",
+   "-pix_fmt",
+   "yuv420p10le",
+   "-s",
+   "1920x1080",
+   "-r",
+   "59.92",
+   "-color_primaries",
+   "bt2020",
+   "-color_trc",
+   "smpte2084",
+   "-colorspace",
+   "bt2020nc",
+   "-color_range",
+   "tv",
+   "-i",
+   "<stream.yuv>",
+   "-c:v",
+   "libx265",
+   "-preset",
+   "medium",
+   "-pix_fmt",
+   "yuv420p10le",
+   "-b:v",
+   "8961300",
+   "-x265-params",
+   "keyint=1850:min-keyint=1850:bframes=4:b-adapt=2:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=limited:profile=main10",
+   "<out.hevc>"
+  ],
+  "coded_width": 1920,
+  "coded_height_padded": 1088,
+  "keyint_observed_frames": 1850,
+  "keyframe_rule": "observed distance between 2 IRAPs; not guaranteed constant GOP length",
+  "bitrate_validation_targets_mbps": {
+   "avg_au_payload": 8.9613,
+   "p95_1s_window": 18.9295,
+   "definition": "Access-Unit bytes (Annex-B incl. parameter NALs) in feedSample / monotone host arrival time; 1-s window P95 over 40 windows; NOT network wire rate"
+  },
+  "x265_params": "keyint=1850:min-keyint=1850:bframes=4:b-adapt=2:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=limited:profile=main10"
+ },
+ "limitations": [
+  "GOP 1850 is an observed distance between 2 IRAP keyframes, not a guaranteed constant GOP length",
+  "8.96/18.93 Mbps are Access-Unit payload rates, not confirmed network wire bitrates; do not derive jitter/loss simulation",
+  "Original PS5 PTS/DTS are unavailable in Chiaki video callback; stored timestamps are synthetic Host-Clock PTS",
+  "59.92 decode/output fps and 29.96 uniqProc fps must be modeled separately; do not assume 60 model inferences/s"
+ ]
+}

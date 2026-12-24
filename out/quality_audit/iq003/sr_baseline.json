@@ -1,0 +1,224 @@
+{
+ "audit": "IQ-AUDIT-003",
+ "branch": "Single-frame neural SR feasibility (RFDN-lite, 1080p -> 2732x1537, residual + confidence)",
+ "model": {
+  "architecture": "RFDN-lite: head Conv3x3 1->24; 6 residual blocks (DW3x3 24ch + PW1x1 24ch); pre-tail DW3x3; bilinear feature upsample to 2732x1537; tail Conv3x3 24->2 (residual tanh*0.10 + confidence sigmoid)",
+  "params": 5954,
+  "receptive_field_input_px": ">=17 (head 3 + 6*2 + pre-tail 2 + tail ~1.4 target px)",
+  "mac_per_input_px_approx": 6058.8,
+  "gflops_per_1080p_frame_approx": 25.1,
+  "base": "Lanczos-3 upsample of degraded 1080p luma (identity-start residual)",
+  "training": {
+   "steps_run": 1500,
+   "max_steps_planned": 12000,
+   "batch": 16,
+   "input_crop": 192,
+   "target_crop": 273,
+   "optimizer": "Adam lr 5e-4 cosine -> 5e-5",
+   "eval_every": 500,
+   "early_stopping_evals_without_improvement": 4,
+   "loss": "1.00 Charbonnier + 0.10 multi-scale gradient (scales 1,2,4) + 0.02 halo (local min/max 7x7 overshoot) + 0.02 LPIPS-proxy (multi-scale Laplacian L1)",
+   "lpips_note": "real LPIPS not available offline (no lpips package / pretrained VGG weights, no network install); a normalized Laplacian perceptual proxy is used instead - LPIPS gate remains NOT MEASURED",
+   "best_step": 500,
+   "best_val_psnr_gain_db": -0.04616038004557055,
+   "history": [
+    {
+     "step": 500,
+     "val_psnr_base": 47.074062983194985,
+     "val_psnr_out": 47.027902603149414,
+     "psnr_gain": -0.04616038004557055,
+     "hf_err_ratio": 1.0003732409791957,
+     "mae_base": 2.7049843072891235,
+     "mae_out": 2.7246166467666626,
+     "conf_mean": 0.9106034338474274,
+     "grad_base": 0.9268962051715541,
+     "grad_out": 0.9139236621963923,
+     "loss": 0.014445695094764233,
+     "elapsed_s": 290.8185634613037
+    },
+    {
+     "step": 1000,
+     "val_psnr_base": 47.074062983194985,
+     "val_psnr_out": 47.013357162475586,
+     "psnr_gain": -0.06070582071939867,
+     "hf_err_ratio": 0.9895758859024193,
+     "mae_base": 2.7049843072891235,
+     "mae_out": 2.7313677072525024,
+     "conf_mean": 0.9486178159713745,
+     "grad_base": 0.9268962051715541,
+     "grad_out": 0.9147477885151893,
+     "loss": 0.013263055123388767,
+     "elapsed_s": 633.2203052043915
+    },
+    {
+     "step": 1500,
+     "val_psnr_base": 47.074062983194985,
+     "val_psnr_out": 47.00792630513509,
+     "psnr_gain": -0.0661366780598911,
+     "hf_err_ratio": 0.9778902998332767,
+     "mae_base": 2.7049843072891235,
+     "mae_out": 2.742445429166158,
+     "conf_mean": 0.9665398995081583,
+     "grad_base": 0.9268962051715541,
+     "grad_out": 0.9168253021077902,
+     "loss": 0.012890479527413845,
+     "elapsed_s": 921.1932711601257
+    }
+   ],
+   "data_split": {
+    "train": [
+     "Bonfire",
+     "Chasing4",
+     "CourtYard",
+     "Furniture",
+     "football1",
+     "firework"
+    ],
+    "val": [
+     "Daylight1"
+    ],
+    "test": [
+     "Flowers",
+     "Porsche"
+    ]
+   }
+  }
+ },
+ "val": {
+  "Daylight1": {
+   "psnr_base": 46.963622411092125,
+   "psnr_out": 46.91613260904948,
+   "mae_base": 2.7237892945607505,
+   "mae_out": 2.7442429661750793,
+   "grad_base": 0.9253313329988816,
+   "grad_out": 0.9125778622467481,
+   "conf_mean": 0.9105062534411749,
+   "resid_abs_mean_codes": 0.23139571025967598,
+   "hf_target_rms_codes": 2.1217345595359802,
+   "hf_err_base_codes": 0.8719233572483063,
+   "hf_err_out_codes": 0.8723125457763672,
+   "hf_err_ratio": 1.0004484600349686,
+   "hf_err_base_rel_target": 0.41107012821023187,
+   "halo_base_p95": 0.9477259516716003,
+   "halo_out_p95": 0.9517160703738531,
+   "halo_base_mean": 0.10599233334263165,
+   "halo_out_mean": 0.11479041911661625,
+   "n_frames": 12,
+   "hf_err_reduction_pct": -0.044846003496856746,
+   "flicker_err_vs_tgt_base": 3.7902195236899634,
+   "flicker_err_vs_tgt_out": 3.8001345070925625,
+   "flicker_motion_ref": 21.15988644686612,
+   "flicker_ratio_out_over_base": 1.0026159390875984
+  }
+ },
+ "test": {
+  "Flowers": {
+   "psnr_base": 44.64032109578451,
+   "psnr_out": 44.56431770324707,
+   "mae_base": 4.187679032484691,
+   "mae_out": 4.204339146614075,
+   "grad_base": 0.9168196979121678,
+   "grad_out": 0.902819413481735,
+   "conf_mean": 0.9133761525154114,
+   "resid_abs_mean_codes": 0.4443819771210353,
+   "hf_target_rms_codes": 2.8295440872510276,
+   "hf_err_base_codes": 2.2433399160703025,
+   "hf_err_out_codes": 2.2436217665672302,
+   "hf_err_ratio": 1.000124779640842,
+   "hf_err_base_rel_target": 0.7927697174378631,
+   "halo_base_p95": 0.0,
+   "halo_out_p95": 0.0,
+   "halo_base_mean": 0.025108574113498133,
+   "halo_out_mean": 0.02227008924819529,
+   "n_frames": 12,
+   "hf_err_reduction_pct": -0.012477964084189885,
+   "flicker_err_vs_tgt_base": 5.1502250758084385,
+   "flicker_err_vs_tgt_out": 5.1570563749833545,
+   "flicker_motion_ref": 13.446730613708496,
+   "flicker_ratio_out_over_base": 1.001326407889823
+  },
+  "Porsche": {
+   "psnr_base": 48.523875872294106,
+   "psnr_out": 48.34267075856527,
+   "mae_base": 2.432298163572947,
+   "mae_out": 2.4590651790301004,
+   "grad_base": 0.8662690657475139,
+   "grad_out": 0.8489806518102213,
+   "conf_mean": 0.902979756395022,
+   "resid_abs_mean_codes": 0.30676892896493274,
+   "hf_target_rms_codes": 2.6809081633885703,
+   "hf_err_base_codes": 2.0599243541558585,
+   "hf_err_out_codes": 2.0606542428334556,
+   "hf_err_ratio": 1.0003567033427558,
+   "hf_err_base_rel_target": 0.7695301498972285,
+   "halo_base_p95": 0.0,
+   "halo_out_p95": 0.00029152631759643555,
+   "halo_base_mean": 0.01976609610331555,
+   "halo_out_mean": 0.015298158085594574,
+   "n_frames": 12,
+   "hf_err_reduction_pct": -0.03567033427558375,
+   "flicker_err_vs_tgt_base": 3.45904710076072,
+   "flicker_err_vs_tgt_out": 3.4888968901200728,
+   "flicker_motion_ref": 23.721161408857867,
+   "flicker_ratio_out_over_base": 1.0086294833489802
+  }
+ },
+ "hud_test": {
+  "Flowers": {
+   "hud_pixels_target": 18824,
+   "hud_wmae_base_codes": 45.162025451660156,
+   "hud_wmae_out_codes": 45.31416702270508,
+   "hud_wmae_base_vs_clean_target_codes": 266.2880554199219,
+   "hud_wmae_out_vs_clean_target_codes": 263.6563415527344,
+   "hud_conf_mean": 0.9425562620162964,
+   "hud_resid_abs_mean_codes": 2.9973244667053223
+  },
+  "Porsche": {
+   "hud_pixels_target": 18824,
+   "hud_wmae_base_codes": 63.42526626586914,
+   "hud_wmae_out_codes": 63.66877746582031,
+   "hud_wmae_base_vs_clean_target_codes": 374.7623596191406,
+   "hud_wmae_out_vs_clean_target_codes": 371.2213439941406,
+   "hud_conf_mean": 0.9412673711776733,
+   "hud_resid_abs_mean_codes": 4.059853553771973
+  }
+ },
+ "gates_test": {
+  "psnr_gain_db_test_mean": -0.12860425313313684,
+  "psnr_gain_db_test_per_clip": {
+   "Flowers": -0.07600339253743726,
+   "Porsche": -0.1812051137288364
+  },
+  "psnr_gate_min_plus_0.20_db": false,
+  "hf_err_ratio_test_mean": 1.0002407414917989,
+  "hf_err_reduction_pct_test_mean": -0.024074149179886817,
+  "hf_gate_min_10pct_reduction": false,
+  "lpips_gate_min_3pct_improvement": "NOT_MEASURED (offline LPIPS proxy only)",
+  "halo_p95_test_base": 0.0,
+  "halo_p95_test_out": 0.00014576315879821777,
+  "halo_gate_no_worse": false,
+  "flicker_ratio_test_mean": 1.0049779456194017,
+  "flicker_gate_not_worse": false,
+  "hud_gate_no_visible_falsification": {
+   "Flowers": {
+    "hud_wmae_base_codes": 45.162025451660156,
+    "hud_wmae_out_codes": 45.31416702270508,
+    "hud_resid_abs_mean_codes": 2.9973244667053223,
+    "hud_conf_mean": 0.9425562620162964,
+    "no_strong_alteration": true
+   },
+   "Porsche": {
+    "hud_wmae_base_codes": 63.42526626586914,
+    "hud_wmae_out_codes": 63.66877746582031,
+    "hud_resid_abs_mean_codes": 4.059853553771973,
+    "hud_conf_mean": 0.9412673711776733,
+    "no_strong_alteration": true
+   }
+  }
+ },
+ "performance_gate_projection": {
+  "target": "CoreML P95 <= 6 ms per unique frame; total P95 <= 12 ms; P99 <= 16.7 ms",
+  "offline_projection_only": true,
+  "projection": "~25.1 GFLOPs/frame at 1080p input (C=24, 6 blocks, 24->2 tail at 2732x1537) is in the same order as the failed A64 V2 (~29 GFLOPs -> 13.7 ms P50 CoreML/ANE on M1). Likely >6 ms P95; model compression/reduction (C=16, 540p feature domain, fewer blocks) or CoreML measurement needed before any preview build."
+ }
+}

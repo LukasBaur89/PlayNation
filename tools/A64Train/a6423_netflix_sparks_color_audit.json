@@ -1,0 +1,590 @@
+{
+ "source": "netflix_sparks",
+ "group_id": "netflix_sparks",
+ "combo": "A64.23 60-frame combo = 5 windows x 12, interleaved order (k outer, window inner)",
+ "windows": [
+  6000,
+  7500,
+  4500,
+  9000,
+  10500
+ ],
+ "stride": 1,
+ "fps": 25.0,
+ "frame_order_source_frames": [
+  6000,
+  7500,
+  4500,
+  9000,
+  10500,
+  6001,
+  7501,
+  4501,
+  9001,
+  10501,
+  6002,
+  7502,
+  4502,
+  9002,
+  10502,
+  6003,
+  7503,
+  4503,
+  9003,
+  10503,
+  6004,
+  7504,
+  4504,
+  9004,
+  10504,
+  6005,
+  7505,
+  4505,
+  9005,
+  10505,
+  6006,
+  7506,
+  4506,
+  9006,
+  10506,
+  6007,
+  7507,
+  4507,
+  9007,
+  10507,
+  6008,
+  7508,
+  4508,
+  9008,
+  10508,
+  6009,
+  7509,
+  4509,
+  9009,
+  10509,
+  6010,
+  7510,
+  4510,
+  9010,
+  10510,
+  6011,
+  7511,
+  4511,
+  9011,
+  10511
+ ],
+ "conversion": "center crop 4096->3840",
+ "frame_stats": {
+  "min": 0.0016632333863526583,
+  "max": 0.7518272399902344,
+  "frac0_max": 0.0,
+  "frac1_max": 0.0,
+  "per_frame_mean": [
+   0.39523,
+   0.30957,
+   0.30645,
+   0.38139,
+   0.32265,
+   0.39627,
+   0.3127,
+   0.30617,
+   0.38122,
+   0.32261,
+   0.39258,
+   0.31892,
+   0.30604,
+   0.38106,
+   0.32262,
+   0.39269,
+   0.3172,
+   0.30598,
+   0.38093,
+   0.32265,
+   0.3924,
+   0.3172,
+   0.30592,
+   0.38082,
+   0.32272,
+   0.3978,
+   0.31648,
+   0.30583,
+   0.38072,
+   0.32278,
+   0.40179,
+   0.31526,
+   0.30575,
+   0.3806,
+   0.32275,
+   0.40962,
+   0.31363,
+   0.30575,
+   0.38045,
+   0.32272,
+   0.41025,
+   0.31234,
+   0.30571,
+   0.38024,
+   0.32273,
+   0.42474,
+   0.31201,
+   0.30568,
+   0.38006,
+   0.32276,
+   0.43447,
+   0.31232,
+   0.30566,
+   0.37987,
+   0.32302,
+   0.419,
+   0.31307,
+   0.30576,
+   0.37967,
+   0.32311
+  ],
+  "clamp_neg_px": 0,
+  "clamp_hi_px": 0,
+  "total_px": 0,
+  "mean": 0.3458064685265223,
+  "combo_luma_diffs_first": [
+   0.19237,
+   0.13948,
+   0.15511,
+   0.13383,
+   0.19882,
+   0.19034,
+   0.1392,
+   0.15528,
+   0.13391,
+   0.197,
+   0.18289,
+   0.13877
+  ],
+  "combo_luma_diff_min": 0.13383
+ },
+ "files": [
+  {
+   "index": 6000,
+   "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06000.tif",
+   "location": "existing_F",
+   "bytes": 53084342,
+   "sha256": "10a5266d298946c9fe9667347d3c8154fdf840863b47be5cfe03546395941c84"
+  },
+  {
+   "index": 7500,
+   "file": "07500.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "0bfd5894c62d83431ca0357f4d5f0643bbef23d434bfd468e89703a2f49f302d"
+  },
+  {
+   "index": 4500,
+   "file": "04500.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "0081582e9bf87e3daef09aed40a63f97ef4f747b4660fccb7dd049028a562fdd"
+  },
+  {
+   "index": 9000,
+   "file": "09000.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "912e60f042a146ac0a75d25180b2d655b6920481be1291b1a6e7504f6efc6424"
+  },
+  {
+   "index": 10500,
+   "file": "10500.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "83a11a6b34da73a9178bebba3ef22ee1b70481c0ed278ca74f77dee51730dd6d"
+  },
+  {
+   "index": 6001,
+   "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06001.tif",
+   "location": "existing_F",
+   "bytes": 53084342,
+   "sha256": "f615d819aac605f87050a48be3aea3435b763413ccca0ac57438d1d88e70c0f5"
+  },
+  {
+   "index": 7501,
+   "file": "07501.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "1e77ddda6055e4650f3a21edeb05439e7932dfe820083bf8a5c3bfed52db4fd4"
+  },
+  {
+   "index": 4501,
+   "file": "04501.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "dca08ed78956a5bd4904e4f4a0ee966d366de12a3ce6d6d47f703649a7f99d6c"
+  },
+  {
+   "index": 9001,
+   "file": "09001.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "ff1235a3a6a5e8a405a8240a9a83b855208e5c8b3f0c3ed0757f0c18172883c8"
+  },
+  {
+   "index": 10501,
+   "file": "10501.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "5f2ca1277ca4b546cb3bfa6d0aeccc42b81d291d325044393f1ea1f58d727615"
+  },
+  {
+   "index": 6002,
+   "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06002.tif",
+   "location": "existing_F",
+   "bytes": 53084342,
+   "sha256": "a69f7904709a93ec5ba9938bd7813b6b192b3dc67ab103fec15e326266c28297"
+  },
+  {
+   "index": 7502,
+   "file": "07502.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "f9cdff884853590d78890527873f5e4dcc54d683399a8523f1dd676a3bb618c5"
+  },
+  {
+   "index": 4502,
+   "file": "04502.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "896051fea176d0bf8527bb240d52902b509d9da42a0eee31f397b588987f69bc"
+  },
+  {
+   "index": 9002,
+   "file": "09002.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "21e970661b8abb443c2c50b75f272a3c115e4cca25631b905dfc0d62d41c43ce"
+  },
+  {
+   "index": 10502,
+   "file": "10502.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "3427aad2a87a120c1655e8053a918d977a47d39aeb46564406150b33b11da468"
+  },
+  {
+   "index": 6003,
+   "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06003.tif",
+   "location": "existing_F",
+   "bytes": 53084342,
+   "sha256": "4d9fa1b662c4a3a70076f66d9243f34205b5d02aca4c176e4e3cec608a0b0c64"
+  },
+  {
+   "index": 7503,
+   "file": "07503.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "310653a4daf03349930954cbea9307ad47592c258ae749c3d28ee929b4bc009f"
+  },
+  {
+   "index": 4503,
+   "file": "04503.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "43a5cb68f942329b88c863d27cf80b9a19b336e7b082e24bdb82fa9d86fef075"
+  },
+  {
+   "index": 9003,
+   "file": "09003.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "cdd3a5cd3e13eab9229ece518b8e09c8f9d013a832ef1fa4fe7613b75f1c7202"
+  },
+  {
+   "index": 10503,
+   "file": "10503.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "235ef4035350086cb5c53b740ddb488f3efdd05e6ed136de808e03a18a42a475"
+  },
+  {
+   "index": 6004,
+   "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06004.tif",
+   "location": "existing_F",
+   "bytes": 53084342,
+   "sha256": "97c84dba4c4f0c4c0acfefbe2d69c8ac88d7fc828152cb5699953d27c74c9068"
+  },
+  {
+   "index": 7504,
+   "file": "07504.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "2e7f5d1ba2d5a15c4dc97fd0f48ea8d323d5595aa620856152b224917a158fa6"
+  },
+  {
+   "index": 4504,
+   "file": "04504.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "99d9b25957aed7ace29a2556e8115b6cc33148449b72ad5123c031fe52d60a4d"
+  },
+  {
+   "index": 9004,
+   "file": "09004.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "9c4f114073486ed9045b80d6e9654720d3235b6cbd44ea193494635cb2576c79"
+  },
+  {
+   "index": 10504,
+   "file": "10504.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "6640010b78b3fa600fa91407d59466d4612de807bd0ca5ef64485810601faf91"
+  },
+  {
+   "index": 6005,
+   "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06005.tif",
+   "location": "existing_F",
+   "bytes": 53084342,
+   "sha256": "ee8bf51cdc375f5a523cc1d3e3cd34c759687b4b29eb972a2a6ab13443d60bbc"
+  },
+  {
+   "index": 7505,
+   "file": "07505.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "5fe04736cad8fb0e82b23e10e07ecae1e1b3f51dba4e758005e034f5b31348ec"
+  },
+  {
+   "index": 4505,
+   "file": "04505.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "003fb54da7f493994f8ff46942547179c1862aff367ab454164a985b3b1486bb"
+  },
+  {
+   "index": 9005,
+   "file": "09005.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "6f3e0af6f9ac3be2e6d96778053bd9b92e80e0b9472b4eeb2fb5de43b459b17d"
+  },
+  {
+   "index": 10505,
+   "file": "10505.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "3f81d5bdd2e2302505ae8dfbb8dba5d694a44f429cd4f8dbaf60a48018af7dc0"
+  },
+  {
+   "index": 6006,
+   "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06006.tif",
+   "location": "existing_F",
+   "bytes": 53084342,
+   "sha256": "0f1f406023703652a5ae388f20b596b0fa0f77d6429a8da4c7a6922314337fb0"
+  },
+  {
+   "index": 7506,
+   "file": "07506.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "4066e82a32451263ea3394bd59a6c99311aefcb7834ffbd6b77d4221df8f58d8"
+  },
+  {
+   "index": 4506,
+   "file": "04506.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "262a954917a856a06cda4c4e699179b9f0d3c9aa252637b35ca138e9864aa197"
+  },
+  {
+   "index": 9006,
+   "file": "09006.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "6f3170c75cf046ff6ac90a76ab8000ae7a5e02023151283bea9d701f613c5ce5"
+  },
+  {
+   "index": 10506,
+   "file": "10506.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "3bcc60a1d9bfce5f1fa17fea10d5408b49392728c676e0d2928aafb42e3fd26f"
+  },
+  {
+   "index": 6007,
+   "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06007.tif",
+   "location": "existing_F",
+   "bytes": 53084342,
+   "sha256": "deb7d02f5f725ca52bcf4ff907591ed8cafa6fccd266c7f3f7ac3d593a4931dd"
+  },
+  {
+   "index": 7507,
+   "file": "07507.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "d020f38561238b50355f0cd02d75ea08931baee479e0d0120e0e2304d55e5cd1"
+  },
+  {
+   "index": 4507,
+   "file": "04507.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "61fd87d838755871c2bc595bbcb29725bc5581a1e88d3e86af9e6befd38e7b7e"
+  },
+  {
+   "index": 9007,
+   "file": "09007.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "de310d9de841716568ff0d38466fbfb1653b3e3ebdbeb0eb4f0c61526e289f42"
+  },
+  {
+   "index": 10507,
+   "file": "10507.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "2e2c7724b708d835a339c207e39261e8ccd287d3ca33ea0125e1177eb87c95b9"
+  },
+  {
+   "index": 6008,
+   "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06008.tif",
+   "location": "existing_F",
+   "bytes": 53084342,
+   "sha256": "3cb62451c10a5aee24436707528b24411eb1bc97ab9a9dd1149988546a35a53e"
+  },
+  {
+   "index": 7508,
+   "file": "07508.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "cca21f07c3320c667f5be733daaae88e59c47247db48726ec1cf04bb1dc061b9"
+  },
+  {
+   "index": 4508,
+   "file": "04508.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "37d39685b5dec50de32704209fd6fc6c50cbad7fa69ca3aaf6da22486a301d43"
+  },
+  {
+   "index": 9008,
+   "file": "09008.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "515b97ca952b1c464e223e7882200982956703d48dc8fab75159205bd5d1c79d"
+  },
+  {
+   "index": 10508,
+   "file": "10508.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "a2bcd250f07ccf701d2eaa7546badb12d17ed2ab538baa2b78ac17d696e7176e"
+  },
+  {
+   "index": 6009,
+   "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06009.tif",
+   "location": "existing_F",
+   "bytes": 53084342,
+   "sha256": "75b27af77837306def36f6c5c879e742a43c10ead1cc6f929e1e00fc3e14cb6d"
+  },
+  {
+   "index": 7509,
+   "file": "07509.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "6f47c618690d7b9b482ec03936622de87c7a207adb76e92d4f7431fd7468d127"
+  },
+  {
+   "index": 4509,
+   "file": "04509.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "70f51119f8077d06b693dc1f8b4fe1e34f555ca507ac4abc1c64d2360f7d14e0"
+  },
+  {
+   "index": 9009,
+   "file": "09009.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "a5f2d3c20b0f0e3190f112f3cc8987576d5f62d894668ecc876d07eb2a0f67dd"
+  },
+  {
+   "index": 10509,
+   "file": "10509.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "3c50a3737f3c0605b0e1c7692d5c5e9aa84a90e7bbf89bdbca78a150103093f1"
+  },
+  {
+   "index": 6010,
+   "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06010.tif",
+   "location": "existing_F",
+   "bytes": 53084342,
+   "sha256": "11d94054c97272e06e1e234b6a02bb23b13ab194725584840d330b90a06da7fd"
+  },
+  {
+   "index": 7510,
+   "file": "07510.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "90b1773a5e1babd6b9fe5272f947e010e52a9253460f26ad44e7063405ae9add"
+  },
+  {
+   "index": 4510,
+   "file": "04510.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "ea1110c65b8856c68b496f53f5f39fa60c97c3f96294ea00fe0ae3391eed7b35"
+  },
+  {
+   "index": 9010,
+   "file": "09010.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "f610a8c02da3d4a56d29f9eaaa5e8e8e5d9bcae643bbc74481f674234e4be8f1"
+  },
+  {
+   "index": 10510,
+   "file": "10510.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "1c3009e290a184c9e449e0be94a210c382bf0947bb23636c1ea246b4be22c707"
+  },
+  {
+   "index": 6011,
+   "file": "SPARKS_HDR10_4K_2020_PQ_1000nits_06011.tif",
+   "location": "existing_F",
+   "bytes": 53084342,
+   "sha256": "678ef2eccc49842ac93fe9f78efc48ecd4d90a6cafa15789043654ebc81d2121"
+  },
+  {
+   "index": 7511,
+   "file": "07511.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "229f9da065d3e585b7f62ef7ccf4d78ac45599f7c05a13aa38df2b8bbd72ae49"
+  },
+  {
+   "index": 4511,
+   "file": "04511.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "dc00d16330f729ec0c7cb6bf16ccdbdbc6dea540f2e38189e3e156a0613ba0b9"
+  },
+  {
+   "index": 9011,
+   "file": "09011.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "5b78bfce272545c33f1e2dfaf07a5924ecb33550c48045cd7054e109ff01e85c"
+  },
+  {
+   "index": 10511,
+   "file": "10511.tif",
+   "location": "new_D",
+   "bytes": 53084342,
+   "sha256": "28ed881d0c7d0c713a9630672635adc39d7974275214714204c356634090ee53"
+  }
+ ],
+ "output": "/mnt/d/a64data/tmp_regen/a6423/netflix_sparks_combo.rgb",
+ "output_bytes": 2985984000,
+ "output_sha256": "48a481ed7a5de7bd123fd9837b7073b7d1c828a6ca08cee95fb81f39e71b44ac",
+ "duration_s": 136.5
+}

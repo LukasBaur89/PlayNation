@@ -1,0 +1,34 @@
+<RCC>
+  <qresource prefix="/icons">
+    <file>settings-20px.svg</file>
+    <file>add-24px.svg</file>
+    <file>discover-24px.svg</file>
+    <file>discover-off-24px.svg</file>
+    <file>refresh-24px.svg</file>
+    <file>login-24px.svg</file>
+    <file>close-24px.svg</file>
+    <file>chiaking.png</file>
+    <file>logo_square_1024.png</file>
+    <file>chiaking-logo.png</file>
+    <file>chiaking-logo-white.png</file>
+    <file>chiaki.png</file>
+    <file>chiaki_macos.png</file>
+    <file>chiaking_macos.png</file>
+    <file>console-ps4.svg</file>
+    <file>console-ps5.svg</file>
+    <file>buttons-ps.svg</file>
+    <file>buttons-deck.svg</file>
+    <file>l1.svg</file>
+    <file>r1.svg</file>
+    <file>l3.svg</file>
+    <file>r3.svg</file>
+    <file>options.svg</file>
+    <file>steam_hero.png</file>
+    <file>steam_icon.png</file>
+    <file>steam_landscape.png</file>
+    <file>steam_logo.png</file>
+    <file>steam_portrait.png</file>
+    <file>game_shortcut_icon.png</file>
+    <file>steamdeck-controls.png</file>
+  </qresource>
+</RCC>

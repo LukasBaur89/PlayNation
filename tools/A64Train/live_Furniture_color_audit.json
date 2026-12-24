@@ -1,0 +1,63 @@
+{
+ "source": "live_hdr_Furniture",
+ "group_id": "live_hdr_Furniture",
+ "origin": "LIVE_HDR_UT_Austin",
+ "license": "LIVE HDR Copyright Notice (use/copy/modify/distribute for any purpose; notice retained)",
+ "source_file": "LIVE_HDR_MP4.zip::LIVE_HDR_MP4/4k_ref_Furniture.mp4",
+ "source_format": "HEVC Main10 3840x2160 yuv420p10le tv bt2020nc/smpte2084/bt2020, 4k reference variant",
+ "frames": [
+  326,
+  327,
+  328,
+  329,
+  330,
+  331,
+  332,
+  333,
+  334,
+  335,
+  336,
+  337
+ ],
+ "fps": "60",
+ "extraction": "ffmpeg select between(n,start,start+11); scale in_color_matrix=bt2020:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int -> rgb48le (BT.2020/PQ codes, full range)",
+ "frame_stats": {
+  "frames": 12,
+  "min": 0.0,
+  "max": 0.8403143286705017,
+  "frac0_max": 3.616898148148148e-07,
+  "frac1_max": 0.0,
+  "per_frame_mean": [
+   0.2645,
+   0.26479,
+   0.26553,
+   0.26594,
+   0.26582,
+   0.26506,
+   0.26421,
+   0.26355,
+   0.26313,
+   0.26265,
+   0.26231,
+   0.26221
+  ],
+  "luma_diffs": [
+   0.00948,
+   0.01585,
+   0.0217,
+   0.02469,
+   0.02467,
+   0.02228,
+   0.01926,
+   0.01735,
+   0.01504,
+   0.01177,
+   0.00838
+  ],
+  "mean": 0.2641417806347211
+ },
+ "output": "/mnt/d/a64data/tmp_regen/live_Furniture.rgb",
+ "output_bytes": 597196800,
+ "output_sha256": "8767d71a2dfa1a3d4fa7d36cda6d595c2c45f03c7e54bb686b211141830d37d5",
+ "duration_s": 66.8
+}

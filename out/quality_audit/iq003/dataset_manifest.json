@@ -1,0 +1,797 @@
+{
+ "audit": "IQ-AUDIT-003",
+ "title": "High-resolution reference pairs for Super-Resolution feasibility and Temporal Oracle (offline, read-only w.r.t. app/6573)",
+ "created": "2026-12-24",
+ "generator": "tools/IQAudit/iq003_prep.py (offline PC/WSL GTX1060; data on F: only; 6573 untouched)",
+ "frames_per_clip": 12,
+ "fps": 30,
+ "target_ratio": {
+  "x": 1.4229166666666666,
+  "y": 1.423148148148148
+ },
+ "splits": {
+  "train": [
+   "Bonfire",
+   "Chasing4",
+   "CourtYard",
+   "Furniture",
+   "football1",
+   "firework"
+  ],
+  "val": [
+   "Daylight1"
+  ],
+  "test": [
+   "Flowers",
+   "Porsche"
+  ],
+  "rule": "split by complete clips, never by adjacent frames"
+ },
+ "pipeline": [
+  "1. ffmpeg decode 4K HDR10 source at ss=2.0s, fps=30, 12 frames",
+  "2. split -> (a) 4K luma gray10le (FFT only), (b) scale 2732x1537 Lanczos -> target_luma, (c) scale 1920x1080 Lanczos -> clean_1080_luma",
+  "3. clean 1080p luma duplicated to yuv420p10le (neutral chroma 512), x265 Main10 medium, keyint=1850/min-keyint=1850, bframes=4, b-adapt=2, PQ/BT.2020 limited tags",
+  "4. CRF binary search (5 iterations 10..38) to ~12.9 Mbit/s (12.9e6 bit/s), final encode at best CRF, ffmpeg decode to dec luma uint16"
+ ],
+ "limitations": [
+  "Luma-only SR feasibility: experiments operate on Y; chroma is not part of the reference pairs (chroma neutral in simulation encode).",
+  "4K references are LIVE-HDR camera/video clips, not PS5 game captures; no real PS5 4K-HDMI vs stream pairs exist yet.",
+  "12-frame windows (0.4 s) over-represent the first IDR when estimating bitrate; per-clip CRF search targets 12.9 Mbit/s within 11.5-14.2 Mbit/s.",
+  "No HUD/text in reference pairs; a synthetic HUD overlay test is added for negative testing (sr_baseline.json/hud).",
+  "Real PS5 stream is 60 fps transport with ~30 unique content frames/s; simulation encodes 30 fps unique frames (content-equivalent)."
+ ],
+ "clips": [
+  {
+   "name": "Bonfire",
+   "split": "train",
+   "source": {
+    "path_host": "F:\\a64data\\raw\\new_sources\\live_hdr\\refs\\4k_ref_Bonfire.mp4",
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le",
+    "width": 3840,
+    "height": 2160,
+    "r_frame_rate": "60/1",
+    "color_primaries": "bt2020",
+    "color_transfer": "smpte2084",
+    "color_space": "bt2020nc"
+   },
+   "frames": 12,
+   "fps": 30,
+   "start_ss_s": 2.0,
+   "representations": {
+    "ref4k_luma": {
+     "resolution": [
+      3840,
+      2160
+     ],
+     "format": "HEVC Main10 yuv420p10le 4K reference (decoded to gray10le for FFT only, not stored)"
+    },
+    "target_luma": {
+     "resolution": [
+      2732,
+      1537
+     ],
+     "format": "uint16 npy, 4K->2732x1537 Lanczos-3 gray10le (ffmpeg scale flags=lanczos)"
+    },
+    "clean_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "uint16 npy, 4K->1920x1080 Lanczos-3 gray10le"
+    },
+    "degraded_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "x265 Main10 encode of clean 1920x1080 yuv420p10le (chroma neutral), decoded luma uint16"
+    }
+   },
+   "degraded_encode": {
+    "crf": 15.25,
+    "bytes": 710174,
+    "kbps": 14203.5,
+    "target_bytes": 645000,
+    "hist": [
+     [
+      24.0,
+      220614
+     ],
+     [
+      17.0,
+      490274
+     ],
+     [
+      13.5,
+      1064710
+     ],
+     [
+      15.25,
+      710174
+     ],
+     [
+      16.12,
+      578798
+     ]
+    ],
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le"
+   },
+   "dec_vs_clean_mae_codes": 3.7018046379089355,
+   "baseline_spatial_lanczos_psnr_db": 45.2466926574707,
+   "baseline_spatial_lanczos_mae_codes": 4.268978595733643
+  },
+  {
+   "name": "Chasing4",
+   "split": "train",
+   "source": {
+    "path_host": "F:\\a64data\\raw\\new_sources\\live_hdr\\refs\\4k_ref_Chasing4.mp4",
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le",
+    "width": 3840,
+    "height": 2160,
+    "r_frame_rate": "60000/1001",
+    "color_primaries": "bt2020",
+    "color_transfer": "smpte2084",
+    "color_space": "bt2020nc"
+   },
+   "frames": 12,
+   "fps": 30,
+   "start_ss_s": 2.0,
+   "representations": {
+    "ref4k_luma": {
+     "resolution": [
+      3840,
+      2160
+     ],
+     "format": "HEVC Main10 yuv420p10le 4K reference (decoded to gray10le for FFT only, not stored)"
+    },
+    "target_luma": {
+     "resolution": [
+      2732,
+      1537
+     ],
+     "format": "uint16 npy, 4K->2732x1537 Lanczos-3 gray10le (ffmpeg scale flags=lanczos)"
+    },
+    "clean_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "uint16 npy, 4K->1920x1080 Lanczos-3 gray10le"
+    },
+    "degraded_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "x265 Main10 encode of clean 1920x1080 yuv420p10le (chroma neutral), decoded luma uint16"
+    }
+   },
+   "degraded_encode": {
+    "crf": 17.0,
+    "bytes": 626333,
+    "kbps": 12526.7,
+    "target_bytes": 645000,
+    "hist": [
+     [
+      24.0,
+      238828
+     ],
+     [
+      17.0,
+      626333
+     ],
+     [
+      13.5,
+      1004973
+     ],
+     [
+      15.25,
+      794211
+     ],
+     [
+      16.12,
+      705861
+     ]
+    ],
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le"
+   },
+   "dec_vs_clean_mae_codes": 3.8838791847229004,
+   "baseline_spatial_lanczos_psnr_db": 39.89456558227539,
+   "baseline_spatial_lanczos_mae_codes": 6.170870304107666
+  },
+  {
+   "name": "CourtYard",
+   "split": "train",
+   "source": {
+    "path_host": "F:\\a64data\\raw\\new_sources\\live_hdr\\refs\\4k_ref_CourtYard.mp4",
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le",
+    "width": 3840,
+    "height": 2160,
+    "r_frame_rate": "60/1",
+    "color_primaries": "bt2020",
+    "color_transfer": "smpte2084",
+    "color_space": "bt2020nc"
+   },
+   "frames": 12,
+   "fps": 30,
+   "start_ss_s": 2.0,
+   "representations": {
+    "ref4k_luma": {
+     "resolution": [
+      3840,
+      2160
+     ],
+     "format": "HEVC Main10 yuv420p10le 4K reference (decoded to gray10le for FFT only, not stored)"
+    },
+    "target_luma": {
+     "resolution": [
+      2732,
+      1537
+     ],
+     "format": "uint16 npy, 4K->2732x1537 Lanczos-3 gray10le (ffmpeg scale flags=lanczos)"
+    },
+    "clean_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "uint16 npy, 4K->1920x1080 Lanczos-3 gray10le"
+    },
+    "degraded_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "x265 Main10 encode of clean 1920x1080 yuv420p10le (chroma neutral), decoded luma uint16"
+    }
+   },
+   "degraded_encode": {
+    "crf": 20.5,
+    "bytes": 657934,
+    "kbps": 13158.7,
+    "target_bytes": 645000,
+    "hist": [
+     [
+      24.0,
+      442325
+     ],
+     [
+      17.0,
+      980187
+     ],
+     [
+      20.5,
+      657934
+     ],
+     [
+      22.25,
+      539735
+     ],
+     [
+      21.38,
+      595425
+     ]
+    ],
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le"
+   },
+   "dec_vs_clean_mae_codes": 6.89660120010376,
+   "baseline_spatial_lanczos_psnr_db": 35.462703704833984,
+   "baseline_spatial_lanczos_mae_codes": 10.283955574035645
+  },
+  {
+   "name": "Furniture",
+   "split": "train",
+   "source": {
+    "path_host": "F:\\a64data\\raw\\new_sources\\live_hdr\\refs\\4k_ref_Furniture.mp4",
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le",
+    "width": 3840,
+    "height": 2160,
+    "r_frame_rate": "60/1",
+    "color_primaries": "bt2020",
+    "color_transfer": "smpte2084",
+    "color_space": "bt2020nc"
+   },
+   "frames": 12,
+   "fps": 30,
+   "start_ss_s": 2.0,
+   "representations": {
+    "ref4k_luma": {
+     "resolution": [
+      3840,
+      2160
+     ],
+     "format": "HEVC Main10 yuv420p10le 4K reference (decoded to gray10le for FFT only, not stored)"
+    },
+    "target_luma": {
+     "resolution": [
+      2732,
+      1537
+     ],
+     "format": "uint16 npy, 4K->2732x1537 Lanczos-3 gray10le (ffmpeg scale flags=lanczos)"
+    },
+    "clean_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "uint16 npy, 4K->1920x1080 Lanczos-3 gray10le"
+    },
+    "degraded_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "x265 Main10 encode of clean 1920x1080 yuv420p10le (chroma neutral), decoded luma uint16"
+    }
+   },
+   "degraded_encode": {
+    "crf": 16.12,
+    "bytes": 660200,
+    "kbps": 13204.0,
+    "target_bytes": 645000,
+    "hist": [
+     [
+      24.0,
+      163906
+     ],
+     [
+      17.0,
+      533796
+     ],
+     [
+      13.5,
+      1133878
+     ],
+     [
+      15.25,
+      787317
+     ],
+     [
+      16.12,
+      660200
+     ]
+    ],
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le"
+   },
+   "dec_vs_clean_mae_codes": 4.138807773590088,
+   "baseline_spatial_lanczos_psnr_db": 44.84013366699219,
+   "baseline_spatial_lanczos_mae_codes": 4.4791789054870605
+  },
+  {
+   "name": "football1",
+   "split": "train",
+   "source": {
+    "path_host": "F:\\a64data\\raw\\new_sources\\live_hdr\\refs\\4k_ref_football1.mp4",
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le",
+    "width": 3840,
+    "height": 2160,
+    "r_frame_rate": "50/1",
+    "color_primaries": "bt2020",
+    "color_transfer": "smpte2084",
+    "color_space": "bt2020nc"
+   },
+   "frames": 12,
+   "fps": 30,
+   "start_ss_s": 2.0,
+   "representations": {
+    "ref4k_luma": {
+     "resolution": [
+      3840,
+      2160
+     ],
+     "format": "HEVC Main10 yuv420p10le 4K reference (decoded to gray10le for FFT only, not stored)"
+    },
+    "target_luma": {
+     "resolution": [
+      2732,
+      1537
+     ],
+     "format": "uint16 npy, 4K->2732x1537 Lanczos-3 gray10le (ffmpeg scale flags=lanczos)"
+    },
+    "clean_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "uint16 npy, 4K->1920x1080 Lanczos-3 gray10le"
+    },
+    "degraded_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "x265 Main10 encode of clean 1920x1080 yuv420p10le (chroma neutral), decoded luma uint16"
+    }
+   },
+   "degraded_encode": {
+    "crf": 13.5,
+    "bytes": 680899,
+    "kbps": 13618.0,
+    "target_bytes": 645000,
+    "hist": [
+     [
+      24.0,
+      103080
+     ],
+     [
+      17.0,
+      362446
+     ],
+     [
+      13.5,
+      680899
+     ],
+     [
+      15.25,
+      493563
+     ],
+     [
+      14.38,
+      574821
+     ]
+    ],
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le"
+   },
+   "dec_vs_clean_mae_codes": 3.120405673980713,
+   "baseline_spatial_lanczos_psnr_db": 44.79299545288086,
+   "baseline_spatial_lanczos_mae_codes": 4.111527919769287
+  },
+  {
+   "name": "firework",
+   "split": "train",
+   "source": {
+    "path_host": "F:\\a64data\\raw\\new_sources\\live_hdr\\refs\\4k_ref_firework.mp4",
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le",
+    "width": 3840,
+    "height": 2160,
+    "r_frame_rate": "60/1",
+    "color_primaries": "bt2020",
+    "color_transfer": "smpte2084",
+    "color_space": "bt2020nc"
+   },
+   "frames": 12,
+   "fps": 30,
+   "start_ss_s": 2.0,
+   "representations": {
+    "ref4k_luma": {
+     "resolution": [
+      3840,
+      2160
+     ],
+     "format": "HEVC Main10 yuv420p10le 4K reference (decoded to gray10le for FFT only, not stored)"
+    },
+    "target_luma": {
+     "resolution": [
+      2732,
+      1537
+     ],
+     "format": "uint16 npy, 4K->2732x1537 Lanczos-3 gray10le (ffmpeg scale flags=lanczos)"
+    },
+    "clean_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "uint16 npy, 4K->1920x1080 Lanczos-3 gray10le"
+    },
+    "degraded_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "x265 Main10 encode of clean 1920x1080 yuv420p10le (chroma neutral), decoded luma uint16"
+    }
+   },
+   "degraded_encode": {
+    "crf": 24.88,
+    "bytes": 575467,
+    "kbps": 11509.3,
+    "target_bytes": 645000,
+    "hist": [
+     [
+      24.0,
+      748599
+     ],
+     [
+      31.0,
+      165366
+     ],
+     [
+      27.5,
+      309176
+     ],
+     [
+      25.75,
+      453598
+     ],
+     [
+      24.88,
+      575467
+     ]
+    ],
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le"
+   },
+   "dec_vs_clean_mae_codes": 13.919745445251465,
+   "baseline_spatial_lanczos_psnr_db": 33.20943069458008,
+   "baseline_spatial_lanczos_mae_codes": 15.978327751159668
+  },
+  {
+   "name": "Daylight1",
+   "split": "val",
+   "source": {
+    "path_host": "F:\\a64data\\raw\\new_sources\\live_hdr\\refs\\4k_ref_Daylight1.mp4",
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le",
+    "width": 3840,
+    "height": 2160,
+    "r_frame_rate": "60000/1001",
+    "color_primaries": "bt2020",
+    "color_transfer": "smpte2084",
+    "color_space": "bt2020nc"
+   },
+   "frames": 12,
+   "fps": 30,
+   "start_ss_s": 2.0,
+   "representations": {
+    "ref4k_luma": {
+     "resolution": [
+      3840,
+      2160
+     ],
+     "format": "HEVC Main10 yuv420p10le 4K reference (decoded to gray10le for FFT only, not stored)"
+    },
+    "target_luma": {
+     "resolution": [
+      2732,
+      1537
+     ],
+     "format": "uint16 npy, 4K->2732x1537 Lanczos-3 gray10le (ffmpeg scale flags=lanczos)"
+    },
+    "clean_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "uint16 npy, 4K->1920x1080 Lanczos-3 gray10le"
+    },
+    "degraded_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "x265 Main10 encode of clean 1920x1080 yuv420p10le (chroma neutral), decoded luma uint16"
+    }
+   },
+   "degraded_encode": {
+    "crf": 17.0,
+    "bytes": 629983,
+    "kbps": 12599.7,
+    "target_bytes": 645000,
+    "hist": [
+     [
+      24.0,
+      279827
+     ],
+     [
+      17.0,
+      629983
+     ],
+     [
+      13.5,
+      897642
+     ],
+     [
+      15.25,
+      755300
+     ],
+     [
+      16.12,
+      689731
+     ]
+    ],
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le"
+   },
+   "dec_vs_clean_mae_codes": 2.6378469467163086,
+   "baseline_spatial_lanczos_psnr_db": 46.23647689819336,
+   "baseline_spatial_lanczos_mae_codes": 2.9397239685058594
+  },
+  {
+   "name": "Flowers",
+   "split": "test",
+   "source": {
+    "path_host": "F:\\a64data\\raw\\new_sources\\live_hdr\\refs\\4k_ref_Flowers.mp4",
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le",
+    "width": 3840,
+    "height": 2160,
+    "r_frame_rate": "60/1",
+    "color_primaries": "bt2020",
+    "color_transfer": "smpte2084",
+    "color_space": "bt2020nc"
+   },
+   "frames": 12,
+   "fps": 30,
+   "start_ss_s": 2.0,
+   "representations": {
+    "ref4k_luma": {
+     "resolution": [
+      3840,
+      2160
+     ],
+     "format": "HEVC Main10 yuv420p10le 4K reference (decoded to gray10le for FFT only, not stored)"
+    },
+    "target_luma": {
+     "resolution": [
+      2732,
+      1537
+     ],
+     "format": "uint16 npy, 4K->2732x1537 Lanczos-3 gray10le (ffmpeg scale flags=lanczos)"
+    },
+    "clean_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "uint16 npy, 4K->1920x1080 Lanczos-3 gray10le"
+    },
+    "degraded_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "x265 Main10 encode of clean 1920x1080 yuv420p10le (chroma neutral), decoded luma uint16"
+    }
+   },
+   "degraded_encode": {
+    "crf": 17.0,
+    "bytes": 623432,
+    "kbps": 12468.6,
+    "target_bytes": 645000,
+    "hist": [
+     [
+      24.0,
+      269086
+     ],
+     [
+      17.0,
+      623432
+     ],
+     [
+      13.5,
+      948137
+     ],
+     [
+      15.25,
+      768945
+     ],
+     [
+      16.12,
+      691065
+     ]
+    ],
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le"
+   },
+   "dec_vs_clean_mae_codes": 3.859832763671875,
+   "baseline_spatial_lanczos_psnr_db": 43.92513656616211,
+   "baseline_spatial_lanczos_mae_codes": 4.438251972198486
+  },
+  {
+   "name": "Porsche",
+   "split": "test",
+   "source": {
+    "path_host": "F:\\a64data\\raw\\new_sources\\live_hdr\\refs\\4k_ref_Porsche.mp4",
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le",
+    "width": 3840,
+    "height": 2160,
+    "r_frame_rate": "60/1",
+    "color_primaries": "bt2020",
+    "color_transfer": "smpte2084",
+    "color_space": "bt2020nc"
+   },
+   "frames": 12,
+   "fps": 30,
+   "start_ss_s": 2.0,
+   "representations": {
+    "ref4k_luma": {
+     "resolution": [
+      3840,
+      2160
+     ],
+     "format": "HEVC Main10 yuv420p10le 4K reference (decoded to gray10le for FFT only, not stored)"
+    },
+    "target_luma": {
+     "resolution": [
+      2732,
+      1537
+     ],
+     "format": "uint16 npy, 4K->2732x1537 Lanczos-3 gray10le (ffmpeg scale flags=lanczos)"
+    },
+    "clean_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "uint16 npy, 4K->1920x1080 Lanczos-3 gray10le"
+    },
+    "degraded_1080_luma": {
+     "resolution": [
+      1920,
+      1080
+     ],
+     "format": "x265 Main10 encode of clean 1920x1080 yuv420p10le (chroma neutral), decoded luma uint16"
+    }
+   },
+   "degraded_encode": {
+    "crf": 10.88,
+    "bytes": 638310,
+    "kbps": 12766.2,
+    "target_bytes": 645000,
+    "hist": [
+     [
+      24.0,
+      97801
+     ],
+     [
+      17.0,
+      233648
+     ],
+     [
+      13.5,
+      402283
+     ],
+     [
+      11.75,
+      544909
+     ],
+     [
+      10.88,
+      638310
+     ]
+    ],
+    "codec": "hevc",
+    "profile": "Main 10",
+    "pix_fmt": "yuv420p10le"
+   },
+   "dec_vs_clean_mae_codes": 2.0686299800872803,
+   "baseline_spatial_lanczos_psnr_db": 48.61301803588867,
+   "baseline_spatial_lanczos_mae_codes": 2.387998342514038
+  }
+ ],
+ "checks": {
+  "clips_complete": 9,
+  "all_12_frames": true,
+  "no_overlap_splits": true
+ }
+}

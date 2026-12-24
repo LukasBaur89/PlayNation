@@ -1,0 +1,106 @@
+{
+ "audit": "IQ-AUDIT-003",
+ "ps5_live_profile_evidence": {
+  "sources": [
+   "docs/A64.7c_ps5_stream_profile.md",
+   "docs/A64.24_chroma_offline_audit.md",
+   "docs/A64.25_hdr_output_readonly_audit.md"
+  ],
+  "container_transport": "Annex-B HEVC access units from Chiaki video callback (no PS5 PTS/DTS)",
+  "codec": "HEVC/H.265 Main10, profile_idc=2, level 5.0, 10-bit, chroma_format_idc=1 (4:2:0)",
+  "coded_resolution": "1920x1088 with conformance crop bottom 4 (8 lines) -> visible 1920x1080",
+  "color": "VUI limited/video range, primaries=9 BT.2020, transfer=16 ST2084 PQ, matrix=9 BT.2020nc, chroma_loc_info_present_flag=0 -> left-sited chroma",
+  "gop": "GOP ~1850 frames (~30.8 s at 60 fps decode); keyframes IRAP 16-21",
+  "fps": "59.92-60 fps decode; ~29.96-30 unique content frames/s (duplicate frames present)",
+  "bitrate_measured_live": {
+   "mean_single_session_39.5s_mbit": 8.961,
+   "p95_1s_window_mbit": 18.93,
+   "note": "live session 65720; other scenes/perf.json report ~12.9 Mbit/s average; PS5-side encoder limits well below requested 80 Mbit/s"
+  },
+  "decoder_output": "P010 420 10-bit, FullRangeVideo=false, BT.2020/PQ attachments, ChromaLocation Left"
+ },
+ "simulation_profile": {
+  "encoder": "libx265 via ffmpeg, preset medium, pixel format yuv420p10le",
+  "params": "keyint=1850:min-keyint=1850:bframes=4:b-adapt=2, colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:range=limited",
+  "input": "1080p clean luma from 4K LIVE-HDR (Lanczos), 30 fps, 12 frames, neutral chroma",
+  "crf_search": "5-step binary search 10..38 targeting 12.9 Mbit/s (bitrate = encoded bytes*8*30/12)",
+  "achieved_bitrate_mbit": {
+   "min": 11.5093,
+   "max": 14.2035,
+   "mean": 12.894966666666667,
+   "per_clip": {
+    "Bonfire": 14203.5,
+    "Chasing4": 12526.7,
+    "CourtYard": 13158.7,
+    "Furniture": 13204.0,
+    "football1": 13618.0,
+    "firework": 11509.3,
+    "Daylight1": 12599.7,
+    "Flowers": 12468.6,
+    "Porsche": 12766.2
+   }
+  },
+  "crf_per_clip": {
+   "Bonfire": 15.25,
+   "Chasing4": 17.0,
+   "CourtYard": 20.5,
+   "Furniture": 16.12,
+   "football1": 13.5,
+   "firework": 24.88,
+   "Daylight1": 17.0,
+   "Flowers": 17.0,
+   "Porsche": 10.88
+  },
+  "dec_vs_clean_luma_mae_codes": {
+   "min": 2.0686299800872803,
+   "max": 13.919745445251465,
+   "mean": 4.9141726228925915,
+   "per_clip": {
+    "Bonfire": 3.7018046379089355,
+    "Chasing4": 3.8838791847229004,
+    "CourtYard": 6.89660120010376,
+    "Furniture": 4.138807773590088,
+    "football1": 3.120405673980713,
+    "firework": 13.919745445251465,
+    "Daylight1": 2.6378469467163086,
+    "Flowers": 3.859832763671875,
+    "Porsche": 2.0686299800872803
+   }
+  },
+  "compression_hf_loss_pct_0.375_0.500_cyc": {
+   "min": 12.258631436773083,
+   "max": 79.9166450809806,
+   "mean": 34.99010977839103,
+   "per_clip": {
+    "Bonfire": 79.9166450809806,
+    "Chasing4": 19.513079430691562,
+    "CourtYard": 12.516601583699693,
+    "Furniture": 69.70572675192113,
+    "football1": 22.611121749264072,
+    "firework": 51.00288464812095,
+    "Daylight1": 12.258631436773083,
+    "Flowers": 34.98131795781026,
+    "Porsche": 12.404979366257884
+   }
+  },
+  "rate_control": "CRF constant quality per clip; targets average bitrate, no VBV/maxrate cap modeled"
+ },
+ "match_to_ps5": {
+  "matched": [
+   "HEVC Main10 10-bit 4:2:0",
+   "1080p output with PQ/BT.2020 limited-range tags",
+   "long GOP + B-frames",
+   "30 fps unique content frames",
+   "bitrate mean 11.5-14.2 Mbit/s vs live ~9-13 Mbit/s"
+  ],
+  "not_matched": [
+   "60 fps transport with duplicate frames (simulation is 30 fps unique only)",
+   "chroma content (neutral chroma)",
+   "HUD/UI/text overlays and game-content statistics (camera/video clips only)",
+   "PS5 encoder exact x265 parameters/rate control (unknown; no stream dump)",
+   "true 4K reference (4K refs are video, not PS5 rendered frames)"
+  ],
+  "bit_depth_clarification": "The P010 decoder output format alone does not prove a 10-bit bitstream; however the live PS5 SPS parse (perf.json spsHex) confirms Main10 profile_idc=2 and spsBit=10 in docs/A64.7c; therefore 10-bit simulation is justified."
+ },
+ "sensitivity_note": "Target 12.9 Mbit/s is at the upper end of the observed live range (8.96 Mbit/s mean in the 39.5 s 65720 session, ~12.9 Mbit/s in other 6573 measurements). A lower bitrate would increase compression artifacts and the headroom for restoration."
+}

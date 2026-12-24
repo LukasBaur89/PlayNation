@@ -1,0 +1,63 @@
+{
+  "audit": "IQ-AUDIT-001",
+  "date": "2026-12-24",
+  "baseline_build": "6573",
+  "baseline_state": {
+    "version": "6573", "hdr10": true, "hdrLinear": true, "a61Minimal": true, "scalerMode": 1,
+    "chromaPhaseFix": 1, "freeze": false, "reqBr": 80000, "targetBr": 97087000, "declBw": 100000,
+    "actualBitrateMbps": 12.9, "decFps": 59.97, "uniqueProcPerSec": 29.98, "rP50": 8.4, "rP95": 8.9, "rP99": 9.0,
+    "thermal": 0, "memMB": 235, "edrCur": 3.9, "edrPot": 16, "bright": 0.75, "refMode": 1,
+    "layerGravity": "AVLayerVideoGravityResizeAspect", "displayMode": "fit"
+  },
+  "stages": [
+    {
+      "id": "1_source_ps5", "name": "PS5 Remote Play Bitstream",
+      "state": "HEVC Main10 1920x1080 4:2:0 PQ/BT.2020 video-range; SPS chroma_loc_info_present_flag=0 -> Left siting; 60fps transport ~30 unique content/s; requested 80 Mbit/s, real ~12.9 Mbit/s",
+      "evidence": "live perf.json reqBr=80000 targetBr=97087000 statBitrate~12.9 uniqueProc~29.98 decFps~60; SPS parse",
+      "quality_reserve": "quellenbegrenzt; Bitrate/Encoder PS5-seitig, 30 unique/s harte Temporal-Grenze",
+      "priority": "P0_data"
+    },
+    {
+      "id": "2_decoder_videotoolbox", "name": "VideoToolbox Decode",
+      "state": "VTDecompressionSession output10Bit -> P010 420YpCbCr10BiPlanarVideoRange; attachments BT.2020/PQ/ITU_R_2020, FullRange=false, ChromaLocation=Left",
+      "evidence": "source buffer outMeta/srcMeta; CI PATCH_HDR output10Bit; no drops/nonfinite",
+      "quality_reserve": "10-bit erhalten; App ignorierte ChromaLocation bis 6573-Shader-Fix; Chroma 4:2:0 Quellenlimit",
+      "priority": "P2"
+    },
+    {
+      "id": "3_yuv_to_linear", "name": "px_yuv_to_rgba_lin Compute Pass",
+      "state": "1920x1080 full-res, 1 thread/px; texY R16Unorm + texC RG16Unorm bilinear; chroma shifted +0.25 texel (+0.5 luma px) horizontal; video range 64/876 & 512/896; BT.2020 NCL 1.4746/0.1646/0.5714/1.8814; PQ-EOTF exact (1000 nits=1.0); gain=1.0; output RGBA16Float 1920x1080 linear",
+      "evidence": "Code VideoDecoder.m PXFSRShaderSource kernel; PQ test table 0.1-1000 nits delta code 0; color roundtrip +-1 LSB",
+      "quality_reserve": "einziger Full-Res-Eingangspass; kein Detail/Chroma-Superresolution; 6 pow/px CPU/GPU-Kosten; Inline-Sharpening 6574/6575 gescheitert",
+      "priority": "P1_ai_target"
+    },
+    {
+      "id": "4_optional_filters", "name": "Dormant Filters",
+      "state": "a61Minimal=true skip RCAS/Detail/HP/Denoise/EdgeAA/Refine; NIS/SMAA/MagicSR/Temporal/Piper/Dehaze/FrameInterp/PAE/Looks off; a64Mode off",
+      "evidence": "features.csv; rcasMode=0; texHPMode=0; prefs",
+      "quality_reserve": "Altpfade z.T. Placebo/Dead; nur nach Evidenz und als Preview testbar",
+      "priority": "P3"
+    },
+    {
+      "id": "5_metalfx_spatial", "name": "MetalFX Spatial Upscale",
+      "state": "MTLFXSpatialScaler input 1920x1080 RGBA16Float -> output 2732x1537 RGBA16Float, colorProcessingMode Linear, no inputContentWidth/Height, no fence, one encode/unique frame in same command buffer; scale 1.4229x/1.4231x",
+      "evidence": "ensureTexturesSrcW descriptor; Apple docs JSON: descriptor has no sharpness/quality options; encode at render",
+      "quality_reserve": "fixed-function, kein Qualitaetsregler; 1.42x Upscale erzeugt Weichheit; MetalFX Temporal waere anderer Pfad mit Motion/Depth",
+      "priority": "P0_closed"
+    },
+    {
+      "id": "6_store_p010_neutral", "name": "px_store_p010_neutral Compute Pass",
+      "state": "2732x1537; reads _texRcas RGBA16Float avg 1.75 reads/px; PQ-OETF; Y=clamp(64+876*Y,64,940); chroma 2x2 average even/even -> clamp(64..960); writes R16Unorm 2732x1537 + RG16Unorm 1366x769 P010; neutral (autoFactor 1, WB 1/1, sat 1, tonemap 0, looks/PAE off); storeNeutralFast=1",
+      "evidence": "kernel px_store_p010_neutral; PXSelectStorePipe6523 returns neutral pipe; tags BT.2020/PQ/ITU_R_2020",
+      "quality_reserve": "10-bit P010 4:2:0 = Display-Format; kein Dither noetig; keine Looks aktiv (koennten HDR-Look tragen, aber ohne künstliche Kurven)",
+      "priority": "P2"
+    },
+    {
+      "id": "7_display_layer", "name": "AVSampleBufferDisplayLayer / iPad Panel",
+      "state": "full-screen UIView 1366x1024pt@2x=2732x2048; video buffer 2732x1537 1:1 displayed with resizeAspect letterbox 255/256px; wantsExtendedDynamicRangeContent=true; EDR current 3.90 / potential 16; brightness 0.75; referenceDisplayModeStatus=1 (notEnabled)",
+      "evidence": "perf/log fields; StreamView/StreamVideoView code; screenshot crop y=256..1793",
+      "quality_reserve": "kein App-Skalier-/Farbpass; EDR-Mapping/Displayhelligkeit System; EDR 3.9 reicht fuer bisherige Szenen (max ~315 nits); display-adaptives HDR/QHDR als Konzept offen",
+      "priority": "P2_hdr"
+    }
+  ]
+}

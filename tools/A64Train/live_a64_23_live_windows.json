@@ -1,0 +1,62 @@
+{
+ "Bonfire": {
+  "existing": 300,
+  "new": [
+   82,
+   181,
+   284,
+   395
+  ],
+  "windows_choice": null
+ },
+ "Furniture": {
+  "existing": 326,
+  "new": [
+   1,
+   140,
+   295,
+   445
+  ],
+  "windows_choice": null
+ },
+ "Daylight1": {
+  "existing": 112,
+  "new": [
+   69,
+   226,
+   354,
+   429
+  ],
+  "windows_choice": null
+ },
+ "CourtYard": {
+  "existing": 496,
+  "new": [
+   8,
+   298,
+   344,
+   460
+  ],
+  "windows_choice": null
+ },
+ "Flowers": {
+  "existing": 484,
+  "new": [
+   159,
+   332,
+   497,
+   637
+  ],
+  "windows_choice": null
+ },
+ "Chasing4": {
+  "existing": 357,
+  "new": [
+   1,
+   233,
+   341,
+   369
+  ],
+  "windows_choice": null
+ }
+}

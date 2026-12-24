@@ -1,0 +1,870 @@
+{
+ "source": "/mnt/e/pxplay/work/out/a64/probe.json",
+ "ios": "Version 27.2.1 (Build 24B156)",
+ "thermalStart": 0,
+ "thermalEnd": 0,
+ "memStartMB": 14.594367980957031,
+ "memAfterPipelineMB": 298.6412887573242,
+ "memEndMB": 277.26651763916016,
+ "v2ModelURL": "A64ResidualV2.mlmodelc",
+ "v1ModelURL": "A64ResidualV1.mlmodelc",
+ "configsV2": {
+  "cpuOnly": {
+   "loadMs": 25.352624943479896,
+   "firstPredMs": 29.05454160645604,
+   "n": 322,
+   "p50ms": 24.861250072717667,
+   "p95ms": 25.376750039868057,
+   "minMs": 24.520958308130503,
+   "maxMs": 25.96016670577228,
+   "meanMs": 24.901902304545786,
+   "memAfterLoadMB": 21.766265869140625,
+   "outShape": [
+    1,
+    4,
+    540,
+    960
+   ],
+   "outDataTypeRaw": 65552,
+   "computePlan": {
+    "totalOps": 68,
+    "opsSample": [
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "cpu",
+      "op": "ios18.conv"
+     },
+     {
+      "op": "ios18.relu",
+      "dev": "cpu"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     }
+    ],
+    "kind": "program",
+    "byDevice": {
+     "cpu": 18,
+     "none": 50
+    }
+   }
+  },
+  "all": {
+   "loadMs": 272.5859166821465,
+   "firstPredMs": 14.55970830284059,
+   "n": 500,
+   "p50ms": 7.934291614219546,
+   "p95ms": 8.37604166008532,
+   "minMs": 7.745750015601516,
+   "maxMs": 8.809083374217153,
+   "meanMs": 7.975761417299509,
+   "memAfterLoadMB": 21.781890869140625,
+   "outShape": [
+    1,
+    4,
+    540,
+    960
+   ],
+   "outDataTypeRaw": 65552,
+   "computePlan": {
+    "kind": "program",
+    "opsSample": [
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "dev": "ane",
+      "op": "ios18.conv"
+     },
+     {
+      "op": "ios18.relu",
+      "dev": "ane"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     }
+    ],
+    "totalOps": 68,
+    "byDevice": {
+     "none": 50,
+     "ane": 18
+    }
+   }
+  },
+  "cpuAndNeuralEngine": {
+   "loadMs": 314.6169582614675,
+   "firstPredMs": 15.368791646324098,
+   "n": 500,
+   "p50ms": 7.911791675724089,
+   "p95ms": 8.309416705742478,
+   "minMs": 7.735791616141796,
+   "maxMs": 8.64733336493373,
+   "meanMs": 7.95597416581586,
+   "memAfterLoadMB": 21.610015869140625,
+   "outShape": [
+    1,
+    4,
+    540,
+    960
+   ],
+   "outDataTypeRaw": 65552,
+   "computePlan": {
+    "byDevice": {
+     "ane": 18,
+     "none": 50
+    },
+    "opsSample": [
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "ios18.conv",
+      "dev": "ane"
+     },
+     {
+      "op": "ios18.relu",
+      "dev": "ane"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     }
+    ],
+    "kind": "program",
+    "totalOps": 68
+   }
+  }
+ },
+ "configsV1": {
+  "cpuAndNeuralEngine": {
+   "loadMs": 289.15274993050843,
+   "firstPredMs": 16.60191675182432,
+   "n": 500,
+   "p50ms": 7.918958319351077,
+   "p95ms": 8.384416694752872,
+   "minMs": 7.723791757598519,
+   "maxMs": 8.823249954730272,
+   "meanMs": 7.951907919254154,
+   "memAfterLoadMB": 21.563140869140625,
+   "outShape": [
+    1,
+    5,
+    540,
+    960
+   ],
+   "outDataTypeRaw": 65552,
+   "computePlan": {
+    "byDevice": {
+     "none": 58,
+     "ane": 22
+    },
+    "totalOps": 80,
+    "opsSample": [
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "ios18.conv",
+      "dev": "ane"
+     },
+     {
+      "op": "ios18.relu",
+      "dev": "ane"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     }
+    ],
+    "kind": "program"
+   }
+  }
+ },
+ "configsV0": {
+  "cpuOnly": {
+   "loadMs": 34.974333248101175,
+   "firstPredMs": 67.54766672383994,
+   "n": 135,
+   "p50ms": 59.26979170180857,
+   "p95ms": 60.69420836865902,
+   "minMs": 58.209249982610345,
+   "maxMs": 61.54695828445256,
+   "meanMs": 59.425464510503744,
+   "memAfterLoadMB": 22.360015869140625,
+   "outShape": [
+    1,
+    5,
+    540,
+    960
+   ],
+   "outDataTypeRaw": 65552,
+   "computePlan": {
+    "kind": "program",
+    "opsSample": [
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "ios18.conv",
+      "dev": "cpu"
+     },
+     {
+      "op": "ios18.relu",
+      "dev": "cpu"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     }
+    ],
+    "totalOps": 80,
+    "byDevice": {
+     "cpu": 22,
+     "none": 58
+    }
+   }
+  },
+  "cpuAndNeuralEngine": {
+   "loadMs": 360.87033338844776,
+   "firstPredMs": 31.87862504273653,
+   "n": 500,
+   "p50ms": 13.579083373770118,
+   "p95ms": 13.907624990679324,
+   "minMs": 13.348250067792833,
+   "maxMs": 14.815708273090422,
+   "meanMs": 13.611690252320841,
+   "memAfterLoadMB": 23.500640869140625,
+   "outShape": [
+    1,
+    5,
+    540,
+    960
+   ],
+   "outDataTypeRaw": 65552,
+   "computePlan": {
+    "byDevice": {
+     "ane": 22,
+     "none": 58
+    },
+    "totalOps": 80,
+    "opsSample": [
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "ane",
+      "op": "ios18.conv"
+     },
+     {
+      "op": "ios18.relu",
+      "dev": "ane"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     }
+    ],
+    "kind": "program"
+   }
+  },
+  "all": {
+   "loadMs": 210.38766659330577,
+   "firstPredMs": 28.62383332103491,
+   "n": 500,
+   "p50ms": 13.523374916985631,
+   "p95ms": 13.880166690796614,
+   "minMs": 13.357041636481881,
+   "maxMs": 14.355375082232058,
+   "meanMs": 13.58104191487655,
+   "memAfterLoadMB": 22.578765869140625,
+   "outShape": [
+    1,
+    5,
+    540,
+    960
+   ],
+   "outDataTypeRaw": 65552,
+   "computePlan": {
+    "opsSample": [
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "dev": "none",
+      "op": "const"
+     },
+     {
+      "op": "ios18.conv",
+      "dev": "ane"
+     },
+     {
+      "op": "ios18.relu",
+      "dev": "ane"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     },
+     {
+      "op": "const",
+      "dev": "none"
+     }
+    ],
+    "totalOps": 80,
+    "kind": "program",
+    "byDevice": {
+     "ane": 22,
+     "none": 58
+    }
+   }
+  }
+ },
+ "parityV2": {
+  "maxAbs": 0.00010950490832328796,
+  "rmse": 1.416871671740484e-05,
+  "maxRunToRunAbs": 0,
+  "finite": true,
+  "loadMs": 12.683208333328366,
+  "predMs": [
+   17.004749970510602,
+   8.596958359703422,
+   8.8095833780244,
+   8.459666627459228
+  ],
+  "outShape": [
+   1,
+   4,
+   540,
+   960
+  ],
+  "outDataTypeRaw": 65552,
+  "relMae": 0.0075778655115857985,
+  "nonFinite": 0,
+  "deterministic": true,
+  "refFile": "A64V2ParityRef.f32",
+  "n": 2073600,
+  "refAbsMean": 0.001433355086476128,
+  "inputFile": "A64V2ParityInput.f16",
+  "mae": 1.086177207566353e-05
+ },
+ "pipeline_note": "A64.5: kleinerer Kandidat A64ResidualV1 (C=24) vs V0 (C=36), identischer Pre/Post-Pfad, Sync-Worker, 600 Frames @30Hz; Latenz ab tatsaechlichem Thread-Wake, Wake-Delay separat",
+ "pipeline_v1Sync600": {
+  "predMode": "syncWorker",
+  "framesRequested": 600,
+  "framesCompleted": 600,
+  "wallSeconds": 19.990898750023916,
+  "effectiveFps": 30.013658090248803,
+  "targetFps": 30,
+  "paced": true,
+  "latencyTotalMs": {
+   "min": 10.265500051900744,
+   "mean": 27.740631874573108,
+   "p99": 37.812041700817645,
+   "p95": 33.92149996943772,
+   "n": 600,
+   "max": 41.05166660156101,
+   "p50": 27.50170836225152
+  },
+  "inferMs": {
+   "n": 599,
+   "p95": 23.418708238750696,
+   "min": 10.82170836161822,
+   "mean": 17.0535793699377,
+   "p99": 24.86033330205828,
+   "max": 26.464874972589314,
+   "p50": 16.66925009340048
+  },
+  "preChainMs": {
+   "p99": 9.253208292648196,
+   "p95": 8.223666693083942,
+   "max": 9.547208435833454,
+   "mean": 7.793001873845545,
+   "min": 6.21120841242373,
+   "n": 600,
+   "p50": 7.748625008389354
+  },
+  "postChainMs": {
+   "p95": 3.3006250159814954,
+   "p50": 2.9401249485090375,
+   "n": 599,
+   "max": 9.395166649483144,
+   "mean": 2.919610809163192,
+   "p99": 6.578875007107854,
+   "min": 1.9478750182315707
+  },
+  "wakeDelayMs": {
+   "mean": 3.9852654970794297,
+   "max": 5.1973332883790135,
+   "p50": 5.025749909691513,
+   "p95": 5.08520845323801,
+   "p99": 5.104041658341885,
+   "min": 0.01595832873135805,
+   "n": 600
+  },
+  "spatialPreGpuMs": {
+   "max": 8.386250003241003,
+   "n": 600,
+   "p95": 7.1128333220258355,
+   "p50": 6.742125027813017,
+   "min": 4.9787500174716115,
+   "p99": 7.880750112235546,
+   "mean": 6.779055764006141
+  },
+  "postGpuMs": {
+   "min": 1.1461250251159072,
+   "p99": 2.315875026397407,
+   "n": 600,
+   "p50": 1.5724583063274622,
+   "mean": 1.6192648594733328,
+   "max": 3.055041655898094,
+   "p95": 1.856875023804605
+  },
+  "deadlineMisses": 6,
+  "forcedMisses": 1,
+  "lateCallbacks": 5,
+  "fallbackDrops": 0,
+  "staleResiduals": 0,
+  "validationErrors": 0,
+  "modelErrors": 0,
+  "maxInFlight": 2,
+  "maxPredictionsInFlight": 1,
+  "memoryMB": {
+   "growth": 68.15625,
+   "start": 253.71941375732422,
+   "end": 321.8756637573242,
+   "max": 322.4537887573242
+  },
+  "pathGateP95_30_P99_33_3_noStale": false,
+  "inferTargetP95_15": false,
+  "latencyMeasuredFrom": "actualThreadWake"
+ },
+ "pipeline_v0Sync600": {
+  "predMode": "syncWorker",
+  "framesRequested": 600,
+  "framesCompleted": 600,
+  "wallSeconds": 20.006470041698776,
+  "effectiveFps": 29.990298076044464,
+  "targetFps": 30,
+  "paced": true,
+  "latencyTotalMs": {
+   "p99": 43.05408336222172,
+   "max": 53.086916683241725,
+   "n": 600,
+   "p50": 29.08570843283087,
+   "min": 9.802958345972002,
+   "mean": 30.055355695658363,
+   "p95": 38.20420824922621
+  },
+  "inferMs": {
+   "min": 15.151625033468008,
+   "p99": 30.6964167393744,
+   "n": 599,
+   "p50": 18.721416709013283,
+   "mean": 19.482479894452904,
+   "p95": 24.660916649736464,
+   "max": 43.47654164303094
+  },
+  "preChainMs": {
+   "p99": 9.785666596144438,
+   "max": 10.325791663490236,
+   "min": 5.744791589677334,
+   "n": 600,
+   "p95": 9.337625000625849,
+   "p50": 7.654791697859764,
+   "mean": 7.764044999882269
+  },
+  "postChainMs": {
+   "min": 1.9819166045635939,
+   "max": 9.498875006102026,
+   "p50": 2.4227499961853027,
+   "mean": 2.838787215976402,
+   "p99": 8.829666650854051,
+   "n": 599,
+   "p95": 3.5237916745245457
+  },
+  "wakeDelayMs": {
+   "p50": 5.010750028304756,
+   "p99": 5.105916759930551,
+   "min": 0.01283339224755764,
+   "max": 5.151416757144034,
+   "p95": 5.08650008123368,
+   "n": 600,
+   "mean": 3.5292406124062836
+  },
+  "spatialPreGpuMs": {
+   "mean": 6.839792638396223,
+   "p50": 6.726541672833264,
+   "n": 600,
+   "min": 4.825791693292558,
+   "max": 9.142333292402327,
+   "p99": 8.493666653521359,
+   "p95": 8.131458307616413
+  },
+  "postGpuMs": {
+   "p95": 1.906875055283308,
+   "mean": 1.6089007654227316,
+   "p50": 1.5143750933930278,
+   "n": 600,
+   "p99": 3.336416673846543,
+   "min": 1.1967916507273912,
+   "max": 3.640541690401733
+  },
+  "deadlineMisses": 23,
+  "forcedMisses": 1,
+  "lateCallbacks": 22,
+  "fallbackDrops": 0,
+  "staleResiduals": 0,
+  "validationErrors": 0,
+  "modelErrors": 0,
+  "maxInFlight": 2,
+  "maxPredictionsInFlight": 2,
+  "memoryMB": {
+   "growth": 197.54680633544922,
+   "start": 125.438232421875,
+   "max": 375.250732421875,
+   "end": 322.9850387573242
+  },
+  "pathGateP95_30_P99_33_3_noStale": false,
+  "inferTargetP95_15": false,
+  "latencyMeasuredFrom": "actualThreadWake"
+ }
+}

@@ -1,0 +1,23 @@
+[crf-search] it=1 crf=21.00 bytes=1727006 target=1120000
+[crf-search] it=2 crf=27.50 bytes=763027 target=1120000
+[crf-search] it=3 crf=24.25 bytes=1153731 target=1120000
+[crf-search] it=4 crf=25.88 bytes=937047 target=1120000
+[crf-search] it=5 crf=25.06 bytes=1044540 target=1120000
+[crf-search] it=6 crf=24.66 bytes=1093872 target=1120000
+[crf-search] it=7 crf=24.45 bytes=1126936 target=1120000
+[hevc] final crf=24.45 bytes=1126936 (9015.5 kbps) target=8960.0 kbps
+[ffmpeg] sizes src=373248000 yuv=373248000 ref=1511670240
+[src deleted]
+[zsign] 0
+[install export timeout] 1 TimeoutExpired
+[install export timeout] 2 TimeoutExpired
+[install export timeout] 3 TimeoutExpired
+[install SpatialExport] 4 1
+[restore 6572] 1 0 :00:01 2026-12-23 12:16:49 DESKTOP-RP5E5D0 pymobiledevice3.services.installation_proxy[11944] INFO Installation succeed.
+[relaunch 6572] ['Process launched with pid 26067']
+A64_23_a6423_live_hdr_Daylight1_60_DONE None
+Traceback (most recent call last):
+  File "E:\pxplay\work\a64_23_materialize.py", line 129, in <module>
+    assert installed, 'SpatialExport install failed'
+           ^^^^^^^^^
+AssertionError: SpatialExport install failed

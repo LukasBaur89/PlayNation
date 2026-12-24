@@ -1,0 +1,160 @@
+{
+ "audit": "IQ-AUDIT-007",
+ "version": "1.0",
+ "generated": "2026-12-24 19:07:38",
+ "measurement_classes": {
+  "reference": "PS5 4K reference recording (ground truth source of the pair)",
+  "proxy_input": "PC Remote Play capture (or approved iPad pre-MetalFX frames): evaluated reconstruction vs reference",
+  "display_capture_domain": "SDR screen recordings/screenshots: never used for HDR/quality claims",
+  "tool_validation": "synthetic fixtures: prove tool mechanics only, never real quality gains"
+ },
+ "alignment_metrics": {
+  "offset_start_s/offset_end_s": {
+   "definition": "linear-fit temporal offset of capture relative to reference (cap_time = ref_time - offset)",
+   "unit": "s",
+   "source": "align_pairs.py",
+   "class": "reference/alignment"
+  },
+  "drift_ppm": {
+   "definition": "relative drift of offset over reference frames (lag frames per ref frame * 1e6)",
+   "unit": "ppm",
+   "class": "reference/alignment"
+  },
+  "mean_corr/median_corr/p05_corr": {
+   "definition": "Pearson correlation of 32x18 luma+gradient feature vectors at matched frames (30 Hz analysis grid)",
+   "unit": "0..1",
+   "class": "reference/alignment"
+  },
+  "overlap_fraction_of_ref": {
+   "definition": "fraction of reference analysis frames with an in-range capture partner",
+   "class": "reference/alignment"
+  },
+  "geometry_ok": {
+   "definition": "active content aspect difference <=2% and active area >=80% width/height",
+   "class": "reference/alignment"
+  },
+  "sync_gates": {
+   "mean_corr_min": 0.85,
+   "overlap_fraction_min": 0.8,
+   "abs_drift_ppm_max": 2000.0,
+   "frac_corr_ge_0.85_min": 0.8,
+   "frac_corr_lt_0.60_max": 0.05,
+   "max_low_corr_run_s": 1.0,
+   "mismatch_mean_corr_below": 0.6
+  }
+ },
+ "detail_metrics": {
+  "evaluation_domain": "luma = 0.2627R+0.678G+0.0593B of RGB codes converted to the reference transfer curve (PQ or SDR) after colour normalization; data_range=1.0; grids 2732x1537 default",
+  "psnr_db": {
+   "definition": "10*log10(data_range^2 / MSE) on aligned luma code frames",
+   "unit": "dB",
+   "class": "computable metric vs reference"
+  },
+  "ssim": {
+   "definition": "global mean SSIM, uniform 8x8 window, K1=0.01, K2=0.03, data_range=1.0, valid border trimmed",
+   "unit": "0..1",
+   "class": "computable metric vs reference"
+  },
+  "hf_err_rms / hf_err_rel_ref": {
+   "definition": "RMS of (high-pass(eval) - high-pass(ref)) with high-pass = x - 3x3 box blur; relative = hf_err_rms / RMS(high-pass(ref))",
+   "class": "computable metric vs reference"
+  },
+  "grad_energy_ratio": {
+   "definition": "mean gradient magnitude of eval / reference (central difference)",
+   "class": "computable metric vs reference"
+  },
+  "edge_sharpness_ratio_top10pct": {
+   "definition": "mean gradient magnitude on top-10% reference-gradient pixels: eval / reference",
+   "class": "computable metric vs reference"
+  },
+  "halo_mean/p95/p99": {
+   "definition": "overshoot+undershoot of eval beyond local 5x5 reference min/max",
+   "unit": "luma code units",
+   "class": "computable metric vs reference"
+  },
+  "lpips": {
+   "definition": "Learned Perceptual Image Patch Similarity. ONLY reported if a real LPIPS backend/weights were executed; otherwise value=null, status=NOT_MEASURED. No Laplacian/gradient proxy may be reported as LPIPS.",
+   "status_values": [
+    "MEASURED",
+    "NOT_MEASURED"
+   ],
+   "class": "computable metric (if backend available)"
+  }
+ },
+ "colour_metrics": {
+  "domain": "RGB code arrays in the reference transfer domain after normalization to BT.2020 linear working space; no colorimetric reference claim",
+  "rgb_mean_bias_X_codes / rgb_rmse_X_codes": {
+   "definition": "mean bias and RMSE per R/G/B channel, normalized difference * 1023",
+   "class": "colour bias proxy"
+  },
+  "luma_bias/rmse_codes": {
+   "definition": "BT.2020 luma (0.2627R+0.678G+0.0593B in code domain), *1023",
+   "class": "colour bias proxy"
+  },
+  "cb_bias/cr_bias, cb_rmse/cr_rmse_codes": {
+   "definition": "Cb=(B-Y)/1.8814, Cr=(R-Y)/1.4746 in code domain, *1023",
+   "class": "colour bias proxy"
+  },
+  "chroma_magnitude_ratio": {
+   "definition": "mean sqrt(Cb^2+Cr^2) eval / reference",
+   "class": "colour bias proxy"
+  },
+  "deltaE_ITP": {
+   "definition": "NOT_IMPLEMENTED in v1; optionally added later with ICtCp conversion and fixed white; never guessed",
+   "class": "colorimetric difference"
+  },
+  "normalization": {
+   "rule": "Metadata-driven transfer/primaries/range; PQ -> BT.2020 linear (1.0=10000 nits); SDR -> relative linear; mixed HDR/SDR maps SDR white with explicit sdr_white_nits=203 default and flags warning; unknown metadata -> NOT_EVALUATED"
+  }
+ },
+ "temporal_metrics": {
+  "method": "frame-aligned temporal differences at temporal_fps (no optical flow/motion compensation); frames decoded in sequence within the overlap at reduced resolution (<=960 wide)",
+  "flicker_error_mean_codes": {
+   "definition": "mean |(eval_t - eval_t-1) - (ref_t - ref_t-1)| * 1023",
+   "class": "computable metric vs reference"
+  },
+  "flicker_rel_motion": {
+   "definition": "flicker_error / mean |ref_t - ref_t-1|",
+   "class": "computable metric vs reference"
+  },
+  "static_ghosting_mean_codes": {
+   "definition": "mean |eval_t - eval_t-1| *1023 inside pixels where |ref_t - ref_t-1| < 0.002 (static in reference)",
+   "class": "ghosting/static flutter proxy"
+  },
+  "temporal_delta_corr_mean": {
+   "definition": "mean Pearson correlation between eval and ref temporal deltas",
+   "class": "temporal consistency proxy"
+  }
+ },
+ "release_flags": {
+  "sdr_proxy_sr_evaluation_allowed": {
+   "approved_if": "probe_ok AND sync_ok AND geometry_ok AND both sources SDR (known transfer/primaries) AND origin=pc_proxy",
+   "meaning": "SDR proxy-SR evaluation/research; no HDR claims, NOT production approval"
+  },
+  "hdr_proxy_sr_evaluation_allowed": {
+   "approved_if": "probe_ok AND sync_ok AND geometry_ok AND both sources PQ+BT.2020+>=10bit AND origin=pc_proxy",
+   "meaning": "HDR proxy-SR evaluation/research; NOT production approval"
+  },
+  "hdr_quality_evaluation_allowed": {
+   "approved_if": "hdr_proxy_sr_evaluation_allowed AND matching HDR primaries AND known colour ranges on both files",
+   "meaning": "HDR quality evaluation with reliable HDR reference and luminance normalization"
+  },
+  "ipad_pipeline_evaluation_allowed": {
+   "approved_if": "probe_ok AND sync_ok AND geometry_ok AND origin in (ipad_pre_metalfx, ipad_original) AND non-mixed known colour domain (SDR_BOTH or HDR_BOTH)",
+   "meaning": "evaluate actual iPad input pipeline using original pre-MetalFX frames"
+  },
+  "production_training_approved": {
+   "approved_if": "status=VALID_PAIR (origin=ipad_original + HDR verified both) AND sync_ok AND geometry_ok AND explicit --production-approval",
+   "meaning": "production model training release; never automatic, never implied by proxy results"
+  },
+  "mixed_sdr_hdr": "A mixed SDR/HDR pair is never a valid HDR pair: all proxy/quality/training flags false; metrics diagnostic only"
+ },
+ "known_limitations_v1": [
+  "LPIPS not measured offline (no backend/weights) -> field null",
+  "deltaE_ITP not implemented",
+  "temporal metrics frame-aligned without optical flow",
+  "RGB extraction uses ffmpeg swscale with metadata-driven transfer/primaries; verify on first real pair",
+  "synthetic validation proves mechanics only, not real quality gains",
+  "mixed HDR/SDR needs explicit SDR white assumption (default 203 nits)"
+ ]
+}

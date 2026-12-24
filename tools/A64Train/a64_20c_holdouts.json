@@ -1,0 +1,74 @@
+{
+ "started": "2026-12-22 20:16:32",
+ "clips": [
+  {
+   "name": "dvb_holdout12",
+   "start": 2500,
+   "pipeline_pass": true,
+   "outdir": "/mnt/f/a64data/pipeline_runs/a648_20261222_200951",
+   "stats": "{\"stream_yprime\": {\"min\": 0.004701706580817699, \"max\": 0.791097104549408, \"mean\": 0.36153636624415714, \"std\": 0.15127227952082953, \"clip_low_frac\": 0.0, \"clip_high_frac\": 0.0, \"rgb_clip_any_frac\": 6.831918724279835e-07, \"unique_fp16_ch0_min\": 652, \"top2_frac_max\": 0.008030478395061729, \"corr_guide_min\": 0.9992314577102661, \"corr_guide_mean\": 0.9993385821580887}, \"shader_parity\": {\"frames_checked\": 2, \"a64_pre_max_abs\": 1.1920928955078125e-07, \"a64_pre_mean_abs\": 1.1942657973662563e-09, \"ship_shader_max_abs\": 0.0008054375648498535, \"ship_shader_mean_abs\": 0.00041767289803829044, \"a64_pre_factor\": 1023.984375, \"ship_shader_factor\": 1023.0, \"note\": \"A64-Pre-Kernel nutzt Faktor 65535/64=1023.984375 (exakte Code-Domaene, deckt sich mit Python); Shipping px_yuv_to_rgba nutzt unveraendert 1023.0 (0,1%-Naeherung, 6572 unangetastet)\"}}"
+  },
+  {
+   "name": "dvb_holdoutA",
+   "start": 1700,
+   "pipeline_pass": true,
+   "outdir": "/mnt/f/a64data/pipeline_runs/a648_20261222_201323",
+   "stats": "{\"stream_yprime\": {\"min\": 0.0, \"max\": 0.7922393679618835, \"mean\": 0.36744582156340283, \"std\": 0.15141058713197708, \"clip_low_frac\": 8.84130658436214e-07, \"clip_high_frac\": 0.0, \"rgb_clip_any_frac\": 3.657085905349795e-06, \"unique_fp16_ch0_min\": 661, \"top2_frac_max\": 0.00841820987654321, \"corr_guide_min\": 0.9992833137512207, \"corr_guide_mean\": 0.9993784725666046}, \"shader_parity\": {\"frames_checked\": 2, \"a64_pre_max_abs\": 1.1920928955078125e-07, \"a64_pre_mean_abs\": 1.2779874936086344e-09, \"ship_shader_max_abs\": 0.0008185505867004395, \"ship_shader_mean_abs\": 0.0004233789222780615, \"a64_pre_factor\": 1023.984375, \"ship_shader_factor\": 1023.0, \"note\": \"A64-Pre-Kernel nutzt Faktor 65535/64=1023.984375 (exakte Code-Domaene, deckt sich mit Python); Shipping px_yuv_to_rgba nutzt unveraendert 1023.0 (0,1%-Naeherung, 6572 unangetastet)\"}}"
+  },
+  {
+   "name": "dvb_holdoutB",
+   "start": 2000,
+   "pipeline_pass": true,
+   "outdir": "/mnt/f/a64data/pipeline_runs/a648_20261222_201929",
+   "stats": "{\"stream_yprime\": {\"min\": 0.004566103219985962, \"max\": 0.7694089412689209, \"mean\": 0.36861426134904224, \"std\": 0.14917809267838797, \"clip_low_frac\": 0.0, \"clip_high_frac\": 0.0, \"rgb_clip_any_frac\": 7.019461591220851e-06, \"unique_fp16_ch0_min\": 667, \"top2_frac_max\": 0.008097993827160494, \"corr_guide_min\": 0.9993174076080322, \"corr_guide_mean\": 0.999402125676473}, \"shader_parity\": {\"frames_checked\": 2, \"a64_pre_max_abs\": 1.1920928955078125e-07, \"a64_pre_mean_abs\": 1.2688829986728933e-09, \"ship_shader_max_abs\": 0.0008032321929931641, \"ship_shader_mean_abs\": 0.00042462104465812445, \"a64_pre_factor\": 1023.984375, \"ship_shader_factor\": 1023.0, \"note\": \"A64-Pre-Kernel nutzt Faktor 65535/64=1023.984375 (exakte Code-Domaene, deckt sich mit Python); Shipping px_yuv_to_rgba nutzt unveraendert 1023.0 (0,1%-Naeherung, 6572 unangetastet)\"}}"
+  },
+  {
+   "name": "dvb_holdoutC",
+   "start": 2900,
+   "pipeline_pass": true,
+   "outdir": "/mnt/f/a64data/pipeline_runs/a648_20261222_202330",
+   "stats": "{\"stream_yprime\": {\"min\": 0.0, \"max\": 0.7922389507293701, \"mean\": 0.36562155435482663, \"std\": 0.14859051629900932, \"clip_low_frac\": 1.1252572016460904e-06, \"clip_high_frac\": 0.0, \"rgb_clip_any_frac\": 6.778335048010973e-06, \"unique_fp16_ch0_min\": 661, \"top2_frac_max\": 0.007700617283950617, \"corr_guide_min\": 0.9992784857749939, \"corr_guide_mean\": 0.9993782738844553}, \"shader_parity\": {\"frames_checked\": 2, \"a64_pre_max_abs\": 1.1920928955078125e-07, \"a64_pre_mean_abs\": 1.3268542375932668e-09, \"ship_shader_max_abs\": 0.0008108615875244141, \"ship_shader_mean_abs\": 0.0004216653760522604, \"a64_pre_factor\": 1023.984375, \"ship_shader_factor\": 1023.0, \"note\": \"A64-Pre-Kernel nutzt Faktor 65535/64=1023.984375 (exakte Code-Domaene, deckt sich mit Python); Shipping px_yuv_to_rgba nutzt unveraendert 1023.0 (0,1%-Naeherung, 6572 unangetastet)\"}}"
+  },
+  {
+   "name": "dvb_holdoutE",
+   "start": 1600,
+   "pipeline_pass": true,
+   "outdir": "/mnt/f/a64data/pipeline_runs/a648_20261222_202651",
+   "stats": "{\"stream_yprime\": {\"min\": 0.000864681729581207, \"max\": 0.8002303242683411, \"mean\": 0.3657875309387843, \"std\": 0.1513954239586989, \"clip_low_frac\": 0.0, \"clip_high_frac\": 0.0, \"rgb_clip_any_frac\": 7.71604938271605e-06, \"unique_fp16_ch0_min\": 676, \"top2_frac_max\": 0.008624614197530864, \"corr_guide_min\": 0.9992904663085938, \"corr_guide_mean\": 0.9993771364291509}, \"shader_parity\": {\"frames_checked\": 2, \"a64_pre_max_abs\": 1.1920928955078125e-07, \"a64_pre_mean_abs\": 1.170873842326614e-09, \"ship_shader_max_abs\": 0.0008164644241333008, \"ship_shader_mean_abs\": 0.0004219418187858537, \"a64_pre_factor\": 1023.984375, \"ship_shader_factor\": 1023.0, \"note\": \"A64-Pre-Kernel nutzt Faktor 65535/64=1023.984375 (exakte Code-Domaene, deckt sich mit Python); Shipping px_yuv_to_rgba nutzt unveraendert 1023.0 (0,1%-Naeherung, 6572 unangetastet)\"}}"
+  },
+  {
+   "name": "dvb_holdoutF",
+   "start": 1650,
+   "pipeline_pass": true,
+   "outdir": "/mnt/f/a64data/pipeline_runs/a648_20261222_203019",
+   "stats": "{\"stream_yprime\": {\"min\": 0.0018374485662207007, \"max\": 0.7819656133651733, \"mean\": 0.3657020678122838, \"std\": 0.15227985009551048, \"clip_low_frac\": 0.0, \"clip_high_frac\": 0.0, \"rgb_clip_any_frac\": 2.4112654320987655e-07, \"unique_fp16_ch0_min\": 653, \"top2_frac_max\": 0.008015046296296296, \"corr_guide_min\": 0.9992234110832214, \"corr_guide_mean\": 0.9993428538242976}, \"shader_parity\": {\"frames_checked\": 2, \"a64_pre_max_abs\": 1.1920928955078125e-07, \"a64_pre_mean_abs\": 1.2231986534771977e-09, \"ship_shader_max_abs\": 0.000809788703918457, \"ship_shader_mean_abs\": 0.0004216826782794669, \"a64_pre_factor\": 1023.984375, \"ship_shader_factor\": 1023.0, \"note\": \"A64-Pre-Kernel nutzt Faktor 65535/64=1023.984375 (exakte Code-Domaene, deckt sich mit Python); Shipping px_yuv_to_rgba nutzt unveraendert 1023.0 (0,1%-Naeherung, 6572 unangetastet)\"}}"
+  },
+  {
+   "name": "dvb_holdoutG",
+   "start": 1750,
+   "pipeline_pass": true,
+   "outdir": "/mnt/f/a64data/pipeline_runs/a648_20261222_203348",
+   "stats": "{\"stream_yprime\": {\"min\": 0.0008811132865957916, \"max\": 0.7751163840293884, \"mean\": 0.36988119781017303, \"std\": 0.1490615432461103, \"clip_low_frac\": 0.0, \"clip_high_frac\": 0.0, \"rgb_clip_any_frac\": 9.377143347050755e-08, \"unique_fp16_ch0_min\": 658, \"top2_frac_max\": 0.00794753086419753, \"corr_guide_min\": 0.9993101954460144, \"corr_guide_mean\": 0.9993868817885717}, \"shader_parity\": {\"frames_checked\": 2, \"a64_pre_max_abs\": 1.1920928955078125e-07, \"a64_pre_mean_abs\": 1.2196729737290468e-09, \"ship_shader_max_abs\": 0.0008108019828796387, \"ship_shader_mean_abs\": 0.00042561086593195796, \"a64_pre_factor\": 1023.984375, \"ship_shader_factor\": 1023.0, \"note\": \"A64-Pre-Kernel nutzt Faktor 65535/64=1023.984375 (exakte Code-Domaene, deckt sich mit Python); Shipping px_yuv_to_rgba nutzt unveraendert 1023.0 (0,1%-Naeherung, 6572 unangetastet)\"}}"
+  },
+  {
+   "name": "dvb_holdoutH",
+   "start": 1900,
+   "pipeline_pass": true,
+   "outdir": "/mnt/f/a64data/pipeline_runs/a648_20261222_203720",
+   "stats": "{\"stream_yprime\": {\"min\": 0.0, \"max\": 0.7979475259780884, \"mean\": 0.3651191343863805, \"std\": 0.1511730762819449, \"clip_low_frac\": 2.8131430041152265e-07, \"clip_high_frac\": 0.0, \"rgb_clip_any_frac\": 1.7146776406035663e-06, \"unique_fp16_ch0_min\": 661, \"top2_frac_max\": 0.00798611111111111, \"corr_guide_min\": 0.9992761611938477, \"corr_guide_mean\": 0.9993663082520167}, \"shader_parity\": {\"frames_checked\": 2, \"a64_pre_max_abs\": 1.1920928955078125e-07, \"a64_pre_mean_abs\": 1.210187616784708e-09, \"ship_shader_max_abs\": 0.000809788703918457, \"ship_shader_mean_abs\": 0.0004213363426970318, \"a64_pre_factor\": 1023.984375, \"ship_shader_factor\": 1023.0, \"note\": \"A64-Pre-Kernel nutzt Faktor 65535/64=1023.984375 (exakte Code-Domaene, deckt sich mit Python); Shipping px_yuv_to_rgba nutzt unveraendert 1023.0 (0,1%-Naeherung, 6572 unangetastet)\"}}"
+  },
+  {
+   "name": "dvb_holdoutI",
+   "start": 2100,
+   "pipeline_pass": true,
+   "outdir": "/mnt/f/a64data/pipeline_runs/a648_20261222_204058",
+   "stats": "{\"stream_yprime\": {\"min\": 0.005707904696464539, \"max\": 0.7762581706047058, \"mean\": 0.3650614991784096, \"std\": 0.1509398135046164, \"clip_low_frac\": 0.0, \"clip_high_frac\": 0.0, \"rgb_clip_any_frac\": 1.5539266117969821e-06, \"unique_fp16_ch0_min\": 657, \"top2_frac_max\": 0.00829861111111111, \"corr_guide_min\": 0.9992995262145996, \"corr_guide_mean\": 0.9993913422028223}, \"shader_parity\": {\"frames_checked\": 2, \"a64_pre_max_abs\": 1.1920928955078125e-07, \"a64_pre_mean_abs\": 1.2489385636804684e-09, \"ship_shader_max_abs\": 0.0008164048194885254, \"ship_shader_mean_abs\": 0.0004210515908198431, \"a64_pre_factor\": 1023.984375, \"ship_shader_factor\": 1023.0, \"note\": \"A64-Pre-Kernel nutzt Faktor 65535/64=1023.984375 (exakte Code-Domaene, deckt sich mit Python); Shipping px_yuv_to_rgba nutzt unveraendert 1023.0 (0,1%-Naeherung, 6572 unangetastet)\"}}"
+  }
+ ],
+ "previous_done": [
+  "dvb_holdout12",
+  "dvb_holdoutA"
+ ],
+ "playnation_restored": true,
+ "finished": "2026-12-22 20:42:15"
+}

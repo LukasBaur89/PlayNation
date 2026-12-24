@@ -1,0 +1,165 @@
+{
+ "audit": "IQ-AUDIT-008",
+ "title": "Evaluation gate correction + regression tests + capture run sheet",
+ "generated": "2026-12-24 19:07:55",
+ "baseline_app": "6573 unchanged and active; no build, no install, no Swift/Metal/CoreML changes, no training, no new captures",
+ "changes": {
+  "release_logic": "IQ-007 release stages replaced by five separated flags: sdr_proxy_sr_evaluation_allowed, hdr_proxy_sr_evaluation_allowed, hdr_quality_evaluation_allowed, ipad_pipeline_evaluation_allowed, production_training_approved",
+  "color_domains": "HDR_BOTH (PQ+BT.2020+>=10bit both), SDR_BOTH (known SDR metadata both), MIXED_SDR_HDR (all flags false), UNKNOWN (metadata incomplete -> flags false, metrics NOT_EVALUATED)",
+  "sdr_rule": "valid SDR pair (both sources SDR with known transfer/primaries, sync/geometry ok, origin=pc_proxy) -> sdr_proxy_sr_evaluation_allowed=true; no HDR claims; status stays HDR_UNVERIFIED",
+  "hdr_rule": "HDR pair (PQ+BT.2020+>=10bit both) -> hdr_proxy_sr_evaluation_allowed=true; hdr_quality_evaluation_allowed additionally requires matching HDR primaries and known colour ranges",
+  "mixed_rule": "mixed SDR/HDR pair is never a valid HDR pair -> all flags false; metrics diagnostic only",
+  "production_rule": "production_training_approved only for VALID_PAIR (iPad original frames, HDR verified, sync/geom) AND explicit --production-approval; never automatic, never from proxy/SDR/HDR proxy results",
+  "lpips_rule": "unchanged: real backend only, otherwise null/NOT_MEASURED; no proxy as LPIPS"
+ },
+ "regression_tests": {
+  "all_pass": true,
+  "checks": {
+   "identical_sdr_pair": true,
+   "degraded_sdr_pair": true,
+   "real_hdr_pair": true,
+   "mixed_sdr_hdr_pair": true,
+   "unknown_colour_metadata": true,
+   "badly_synchronized_pair": true,
+   "no_case_approved_production": true
+  },
+  "cases": {
+   "identical_sdr_pair": {
+    "status": "HDR_UNVERIFIED",
+    "color_domain": "SDR_BOTH",
+    "release_flags": {
+     "sdr_proxy_sr_evaluation_allowed": true,
+     "hdr_proxy_sr_evaluation_allowed": false,
+     "hdr_quality_evaluation_allowed": false,
+     "ipad_pipeline_evaluation_allowed": false,
+     "production_training_approved": false
+    },
+    "alignment": {
+     "offset_start_s": 0.0,
+     "offset_end_s": 0.0,
+     "drift_ppm": 0.0,
+     "mean_corr": 1.0,
+     "overlap_fraction_of_ref": 1.0
+    }
+   },
+   "degraded_sdr_pair": {
+    "status": "HDR_UNVERIFIED",
+    "color_domain": "SDR_BOTH",
+    "release_flags": {
+     "sdr_proxy_sr_evaluation_allowed": true,
+     "hdr_proxy_sr_evaluation_allowed": false,
+     "hdr_quality_evaluation_allowed": false,
+     "ipad_pipeline_evaluation_allowed": false,
+     "production_training_approved": false
+    },
+    "alignment": {
+     "offset_start_s": 0.3333,
+     "offset_end_s": 0.3333,
+     "drift_ppm": 0.0,
+     "mean_corr": 0.9966517686843872,
+     "overlap_fraction_of_ref": 0.9333
+    }
+   },
+   "real_hdr_pair": {
+    "status": "PROXY_ONLY",
+    "color_domain": "HDR_BOTH",
+    "release_flags": {
+     "sdr_proxy_sr_evaluation_allowed": false,
+     "hdr_proxy_sr_evaluation_allowed": true,
+     "hdr_quality_evaluation_allowed": true,
+     "ipad_pipeline_evaluation_allowed": false,
+     "production_training_approved": false
+    },
+    "alignment": {
+     "offset_start_s": 0.2,
+     "offset_end_s": 0.2,
+     "drift_ppm": 0.0,
+     "mean_corr": 0.9958480000495911,
+     "overlap_fraction_of_ref": 0.96
+    }
+   },
+   "mixed_sdr_hdr_pair": {
+    "status": "HDR_UNVERIFIED",
+    "color_domain": "MIXED_SDR_HDR",
+    "release_flags": {
+     "sdr_proxy_sr_evaluation_allowed": false,
+     "hdr_proxy_sr_evaluation_allowed": false,
+     "hdr_quality_evaluation_allowed": false,
+     "ipad_pipeline_evaluation_allowed": false,
+     "production_training_approved": false
+    },
+    "alignment": {
+     "offset_start_s": 0.3333,
+     "offset_end_s": 0.3333,
+     "drift_ppm": 0.0,
+     "mean_corr": 0.9962440729141235,
+     "overlap_fraction_of_ref": 0.9333
+    }
+   },
+   "unknown_colour_metadata": {
+    "status": "HDR_UNVERIFIED",
+    "color_domain": "UNKNOWN",
+    "release_flags": {
+     "sdr_proxy_sr_evaluation_allowed": false,
+     "hdr_proxy_sr_evaluation_allowed": false,
+     "hdr_quality_evaluation_allowed": false,
+     "ipad_pipeline_evaluation_allowed": false,
+     "production_training_approved": false
+    },
+    "alignment": {
+     "offset_start_s": 0.2667,
+     "offset_end_s": 0.2667,
+     "drift_ppm": 0.0,
+     "mean_corr": 0.9966414570808411,
+     "overlap_fraction_of_ref": 0.9467
+    }
+   },
+   "badly_synchronized_pair": {
+    "status": "REJECTED",
+    "color_domain": "SDR_BOTH",
+    "release_flags": {
+     "sdr_proxy_sr_evaluation_allowed": false,
+     "hdr_proxy_sr_evaluation_allowed": false,
+     "hdr_quality_evaluation_allowed": false,
+     "ipad_pipeline_evaluation_allowed": false,
+     "production_training_approved": false
+    },
+    "alignment": {
+     "offset_start_s": -2.2333,
+     "offset_end_s": -2.2333,
+     "drift_ppm": 0.0,
+     "mean_corr": 0.011572650633752346,
+     "overlap_fraction_of_ref": 0.5533
+    }
+   }
+  },
+  "extra_mechanics_checks": {
+   "valid_pair_without_explicit_approval": {
+    "status": "VALID_PAIR",
+    "production_training_approved": false,
+    "pass": true
+   },
+   "valid_pair_with_explicit_approval_mechanics_only": {
+    "status": "VALID_PAIR",
+    "production_training_approved": true,
+    "pass": true,
+    "note": "synthetic gate-mechanics test only; NOT an approval for real production training"
+   }
+  },
+  "purpose": "synthetic clips only; proves gate mechanics and that no required case accidentally approves production training; NOT a real quality claim"
+ },
+ "synthetic_validation_iq007_updated": {
+  "all_pass": true,
+  "note": "synthetic SDR pair now correctly yields sdr_proxy_sr_evaluation_allowed=true while HDR/quality/iPad/production flags stay false"
+ },
+ "decisions": {
+  "IQ-AUDIT-008": "GO \u2014 completed offline",
+  "IQ-AUDIT-007": "accepted; release logic corrected by IQ-008",
+  "production_training": "LOCKED \u2014 no real accepted pair; production flags false in all regression cases",
+  "new_captures": "Capture run sheet prepared; user must record correct PS5 4K + PC Remote Play pair per run sheet; no RecordIt/iPad screen video",
+  "after_IQ008": "no further offline synthetic upscaler/model/filter experiments; wait for real paired files",
+  "6573": "UNCHANGED ACTIVE",
+  "build_install": "NOT APPROVED"
+ },
+ "next_step": "User captures three real scene pairs (20-30 s each, hints: night/vegetation RecordIt window 4-14 s, day/water 22-32 s, city/architecture 10-20 s; hints are scene references only, not sync timestamps) as original PS5 4K recording (USB export) + Windows PC PS Remote Play OBS MKV; then validate_capture.py (IQ-005) and evaluate_pair.py (IQ-007/008)."
+}
