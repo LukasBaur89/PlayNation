@@ -133,6 +133,23 @@ def evaluate_pair(scene, ref, cap, origin='proxy', do_dups=True):
     return {'quality': quality, 'probe': {'ref': pr, 'cap': pc}, 'sync': sy}
 
 
+def evaluate_single_side(path):
+    p = Path(path)
+    pr = probe_media.probe(str(p), do_dups=True)
+    ok = bool(pr.get('ok'))
+    status = 'HDR_UNVERIFIED' if ok else 'REJECTED'
+    hdr = bool(pr.get('hdr_check', {}).get('hdr_verified')) if ok else False
+    q = {'scene': p.stem, 'single_side': True, 'pair_status': 'NONE', 'status': status,
+         'files': {'single': {'path': str(p), 'name': p.name, 'size_bytes': p.stat().st_size if p.exists() else None, 'sha256': sha256_file(p) if p.exists() else None}},
+         'allowed_use': 'visual_motion_reference_only_not_training',
+         'accepted_for_hdr_dataset': False, 'accepted_for_sr_research_or_training': False,
+         'proxy_sr_evaluation_allowed': False, 'production_training_approved': False,
+         'acceptance_note': 'Single-side iPad screen recording (RecordIt): 1280x960 SDR BT.709 8-bit HEVC, 60 fps, ~3.1 Mbit/s; no PS5 4K reference and no PC Remote Play partner; HDR/PQ/10-bit unverified; brightness/gamma are display-capture artifacts; usable only as visual/motion reference, never for HDR or SR training.',
+         'gate_details': {'probe_ok': ok, 'hdr_verified': hdr, 'has_partner': False},
+         'reasons': ['single-side screen recording only: no paired PS5 4K reference / PC Remote Play capture'] + ([] if hdr else ['metadata do not confirm PQ+BT.2020+10-bit (SDR BT.709 8-bit screen recording)'])}
+    return {'quality': q, 'probe': pr}
+
+
 def run_set(root, origin='proxy', do_dups=True):
     pairs = discover_pairs(root)
     results = {}
@@ -150,6 +167,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--capture-root', default=None)
     ap.add_argument('--selftest-root', default=None)
+    ap.add_argument('--single-side-dir', default=None, help='directory of standalone clips (e.g. iPad screen recordings) that have no partner; probed and flagged as single-side HDR_UNVERIFIED, never accepted for training')
     ap.add_argument('--out-dir', required=True)
     ap.add_argument('--origin', default='proxy', choices=['proxy', 'ipad_original'])
     ap.add_argument('--no-dups', action='store_true')
@@ -158,6 +176,11 @@ def main():
     now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     captures = run_set(a.capture_root, origin=a.origin, do_dups=not a.no_dups) if a.capture_root else {}
     selftest = run_set(a.selftest_root, origin='proxy', do_dups=not a.no_dups) if a.selftest_root else {}
+    single_sides = {}
+    if a.single_side_dir and Path(a.single_side_dir).exists():
+        for p in sorted(Path(a.single_side_dir).iterdir()):
+            if p.is_file() and p.suffix.lower() in VIDEO_EXT:
+                single_sides[p.name] = evaluate_single_side(p)
 
     manifest = {
         'audit': 'IQ-AUDIT-005', 'tool': 'validate_capture.py', 'generated': now,
@@ -170,6 +193,8 @@ def main():
             'origin': 'PC capture = REAL_GAME_PROXY (not identical to iPad-stream decoder frames); final production training requires later approved iPad frame export.',
         },
         'scene_order_expected': list(EXPECTED_SCENES.keys()),
+        'single_side_recordings': {fn: {'file': single_sides[fn]['quality']['files']['single'], 'status': single_sides[fn]['quality']['status'], 'single_side': True, 'pair_status': 'NONE', 'allowed_use': single_sides[fn]['quality']['allowed_use']} for fn in single_sides},
+        'capture_status_detail': ('AWAITING_PROPER_PAIRS' if (single_sides or selftest) and not captures else ('CAPTURES_PROCESSED' if captures else 'AWAITING_CAPTURE')),
         'status_use_table': {
             'PROXY_ONLY': 'proxy-SR evaluation only (accepted_sr=true is NOT an approval for productive M1 training)',
             'VALID_PAIR': 'validated original data (eligible for approved training only after separate go)',
@@ -181,9 +206,11 @@ def main():
         'selftest': {'root': a.selftest_root, 'ran': bool(selftest), 'scenes': list(selftest.keys())},
     }
     media_probe = {'audit': 'IQ-AUDIT-005', 'generated': now, 'captures': {sc: captures[sc]['probe'] for sc in captures},
-                   'selftest': {sc: selftest[sc]['probe'] for sc in selftest}}
+                   'selftest': {sc: selftest[sc]['probe'] for sc in selftest},
+                   'single_side': {fn: single_sides[fn]['probe'] for fn in single_sides}}
     sync_report = {'audit': 'IQ-AUDIT-005', 'generated': now, 'captures': {sc: captures[sc]['sync'] for sc in captures},
-                   'selftest': {sc: selftest[sc]['sync'] for sc in selftest}}
+                   'selftest': {sc: selftest[sc]['sync'] for sc in selftest},
+                   'single_side': {fn: {'skipped': True, 'reason': 'single-side clip has no partner to synchronize against'} for fn in single_sides}}
     pair_quality = {'audit': 'IQ-AUDIT-005', 'generated': now, 'status_definitions': {
                         'VALID_PAIR': {'meaning': 'HDR verified (PQ+BT.2020+>=10bit both), geometry/sync reliable, iPad original frames (not applicable to PC proxy)', 'allowed_use': 'validated_original_data (training only after separate go)'},
                         'PROXY_ONLY': {'meaning': 'HDR verified + sync/geometry reliable, but PC Remote Play proxy (REAL_GAME_PROXY)', 'allowed_use': 'proxy_sr_evaluation_only - accepted_sr=true is NOT a release for productive M1 training'},
@@ -191,7 +218,8 @@ def main():
                         'REJECTED': {'meaning': 'missing/unreadable file, geometry mismatch, content mismatch or sync gate failed', 'allowed_use': 'no_use'}},
                     'usage_rule': 'PROXY_ONLY + accepted_sr=true allows proxy-SR evaluation/research only and must never be interpreted as automatic approval for productive training on M1/iPad; production_training_approved is true only for VALID_PAIR.',
                     'captures': {sc: captures[sc]['quality'] for sc in captures},
-                    'selftest': {sc: selftest[sc]['quality'] for sc in selftest}}
+                    'selftest': {sc: selftest[sc]['quality'] for sc in selftest},
+                    'single_side': {fn: single_sides[fn]['quality'] for fn in single_sides}}
     # go/no-go
     def summarize(d):
         r = {}
@@ -204,9 +232,12 @@ def main():
         'audit': 'IQ-AUDIT-005', 'generated': now,
         'tooling_verdict': 'GO (offline capture protocol + probe + auto-sync + QA implemented and self-tested)',
         'capture_status': 'AWAITING_REAL_PS5_CAPTURES' if not captures else 'CAPTURES_EVALUATED',
+        'capture_status_detail': ('AWAITING_PROPER_PAIRS (single-side screen recordings only, no PS5-reference/PC-proxy pair)' if single_sides and not captures else ('CAPTURES_EVALUATED' if captures else 'AWAITING_CAPTURE')),
         'usage_rule': 'PROXY_ONLY accepted_sr=true = proxy-SR evaluation/research ONLY; NOT a release for productive M1 training. Production training approval requires VALID_PAIR (iPad original frames) and a separate go.',
         'captures': summarize(captures),
         'selftest': summarize(selftest),
+        'single_side': {fn: {'status': single_sides[fn]['quality']['status'], 'single_side': True, 'pair_status': 'NONE', 'allowed_use': single_sides[fn]['quality']['allowed_use'],
+                              'accepted_hdr': False, 'accepted_sr': False, 'production_training_approved': False, 'reasons': single_sides[fn]['quality']['reasons']} for fn in single_sides},
         'app_changes': 'NONE - no build, no install, no new export function; 6573 remains active',
         'next_action': 'User records the three scene pairs per docs/IQ_AUDIT_005_CAPTURE_PROTOCOL.md and drops them into IQ005/<scene>/; then run: python tools/quality_capture/validate_capture.py --capture-root IQ005 --out-dir out/quality_audit/iq005. Only pairs with accepted_sr=true may enter research/proxy training; HDR_UNVERIFIED/REJECTED pairs must be redone; PC captures stay REAL_GAME_PROXY.',
     }

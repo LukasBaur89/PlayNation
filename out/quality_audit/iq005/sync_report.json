@@ -1,6 +1,6 @@
 {
  "audit": "IQ-AUDIT-005",
- "generated": "2026-12-24 17:50:19",
+ "generated": "2026-12-24 18:35:36",
  "captures": {},
  "selftest": {
   "architecture": {
@@ -232,6 +232,20 @@
    "sync_ok": true,
    "mismatch_detected": false,
    "geometry_ok": true
+  }
+ },
+ "single_side": {
+  "scene1_night_recordit.mp4": {
+   "skipped": true,
+   "reason": "single-side clip has no partner to synchronize against"
+  },
+  "scene2_day_waterfront_recordit.mp4": {
+   "skipped": true,
+   "reason": "single-side clip has no partner to synchronize against"
+  },
+  "scene3_city_street_recordit.mp4": {
+   "skipped": true,
+   "reason": "single-side clip has no partner to synchronize against"
   }
  }
 }

@@ -1,6 +1,6 @@
 {
  "audit": "IQ-AUDIT-005",
- "generated": "2026-12-24 17:50:19",
+ "generated": "2026-12-24 18:35:36",
  "status_definitions": {
   "VALID_PAIR": {
    "meaning": "HDR verified (PQ+BT.2020+>=10bit both), geometry/sync reliable, iPad original frames (not applicable to PC proxy)",
@@ -136,6 +136,95 @@
    "production_training_approved": false,
    "acceptance_note": "accepted_sr=true for PROXY_ONLY permits ONLY proxy-SR evaluation/research; it is explicitly NOT an approval for productive M1 training (needs valid iPad original frames + separate approval)",
    "data_use_status": "REAL_GAME_PROXY"
+  }
+ },
+ "single_side": {
+  "scene1_night_recordit.mp4": {
+   "scene": "scene1_night_recordit",
+   "single_side": true,
+   "pair_status": "NONE",
+   "status": "HDR_UNVERIFIED",
+   "files": {
+    "single": {
+     "path": "/mnt/f/a64data/iq005_input/screen_recordings/scene1_night_recordit.mp4",
+     "name": "scene1_night_recordit.mp4",
+     "size_bytes": 21689612,
+     "sha256": "2192949beec396fd8c416157d78a5cc86ccfbe445aac6aa8502341054c7ef7ce"
+    }
+   },
+   "allowed_use": "visual_motion_reference_only_not_training",
+   "accepted_for_hdr_dataset": false,
+   "accepted_for_sr_research_or_training": false,
+   "proxy_sr_evaluation_allowed": false,
+   "production_training_approved": false,
+   "acceptance_note": "Single-side iPad screen recording (RecordIt): 1280x960 SDR BT.709 8-bit HEVC, 60 fps, ~3.1 Mbit/s; no PS5 4K reference and no PC Remote Play partner; HDR/PQ/10-bit unverified; brightness/gamma are display-capture artifacts; usable only as visual/motion reference, never for HDR or SR training.",
+   "gate_details": {
+    "probe_ok": true,
+    "hdr_verified": false,
+    "has_partner": false
+   },
+   "reasons": [
+    "single-side screen recording only: no paired PS5 4K reference / PC Remote Play capture",
+    "metadata do not confirm PQ+BT.2020+10-bit (SDR BT.709 8-bit screen recording)"
+   ]
+  },
+  "scene2_day_waterfront_recordit.mp4": {
+   "scene": "scene2_day_waterfront_recordit",
+   "single_side": true,
+   "pair_status": "NONE",
+   "status": "HDR_UNVERIFIED",
+   "files": {
+    "single": {
+     "path": "/mnt/f/a64data/iq005_input/screen_recordings/scene2_day_waterfront_recordit.mp4",
+     "name": "scene2_day_waterfront_recordit.mp4",
+     "size_bytes": 39035826,
+     "sha256": "a60959d04a80e286bd853636439a310f3d6797ee9e1e352a1eb040d62d439b49"
+    }
+   },
+   "allowed_use": "visual_motion_reference_only_not_training",
+   "accepted_for_hdr_dataset": false,
+   "accepted_for_sr_research_or_training": false,
+   "proxy_sr_evaluation_allowed": false,
+   "production_training_approved": false,
+   "acceptance_note": "Single-side iPad screen recording (RecordIt): 1280x960 SDR BT.709 8-bit HEVC, 60 fps, ~3.1 Mbit/s; no PS5 4K reference and no PC Remote Play partner; HDR/PQ/10-bit unverified; brightness/gamma are display-capture artifacts; usable only as visual/motion reference, never for HDR or SR training.",
+   "gate_details": {
+    "probe_ok": true,
+    "hdr_verified": false,
+    "has_partner": false
+   },
+   "reasons": [
+    "single-side screen recording only: no paired PS5 4K reference / PC Remote Play capture",
+    "metadata do not confirm PQ+BT.2020+10-bit (SDR BT.709 8-bit screen recording)"
+   ]
+  },
+  "scene3_city_street_recordit.mp4": {
+   "scene": "scene3_city_street_recordit",
+   "single_side": true,
+   "pair_status": "NONE",
+   "status": "HDR_UNVERIFIED",
+   "files": {
+    "single": {
+     "path": "/mnt/f/a64data/iq005_input/screen_recordings/scene3_city_street_recordit.mp4",
+     "name": "scene3_city_street_recordit.mp4",
+     "size_bytes": 22612481,
+     "sha256": "53ffc67ac058a7e9d3f88611e586d8fd5ccbe3cdd20165b29a73f4e721c2642c"
+    }
+   },
+   "allowed_use": "visual_motion_reference_only_not_training",
+   "accepted_for_hdr_dataset": false,
+   "accepted_for_sr_research_or_training": false,
+   "proxy_sr_evaluation_allowed": false,
+   "production_training_approved": false,
+   "acceptance_note": "Single-side iPad screen recording (RecordIt): 1280x960 SDR BT.709 8-bit HEVC, 60 fps, ~3.1 Mbit/s; no PS5 4K reference and no PC Remote Play partner; HDR/PQ/10-bit unverified; brightness/gamma are display-capture artifacts; usable only as visual/motion reference, never for HDR or SR training.",
+   "gate_details": {
+    "probe_ok": true,
+    "hdr_verified": false,
+    "has_partner": false
+   },
+   "reasons": [
+    "single-side screen recording only: no paired PS5 4K reference / PC Remote Play capture",
+    "metadata do not confirm PQ+BT.2020+10-bit (SDR BT.709 8-bit screen recording)"
+   ]
   }
  }
 }

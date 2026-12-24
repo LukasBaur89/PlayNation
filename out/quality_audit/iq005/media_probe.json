@@ -1,6 +1,6 @@
 {
  "audit": "IQ-AUDIT-005",
- "generated": "2026-12-24 17:50:19",
+ "generated": "2026-12-24 18:35:36",
  "captures": {},
  "selftest": {
   "architecture": {
@@ -468,6 +468,245 @@
      "matrix": "bt2020nc",
      "hdr_verified": true
     }
+   }
+  }
+ },
+ "single_side": {
+  "scene1_night_recordit.mp4": {
+   "path": "/mnt/f/a64data/iq005_input/screen_recordings/scene1_night_recordit.mp4",
+   "ok": true,
+   "container": {
+    "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+    "duration_s": 54.223333,
+    "size_bytes": 21689612,
+    "format_bitrate_kbps": 3200.04,
+    "n_streams": 2
+   },
+   "video": {
+    "index": 0,
+    "codec_name": "hevc",
+    "profile": "Main",
+    "level": 123,
+    "codec_tag": "hvc1",
+    "width": 1280,
+    "height": 960,
+    "pix_fmt": "yuvj420p",
+    "bit_depth": null,
+    "chroma_subsampling": "4:2:0",
+    "chroma_location": "left",
+    "field_order": null,
+    "r_frame_rate": "60000/1001",
+    "avg_frame_rate": "969900/16267",
+    "fps": 59.62377820126637,
+    "nb_frames": 3233,
+    "color_primaries": "bt709",
+    "color_transfer": "iec61966-2-1",
+    "color_space": "bt709",
+    "color_range": "pc",
+    "side_data_types": [
+     "Display Matrix"
+    ]
+   },
+   "bitrate": {
+    "format_kbps": 3200.04,
+    "stream_kbps": 3131.97,
+    "packet_kbps": 3132.93,
+    "note": "MKV/WebM container often has no format/stream bitrate; packet_kbps is computed from video packet sizes over PTS span"
+   },
+   "packets": {
+    "count": 3233,
+    "keyframes": 108,
+    "gop_frames_mean": 30.0,
+    "gop_frames_max": 30,
+    "gop_seconds_mean": 0.5031775700934581,
+    "packet_bitrate_kbps": 3132.93,
+    "interval_ms": {
+     "mean": 16.771864789603963,
+     "median": 16.66699999999821,
+     "p5": 16.66599999999896,
+     "p95": 16.667000000005316,
+     "max": 41.66700000000034
+    },
+    "gaps_gt_2x_p95": 2,
+    "first_pts": 0.0,
+    "last_pts": 54.206667,
+    "error": null,
+    "gop_frames_min": 30
+   },
+   "duplicates": {
+    "available": true,
+    "frames_decoded": 3233,
+    "duplicate_frames": 1064,
+    "duplicate_fraction": 0.3292079207920792,
+    "unique_fps": 40.014,
+    "threshold_mae_codes": 0.1,
+    "error": null
+   },
+   "hdr_check": {
+    "transfer_pq": false,
+    "primaries_bt2020": false,
+    "bit_depth_ge_10": false,
+    "range": "pc",
+    "matrix": "bt709",
+    "hdr_verified": false
+   }
+  },
+  "scene2_day_waterfront_recordit.mp4": {
+   "path": "/mnt/f/a64data/iq005_input/screen_recordings/scene2_day_waterfront_recordit.mp4",
+   "ok": true,
+   "container": {
+    "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+    "duration_s": 99.19,
+    "size_bytes": 39035826,
+    "format_bitrate_kbps": 3148.37,
+    "n_streams": 2
+   },
+   "video": {
+    "index": 0,
+    "codec_name": "hevc",
+    "profile": "Main",
+    "level": 123,
+    "codec_tag": "hvc1",
+    "width": 1280,
+    "height": 960,
+    "pix_fmt": "yuvj420p",
+    "bit_depth": null,
+    "chroma_subsampling": "4:2:0",
+    "chroma_location": "left",
+    "field_order": null,
+    "r_frame_rate": "60000/1001",
+    "avg_frame_rate": "591800/9919",
+    "fps": 59.6632725073092,
+    "nb_frames": 5918,
+    "color_primaries": "bt709",
+    "color_transfer": "iec61966-2-1",
+    "color_space": "bt709",
+    "color_range": "pc",
+    "side_data_types": [
+     "Display Matrix"
+    ]
+   },
+   "bitrate": {
+    "format_kbps": 3148.37,
+    "stream_kbps": 3080.94,
+    "packet_kbps": 3081.46,
+    "note": "MKV/WebM container often has no format/stream bitrate; packet_kbps is computed from video packet sizes over PTS span"
+   },
+   "packets": {
+    "count": 5918,
+    "keyframes": 198,
+    "gop_frames_mean": 30.0,
+    "gop_frames_max": 30,
+    "gop_seconds_mean": 0.5028257208121828,
+    "packet_bitrate_kbps": 3081.46,
+    "interval_ms": {
+     "mean": 16.760745817137064,
+     "median": 16.66699999999821,
+     "p5": 16.665999999999848,
+     "p95": 16.667000000005316,
+     "max": 50.00000000000071
+    },
+    "gaps_gt_2x_p95": 2,
+    "first_pts": 0.0,
+    "last_pts": 99.173333,
+    "error": null,
+    "gop_frames_min": 30
+   },
+   "duplicates": {
+    "available": true,
+    "frames_decoded": 5918,
+    "duplicate_frames": 1875,
+    "duplicate_fraction": 0.31688355585600814,
+    "unique_fps": 40.767,
+    "threshold_mae_codes": 0.1,
+    "error": null
+   },
+   "hdr_check": {
+    "transfer_pq": false,
+    "primaries_bt2020": false,
+    "bit_depth_ge_10": false,
+    "range": "pc",
+    "matrix": "bt709",
+    "hdr_verified": false
+   }
+  },
+  "scene3_city_street_recordit.mp4": {
+   "path": "/mnt/f/a64data/iq005_input/screen_recordings/scene3_city_street_recordit.mp4",
+   "ok": true,
+   "container": {
+    "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+    "duration_s": 56.691667,
+    "size_bytes": 22612481,
+    "format_bitrate_kbps": 3190.94,
+    "n_streams": 2
+   },
+   "video": {
+    "index": 0,
+    "codec_name": "hevc",
+    "profile": "Main",
+    "level": 123,
+    "codec_tag": "hvc1",
+    "width": 1280,
+    "height": 960,
+    "pix_fmt": "yuvj420p",
+    "bit_depth": null,
+    "chroma_subsampling": "4:2:0",
+    "chroma_location": "left",
+    "field_order": null,
+    "r_frame_rate": "120/1",
+    "avg_frame_rate": "405360/6803",
+    "fps": 59.58547699544319,
+    "nb_frames": 3378,
+    "color_primaries": "bt709",
+    "color_transfer": "iec61966-2-1",
+    "color_space": "bt709",
+    "color_range": "pc",
+    "side_data_types": [
+     "Display Matrix"
+    ]
+   },
+   "bitrate": {
+    "format_kbps": 3190.94,
+    "stream_kbps": 3123.45,
+    "packet_kbps": 3124.36,
+    "note": "MKV/WebM container often has no format/stream bitrate; packet_kbps is computed from video packet sizes over PTS span"
+   },
+   "packets": {
+    "count": 3378,
+    "keyframes": 113,
+    "gop_frames_mean": 30.0,
+    "gop_frames_max": 30,
+    "gop_seconds_mean": 0.5034821428571429,
+    "packet_bitrate_kbps": 3124.36,
+    "interval_ms": {
+     "mean": 16.7826473201066,
+     "median": 16.66699999999821,
+     "p5": 16.66599999999896,
+     "p95": 16.667000000005316,
+     "max": 50.00000000000071
+    },
+    "gaps_gt_2x_p95": 2,
+    "first_pts": 0.0,
+    "last_pts": 56.675,
+    "error": null,
+    "gop_frames_min": 30
+   },
+   "duplicates": {
+    "available": true,
+    "frames_decoded": 3378,
+    "duplicate_frames": 1145,
+    "duplicate_fraction": 0.3390583358010068,
+    "unique_fps": 39.4,
+    "threshold_mae_codes": 0.1,
+    "error": null
+   },
+   "hdr_check": {
+    "transfer_pq": false,
+    "primaries_bt2020": false,
+    "bit_depth_ge_10": false,
+    "range": "pc",
+    "matrix": "bt709",
+    "hdr_verified": false
    }
   }
  }

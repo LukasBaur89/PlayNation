@@ -1,0 +1,45 @@
+{
+ "started": "2026-12-24 18:36:18",
+ "shotmeta_ok": true,
+ "shotmeta.json": {
+  "fmt": 2,
+  "w": 2732,
+  "pitch": 5504,
+  "h": 1537,
+  "cpitch": 5504
+ },
+ "final16.json": {
+  "format": "RGBA16F",
+  "pitch": 21856,
+  "layout": "RGBA_half_native_le",
+  "frozen": true,
+  "h": 1537,
+  "legacyBlit": 0,
+  "w": 2732,
+  "bytesPerPixel": 8,
+  "stage": "final_pre_store"
+ },
+ "final16.raw_bytes": 33592672,
+ "shotY.raw_bytes": 8459648,
+ "shotC.raw_bytes": 4232576,
+ "prefs_after": {
+  "px.chromaPhaseFix": true,
+  "px.freeze": false,
+  "px.a61Minimal": true,
+  "px.scalerMode": 1,
+  "px.hdrLinear": true,
+  "px.easu": false
+ },
+ "perf_after": {
+  "hdrLin": 1,
+  "linActive": 1,
+  "rcasMode": 0,
+  "scalerMode": 1,
+  "rP50": 8.565374999307096,
+  "rP95": 8.820708375424147,
+  "uniqProc": 29.98180063619143,
+  "edrCur": 3.9003677368164062,
+  "thermal": 0
+ },
+ "finished": "2026-12-24 18:38:35"
+}
