@@ -37,7 +37,7 @@ Dateiendungen dürfen abweichen; Namen mit `ps5`/`reference` bzw. `remoteplay`/`
 python tools/quality_capture/validate_capture.py --capture-root IQ005 --out-dir out/quality_audit/iq005
 python tools/quality_capture/evaluate_pair.py --origin pc_proxy --ref IQ005/<scene>/ps5_reference_4k.* --cap IQ005/<scene>/remoteplay_pc.mkv --out IQ005_eval_<scene>.json
 ```
-`validate_capture`: Media-Probe, HDR-/10-Bit-Check, Auto-Sync (Offset/Drift/Geometrie), Duplikate, Status (`VALID_PAIR`/`PROXY_ONLY`/`HDR_UNVERIFIED`/`REJECTED`). `evaluate_pair`: getrennte Flags `sdr_proxy_sr_evaluation_allowed`, `hdr_proxy_sr_evaluation_allowed`, `hdr_quality_evaluation_allowed`, `ipad_pipeline_evaluation_allowed`, `production_training_approved` (Produktion nur `VALID_PAIR` + explizite Freigabe).
+`validate_capture`: Media-Probe, HDR-/10-Bit-Check, Auto-Sync (Offset/Drift/Geometrie), Duplikate, Status (`VALID_PAIR`/`PROXY_ONLY`/`HDR_UNVERIFIED`/`REJECTED`). `evaluate_pair`: getrennte Flags `sdr_proxy_sr_evaluation_allowed`, `hdr_proxy_sr_evaluation_allowed`, `hdr_quality_evaluation_allowed`, `ipad_pipeline_evaluation_allowed`, `production_training_approved` (Produktion nur `VALID_PAIR` + explizite Freigabe). Hinweis: `HDR_UNVERIFIED` bedeutet nicht automatisch „ungültiges SDR“ — ein gültiges SDR-Paar (`SDR_BOTH`, bekannte Farbmetadaten, Sync ok) kann `sdr_proxy_sr_evaluation_allowed=true` erhalten; für HDR-Aussagen zählen nur die HDR-Flags.
 
 ## Don'ts
 - Kein RecordIt/Screen-Recorder der iPad-Anzeige als „Clip"; kein iPad-Bildschirmvideo/Screenshot als Paar; kein OBS-Aufnehmen des iPad-Screens; kein Schneiden/Neukodieren/Skalieren; keine PQ-Tags auf SDR-Quellen; kein Training/kein Build aus diesen Daten ohne separate Freigabe.

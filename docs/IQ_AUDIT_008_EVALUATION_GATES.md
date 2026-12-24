@@ -18,6 +18,8 @@ Die bisherigen drei `stage_*`-Felder werden durch **fünf getrennte Flags** erse
 
 **Status:** `VALID_PAIR` nur bei iPad-Originalframes + HDR verifiziert + Sync/Geometrie; `PROXY_ONLY` bei PC-Proxy + HDR verifiziert; `HDR_UNVERIFIED` bei SDR/ Mixed/ohne HDR-Nachweis (kann bei gültigem SDR-Paar `sdr_proxy_sr_evaluation_allowed=true` haben); `REJECTED` bei Probe-/Sync-/Geometrie-/Mismatch-Fehler (keine Metriken, alle Flags false).
 
+**Klarstellung zur Statusbezeichnung (ChatGPT-Notiz):** `HDR_UNVERIFIED` wird auch für bekannte, gültige SDR-Paare verwendet und bedeutet **nicht** automatisch „ungültiges SDR“. `SDR_BOTH` mit bekannten Farbmetadaten kann eine gültige SDR-Proxy-Evaluation erlauben (`sdr_proxy_sr_evaluation_allowed=true`). Für HDR-Aussagen sind ausschließlich die HDR-spezifischen Flags (`hdr_proxy_sr_evaluation_allowed`, `hdr_quality_evaluation_allowed`) maßgeblich; `HDR_UNVERIFIED` allein sagt nichts über die Gültigkeit einer SDR-Proxy-Evaluation aus.
+
 **Unverändert:** LPIPS bleibt `null/NOT_MEASURED` ohne echtes Backend (kein Proxy als LPIPS); ΔE_ITP bleibt `null/NOT_IMPLEMENTED`; Farbnormalisierung weiterhin metadatengetrieben (PQ exakt, BT.709/sRGB, BT.709↔BT.2020 in linear, SDR/HDR-Mischung nur mit expliziter SDR-Weiß-Annahme und Warnung).
 
 ## 2. Regressionstests (`regression_results.json`)
