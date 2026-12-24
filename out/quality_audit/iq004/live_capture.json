@@ -1,0 +1,62 @@
+{
+ "started": "2026-12-24 17:26:48",
+ "prefs_before": {
+  "px.chromaPhaseFix": true,
+  "px.freeze": false,
+  "px.a61Minimal": true,
+  "px.scalerMode": 1,
+  "px.hdrLinear": true,
+  "px.easu": false
+ },
+ "prefs_mf_frozen": {
+  "px.chromaPhaseFix": true,
+  "px.freeze": false,
+  "px.a61Minimal": true,
+  "px.scalerMode": 1,
+  "px.hdrLinear": true,
+  "px.easu": false
+ },
+ "metalfx": {
+  "shotmeta_ok": true,
+  "shotmeta": {
+   "fmt": 2,
+   "w": 2732,
+   "pitch": 5504,
+   "h": 1537,
+   "cpitch": 5504
+  },
+  "final16_bytes": 33592672,
+  "shotY_bytes": 8459648,
+  "shotC_bytes": 4232576
+ },
+ "prefs_easu_frozen": {
+  "px.chromaPhaseFix": true,
+  "px.freeze": true,
+  "px.a61Minimal": true,
+  "px.scalerMode": 1,
+  "px.hdrLinear": true,
+  "px.easu": true
+ },
+ "easu": {
+  "shotmeta_ok": true,
+  "shotmeta": {
+   "fmt": 2,
+   "w": 2732,
+   "pitch": 5504,
+   "h": 1537,
+   "cpitch": 5504
+  },
+  "final16_bytes": 33592672,
+  "shotY_bytes": 8459648,
+  "shotC_bytes": 4232576
+ },
+ "prefs_after": {
+  "px.chromaPhaseFix": true,
+  "px.freeze": false,
+  "px.a61Minimal": true,
+  "px.scalerMode": 1,
+  "px.hdrLinear": true,
+  "px.easu": false
+ },
+ "finished": "2026-12-24 17:30:53"
+}

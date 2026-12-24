@@ -1,0 +1,115 @@
+{
+ "audit": "IQ-AUDIT-004",
+ "date": "2026-12-24",
+ "baseline_app": "6573 unchanged and active after capture (prefs verified: chromaPhaseFix=1, freeze=0, a61Minimal=1, scalerMode=1, hdrLinear=1, easu=0; perf hdrLin=1/linActive=1/rP50 8.49 ms/uniq 29.98/s/thermal 0). No build, no install.",
+ "gates": {
+  "test_psnr_vs_6573_min_plus_0.15_db_both_test_clips": {
+   "requirement": ">= +0.15 dB on BOTH test clips (Flowers, Porsche) against reference target, compared to 6573 MetalFX reference; average cannot hide a losing clip",
+   "easu_pq_result": {
+    "Flowers": -0.6,
+    "Porsche": -1.146,
+    "mean": -0.8730643590291365,
+    "baseline": "Lanczos-3 spatial reference (offline; full-res 6573 MetalFX frames for the 9 clips not stored offline)"
+   },
+   "easu_lin_result": {
+    "Flowers": -1.605,
+    "Porsche": -3.364,
+    "mean": -2.4845452308654785
+   },
+   "live_vs_metalfx": "EASU linear is visibly softer than actual 6573 MetalFX on same frozen frame (gradient ratio 0.765, HF energy ratio 0.373) -> directionally far below 6573, not above +0.15 dB",
+   "status": "FAIL"
+  },
+  "hf_error_min_5pct_lower": {
+   "requirement": "HF error at least 5% lower",
+   "easu_pq": {
+    "test_mean_hf_err_ratio_vs_lanczos": 1.2087910894430833,
+    "reduction_pct": -20.87910894430832
+   },
+   "easu_lin": {
+    "test_mean_hf_err_ratio_vs_lanczos": 1.4804995767109943,
+    "reduction_pct": -48.049957671099435
+   },
+   "live": "EASU HF energy above 0.5 cyc is 63% lower than MetalFX (opposite direction)",
+   "status": "FAIL"
+  },
+  "gradient_fidelity_closer_to_4k_reference": {
+   "requirement": "gradient fidelity closer to 4K reference than 6573/Lanczos",
+   "lanczos_test_mean_grad_ratio": 0.8915443818298409,
+   "easu_pq_test_mean_grad_ratio": 0.8613079298680459,
+   "easu_lin_test_mean_grad_ratio": 0.8672214730055239,
+   "edge_sharpness_ratio_test_mean": {
+    "lanczos": 0.94731605052948,
+    "easu_pq": 0.9550815870364506,
+    "easu_lin": 0.9718506460388501
+   },
+   "live_gradient_ratio_easu_vs_metalfx": 0.765346109867096,
+   "status": "FAIL"
+  },
+  "halo_no_relevant_worsening": {
+   "requirement": "no relevant halo worsening",
+   "halo_p95_test_mean": {
+    "lanczos": 0.0,
+    "easu_pq": 0.0
+   },
+   "halo_mean_test_mean": {
+    "lanczos": 0.022437335108406842,
+    "easu_pq": 0.014184153929818422,
+    "easu_lin": 0.01443415102160846
+   },
+   "status": "PASS (no relevant worsening; halo p95 zero on test clips, mean lower due to softer output)"
+  },
+  "chroma_hdr_no_visible_falsification": {
+   "chroma_rms_ratio_vs_lanczos": {
+    "cb_pq": 0.989333338876447,
+    "cr_pq": 0.993637609675155,
+    "cb_lin": 1.0120596776555033,
+    "cr_lin": 0.9982732131949612
+   },
+   "chroma_bias_abs_codes": [
+    0.14497166697401553,
+    0.1328620188869536
+   ],
+   "chroma_mag_ratio": 0.9986218884587288,
+   "linear_luma_ratio": {
+    "easu_pq": 1.022405967116356,
+    "easu_lin": 1.0188095271587372
+   },
+   "highlight_psnr_gt_203nits": {
+    "lanczos": 46.6477549205608,
+    "easu_pq": 45.72666659578259,
+    "easu_lin": 45.613277517836515
+   },
+   "pq_clip_fraction": {
+    "easu_pq": 0.0,
+    "easu_lin": 0.0
+   },
+   "status": "PASS (no visible chroma/HDR falsification; chroma neutral, no clipping, but highlights PSNR slightly worse -> no HDR gain)"
+  },
+  "vegetation_water_text_no_new_artifacts": {
+   "result": "No new ringing/overshoot artifacts (softer output, halo neutral); however vegetation/textures/hair are visibly softer (live 1:1 crop and offline crops): no detail gain, loses detail. Text/HUD not newly tested offline in this audit; existing 6573 text unaffected.",
+   "crops": [
+    "crops/Flowers_f6_luma.png (target | lanczos | easu_pq | easu_lin)",
+    "crops/Porsche_f6_luma.png",
+    "crops/Daylight1_f6_luma.png (validation)",
+    "crops/color_Flowers_f6.png (RGB, same order)",
+    "crops/color_Porsche_f6.png",
+    "crops/live_metalfx_vs_easu_crop.png (actual 6573 MetalFX | EASU 1:1)"
+   ],
+   "status": "FAIL regarding quality/detail (EASU softer, no new artifacts but no gain)"
+  }
+ },
+ "verdicts": {
+  "easu": "NO-GO",
+  "easu_reason": "All quantitative quality gates fail clearly: test luma PSNR -0.60/-1.15 dB vs Lanczos (PQ domain) and -1.61/-3.36 dB (linear-light); HF error +20.9%/+48.1%; gradient fidelity farther from target; live A/B vs actual 6573 MetalFX 37% lower gradient energy and 63% lower HF energy (visibly softer). Halo/HDR/chroma are neutral (no falsification) but with no gain.",
+  "nis": "NOT_RUN (conditional on EASU gain; condition not met)",
+  "spatial_experiments": "STOP synthetic spatial upscaler experiments (per ChatGPT IQ-AUDIT-004: if EASU loses too -> real PS5 data capture is prerequisite for new AI work).",
+  "shipping": "6573 remains active unchanged; no build, no install, no HDR pipeline change."
+ },
+ "next_step_recommendation": "Accept EASU NO-GO; do not pursue NIS. Prepare real PS5 capture package per ChatGPT: PS5 manual 4K game recordings (Media Gallery -> USB) + simultaneous Remote-Play capture of same gameplay (ideally original decoded P010 frames with timestamps/color metadata; iPad screenshot is not equivalent); 3 scenes (~20-30 s each): vegetation/grass/fine surfaces, roads/buildings/paving, motion/camera pans/water; sync + quality validation required. Any frame-export diagnostic function needs separate approval.",
+ "limitations": [
+  "Actual 6573 MetalFX outputs for the 9 offline clips are not stored; offline reference-PSNR comparison uses Lanczos-3 spatial baseline instead of MetalFX. Live frozen-frame A/B vs actual 6573 MetalFX on current PS5 stream content provides direct relative quality evidence but no 4K reference target.",
+  "Offline EASU test is 12 frames/clip luma (all 9 clips) plus 4 colour frames/clip for the two test clips; not full 60-frame colour video.",
+  "EASU on linear-light is outside AMD recommended perceptual domain; tested as requested; PQ-coded is the favourable EASU domain and also loses.",
+  "One existing-6573 diagnostic capture (freeze+shotflag, optional px.easu pref) was performed on the iPad to obtain the actual MetalFX comparison frame; no build/install/code change; baseline prefs restored and verified."
+ ]
+}
