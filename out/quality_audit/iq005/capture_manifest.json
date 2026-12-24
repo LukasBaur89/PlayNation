@@ -1,7 +1,7 @@
 {
  "audit": "IQ-AUDIT-005",
  "tool": "validate_capture.py",
- "generated": "2026-12-24 17:46:40",
+ "generated": "2026-12-24 17:50:19",
  "status": "AWAITING_CAPTURE",
  "expected_scenes": {
   "vegetation": {
@@ -37,6 +37,12 @@
   "architecture",
   "motion_water"
  ],
+ "status_use_table": {
+  "PROXY_ONLY": "proxy-SR evaluation only (accepted_sr=true is NOT an approval for productive M1 training)",
+  "VALID_PAIR": "validated original data (eligible for approved training only after separate go)",
+  "HDR_UNVERIFIED": "no HDR training evidence; SDR proxy fallback only if explicitly labelled, not an HDR dataset",
+  "REJECTED": "no use"
+ },
  "captures": {},
  "hashes": {},
  "selftest": {

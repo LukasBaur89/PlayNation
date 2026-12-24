@@ -1,14 +1,18 @@
 {
  "audit": "IQ-AUDIT-005",
- "generated": "2026-12-24 17:46:40",
+ "generated": "2026-12-24 17:50:19",
  "tooling_verdict": "GO (offline capture protocol + probe + auto-sync + QA implemented and self-tested)",
  "capture_status": "AWAITING_REAL_PS5_CAPTURES",
+ "usage_rule": "PROXY_ONLY accepted_sr=true = proxy-SR evaluation/research ONLY; NOT a release for productive M1 training. Production training approval requires VALID_PAIR (iPad original frames) and a separate go.",
  "captures": {},
  "selftest": {
   "architecture": {
    "status": "HDR_UNVERIFIED",
    "accepted_hdr": false,
    "accepted_sr": false,
+   "allowed_use": "no_hdr_training_evidence (SDR proxy only if separately labelled; not an HDR dataset)",
+   "proxy_sr_evaluation_allowed": false,
+   "production_training_approved": false,
    "reasons": [
     "capture metadata does not confirm PQ+BT.2020+10-bit (HDR_UNVERIFIED)"
    ]
@@ -17,6 +21,9 @@
    "status": "REJECTED",
    "accepted_hdr": false,
    "accepted_sr": false,
+   "allowed_use": "no_use",
+   "proxy_sr_evaluation_allowed": false,
+   "production_training_approved": false,
    "reasons": [
     "content mismatch detected (mean correlation < 0.60)",
     "synchronization/geometry gate failed: {\"mean_corr\": 0.1781696379184723, \"overlap_fraction_of_ref\": 0.0625, \"drift_ppm\": 0.0, \"frac_corr_ge_0.85\": 0.0, \"frac_corr_lt_0.60\": 1.0}"
@@ -26,6 +33,9 @@
    "status": "PROXY_ONLY",
    "accepted_hdr": true,
    "accepted_sr": true,
+   "allowed_use": "proxy_sr_evaluation_only (NOT a release for productive M1 training)",
+   "proxy_sr_evaluation_allowed": true,
+   "production_training_approved": false,
    "reasons": [
     "PC Remote Play proxy capture (REAL_GAME_PROXY): usable for research/proxy training, not final iPad-stream training"
    ]

@@ -1,12 +1,25 @@
 {
  "audit": "IQ-AUDIT-005",
- "generated": "2026-12-24 17:46:40",
+ "generated": "2026-12-24 17:50:19",
  "status_definitions": {
-  "VALID_PAIR": "HDR verified (PQ+BT.2020+>=10bit both), geometry/sync reliable, iPad original frames (not applicable to PC proxy)",
-  "PROXY_ONLY": "HDR verified + sync/geometry reliable, but PC Remote Play proxy (REAL_GAME_PROXY)",
-  "HDR_UNVERIFIED": "sync/geometry reliable but metadata do not confirm PQ+BT.2020+>=10bit on both files -> not accepted for HDR dataset",
-  "REJECTED": "missing/unreadable file, geometry mismatch, content mismatch or sync gate failed"
+  "VALID_PAIR": {
+   "meaning": "HDR verified (PQ+BT.2020+>=10bit both), geometry/sync reliable, iPad original frames (not applicable to PC proxy)",
+   "allowed_use": "validated_original_data (training only after separate go)"
+  },
+  "PROXY_ONLY": {
+   "meaning": "HDR verified + sync/geometry reliable, but PC Remote Play proxy (REAL_GAME_PROXY)",
+   "allowed_use": "proxy_sr_evaluation_only - accepted_sr=true is NOT a release for productive M1 training"
+  },
+  "HDR_UNVERIFIED": {
+   "meaning": "sync/geometry reliable but metadata do not confirm PQ+BT.2020+>=10bit on both files -> not accepted for HDR dataset",
+   "allowed_use": "no HDR training evidence; SDR proxy only if explicitly labelled"
+  },
+  "REJECTED": {
+   "meaning": "missing/unreadable file, geometry mismatch, content mismatch or sync gate failed",
+   "allowed_use": "no_use"
+  }
  },
+ "usage_rule": "PROXY_ONLY + accepted_sr=true allows proxy-SR evaluation/research only and must never be interpreted as automatic approval for productive training on M1/iPad; production_training_approved is true only for VALID_PAIR.",
  "captures": {},
  "selftest": {
   "architecture": {
@@ -41,6 +54,10 @@
    },
    "accepted_for_hdr_dataset": false,
    "accepted_for_sr_research_or_training": false,
+   "allowed_use": "no_hdr_training_evidence (SDR proxy only if separately labelled; not an HDR dataset)",
+   "proxy_sr_evaluation_allowed": false,
+   "production_training_approved": false,
+   "acceptance_note": null,
    "data_use_status": "REAL_GAME_PROXY"
   },
   "motion_water": {
@@ -76,6 +93,10 @@
    },
    "accepted_for_hdr_dataset": false,
    "accepted_for_sr_research_or_training": false,
+   "allowed_use": "no_use",
+   "proxy_sr_evaluation_allowed": false,
+   "production_training_approved": false,
+   "acceptance_note": null,
    "data_use_status": null
   },
   "vegetation": {
@@ -110,6 +131,10 @@
    },
    "accepted_for_hdr_dataset": true,
    "accepted_for_sr_research_or_training": true,
+   "allowed_use": "proxy_sr_evaluation_only (NOT a release for productive M1 training)",
+   "proxy_sr_evaluation_allowed": true,
+   "production_training_approved": false,
+   "acceptance_note": "accepted_sr=true for PROXY_ONLY permits ONLY proxy-SR evaluation/research; it is explicitly NOT an approval for productive M1 training (needs valid iPad original frames + separate approval)",
    "data_use_status": "REAL_GAME_PROXY"
   }
  }

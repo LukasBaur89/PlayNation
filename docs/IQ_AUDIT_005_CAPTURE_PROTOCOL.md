@@ -11,6 +11,15 @@ Stand: 24.12.2026. **Keine Aenderung an der App, keine neue Exportfunktion, kein
 - Fuer spaeteres produktionsnahes KI-Training braucht es zusaetzlich einen echten Frame-Export aus der iPad-App vor MetalFX — das waere eine separate Diagnosefunktion und ist **nicht freigegeben**.
 - Datensatz-Status je Paar (QA): **VALID_PAIR** (HDR verifiziert + Sync/Geometrie ok + iPad-Originalframes), **PROXY_ONLY** (HDR verifiziert + Sync/Geometrie ok, aber PC-Proxy = REAL_GAME_PROXY), **HDR_UNVERIFIED** (Metadaten bestaetigen PQ+BT.2020+10 Bit nicht auf beiden Dateien → nicht fuer HDR-Datensatz akzeptiert), **REJECTED** (Datei fehlt/unlesbar, Geometrie-/Inhalts-Mismatch oder Sync-Gate verfehlt).
 
+| Status | Erlaubte Verwendung |
+|---|---|
+| PROXY_ONLY | **Proxy-SR-Evaluation** (Forschung/Proxy-Training). `accepted_sr=true` ist **ausdruecklich keine Freigabe fuer produktives M1-Training** (`production_training_approved=false`). |
+| VALID_PAIR | Validierte Originaldaten (Training erst nach separatem Go; `production_training_approved` nur hier moeglich). |
+| HDR_UNVERIFIED | Kein HDR-Trainingsnachweis; SDR-Proxy nur wenn explizit gekennzeichnet, kein HDR-Datensatz. |
+| REJECTED | Keine Verwendung. |
+
+**Wichtig (QA-Ergaenzung, ChatGPT):** `PROXY_ONLY` darf nicht automatisch als Freigabe fuer ein produktives M1-Training interpretiert werden; `accepted_sr=true` bedeutet dort ausschliesslich Proxy-SR-Evaluation. Die Tools tragen dies explizit als `allowed_use`, `proxy_sr_evaluation_allowed` und `production_training_approved` in `pair_quality.json`/`go_no_go.json` ein.
+
 ## 2. Aufnahme-Anleitung fuer den Nutzer
 
 ### A. PS5: hochaufloesende Referenz
@@ -35,6 +44,8 @@ Stand: 24.12.2026. **Keine Aenderung an der App, keine neue Exportfunktion, kein
 | Encoder | HEVC Main10 |
 | Farbsystem | P010 |
 | Farbraum bei HDR | Rec.2100 PQ |
+
+**Wichtig (Quelle vs. Ausgabeformat):** P010 und Rec.2100 PQ als OBS-Ausgabeformat beweisen **nicht**, dass die urspruengliche Remote-Play-Fensterquelle tatsaechlich HDR und 10 Bit enthaelt; OBS braucht dafuer eine echte 10-Bit-Eingangskette. HDR nur deklarieren, wenn die Quelle tatsaechlich HDR liefert; **keine kuenstlichen PQ-Metadaten setzen**; SDR ist als Proxy-Datensatz voellig akzeptabel (wird als `HDR_UNVERIFIED` markiert). Keine Skalierung, Filter oder Nachbearbeitung. Ob tatsaechlich 1080p60 geliefert wird, stellt `ffprobe`/das Tool fest.
 
 Die HDR-Aufnahme erfordert die komplette HDR-Kette (siehe B). OBS unterstuetzt P010/Rec.2100-PQ und 10-Bit-HEVC; die vorhandene GTX 1060 gehoert zur unterstuetzten NVIDIA-10-Serie. Bei SDR-Fallback entsprechend kennzeichnen (Tool erkennt es automatisch und setzt `HDR_UNVERIFIED`).
 

@@ -113,10 +113,22 @@ def evaluate_pair(scene, ref, cap, origin='proxy', do_dups=True):
         reasons.append('PC Remote Play proxy capture (REAL_GAME_PROXY): usable for research/proxy training, not final iPad-stream training')
     accepted_hdr = bool(hdr_ok and sync_ok and probe_ok)
     accepted_sr = bool(accepted_hdr and status in ('VALID_PAIR', 'PROXY_ONLY'))
+    allowed_use = {
+        'VALID_PAIR': 'validated_original_data (eligible for approved training after separate go)',
+        'PROXY_ONLY': 'proxy_sr_evaluation_only (NOT a release for productive M1 training)',
+        'HDR_UNVERIFIED': 'no_hdr_training_evidence (SDR proxy only if separately labelled; not an HDR dataset)',
+        'REJECTED': 'no_use',
+    }[status]
+    proxy_only_eval = bool(status == 'PROXY_ONLY' and accepted_sr)
+    production_training_approved = bool(status == 'VALID_PAIR' and accepted_sr and origin == 'ipad_original')
     quality = {**q, 'status': status, 'reasons': reasons,
                'gate_details': {'probe_ok': probe_ok, 'hdr_verified_ref': hdr_ref, 'hdr_verified_cap': hdr_cap, 'hdr_ok': hdr_ok,
                                 'sync_ok': sync_ok, 'geometry_ok': geom_ok, 'mismatch_detected': bool(sy.get('mismatch_detected'))},
                'accepted_for_hdr_dataset': accepted_hdr, 'accepted_for_sr_research_or_training': accepted_sr,
+               'allowed_use': allowed_use,
+               'proxy_sr_evaluation_allowed': proxy_only_eval,
+               'production_training_approved': production_training_approved,
+               'acceptance_note': ('accepted_sr=true for PROXY_ONLY permits ONLY proxy-SR evaluation/research; it is explicitly NOT an approval for productive M1 training (needs valid iPad original frames + separate approval)' if proxy_only_eval else None),
                'data_use_status': 'REAL_GAME_PROXY' if (status in ('PROXY_ONLY', 'HDR_UNVERIFIED', 'VALID_PAIR') and origin != 'ipad_original') else ('IPAD_ORIGINAL' if status == 'VALID_PAIR' else None)}
     return {'quality': quality, 'probe': {'ref': pr, 'cap': pc}, 'sync': sy}
 
@@ -158,6 +170,12 @@ def main():
             'origin': 'PC capture = REAL_GAME_PROXY (not identical to iPad-stream decoder frames); final production training requires later approved iPad frame export.',
         },
         'scene_order_expected': list(EXPECTED_SCENES.keys()),
+        'status_use_table': {
+            'PROXY_ONLY': 'proxy-SR evaluation only (accepted_sr=true is NOT an approval for productive M1 training)',
+            'VALID_PAIR': 'validated original data (eligible for approved training only after separate go)',
+            'HDR_UNVERIFIED': 'no HDR training evidence; SDR proxy fallback only if explicitly labelled, not an HDR dataset',
+            'REJECTED': 'no use',
+        },
         'captures': {sc: {'ref': captures[sc]['quality'].get('files', {}).get('ref'), 'cap': captures[sc]['quality'].get('files', {}).get('cap'), 'status': captures[sc]['quality']['status']} for sc in captures},
         'hashes': {sc: {r: captures[sc]['quality'].get('files', {}).get(r, {}).get('sha256') if isinstance(captures[sc]['quality'].get('files', {}).get(r), dict) else None for r in ('ref', 'cap')} for sc in captures},
         'selftest': {'root': a.selftest_root, 'ran': bool(selftest), 'scenes': list(selftest.keys())},
@@ -167,22 +185,26 @@ def main():
     sync_report = {'audit': 'IQ-AUDIT-005', 'generated': now, 'captures': {sc: captures[sc]['sync'] for sc in captures},
                    'selftest': {sc: selftest[sc]['sync'] for sc in selftest}}
     pair_quality = {'audit': 'IQ-AUDIT-005', 'generated': now, 'status_definitions': {
-                        'VALID_PAIR': 'HDR verified (PQ+BT.2020+>=10bit both), geometry/sync reliable, iPad original frames (not applicable to PC proxy)',
-                        'PROXY_ONLY': 'HDR verified + sync/geometry reliable, but PC Remote Play proxy (REAL_GAME_PROXY)',
-                        'HDR_UNVERIFIED': 'sync/geometry reliable but metadata do not confirm PQ+BT.2020+>=10bit on both files -> not accepted for HDR dataset',
-                        'REJECTED': 'missing/unreadable file, geometry mismatch, content mismatch or sync gate failed'},
+                        'VALID_PAIR': {'meaning': 'HDR verified (PQ+BT.2020+>=10bit both), geometry/sync reliable, iPad original frames (not applicable to PC proxy)', 'allowed_use': 'validated_original_data (training only after separate go)'},
+                        'PROXY_ONLY': {'meaning': 'HDR verified + sync/geometry reliable, but PC Remote Play proxy (REAL_GAME_PROXY)', 'allowed_use': 'proxy_sr_evaluation_only - accepted_sr=true is NOT a release for productive M1 training'},
+                        'HDR_UNVERIFIED': {'meaning': 'sync/geometry reliable but metadata do not confirm PQ+BT.2020+>=10bit on both files -> not accepted for HDR dataset', 'allowed_use': 'no HDR training evidence; SDR proxy only if explicitly labelled'},
+                        'REJECTED': {'meaning': 'missing/unreadable file, geometry mismatch, content mismatch or sync gate failed', 'allowed_use': 'no_use'}},
+                    'usage_rule': 'PROXY_ONLY + accepted_sr=true allows proxy-SR evaluation/research only and must never be interpreted as automatic approval for productive training on M1/iPad; production_training_approved is true only for VALID_PAIR.',
                     'captures': {sc: captures[sc]['quality'] for sc in captures},
                     'selftest': {sc: selftest[sc]['quality'] for sc in selftest}}
     # go/no-go
     def summarize(d):
         r = {}
         for sc, v in d.items():
-            q = v['quality']; r[sc] = {'status': q['status'], 'accepted_hdr': q.get('accepted_for_hdr_dataset'), 'accepted_sr': q.get('accepted_for_sr_research_or_training'), 'reasons': q.get('reasons', [])}
+            q = v['quality']; r[sc] = {'status': q['status'], 'accepted_hdr': q.get('accepted_for_hdr_dataset'), 'accepted_sr': q.get('accepted_for_sr_research_or_training'),
+                                        'allowed_use': q.get('allowed_use'), 'proxy_sr_evaluation_allowed': q.get('proxy_sr_evaluation_allowed'),
+                                        'production_training_approved': q.get('production_training_approved'), 'reasons': q.get('reasons', [])}
         return r
     g = {
         'audit': 'IQ-AUDIT-005', 'generated': now,
         'tooling_verdict': 'GO (offline capture protocol + probe + auto-sync + QA implemented and self-tested)',
         'capture_status': 'AWAITING_REAL_PS5_CAPTURES' if not captures else 'CAPTURES_EVALUATED',
+        'usage_rule': 'PROXY_ONLY accepted_sr=true = proxy-SR evaluation/research ONLY; NOT a release for productive M1 training. Production training approval requires VALID_PAIR (iPad original frames) and a separate go.',
         'captures': summarize(captures),
         'selftest': summarize(selftest),
         'app_changes': 'NONE - no build, no install, no new export function; 6573 remains active',
