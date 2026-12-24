@@ -1006,6 +1006,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.chromaBilateral"];
         } else if ([k isEqualToString:@"chromaPhaseFix"] || [k isEqualToString:@"px.chromaPhaseFix"]) { // 6573: Left-sited Chroma im HDR-Linear-Pfad phasenkorrigiert
             [ud2 setBool:([v intValue] != 0) forKey:@"px.chromaPhaseFix"];
+        } else if ([k isEqualToString:@"inlineLumaDetail"] || [k isEqualToString:@"px.inlineLumaDetail"]) { // 6574: Inline-Luma-Detail im HDR-Linear-Pfad (Default 0)
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.inlineLumaDetail"];
         } else if ([k isEqualToString:@"smaaQuality"] || [k isEqualToString:@"px.smaaQuality"]) {
             int q = [v intValue];
             if (q < 0) q = 0;
@@ -2075,17 +2077,29 @@ static NSString *PXFSRShaderSource(void) {
 "kernel void px_yuv_to_rgba_lin(texture2d<float, access::sample> texY [[texture(0)]],\n"
      "                           texture2d<float, access::sample> texC [[texture(1)]],\n"
      "                           texture2d<float, access::write> outTex [[texture(2)]],\n"
+     "                           texture2d<float, access::read> texYr [[texture(3)]], // 6574: gleiche yTex als read-Binding fuer Luma-Nachbarn\n"
      "                           constant uint2 &size [[buffer(0)]],\n"
      "                           constant int &tenBit [[buffer(1)]],\n"
      "                           constant int &use2020 [[buffer(2)]],\n"
      "                           constant int &chromaMode [[buffer(3)]],\n"
           "                           constant float &gain [[buffer(4)]],\n"
      "                           constant float2 &jit [[buffer(5)]], // 6453 Ein-Jitter\n"
+     "                           constant int &inlineDetail [[buffer(6)]], // 6574: px.inlineLumaDetail (0/1)\n"
 "                           uint2 gid [[thread_position_in_grid]]) {\n"
      "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
      "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
      "    float2 uv = (float2(gid) + 0.5 - jit) / float2(size);\n"
      "    float y = texY.sample(s, uv).r;\n"
+     "    if (inlineDetail != 0) {\n"
+     "        // 6574: Inline-Luma-Detail: 4-Nachbar-Kreuzfilter auf Y-Code vor PQ-EOTF, gleiche yTex via read(), alpha 0.45, L 0.04\n"
+     "        int2 pD = int2(gid); int2 mxD = int2(size) - 1; float ycD = y;\n"
+     "        float ylD = texYr.read(uint2(clamp(pD + int2(-1, 0), int2(0), mxD))).r;\n"
+     "        float yrD = texYr.read(uint2(clamp(pD + int2(1, 0), int2(0), mxD))).r;\n"
+     "        float yuD = texYr.read(uint2(clamp(pD + int2(0, -1), int2(0), mxD))).r;\n"
+     "        float ydD = texYr.read(uint2(clamp(pD + int2(0, 1), int2(0), mxD))).r;\n"
+     "        float dDetD = ycD - 0.25 * (ylD + yrD + yuD + ydD);\n"
+     "        y = ycD + 0.45 * clamp(dDetD, -0.04, 0.04);\n"
+     "    }\n"
      "    float2 c;\n"
      "    if (chromaMode == 2) {\n"
      "        // 6573: Left-sited Chroma (HEVC chroma_sample_loc_type=0): +0.25 Chroma-Texel = +0.5 Luma-Pixel horizontal, vertikal unveraendert (size.x = Luma-Breite).\n"
@@ -5961,7 +5975,13 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
               jitEarly[1] = (rY - 0.5f) * jsgY * jsY;
           } }
         [enc setBytes:&jitEarly length:sizeof(jitEarly) atIndex:((_useLinYuv && _yuvLinPipe) ? 5 : 4)]; // 6453
-        if (_useLinYuv && _yuvLinPipe) { float gl = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.hdrLinGain"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 1.0f; [enc setBytes:&gl length:sizeof(gl) atIndex:4]; } // 6327 + 6464 Default 1.0 (absolute Nits)
+        if (_useLinYuv && _yuvLinPipe) {
+            float gl = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.hdrLinGain"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.hdrLinGain"] : 1.0f; [enc setBytes:&gl length:sizeof(gl) atIndex:4]; // 6327 + 6464 Default 1.0 (absolute Nits)
+            // 6574: Inline-Luma-Detail (Default 0): yTex zusaetzlich als read-Binding (Luma-Nachbarn), Flag an buffer(6)
+            int inlineDetail = ([[NSUserDefaults standardUserDefaults] objectForKey:@"px.inlineLumaDetail"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.inlineLumaDetail"] : NO) ? 1 : 0;
+            [enc setTexture:yTex atIndex:3];
+            [enc setBytes:&inlineDetail length:sizeof(inlineDetail) atIndex:6];
+        }
         [self dispatch:enc pipe:(_useLinYuv && _yuvLinPipe) ? _yuvLinPipe : _yuvPipe w:sw h:sh]; // 6326
 
         [enc endEncoding];
