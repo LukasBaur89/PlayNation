@@ -1,0 +1,87 @@
+{
+ "audit": "IQ-AUDIT-003",
+ "date": "2026-12-24",
+ "baseline_app": "6573 unchanged, active; no build, no training of the production model",
+ "reference_pairs_feasibility": {
+  "dataset": "9 LIVE-HDR clips, 12 frames each, 4K->1080p x265 Main10 ~12.9 Mbit/s degraded input, 4K->2732x1537 display target",
+  "headroom": {
+   "target_hf_rms_codes_mean": 5.671869066026476,
+   "baseline_hf_err_rms_codes_mean": 4.819671107663049,
+   "baseline_hf_err_ratio_rel_target_mean": 0.810555489023153,
+   "baseline_hf_capture_fraction_mean": 0.32258201469414716,
+   "mean_compression_hf_loss_pct": 34.99010977839103,
+   "interpretation": "Spatial/Lanczos baseline recovers only ~32% of the target high-frequency energy above 1080p Nyquist on average; target contains measurable HF energy above 0.5 cyc/1080p-px (mean 0.345% of AC energy, RMS 5.67 codes) and compression removes ~35% of 0.375-0.5 cyc band energy -> a measurable reconstruction headroom exists in the reference pairs."
+  },
+  "dataset_gate": "PASS - measurable HF reconstruction headroom exists (frequency gap + compression loss)"
+ },
+ "temporal_oracle": {
+  "gate": "oracle must show a sufficiently large temporal advantage over single-frame spatial baseline (working target: >= +0.20 dB mean PSNR vs Lanczos with HF error reduction and no flicker penalty)",
+  "standard_fusion_5frame_best_mean_psnr_gain_db": -0.8698422114054362,
+  "standard_fusion_5frame_best_single_clip_gain_db": 0.022274017333984375,
+  "conservative_refine_best_per_clip_mean_gain_db": 0.07979859246148004,
+  "conservative_refine_best_per_clip_max_gain_db": 0.20699644088745117,
+  "conservative_refine_clips_reaching_plus_0.20_db": [
+   "Flowers"
+  ],
+  "conservative_refine_positive_clips": 9,
+  "result": "FAIL - standard 5-frame fusion (sigma 0.02/0.04) degrades PSNR on 8/9 clips (mean best-config gain -0.870 dB). Conservative capped fusion with oracle flow is positive on 9/9 clips but tiny: best-per-clip (optimistic, config chosen per clip on the test data) mean +0.080 dB, max +0.207 dB; only 1/9 clips reaches +0.20 dB; HF error reduction <=1% mean. Flow-based practical variant is weaker (mean best +0.034 dB).",
+  "verdict": "NO-GO for temporal branch (Temporal Oracle shows only marginal +0.08 dB optimistic upper bound and flow even less; no sufficiently large temporal advantage)."
+ },
+ "temporal_flow": {
+  "mean_psnr_gain_db_best_config_standard_fusion": -0.9571504592895508,
+  "mean_psnr_gain_db_best_per_clip_conservative_refine": 0.034469021691216364,
+  "mean_flow_minus_oracle_db_conservative_refine": -0.04532957077026367,
+  "mean_flow_minus_oracle_db_s0.02": -0.08730824788411458,
+  "verdict": "NO-GO - practical optical flow stays close to the oracle (about 0.04 dB below on conservative refine) but both deliver only marginal gains; no temporal reconstruction branch to pursue at this stage"
+ },
+ "single_frame_sr": {
+  "verdict": "NO-GO",
+  "gates_test": {
+   "psnr_gain_db_test_mean": -0.12860425313313684,
+   "psnr_gain_db_test_per_clip": {
+    "Flowers": -0.07600339253743726,
+    "Porsche": -0.1812051137288364
+   },
+   "psnr_gate_min_plus_0.20_db": false,
+   "hf_err_ratio_test_mean": 1.0002407414917989,
+   "hf_err_reduction_pct_test_mean": -0.024074149179886817,
+   "hf_gate_min_10pct_reduction": false,
+   "lpips_gate_min_3pct_improvement": "NOT_MEASURED (offline LPIPS proxy only)",
+   "halo_p95_test_base": 0.0,
+   "halo_p95_test_out": 0.00014576315879821777,
+   "halo_gate_no_worse": false,
+   "flicker_ratio_test_mean": 1.0049779456194017,
+   "flicker_gate_not_worse": false,
+   "hud_gate_no_visible_falsification": {
+    "Flowers": {
+     "hud_wmae_base_codes": 45.162025451660156,
+     "hud_wmae_out_codes": 45.31416702270508,
+     "hud_resid_abs_mean_codes": 2.9973244667053223,
+     "hud_conf_mean": 0.9425562620162964,
+     "no_strong_alteration": true
+    },
+    "Porsche": {
+     "hud_wmae_base_codes": 63.42526626586914,
+     "hud_wmae_out_codes": 63.66877746582031,
+     "hud_resid_abs_mean_codes": 4.059853553771973,
+     "hud_conf_mean": 0.9412673711776733,
+     "no_strong_alteration": true
+    }
+   }
+  },
+  "training_status": {
+   "steps_run": 1500,
+   "best_step": 500,
+   "best_val_psnr_gain_db": -0.04616038004557055
+  },
+  "unmeasured_gates": [
+   "LPIPS >=3% (not available offline; proxy used)",
+   "text/HUD visual inspection on iPad",
+   "vegetation/water subjective on iPad",
+   "CoreML P95<=6 ms / total P95<=12 ms / P99<=16.7 ms (no build/inference on M1)",
+   "thermal/frametiming on device"
+  ],
+  "verdict_note": "Offline gates only (test clips Flowers, Porsche); no preview build or training of production model is authorized by a negative offline result."
+ },
+ "next_step_recommendation": "Single-frame RFDN-lite did NOT reach the hard gates offline (see gates_test) and temporal branch is NO-GO; do not build/train further blindly. Report failure analysis and options (more/diverse real data incl. PS5 captures, larger/multi-scale architecture, but budget/latency limits) to ChatGPT for decision."
+}
