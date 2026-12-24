@@ -4,6 +4,7 @@
 #include <chiaki/session.h>
 
 #include <string.h>
+uint32_t g_iq013_last_frame_index = 0; // IQ-013 diagnostic
 
 static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *video_receiver);
 
@@ -219,6 +220,7 @@ static ChiakiErrorCode chiaki_video_receiver_flush_frame(ChiakiVideoReceiver *vi
 
 	if(succ && video_receiver->session->video_sample_cb)
 	{
+		g_iq013_last_frame_index = (uint32_t)video_receiver->frame_index_cur; // IQ-013 diagnostic
 		bool cb_succ = video_receiver->session->video_sample_cb(frame, frame_size, video_receiver->frames_lost, recovered, video_receiver->session->video_sample_cb_user);
 		video_receiver->cumulative_frames_lost += (uint64_t)video_receiver->frames_lost;
 		video_receiver->frames_lost = 0;

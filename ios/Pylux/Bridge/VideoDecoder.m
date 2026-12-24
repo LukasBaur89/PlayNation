@@ -24,6 +24,7 @@ extern void px_nis_destroy(void *handle);
 #import <objc/message.h> // 6423fix objc_msgSend
 #import <Vision/Vision.h> // 6328
 #import <CoreVideo/CVMetalTextureCache.h> // 6328
+#import <CommonCrypto/CommonDigest.h> // IQ-013 diagnostic AU sha256
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 #import <os/log.h>
 
@@ -1656,6 +1657,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.a62Probe"];
         } else if ([k isEqualToString:@"streamDiag"] || [k isEqualToString:@"px.streamDiag"]) { // A64.7c: nur Metadaten-Diagnose, Default aus, kein Verhaltenseinfluss
             [ud2 setBool:([v intValue] != 0) forKey:@"px.streamDiag"];
+        } else if ([k isEqualToString:@"preVtAuDump"] || [k isEqualToString:@"px.preVtAuDump"]) { // IQ-013: opt-in pre-VT HEVC AU diagnostic dump, Default aus
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.preVtAuDump"];
         } else if ([k isEqualToString:@"a64"] || [k isEqualToString:@"a64Mode"] || [k isEqualToString:@"px.a64Mode"]) { // A64.20: V2-Init CoreML-Restpfad (Runtime-Flag, Default aus)
             [ud2 setBool:([v intValue] != 0) forKey:@"px.a64Mode"];
         } else if ([k isEqualToString:@"a64Reset"] || [k isEqualToString:@"px.a64Reset"]) { // A64.20: Init-Zustand zuruecksetzen (nur wenn nicht busy/ready)
@@ -13677,6 +13680,82 @@ static int pxparse_hevc_sps6474(const uint8_t *nal, size_t len) {
     }
 }
 
+// IQ-013: opt-in diagnostic capture of raw HEVC Access Units immediately before VideoToolbox (default OFF).
+extern uint32_t g_iq013_last_frame_index;
+static BOOL g_iq013Started = NO, g_iq013Done = NO, g_iq013Overflow = NO;
+static double g_iq013T0 = 0.0;
+static NSMutableData *g_iq013Data = nil, *g_iq013Manifest = nil, *g_iq013Cfg = nil;
+static NSUInteger g_iq013Count = 0;
+static inline BOOL PXIQ013On(void) {
+    NSUserDefaults *u = [NSUserDefaults standardUserDefaults];
+    return [u objectForKey:@"px.preVtAuDump"] != nil && [u integerForKey:@"px.preVtAuDump"] != 0;
+}
+static void PXIQ013ResetCfg(void) { g_iq013Cfg = nil; }
+static void PXIQ013NoteParam(const uint8_t *nal, size_t len) {
+    if (!PXIQ013On() || !nal || len == 0 || len > 65536) return;
+    if (!g_iq013Cfg) g_iq013Cfg = [NSMutableData data];
+    if (g_iq013Cfg.length + len + 4 > 1024 * 1024) return;
+    const uint8_t sc[4] = {0,0,0,1};
+    [g_iq013Cfg appendBytes:sc length:4];
+    [g_iq013Cfg appendBytes:nal length:len];
+}
+static void PXIQ013Finalize(BOOL overflow, NSString *reason, double dur) {
+    if (!g_iq013Started || g_iq013Done) return;
+    g_iq013Done = YES; g_iq013Overflow = overflow;
+    NSData *data = g_iq013Data ? [g_iq013Data copy] : [NSData data];
+    NSData *man = g_iq013Manifest ? [g_iq013Manifest copy] : [NSData data];
+    NSData *cfg = g_iq013Cfg ? [g_iq013Cfg copy] : [NSData data];
+    NSUInteger count = g_iq013Count;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        @autoreleasepool {
+            NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+            if (!docs.length) return;
+            NSString *dir = [docs stringByAppendingPathComponent:@"preVT_AU_dump"];
+            NSFileManager *fm = [NSFileManager defaultManager];
+            [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+            [data writeToFile:[dir stringByAppendingPathComponent:@"access_units.bin"] atomically:YES];
+            [man writeToFile:[dir stringByAppendingPathComponent:@"manifest.jsonl"] atomically:YES];
+            [cfg writeToFile:[dir stringByAppendingPathComponent:@"codec_config.bin"] atomically:YES];
+            NSDictionary *meta = @{@"complete": @(!overflow), @"end_reason": reason ?: @"stopped", @"overflow": @(overflow),
+                                   @"record_count": @(count), @"au_bytes": @(data.length), @"duration_s": @(dur),
+                                   @"max_duration_s": @12, @"max_bytes": @(32 * 1024 * 1024), @"pref": @"px.preVtAuDump",
+                                   @"note": @"Original Annex-B HEVC access units captured in feedSample immediately before VTDecompressionSessionDecodeFrame. access_units.bin contains concatenated unmodified AU bytes; manifest.jsonl records offsets/lengths/sha256. frame_index is Chiaki receiver frame_index_cur (g_iq013_last_frame_index), not PTS. arrival_monotonic_ns is CACurrentMediaTime host monotonic time. slice_type is not parsed (null); keyframe is derived from HEVC NAL types 16..21. codec_config.bin holds parameter-set NALs with 4-byte start codes."};
+            NSData *mj = [NSJSONSerialization dataWithJSONObject:meta options:NSJSONWritingPrettyPrinted error:nil];
+            [mj writeToFile:[dir stringByAppendingPathComponent:@"meta.json"] atomically:YES];
+        }
+    });
+    g_iq013Data = nil; g_iq013Manifest = nil; g_iq013Cfg = nil;
+}
+static void PXIQ013OnAU(const uint8_t *buf, size_t bufSize, NSArray<NSNumber *> *nalTypes, BOOL hasKey, int32_t lost, BOOL recovered) {
+    if (!PXIQ013On()) {
+        if (g_iq013Started && !g_iq013Done) { double now = CACurrentMediaTime(); PXIQ013Finalize(NO, @"stopped", now - g_iq013T0); }
+        g_iq013Started = NO; g_iq013Done = NO; g_iq013Overflow = NO; g_iq013Count = 0; g_iq013T0 = 0.0; g_iq013Data = nil; g_iq013Manifest = nil; PXIQ013ResetCfg();
+        return;
+    }
+    if (g_iq013Done || !buf || bufSize == 0) return;
+    double now = CACurrentMediaTime();
+    if (!g_iq013Started) {
+        if (!hasKey) return;
+        g_iq013Started = YES; g_iq013T0 = now;
+        g_iq013Data = [NSMutableData data]; g_iq013Manifest = [NSMutableData data]; g_iq013Count = 0;
+    }
+    double dur = now - g_iq013T0;
+    if (dur > 12.0) { PXIQ013Finalize(NO, @"duration_limit", dur); return; }
+    if ((uint64_t)g_iq013Data.length + (uint64_t)bufSize > 32ULL * 1024ULL * 1024ULL) { PXIQ013Finalize(YES, @"size_limit", dur); return; }
+    uint64_t offset = (uint64_t)g_iq013Data.length;
+    [g_iq013Data appendBytes:buf length:bufSize];
+    unsigned char dig[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(buf, (CC_LONG)bufSize, dig);
+    NSMutableString *hex = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [hex appendFormat:@"%02x", dig[i]];
+    NSDictionary *rec = @{@"record": @(g_iq013Count), @"frame_index": @(g_iq013_last_frame_index), @"arrival_monotonic_ns": @((unsigned long long)llround(now * 1e9)),
+                          @"offset": @(offset), @"payload_size": @(bufSize), @"frames_lost": @(lost), @"recovered": @(recovered ? YES : NO),
+                          @"keyframe": @(hasKey ? YES : NO), @"nal_types": nalTypes, @"slice_type": [NSNull null], @"sha256": hex};
+    NSData *jd = [NSJSONSerialization dataWithJSONObject:rec options:0 error:nil];
+    if (jd) { [g_iq013Manifest appendData:jd]; const char nl = '\n'; [g_iq013Manifest appendBytes:&nl length:1]; }
+    g_iq013Count++;
+}
+
 - (BOOL)feedSample:(const uint8_t *)buf size:(size_t)bufSize framesLost:(int32_t)framesLost frameRecovered:(BOOL)frameRecovered {
     static uint64_t s_callbackCount = 0;
     s_callbackCount++;
@@ -13690,12 +13769,15 @@ static int pxparse_hevc_sps6474(const uint8_t *nal, size_t len) {
     BOOL hasSlice = NO;
     BOOL hasKey = NO; // A64.7c
     BOOL needsFormatUpdate = NO;  // Track if we have param NALs; update format once per buffer
+    NSMutableArray<NSNumber *> *iq013NalTypes = [[NSMutableArray alloc] init]; // IQ-013 diagnostic manifest
     while (findNextNAL(buf + off, bufSize - off, &start, &len)) {
         const uint8_t *nal = buf + off + start;
         uint8_t type = isH265 ? h265NALType(nal, len) : h264NALType(nal, len);
+        if (isH265 && iq013NalTypes.count < 64) [iq013NalTypes addObject:@(type)];
         if (isH265) {
             if (type == 32 || type == 33 || type == 34) {
                 needsFormatUpdate = YES;
+                PXIQ013NoteParam(nal, len);
             } else if (type <= 31) {
                 hasSlice = YES; if (type >= 16 && type <= 21) hasKey = YES;
             }
@@ -13715,6 +13797,7 @@ static int pxparse_hevc_sps6474(const uint8_t *nal, size_t len) {
         return YES;
     }
     PXStreamDiagPacket(bufSize, hasKey, framesLost); // A64.7c nur Metadaten
+    PXIQ013OnAU(buf, bufSize, iq013NalTypes, hasKey, framesLost, frameRecovered); // IQ-013 pre-VT diagnostic dump (default off)
     if (!self.formatDesc && ![self updateFormatFromAnnexB:buf size:bufSize]) {
         os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR,
                          "[feedSample] No format description (codec=%{public}s, buf=%zu, lost=%d, recovered=%{public}s)",
