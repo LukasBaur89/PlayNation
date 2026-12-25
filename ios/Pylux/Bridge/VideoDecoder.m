@@ -1517,6 +1517,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:[v integerValue] forKey:@"px.expReqHeight"];
         } else if ([k isEqualToString:@"expBitrate"] || [k isEqualToString:@"px.expBitrate"]) { // IQ-014 Exp1: LaunchSpec bwKbpsSent override (0=stored profile)
             [ud2 setInteger:[v integerValue] forKey:@"px.expBitrate"];
+        } else if ([k isEqualToString:@"adaptiveResize"] || [k isEqualToString:@"px.adaptiveResize"]) { // IQ-014 Exp1: LaunchSpec adaptiveStreamMode on/off (1=resize an/Default, 0=aus); bridge maps 0 -> disable_adaptive_resize
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.adaptiveResize"];
         } else if ([k isEqualToString:@"expEncProfile"] || [k isEqualToString:@"px.expEncProfile"]) { // IQ-014 Exp1: LaunchSpec videoEncoderProfile override (empty = "hw4.1" default)
             if (v.length) [ud2 setObject:v forKey:@"px.expEncProfile"]; else [ud2 removeObjectForKey:@"px.expEncProfile"];
         } else if ([k isEqualToString:@"wbR"] || [k isEqualToString:@"px.wbR"]) { // 6462
