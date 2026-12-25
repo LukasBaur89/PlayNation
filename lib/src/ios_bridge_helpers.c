@@ -3,6 +3,7 @@
 
 #include <chiaki/ios_bridge_helpers.h>
 #include <chiaki/streamconnection.h> // F5 thread-safe video metric accessors
+#include <string.h>
 
 CHIAKI_EXPORT size_t chiaki_session_get_sizeof(void)
 {
@@ -123,4 +124,14 @@ CHIAKI_EXPORT void chiaki_session_get_stream_metrics_ex(ChiakiSession *session,
 	if(declared_mtu) *declared_mtu = v_decl_mtu;
 	if(declared_bw_kbps) *declared_bw_kbps = v_decl_bw;
 	if(fec_ratio) *fec_ratio = v_fec;
+}
+
+CHIAKI_EXPORT bool chiaki_session_get_video_rx_snapshot_ex(ChiakiSession *session, ChiakiVideoRxSnapshot *out, uint64_t now_us)
+{
+	if(!out)
+		return false;
+	memset(out, 0, sizeof(*out));
+	if(!session)
+		return false;
+	return chiaki_stream_connection_video_rx_snapshot(&session->stream_connection, out, now_us);
 }

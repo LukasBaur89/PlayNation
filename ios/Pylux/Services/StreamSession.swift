@@ -658,6 +658,7 @@ final class StreamSession: ObservableObject {
 
         // Now safe to set callbacks - decoder/receiver are retained by self
         chiaki_session_bridge_set_video_sample_cb(ref, PyluxVideoDecoderVideoSampleCallback, Unmanaged.passUnretained(decoder).toOpaque())
+        chiaki_session_bridge_set_video_rx_session(ref) // IQ-014 Exp1: perf videoRx polling
 
         let startErr = chiaki_session_bridge_start(ref)
         if startErr != 0 {
@@ -841,6 +842,7 @@ final class StreamSession: ObservableObject {
         }
 
         chiaki_session_bridge_set_video_sample_cb(ref, PyluxVideoDecoderVideoSampleCallback, Unmanaged.passUnretained(decoder).toOpaque())
+        chiaki_session_bridge_set_video_rx_session(ref) // IQ-014 Exp1: perf videoRx polling
 
         let startErr = chiaki_session_bridge_start(ref)
         if startErr != 0 {

@@ -478,6 +478,17 @@ CHIAKI_EXPORT uint64_t chiaki_stream_connection_video_frames_lost(ChiakiStreamCo
 	return v;
 }
 
+CHIAKI_EXPORT bool chiaki_stream_connection_video_rx_snapshot(ChiakiStreamConnection *stream_connection, ChiakiVideoRxSnapshot *out, uint64_t now_us)
+{
+	if(!stream_connection || !out)
+		return false;
+	chiaki_mutex_lock(&stream_connection->state_mutex);
+	bool ok = stream_connection->video_receiver
+		&& chiaki_video_receiver_get_rx_snapshot(stream_connection->video_receiver, out, now_us);
+	chiaki_mutex_unlock(&stream_connection->state_mutex);
+	return ok;
+}
+
 static void stream_connection_takion_cb(ChiakiTakionEvent *event, void *user)
 {
 	ChiakiStreamConnection *stream_connection = user;

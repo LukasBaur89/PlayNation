@@ -141,6 +141,13 @@ if(CMAKE_C_COMPILER_ID STREQUAL GNU OR CMAKE_C_COMPILER_ID STREQUAL Clang)
 	target_compile_options(chiaki-lib PRIVATE -Wall)
 endif()
 
+# IQ-014 Exp1: C11 atomics in videoreceiver.c stats. No MSVC build of
+# chiaki-lib exists in this repo (MinGW/Clang only), so no /experimental
+# flag; revisit if an MSVC target is ever added.
+set_target_properties(chiaki-lib PROPERTIES
+	C_STANDARD 11
+	C_STANDARD_REQUIRED ON)
+
 add_dependencies(chiaki-lib chiaki-pb)
 set_target_properties(chiaki-lib PROPERTIES OUTPUT_NAME chiaki)
 

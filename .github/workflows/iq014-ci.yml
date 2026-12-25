@@ -1,0 +1,39 @@
+# IQ-014 experiment gate: lib-only build + unit tests (no GUI, no publish).
+name: IQ-014 CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [iq014-exp1]
+
+jobs:
+  linux-unit:
+    name: Linux lib + chiaki-unit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install deps
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install libssl-dev libjson-c-dev zlib1g-dev pkg-config ninja-build protobuf-compiler libopus-dev libminiupnpc-dev
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure (lib + tests only)
+        run: >
+          cmake -S . -B build-ci -G Ninja
+          -DCHIAKI_ENABLE_GUI=OFF
+          -DCHIAKI_ENABLE_CLI=OFF
+          -DCHIAKI_ENABLE_TESTS=ON
+          -DCHIAKI_ENABLE_SETSU=OFF
+          -DCHIAKI_ENABLE_STEAM_SHORTCUT=OFF -DCHIAKI_ENABLE_STEAMDECK_NATIVE=OFF
+          -DCHIAKI_ENABLE_FFMPEG_DECODER=OFF
+          -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build chiaki-unit
+        run: cmake --build build-ci --target chiaki-unit -j
+
+      - name: Run unit tests
+        run: ctest --test-dir build-ci --output-on-failure

@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <chiaki/controller.h>
 #include <chiaki/orientation.h>
+#include <chiaki/videoreceiver.h> // IQ-014: ChiakiVideoRxSnapshot (plain POD)
 
 /**
  * Opaque session reference. Create with chiaki_session_bridge_create, free with chiaki_session_bridge_free.
@@ -203,6 +204,16 @@ typedef struct ChiakiSessionBridgeMetrics {
  * safe to call while the session is live. Zeroes *out if ref is NULL.
  */
 void chiaki_session_bridge_get_metrics(ChiakiSessionRef ref, ChiakiSessionBridgeMetrics *out);
+
+/**
+ * IQ-014 Exp1: register the live session for videoRx perf polling (called from
+ * Swift next to set_video_sample_cb; passing NULL deregisters). The bridge
+ * clears the registration inside chiaki_session_bridge_free before freeing.
+ * Polling goes through chiaki_session_bridge_get_video_rx_snapshot, which is
+ * mutex-guarded and returns false when no session is registered.
+ */
+void chiaki_session_bridge_set_video_rx_session(ChiakiSessionRef ref);
+bool chiaki_session_bridge_get_video_rx_snapshot(ChiakiVideoRxSnapshot *out);
 
 /**
  * Helpers for error/quit strings.

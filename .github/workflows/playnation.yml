@@ -12,8 +12,48 @@ permissions:
   contents: write
 
 jobs:
+  unit-tests:
+    # IQ-014 Exp1 Gate 1: Linux-GCC lib-only build + chiaki-unit/CTest run.
+    # Only active on the experiment branch via build_num=iq014tests.
+    if: github.event.inputs.build_num == 'iq014tests'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Install deps
+        run: |
+          sudo apt-get update
+          sudo apt-get -y install libssl-dev libjson-c-dev zlib1g-dev pkg-config ninja-build protobuf-compiler libopus-dev libminiupnpc-dev
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure (lib + tests only)
+        run: |
+          set -o pipefail
+          cmake -S . -B build-ci -G Ninja \
+            -DCHIAKI_ENABLE_GUI=OFF \
+            -DCHIAKI_ENABLE_CLI=OFF \
+            -DCHIAKI_ENABLE_TESTS=ON \
+            -DCHIAKI_ENABLE_SETSU=OFF \
+            -DCHIAKI_ENABLE_STEAM_SHORTCUT=OFF \
+            -DCHIAKI_ENABLE_STEAMDECK_NATIVE=OFF \
+            -DCHIAKI_ENABLE_FFMPEG_DECODER=OFF \
+            -DCHIAKI_ENABLE_SPEEX=OFF \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build chiaki-unit
+        run: cmake --build build-ci --target chiaki-unit -j
+
+      - name: Verify tests registered
+        run: ctest --test-dir build-ci -N
+
+      - name: Run unit tests
+        run: ctest --test-dir build-ci --output-on-failure
+
   build:
-    if: github.event.inputs.build_num != 'probe' && github.event.inputs.build_num != 'spatialexport'
+    if: github.event.inputs.build_num != 'probe' && github.event.inputs.build_num != 'spatialexport' && github.event.inputs.build_num != 'iq014tests'
     runs-on: macos-15-intel
     timeout-minutes: 120
     steps:

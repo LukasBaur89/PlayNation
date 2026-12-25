@@ -9,6 +9,7 @@
 #include <chiaki/ios_bridge_helpers.h>
 #include <chiaki/log.h>
 #include <chiaki/common.h>
+#include <chiaki/time.h> // IQ-014: chiaki_time_now_monotonic_us
 #include <chiaki/controller.h>
 #if CHIAKI_LIB_ENABLE_OPUS
 #include <chiaki/opusdecoder.h>
@@ -39,6 +40,20 @@ typedef struct {
     bool use_opus_audio; // Remote Play, PS Now, PS Cloud — same Opus → PCM sink (lib handles PS Cloud reassembly)
 #endif
 } iOSChiakiSession;
+
+// IQ-014 Exp1: registered session for videoRx perf polling. Guarded by
+// g_rxLock; the snapshot copy (_ex -> state_mutex in lib) runs while holding
+// g_rxLock, and bridge_free clears the registration under the same lock
+// before freeing, so a poll can never touch a freed session. No block is
+// executed under the lock (plain C call chain only).
+static NSLock *g_rxLock;
+static iOSChiakiSession *g_rxSession;
+static NSLock *PXRxLock(void)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ g_rxLock = [[NSLock alloc] init]; });
+    return g_rxLock;
+}
 
 static void log_cb(ChiakiLogLevel level, const char *msg, void *user)
 {
@@ -184,6 +199,16 @@ ChiakiSessionRef chiaki_session_bridge_create(const ChiakiSessionBridgeConnectIn
     ci.video_profile.max_fps = connect_info->video_max_fps;
     ci.video_profile.bitrate = connect_info->video_bitrate;
     ci.video_profile.codec = (ChiakiCodec)codec_from_int(connect_info->video_codec);
+    { // IQ-014 Exp1 (opt-in, default aus): requested stream resolution override.
+      // LaunchSpec carries exactly this width/height; the console decides whether
+      // to honor it (experiment: does PS5 offer >1080p profiles at all?).
+      NSInteger expW = [[NSUserDefaults standardUserDefaults] integerForKey:@"px.expReqWidth"];
+      NSInteger expH = [[NSUserDefaults standardUserDefaults] integerForKey:@"px.expReqHeight"];
+      if (expW > 0 && expH > 0) {
+          ci.video_profile.width = (unsigned int)expW;
+          ci.video_profile.height = (unsigned int)expH;
+      }
+    }
     ci.enable_dualsense = connect_info->enable_dualsense;
     { id arObj = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveResize"]; ci.disable_adaptive_resize = (arObj && ![arObj boolValue]); } // 6323 (Default an)
     ci.video_profile_auto_downgrade = true;
@@ -283,6 +308,10 @@ void chiaki_session_bridge_free(ChiakiSessionRef ref)
 {
     if (!ref) return;
     iOSChiakiSession *s = (iOSChiakiSession *)ref;
+    // IQ-014: deregister videoRx polling before freeing (see g_rxLock above).
+    [PXRxLock() lock];
+    if (g_rxSession == s) g_rxSession = nil;
+    [PXRxLock() unlock];
     if (s->session) {
         chiaki_session_fini(s->session);
         free(s->session);
@@ -402,6 +431,26 @@ void chiaki_session_bridge_get_metrics(ChiakiSessionRef ref, ChiakiSessionBridge
         &out->fps, &out->rtt_ms, &out->width, &out->height,
         &out->target_bitrate_raw, &out->upstream_bitrate_raw,
         &out->declared_rtt_ms, &out->declared_mtu, &out->declared_bw_kbps, &out->fec_ratio);
+}
+
+void chiaki_session_bridge_set_video_rx_session(ChiakiSessionRef ref)
+{
+    [PXRxLock() lock];
+    g_rxSession = (iOSChiakiSession *)ref;
+    [PXRxLock() unlock];
+}
+
+bool chiaki_session_bridge_get_video_rx_snapshot(ChiakiVideoRxSnapshot *out)
+{
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    [PXRxLock() lock];
+    iOSChiakiSession *s = g_rxSession;
+    bool ok = false;
+    if (s && s->session)
+        ok = chiaki_session_get_video_rx_snapshot_ex(s->session, out, chiaki_time_now_monotonic_us());
+    [PXRxLock() unlock];
+    return ok;
 }
 
 int chiaki_session_bridge_set_login_pin(ChiakiSessionRef ref, const uint8_t *pin, size_t pin_size)

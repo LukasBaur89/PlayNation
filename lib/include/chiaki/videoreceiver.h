@@ -10,11 +10,65 @@
 #include "frameprocessor.h"
 #include "bitstream.h"
 
+#include <stdbool.h>
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #define CHIAKI_VIDEO_PROFILES_MAX 8
+
+/* IQ-014 Exp1: cumulative receive statistics (experiment branch, always counted).
+ * Single writer = receive thread. Snapshot readers use the seq odd/even
+ * protocol; all fields are atomic. Never reset mid-session (only init):
+ * consumers form measurement windows by snapshot differencing. */
+#define CHIAKI_VIDEO_RX_BUCKET_COUNT 256
+
+
+typedef struct chiaki_video_rx_snapshot_t
+{
+	uint64_t session_epoch;
+	uint64_t monotonic_us;
+	uint64_t au_count;
+	uint64_t au_flush_success;
+	uint64_t au_callback_accepted;
+	uint64_t au_bytes_callback_accepted;
+	uint64_t fec_recovered_au;
+	uint64_t fec_recovered_source_units;
+	uint64_t fec_failed_au;
+	uint64_t flush_failed_au;
+	uint64_t ref_repair_au;
+	uint64_t lost_au_cum;
+	uint64_t idr_count;
+	uint64_t cra_count;
+	uint64_t idr_au_bytes_sum;
+	uint64_t idr_au_bytes_max;
+	uint64_t profile_header_bytes;
+	uint64_t profile_switch_count;
+	int32_t profile_index_start;
+	int32_t profile_index_end;
+	uint64_t first_au_mono_us;
+	uint64_t last_au_mono_us;
+	int64_t current_bucket_index; /* -1 if no AU yet */
+	bool bucket_window_valid; /* oldest needed bucket still in ring */
+	uint64_t bucket_bytes[CHIAKI_VIDEO_RX_BUCKET_COUNT];
+	int64_t bucket_index[CHIAKI_VIDEO_RX_BUCKET_COUNT];
+} ChiakiVideoRxSnapshot;
+
+/* Opaque stats impl (atomics stay in .c files only, repo precedent);
+ * definition only in lib/src/videoreceiver.c */
+typedef struct chiaki_video_rx_stats ChiakiVideoRxStats;
+CHIAKI_EXPORT ChiakiVideoRxStats *chiaki_video_rx_stats_new(void);
+CHIAKI_EXPORT void chiaki_video_rx_stats_free(ChiakiVideoRxStats *stats);
+CHIAKI_EXPORT void chiaki_video_rx_stats_record_au(ChiakiVideoRxStats *stats, uint64_t now_us, uint64_t frame_size, bool idr, bool cra);
+CHIAKI_EXPORT void chiaki_video_rx_stats_record_fec_success(ChiakiVideoRxStats *stats, uint64_t recovered_source_units);
+CHIAKI_EXPORT void chiaki_video_rx_stats_record_fec_failed(ChiakiVideoRxStats *stats, uint64_t lost_au);
+CHIAKI_EXPORT void chiaki_video_rx_stats_record_flush_failed(ChiakiVideoRxStats *stats);
+CHIAKI_EXPORT void chiaki_video_rx_stats_record_ref_repair(ChiakiVideoRxStats *stats);
+CHIAKI_EXPORT void chiaki_video_rx_stats_record_lost(ChiakiVideoRxStats *stats, uint64_t lost_au);
+CHIAKI_EXPORT void chiaki_video_rx_stats_record_profile_header(ChiakiVideoRxStats *stats, uint64_t header_bytes, int32_t profile_index, bool is_switch);
+CHIAKI_EXPORT bool chiaki_video_rx_stats_snapshot(const ChiakiVideoRxStats *stats, ChiakiVideoRxSnapshot *out, uint64_t now_us);
 
 typedef struct chiaki_video_receiver_t
 {
@@ -34,7 +88,10 @@ typedef struct chiaki_video_receiver_t
 	uint64_t cumulative_frames_lost; // running total for the stats overlay (never reset mid-session)
 	int32_t reference_frames[16];
 	ChiakiBitstream bitstream;
+	ChiakiVideoRxStats *rx_stats; // IQ-014 Exp1, opaque (single writer: receive thread)
 } ChiakiVideoReceiver;
+
+CHIAKI_EXPORT bool chiaki_video_receiver_get_rx_snapshot(ChiakiVideoReceiver *video_receiver, ChiakiVideoRxSnapshot *out, uint64_t now_us);
 
 CHIAKI_EXPORT void chiaki_video_receiver_init(ChiakiVideoReceiver *video_receiver, struct chiaki_session_t *session, ChiakiPacketStats *packet_stats);
 CHIAKI_EXPORT void chiaki_video_receiver_fini(ChiakiVideoReceiver *video_receiver);

@@ -131,6 +131,14 @@ CHIAKI_EXPORT bool chiaki_stream_connection_video_resolution(ChiakiStreamConnect
  */
 CHIAKI_EXPORT uint64_t chiaki_stream_connection_video_frames_lost(ChiakiStreamConnection *stream_connection);
 
+/**
+ * IQ-014 Exp1: thread-safe snapshot of the cumulative HEVC receive statistics.
+ * The snapshot is fully copied under state_mutex (which also protects the
+ * video_receiver lifetime); the internal stats pointer never leaves the lib.
+ * Returns false if no video receiver is active.
+ */
+CHIAKI_EXPORT bool chiaki_stream_connection_video_rx_snapshot(ChiakiStreamConnection *stream_connection, ChiakiVideoRxSnapshot *out, uint64_t now_us);
+
 #ifdef __cplusplus
 }
 #endif

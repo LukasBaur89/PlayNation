@@ -66,7 +66,7 @@ struct StreamView: View {
         let prefs = StreamPreferences.load()
         let tpOnly = prefs.touchpadOnlyEnabled
         let fullOn = prefs.onScreenControlsEnabled
-        _onScreenControls = State(initialValue: true) // IQ013-DIAG: force full touch controls for PS5 Create menu automation (branch only)
+        _onScreenControls = State(initialValue: fullOn) // IQ-014: respect preference (IQ013 force removed on this branch)
         _touchpadOnly = State(initialValue: tpOnly)
         _showStats = State(initialValue: prefs.streamStatsOverlayEnabled)
         _session = StateObject(wrappedValue: StreamSession(connectInfo: connectInfo, input: StreamInput()))
@@ -119,9 +119,10 @@ struct StreamView: View {
             .ignoresSafeArea()
             .clipped()
 
-            // Always show at least PS when full/touchpad controls are off (no tap-to-show overlay anymore).
+            // IQ-014: both toggles off = fully hidden (no PS button either; physical
+            // controller provides PS). Previously fell back to .psOnly.
             StreamTouchControlsOverlayRepresentable(
-                mode: touchpadOnly ? .touchpadOnly : (onScreenControls ? .full : .psOnly),
+                mode: touchpadOnly ? .touchpadOnly : (onScreenControls ? .full : .hidden),
                 streamInput: session.input,
                 onPSButtonPressed: {
                     showOverlay = true

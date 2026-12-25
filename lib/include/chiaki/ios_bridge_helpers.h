@@ -37,6 +37,7 @@
 
 #include <chiaki/common.h>
 #include <chiaki/session.h>
+#include <chiaki/videoreceiver.h> // ChiakiVideoRxSnapshot (plain POD, ABI-stable)
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -69,6 +70,12 @@ CHIAKI_EXPORT void chiaki_session_get_stream_metrics_ex(ChiakiSession *session,
 		double *target_bitrate_raw, double *upstream_bitrate_raw,
 		double *declared_rtt_ms, double *declared_mtu,
 		double *declared_bw_kbps, double *fec_ratio); // 6323
+
+// IQ-014 Exp1: cumulative HEVC receive-statistics snapshot (see videoreceiver.h).
+// Plain-POD snapshot copied under the stream-connection state mutex in libchiaki;
+// returns false when no video receiver is active. now_us is the caller's
+// chiaki_time_now_monotonic_us() (kept as a parameter for testability).
+CHIAKI_EXPORT bool chiaki_session_get_video_rx_snapshot_ex(ChiakiSession *session, ChiakiVideoRxSnapshot *out, uint64_t now_us);
 
 #ifdef __cplusplus
 }

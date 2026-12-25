@@ -2,6 +2,7 @@
 // VideoToolbox-based H.264/HEVC decoder
 
 #import "VideoDecoder.h"
+#import "ChiakiSessionBridge.h" // IQ-014 Exp1: videoRx snapshot for perf.json
 #import <VideoToolbox/VideoToolbox.h>
 
 // 6304: NIS liegt in Swift (NISBridge.swift) und wird ueber C-Funktionen
@@ -181,6 +182,7 @@ typedef struct {
     uint32_t reserved0;
     uint32_t reserved1;
 } PXA64TailRec;
+static double g_tdEncodeMsEma = 0; // IQ-014 Exp1: EMA of flow+blend encode time (perf tdEncodeMs)
 static PXA64TailRec g_a64TailCur;
 static uint64_t g_a64TailSeq = 0;
 static FILE *g_a64TailFp = NULL;
@@ -1509,6 +1511,10 @@ static void PXApplyLiveParams(void) {
             if (f < 0.65f) f = 0.65f;
             if (f > 1.10f) f = 1.10f;
             [ud2 setFloat:f forKey:@"px.saturation"];
+        } else if ([k isEqualToString:@"expReqWidth"] || [k isEqualToString:@"px.expReqWidth"]) { // IQ-014 Exp1: requested stream width override (0=preset)
+            [ud2 setInteger:[v integerValue] forKey:@"px.expReqWidth"];
+        } else if ([k isEqualToString:@"expReqHeight"] || [k isEqualToString:@"px.expReqHeight"]) { // IQ-014 Exp1
+            [ud2 setInteger:[v integerValue] forKey:@"px.expReqHeight"];
         } else if ([k isEqualToString:@"wbR"] || [k isEqualToString:@"px.wbR"]) { // 6462
             float f = [v floatValue];
             if (f < 0.80f) f = 0.80f;
@@ -4281,6 +4287,71 @@ static NSString *PXFSRShaderSource(void) {
      "    dst.write(float4(o, 1.0), gid);\n"
      "}\n"
      "\n"
+     "// IQ-014 Exp1: motion-compensated temporal denoise (pref-gated, default off).\n"
+     "// Flow kernel: 480x272 grid, block search +-4 grid px, 3x3 SA D taps.\n"
+     "// flowOut.xy = histPos-curPos in flow-grid px, z = confidence from best SAD.\n"
+     "kernel void px_tdflow(texture2d<float, access::sample> cur [[texture(0)]],\n"
+     "                      texture2d<float, access::sample> hist [[texture(1)]],\n"
+     "                      texture2d<float, access::write> flowOut [[texture(2)]],\n"
+     "                      constant uint2 &srcSize [[buffer(0)]],\n"
+     "                      constant uint2 &flowSize [[buffer(1)]],\n"
+     "                      uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= flowSize.x || gid.y >= flowSize.y) return;\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float2 scale = float2(srcSize) / float2(flowSize);\n"
+     "    float2 base = (float2(gid) + 0.5) * scale;\n"
+     "    float2 uvC = base / float2(srcSize);\n"
+     "    float lc0 = dot(cur.sample(s, uvC).rgb, float3(0.2627, 0.6780, 0.0593));\n"
+     "    float best = 1e9; int2 bd = int2(0);\n"
+     "    for (int dy = -4; dy <= 4; dy++) {\n"
+     "        for (int dx = -4; dx <= 4; dx++) {\n"
+     "            float2 off = float2(dx, dy) * scale;\n"
+     "            float sad = 0.0;\n"
+     "            for (int ty = -1; ty <= 1; ty++) {\n"
+     "                for (int tx = -1; tx <= 1; tx++) {\n"
+     "                    float2 uvH = (base + off + float2(tx, ty) * scale) / float2(srcSize);\n"
+     "                    float2 uvC2 = (base + float2(tx, ty) * scale) / float2(srcSize);\n"
+     "                    float lh = dot(hist.sample(s, uvH).rgb, float3(0.2627, 0.6780, 0.0593));\n"
+     "                    float lc = dot(cur.sample(s, uvC2).rgb, float3(0.2627, 0.6780, 0.0593));\n"
+     "                    sad += abs(lh - lc);\n"
+     "                }\n"
+     "            }\n"
+     "            sad /= 9.0;\n"
+     "            if (sad < best) { best = sad; bd = int2(dx, dy); }\n"
+     "        }\n"
+     "    }\n"
+     "    float conf = clamp(1.0 - best / 0.04, 0.0, 1.0);\n"
+     "    flowOut.write(float4(float(bd.x), float(bd.y), conf, 1.0), gid);\n"
+     "}\n"
+     "\n"
+     "// IQ-014 Exp1: warped history blend. Warped hist sampled at gid + flow*scale;\n"
+     "// photo gate on linear luma diff, confidence from flow kernel, weight capped 0.25.\n"
+     "kernel void px_tdenoise_mc(texture2d<float, access::sample> cur [[texture(0)]],\n"
+     "                           texture2d<float, access::sample> hist [[texture(1)]],\n"
+     "                           texture2d<float, access::sample> flowTex [[texture(2)]],\n"
+     "                           texture2d<float, access::write> dst [[texture(3)]],\n"
+     "                           constant uint2 &size [[buffer(0)]],\n"
+     "                           constant float &strength [[buffer(1)]],\n"
+     "                           constant int &valid [[buffer(2)]],\n"
+     "                           constant float2 &flowScale [[buffer(3)]],\n"
+     "                           uint2 gid [[thread_position_in_grid]]) {\n"
+     "    if (gid.x >= size.x || gid.y >= size.y) return;\n"
+     "    float3 c = cur.read(gid).rgb;\n"
+     "    if (valid == 0) { dst.write(float4(c, 1.0), gid); return; }\n"
+     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+     "    float2 uv = (float2(gid) + 0.5) / float2(size);\n"
+     "    float4 fl = flowTex.sample(s, uv);\n"
+     "    float2 histPos = float2(gid) + fl.xy * flowScale;\n"
+     "    float2 uvH = (histPos + 0.5) / float2(size);\n"
+     "    float3 h = hist.sample(s, uvH).rgb;\n"
+     "    float lc = dot(c, float3(0.2126, 0.7152, 0.0722));\n"
+     "    float lh = dot(h, float3(0.2126, 0.7152, 0.0722));\n"
+     "    float d = abs(lc - lh);\n"
+     "    float gw = 1.0 - smoothstep(0.015, 0.03, d);\n"
+     "    float w = min(strength, 0.25) * gw * fl.z;\n"
+     "    dst.write(float4(mix(c, h, w), 1.0), gid);\n"
+     "}\n"
+     "\n"
      "kernel void px_refine(texture2d<float, access::read> src [[texture(0)]],\n"
      "                      texture2d<float, access::write> dst [[texture(1)]],\n"
      "                      constant uint2 &size [[buffer(0)]],\n"
@@ -4682,6 +4753,12 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLTexture> _texDeblock;
     id<MTLTexture> _texHistA;
     id<MTLTexture> _texHistB;
+    id<MTLComputePipelineState> _tdFlowPipe; // IQ-014 Exp1 motion-compensated denoise
+    id<MTLComputePipelineState> _tdMcPipe;
+    id<MTLTexture> _texTdFlow;
+    id<MTLTexture> _texTdPrevRaw; // IQ-014: previous RAW (pre-filter) frame for flow estimation
+    BOOL _tdPrevRawValid;
+    CFAbsoluteTime _tdLastFrameT;
     int _histW, _histH;
     BOOL _histValid;
     // 6324: Temporal Anti-Shimmer (Opt-in) - History-Pingpong auf store-Groesse
@@ -4893,6 +4970,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _adaptPipe = [self pipeline:lib name:@"px_adaptive"];
     _deblockPipe = [self pipeline:lib name:@"px_deblock"];
     _tdenPipe = [self pipeline:lib name:@"px_tdenoise"];
+    _tdFlowPipe = [self pipeline:lib name:@"px_tdflow"]; // IQ-014 Exp1 (nil-safe fallback to px_tdenoise)
+    _tdMcPipe = [self pipeline:lib name:@"px_tdenoise_mc"];
     _aaPipe = [self pipeline:lib name:@"px_edgeaa"];
     _edgeAARefinePipe6527 = [self pipeline:lib name:@"px_edgeaa_refine"]; // 6527 EdgeAA+Refine fusioniert
     if (!_yuvPipe || !_bgraPipe || !_p010Pipe || !_rcasPipe || !_dnPipe) {
@@ -5202,6 +5281,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         _texDeblock = [_device newTextureWithDescriptor:dd];
         _texHistA = [_device newTextureWithDescriptor:dd];
         _texHistB = [_device newTextureWithDescriptor:dd];
+        _texTdPrevRaw = [_device newTextureWithDescriptor:dd]; // IQ-014 Exp1
+        _tdPrevRawValid = NO;
         _histW = sw; _histH = sh; _histValid = NO;
         _texW = sw; _texH = sh;
         _scaler = nil;
@@ -6136,24 +6217,81 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                      ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.temporalDenoise"] : 0.0f;
         if (tdnAmt < 0.0f) tdnAmt = 0.0f;
         if (tdnAmt > 0.8f) tdnAmt = 0.8f;
-        if (tdnAmt > 0.005f && _tdenPipe && _texHistA && _texHistB) {
+        if (tdnAmt > 0.005f && _texHistA && _texHistB) {
             uint32_t tdnSize[2] = { (uint32_t)sw, (uint32_t)sh };
-            int valid = _histValid ? 1 : 0;
+            CFAbsoluteTime tdT0 = CFAbsoluteTimeGetCurrent();
+            BOOL tdGapReset = (_tdLastFrameT > 0 && (tdT0 - _tdLastFrameT) > 0.5);
+            _tdLastFrameT = tdT0;
+            int valid = (_histValid && !tdGapReset) ? 1 : 0;
+            id<MTLTexture> tdOrig = srcTex;
             id<MTLTexture> outTex = _texHistB;
-            enc = [cb computeCommandEncoder];
-            [enc setTexture:srcTex atIndex:0];
-            [enc setTexture:_texHistA atIndex:1];
-            [enc setTexture:outTex atIndex:2];
-            [enc setBytes:&tdnSize length:sizeof(tdnSize) atIndex:0];
-            [enc setBytes:&tdnAmt length:sizeof(tdnAmt) atIndex:1];
-            [enc setBytes:&valid length:sizeof(valid) atIndex:2];
-            [self dispatch:enc pipe:_tdenPipe w:sw h:sh];
-            [enc endEncoding];
-            srcTex = outTex;
-            id<MTLTexture> tmp = _texHistA;
-            _texHistA = _texHistB;
-            _texHistB = tmp;
-            _histValid = YES;
+            BOOL ranPipe = NO;
+            // IQ-014 Exp1: motion-compensated path. Flow is estimated between raw inputs
+            // (current srcTex vs _texTdPrevRaw = previous raw input), blend warps the
+            // previous filtered output (_texHistA). Weight capped 0.25 in kernel.
+            // Falls back to the legacy same-pixel kernel when flow is unavailable/invalid.
+            // Duplicate-content frames are idempotent under this blend (warped hist == cur),
+            // so no separate dup handling is needed for the IIR denoise.
+            if (valid && _tdPrevRawValid && _texTdPrevRaw && _tdFlowPipe && _tdMcPipe) {
+                if (!_texTdFlow) {
+                    MTLTextureDescriptor *tfd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:480 height:272 mipmapped:NO];
+                    tfd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+                    tfd.storageMode = MTLStorageModePrivate;
+                    _texTdFlow = [_device newTextureWithDescriptor:tfd];
+                }
+                if (_texTdFlow) {
+                    uint32_t tdFlowSize[2] = { 480, 272 };
+                    float tdFlowScale[2] = { (float)sw / 480.0f, (float)sh / 272.0f };
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:srcTex atIndex:0];
+                    [enc setTexture:_texTdPrevRaw atIndex:1];
+                    [enc setTexture:_texTdFlow atIndex:2];
+                    [enc setBytes:&tdnSize length:sizeof(tdnSize) atIndex:0];
+                    [enc setBytes:&tdFlowSize length:sizeof(tdFlowSize) atIndex:1];
+                    [self dispatch:enc pipe:_tdFlowPipe w:480 h:272];
+                    [enc endEncoding];
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:srcTex atIndex:0];
+                    [enc setTexture:_texHistA atIndex:1];
+                    [enc setTexture:_texTdFlow atIndex:2];
+                    [enc setTexture:outTex atIndex:3];
+                    [enc setBytes:&tdnSize length:sizeof(tdnSize) atIndex:0];
+                    [enc setBytes:&tdnAmt length:sizeof(tdnAmt) atIndex:1];
+                    [enc setBytes:&valid length:sizeof(valid) atIndex:2];
+                    [enc setBytes:&tdFlowScale length:sizeof(tdFlowScale) atIndex:3];
+                    [self dispatch:enc pipe:_tdMcPipe w:sw h:sh];
+                    [enc endEncoding];
+                    ranPipe = YES;
+                }
+            }
+            if (!ranPipe && _tdenPipe) {
+                enc = [cb computeCommandEncoder];
+                [enc setTexture:srcTex atIndex:0];
+                [enc setTexture:_texHistA atIndex:1];
+                [enc setTexture:outTex atIndex:2];
+                [enc setBytes:&tdnSize length:sizeof(tdnSize) atIndex:0];
+                [enc setBytes:&tdnAmt length:sizeof(tdnAmt) atIndex:1];
+                [enc setBytes:&valid length:sizeof(valid) atIndex:2];
+                [self dispatch:enc pipe:_tdenPipe w:sw h:sh];
+                [enc endEncoding];
+                ranPipe = YES;
+            }
+            if (ranPipe) {
+                srcTex = outTex;
+                id<MTLTexture> tmp = _texHistA;
+                _texHistA = _texHistB;
+                _texHistB = tmp;
+                _histValid = YES;
+            }
+            // IQ-014: remember the raw input for next frame's flow (also on fallback path).
+            if (_texTdPrevRaw && tdOrig) {
+                id<MTLBlitCommandEncoder> tbl = [cb blitCommandEncoder];
+                [tbl copyFromTexture:tdOrig toTexture:_texTdPrevRaw];
+                [tbl endEncoding];
+                _tdPrevRawValid = YES;
+            }
+            double tdEncMs = (CFAbsoluteTimeGetCurrent() - tdT0) * 1000.0;
+            g_tdEncodeMsEma = (g_tdEncodeMsEma <= 0) ? tdEncMs : (g_tdEncodeMsEma * 0.9 + tdEncMs * 0.1);
         }
 
         // 6311: SMAA auf Quellaufloesung, vor MetalFX.
@@ -10712,6 +10850,8 @@ static void PXPerfTickSample(void) {
         @"saturation": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.saturation"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.saturation"] : 1.0), // 6344
         @"wbR": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbR"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbR"] : 0.93), @"wbB": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.wbB"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.wbB"] : 1.09), // 6462
         @"tonemap": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.tonemap"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.tonemap"] : 0.0), // 6346
+        @"temporalDenoise": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.temporalDenoise"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.temporalDenoise"] : 0.0), // IQ-014 Exp1 MC denoise amount
+        @"tdEncodeMs": @(g_tdEncodeMsEma), // IQ-014 Exp1 flow+blend encode-time EMA (GPU cost via total rP95 delta)
         @"dehaze": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.dehaze"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.dehaze"] : 0.0), // 6345
         @"localContrast": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.localContrast"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.localContrast"] : 0.0), // 6353
         @"autoFactor": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.autoFactorLive"] ? [[NSUserDefaults standardUserDefaults] doubleForKey:@"px.autoFactorLive"] : 1.0), // 6354fix
@@ -10836,6 +10976,60 @@ static void PXPerfTickSample(void) {
         @"outMetaFirst": outMetaFirstS6475, // 6475 erster Enqueue-Metadatensatz (6539/A12 lokaler Snapshot)
         @"streamDiag": PXStreamDiagSnapshot(), // A64.7c nur Metadaten (pref px.streamDiag Default aus)
     };
+    // IQ-014 Exp1: videoRx-Snapshot nur im 1s-Perf-Pfad pollen (kein Hotpath).
+    // Fenster Buckets 10..69 = erste 60s nach 10s Warm-up; windowValid erst
+    // wenn Fenster vollstaendig und Slots noch nicht ueberschrieben.
+    {
+        ChiakiVideoRxSnapshot rxSnap;
+        if (chiaki_session_bridge_get_video_rx_snapshot(&rxSnap)) {
+            NSMutableDictionary *md = [d mutableCopy];
+            NSMutableArray *br = [NSMutableArray arrayWithCapacity:60];
+            for (int64_t bi = 10; bi <= 69; bi++) {
+                size_t slot = (size_t)(bi % CHIAKI_VIDEO_RX_BUCKET_COUNT);
+                uint64_t bytes = (rxSnap.bucket_index[slot] == bi) ? rxSnap.bucket_bytes[slot] : 0;
+                [br addObject:@(bytes * 8)];
+            }
+            // Bucket 69 ist bei currentIndex==69 noch offen -> erst ab 70 komplett.
+            // Fenster 10..69 bleibt bis currentIndex 265 im 256er-Ring erhalten;
+            // danach Slot-Inhalte einer neueren Runde nicht als Null fehldeuten.
+            BOOL winValid = rxSnap.current_bucket_index >= 70 && rxSnap.current_bucket_index <= 265;
+            for (int64_t bi = 10; winValid && bi <= 69; bi++) {
+                size_t slot = (size_t)(bi % CHIAKI_VIDEO_RX_BUCKET_COUNT);
+                if (rxSnap.bucket_index[slot] > bi) winValid = NO; // neuere Runde im Slot -> Fenster ueberschrieben
+            }
+            md[@"videoRx"] = @{
+                @"epoch": @(rxSnap.session_epoch),
+                @"monotonicUs": @(rxSnap.monotonic_us),
+                @"auCount": @(rxSnap.au_count),
+                @"auBytesCallbackAccepted": @(rxSnap.au_bytes_callback_accepted),
+                @"auFlushSuccess": @(rxSnap.au_flush_success),
+                @"auCallbackAccepted": @(rxSnap.au_callback_accepted),
+                @"fecRecoveredAu": @(rxSnap.fec_recovered_au),
+                @"fecRecoveredSourceUnits": @(rxSnap.fec_recovered_source_units),
+                @"fecFailedAu": @(rxSnap.fec_failed_au),
+                @"flushFailedAu": @(rxSnap.flush_failed_au),
+                @"refRepairAu": @(rxSnap.ref_repair_au),
+                @"lostAuCum": @(rxSnap.lost_au_cum),
+                @"idrCount": @(rxSnap.idr_count),
+                @"craCount": @(rxSnap.cra_count),
+                @"idrAuBytesSum": @(rxSnap.idr_au_bytes_sum),
+                @"idrAuBytesMax": @(rxSnap.idr_au_bytes_max),
+                @"profileHeaderBytes": @(rxSnap.profile_header_bytes),
+                @"profileSwitchCount": @(rxSnap.profile_switch_count),
+                @"profileIndexStart": @(rxSnap.profile_index_start),
+                @"profileIndexEnd": @(rxSnap.profile_index_end),
+                @"firstAuMonoUs": @(rxSnap.first_au_mono_us),
+                @"lastAuMonoUs": @(rxSnap.last_au_mono_us),
+                @"currentIndex": @(rxSnap.current_bucket_index),
+                @"windowStartIndex": @(10),
+                @"windowEndIndex": @(69),
+                @"windowValid": @(winValid),
+                @"bucketWindowValid": @(rxSnap.bucket_window_valid),
+                @"oneSecondBitrateBps": br,
+            };
+            d = md;
+        }
+    }
     g_pSecLastBusy = g_pPerfBusy;
     g_pSecLastNoFrame = g_pPerfNoFrame;
     g_pSecLastAvEnq = g_pAvEnq;
