@@ -208,6 +208,12 @@ ChiakiSessionRef chiaki_session_bridge_create(const ChiakiSessionBridgeConnectIn
           ci.video_profile.width = (unsigned int)expW;
           ci.video_profile.height = (unsigned int)expH;
       }
+      // IQ-014 Exp1: requested bitrate override (LaunchSpec bwKbpsSent).
+      // Stored device entries snapshot videoBitrate at pairing time, so the
+      // settings slider alone may not change the wire value; this override
+      // is the single-variable test path (0 = stored profile value).
+      NSInteger expBr = [[NSUserDefaults standardUserDefaults] integerForKey:@"px.expBitrate"];
+      if (expBr > 0) ci.video_profile.bitrate = (unsigned int)expBr;
     }
     ci.enable_dualsense = connect_info->enable_dualsense;
     { id arObj = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveResize"]; ci.disable_adaptive_resize = (arObj && ![arObj boolValue]); } // 6323 (Default an)

@@ -1515,6 +1515,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:[v integerValue] forKey:@"px.expReqWidth"];
         } else if ([k isEqualToString:@"expReqHeight"] || [k isEqualToString:@"px.expReqHeight"]) { // IQ-014 Exp1
             [ud2 setInteger:[v integerValue] forKey:@"px.expReqHeight"];
+        } else if ([k isEqualToString:@"expBitrate"] || [k isEqualToString:@"px.expBitrate"]) { // IQ-014 Exp1: LaunchSpec bwKbpsSent override (0=stored profile)
+            [ud2 setInteger:[v integerValue] forKey:@"px.expBitrate"];
         } else if ([k isEqualToString:@"wbR"] || [k isEqualToString:@"px.wbR"]) { // 6462
             float f = [v floatValue];
             if (f < 0.80f) f = 0.80f;
