@@ -11015,6 +11015,8 @@ static void PXPerfTickSample(void) {
                 @"idrAuBytesSum": @(rxSnap.idr_au_bytes_sum),
                 @"idrAuBytesMax": @(rxSnap.idr_au_bytes_max),
                 @"profileHeaderBytes": @(rxSnap.profile_header_bytes),
+                @"unitsTotal": @(rxSnap.units_total), // IQ-014 bwLoss test: console FEC parity sums
+                @"unitsFec": @(rxSnap.units_fec),
                 @"profileSwitchCount": @(rxSnap.profile_switch_count),
                 @"profileIndexStart": @(rxSnap.profile_index_start),
                 @"profileIndexEnd": @(rxSnap.profile_index_end),

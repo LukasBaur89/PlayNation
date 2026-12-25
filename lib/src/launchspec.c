@@ -22,7 +22,7 @@ static const char launchspec_fmt[] =
 		"],"
 		"\"network\":{"
 			"\"bwKbpsSent\":%u," // 3
-			"\"bwLoss\":0.001000,"
+			"\"bwLoss\":0.010000," // IQ-014 Exp1 bwLoss single-variable test (was 0.001000)
 			"\"mtu\":%u," // 4
 			"\"rtt\":%u," // 5
 			"\"ports\":[53,2053]"

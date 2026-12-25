@@ -46,6 +46,8 @@ typedef struct chiaki_video_rx_snapshot_t
 	uint64_t idr_au_bytes_max;
 	uint64_t profile_header_bytes;
 	uint64_t profile_switch_count;
+	uint64_t units_total; // IQ-014 bwLoss test: sum of units_in_frame_total over video AV packets
+	uint64_t units_fec; // IQ-014 bwLoss test: sum of units_in_frame_fec (parity units) over video AV packets
 	int32_t profile_index_start;
 	int32_t profile_index_end;
 	uint64_t first_au_mono_us;

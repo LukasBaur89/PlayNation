@@ -58,6 +58,8 @@ struct chiaki_video_rx_stats
 	_Atomic uint64_t idr_au_bytes_max;
 	_Atomic uint64_t profile_header_bytes;
 	_Atomic uint64_t profile_switch_count;
+	_Atomic uint64_t units_total;
+	_Atomic uint64_t units_fec;
 	_Atomic int32_t profile_index_start;
 	_Atomic int32_t profile_index_end;
 	_Atomic uint64_t first_au_mono_us;
@@ -105,6 +107,8 @@ static void rx_stats_init(ChiakiVideoRxStats *s)
 	atomic_init(&s->idr_au_bytes_max, 0);
 	atomic_init(&s->profile_header_bytes, 0);
 	atomic_init(&s->profile_switch_count, 0);
+	atomic_init(&s->units_total, 0);
+	atomic_init(&s->units_fec, 0);
 	atomic_init(&s->profile_index_start, -1);
 	atomic_init(&s->profile_index_end, -1);
 	atomic_init(&s->first_au_mono_us, 0);
@@ -210,6 +214,14 @@ CHIAKI_EXPORT void chiaki_video_rx_stats_record_lost(ChiakiVideoRxStats *s, uint
 	rx_stats_end(s);
 }
 
+static void rx_record_packet_units(ChiakiVideoRxStats *s, uint64_t total, uint64_t fec)
+{
+	rx_stats_begin(s);
+	atomic_fetch_add_explicit(&s->units_total, total, memory_order_seq_cst);
+	atomic_fetch_add_explicit(&s->units_fec, fec, memory_order_seq_cst);
+	rx_stats_end(s);
+}
+
 CHIAKI_EXPORT void chiaki_video_rx_stats_record_profile_header(ChiakiVideoRxStats *s, uint64_t header_bytes, int32_t profile_index, bool is_switch)
 {
 	rx_stats_begin(s);
@@ -249,6 +261,8 @@ CHIAKI_EXPORT bool chiaki_video_rx_stats_snapshot(const ChiakiVideoRxStats *s, C
 		out->idr_au_bytes_max = atomic_load_explicit(&s->idr_au_bytes_max, memory_order_seq_cst);
 		out->profile_header_bytes = atomic_load_explicit(&s->profile_header_bytes, memory_order_seq_cst);
 		out->profile_switch_count = atomic_load_explicit(&s->profile_switch_count, memory_order_seq_cst);
+		out->units_total = atomic_load_explicit(&s->units_total, memory_order_seq_cst);
+		out->units_fec = atomic_load_explicit(&s->units_fec, memory_order_seq_cst);
 		out->profile_index_start = atomic_load_explicit(&s->profile_index_start, memory_order_seq_cst);
 		out->profile_index_end = atomic_load_explicit(&s->profile_index_end, memory_order_seq_cst);
 		out->first_au_mono_us = atomic_load_explicit(&s->first_au_mono_us, memory_order_seq_cst);
@@ -356,6 +370,9 @@ CHIAKI_EXPORT void chiaki_video_receiver_stream_info(ChiakiVideoReceiver *video_
 
 CHIAKI_EXPORT void chiaki_video_receiver_av_packet(ChiakiVideoReceiver *video_receiver, ChiakiTakionAVPacket *packet)
 {
+	// IQ-014 bwLoss test: FEC parity sent by the console per video packet.
+	if(packet->is_video)
+		rx_record_packet_units(video_receiver->rx_stats, packet->units_in_frame_total, packet->units_in_frame_fec);
 	// old frame?
 	ChiakiSeqNum16 frame_index = packet->frame_index;
 	ChiakiErrorCode err = CHIAKI_ERR_SUCCESS;
