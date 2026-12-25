@@ -6,6 +6,7 @@
 #import <dispatch/dispatch.h>
 #include <chiaki/config.h>
 #include <chiaki/session.h>
+#include <chiaki/launchspec.h> // IQ-014 Exp1: encoder-profile override setter
 #include <chiaki/ios_bridge_helpers.h>
 #include <chiaki/log.h>
 #include <chiaki/common.h>
@@ -214,6 +215,10 @@ ChiakiSessionRef chiaki_session_bridge_create(const ChiakiSessionBridgeConnectIn
       // is the single-variable test path (0 = stored profile value).
       NSInteger expBr = [[NSUserDefaults standardUserDefaults] integerForKey:@"px.expBitrate"];
       if (expBr > 0) ci.video_profile.bitrate = (unsigned int)expBr;
+      // IQ-014 Exp1: LaunchSpec videoEncoderProfile override (default "hw4.1").
+      // Set on every connect so clearing the pref truly restores the default.
+      NSString *expEnc = [[NSUserDefaults standardUserDefaults] stringForKey:@"px.expEncProfile"];
+      chiaki_launchspec_set_encoder_profile_override(expEnc ? [expEnc UTF8String] : NULL);
     }
     ci.enable_dualsense = connect_info->enable_dualsense;
     { id arObj = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.adaptiveResize"]; ci.disable_adaptive_resize = (arObj && ![arObj boolValue]); } // 6323 (Default an)

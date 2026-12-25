@@ -28,6 +28,10 @@ typedef struct chiaki_launch_spec_t
 
 CHIAKI_EXPORT int chiaki_launchspec_format(char *buf, size_t buf_size, ChiakiLaunchSpec *launch_spec);
 
+// IQ-014 Exp1: opt-in override for the LaunchSpec "videoEncoderProfile" string
+// (default "hw4.1"). NULL/empty restores the default. Experiment only.
+CHIAKI_EXPORT void chiaki_launchspec_set_encoder_profile_override(const char *profile);
+
 #ifdef __cplusplus
 }
 #endif

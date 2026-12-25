@@ -3,6 +3,35 @@
 #include <chiaki/launchspec.h>
 #include <chiaki/session.h>
 #include <chiaki/base64.h>
+#include <string.h>
+
+// IQ-014 Exp1: opt-in videoEncoderProfile override (experiment only, default "hw4.1").
+static char px_enc_profile_override[32] = {0};
+
+CHIAKI_EXPORT void chiaki_launchspec_set_encoder_profile_override(const char *profile)
+{
+	if(!profile || !profile[0])
+	{
+		px_enc_profile_override[0] = '\0';
+		return;
+	}
+	size_t n = strlen(profile);
+	if(n >= sizeof(px_enc_profile_override)) n = sizeof(px_enc_profile_override) - 1;
+	memcpy(px_enc_profile_override, profile, n);
+	px_enc_profile_override[n] = '\0';
+}
+
+static void px_launchspec_replace_enc(char *buf, size_t buf_size, const char *to)
+{
+	const char *from = "hw4.1";
+	char *p = strstr(buf, from);
+	if(!p || !to || !to[0]) return;
+	size_t fl = strlen(from), tl = strlen(to);
+	size_t rest = strlen(p + fl) + 1; // includes NUL
+	if((size_t)(p - buf) + tl + rest > buf_size) return;
+	memmove(p + tl, p + fl, rest);
+	memcpy(p, to, tl);
+}
 
 #include <stdio.h>
 
@@ -91,5 +120,10 @@ CHIAKI_EXPORT int chiaki_launchspec_format(char *buf, size_t buf_size, ChiakiLau
 			extras[0], extras[1], extras[2], handshake_key_b64);
 	if(written < 0 || written >= buf_size)
 		return -1;
+	if(px_enc_profile_override[0])
+	{
+		px_launchspec_replace_enc(buf, buf_size, px_enc_profile_override);
+		return (int)strlen(buf);
+	}
 	return written;
 }
