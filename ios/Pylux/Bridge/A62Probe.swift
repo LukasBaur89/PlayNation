@@ -623,8 +623,6 @@ private func a62run(prev: CVPixelBuffer, cur: CVPixelBuffer, outW: Int, outH: In
 private func a62lfiSection(prev: CVPixelBuffer, cur: CVPixelBuffer) async -> [String: Any] {
     var out: [String: Any] = [:]
     out["isSupported"] = VTLowLatencyFrameInterpolationConfiguration.isSupported
-    out["maxDim1"] = VTLowLatencyFrameInterpolationConfiguration.maximumDimension(forSpatialScaleFactor: 1) ?? -1
-    out["maxPix1"] = VTLowLatencyFrameInterpolationConfiguration.maximumPixelCount(forSpatialScaleFactor: 1) ?? -1
     guard VTLowLatencyFrameInterpolationConfiguration.isSupported else {
         out["note"] = "not supported on this device"
         return out
