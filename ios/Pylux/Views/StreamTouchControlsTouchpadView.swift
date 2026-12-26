@@ -38,6 +38,8 @@ final class PyluxTouchpadView: UIView {
     var visualsHidden = false {
         didSet { if oldValue != visualsHidden { setNeedsDisplay() } }
     }
+    /// IQ-014 UI: Beruehrung im ausgeblendeten Modus -> PS-Button kurz einblenden.
+    var onTouchDown: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -102,6 +104,7 @@ final class PyluxTouchpadView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if visualsHidden { onTouchDown?() } // IQ-014 UI: Tippen aktiviert den PS-Button
         for touch in touches where touch.view === self {
             let key = ObjectIdentifier(touch)
             let loc = touch.location(in: self)

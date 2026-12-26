@@ -118,6 +118,7 @@ final class StreamTouchControlsContainerView: UIView {
         psOnlyTapRevealView.addGestureRecognizer(tap)
 
         touchpad.onChange = { [weak self] in self?.publish() }
+        touchpad.onTouchDown = { [weak self] in self?.psRevealFromHiddenTouch() } // IQ-014 UI
         touchpad.hapticLight = { [weak self] in self?.playLightHaptic() }
         touchpad.hapticMedium = { [weak self] in self?.playMediumHaptic() }
         dpad.hapticOnDirectionChange = { [weak self] in self?.playLightHaptic() }
@@ -152,12 +153,30 @@ final class StreamTouchControlsContainerView: UIView {
     }
 
     private func applyPsOnlyPsButtonHiddenForButtonlessView() {
-        guard mode == .psOnly || mode == .touchpadOnly else { return }
+        guard mode == .psOnly || mode == .touchpadOnly || mode == .hidden else { return }
         psOnlyPsButtonVisible = false
         psB.isHidden = true
-        psOnlyTapRevealView.passThroughTarget = (mode == .touchpadOnly) ? touchpad : nil
-        psOnlyTapRevealView.isUserInteractionEnabled = true
+        if mode == .hidden {
+            // IQ-014 UI: im ausgeblendeten Modus uebernimmt das unsichtbare Touchpad das Einblenden.
+            psOnlyTapRevealView.passThroughTarget = nil
+            psOnlyTapRevealView.isUserInteractionEnabled = false
+        } else {
+            psOnlyTapRevealView.passThroughTarget = (mode == .touchpadOnly) ? touchpad : nil
+            psOnlyTapRevealView.isUserInteractionEnabled = true
+        }
         setNeedsLayout()
+    }
+
+    /// IQ-014 UI: Tippen im ausgeblendeten Modus blendet den PS-Button kurz ein (Auto-Hide 5 s).
+    private func psRevealFromHiddenTouch() {
+        guard mode == .hidden else { return }
+        if !psOnlyPsButtonVisible {
+            psOnlyPsButtonVisible = true
+            psB.isHidden = false
+            bringSubviewToFront(psB)
+            setNeedsLayout()
+        }
+        schedulePsOnlyPsButtonHide()
     }
 
     @objc private func psOnlyTapRevealTapped() {
@@ -272,14 +291,16 @@ final class StreamTouchControlsContainerView: UIView {
         self.mode = mode
         switch mode {
         case .hidden:
-            // IQ-014 UI: ausgeblendet = unsichtbares Vollbild-Touchpad. Keine sichtbaren Buttons,
-            // aber Tippen/Wischen auf dem Bildschirm bleibt Touchpad-Input (PS-Menue bedienbar).
+            // IQ-014 UI: ausgeblendet = unsichtbares Vollbild-Touchpad. Keine sichtbaren Buttons;
+            // Tippen/Wischen bleibt Touchpad-Input UND blendet den PS-Button kurz ein (Weg ins PS-Menue).
             cancelPsOnlyHideTimer()
             psOnlyTapRevealView.isUserInteractionEnabled = false
             psOnlyTapRevealView.passThroughTarget = nil
             isHidden = false
             resetAll()
             touchpad.visualsHidden = true
+            psOnlyPsButtonVisible = false
+            psB.isHidden = true
             fullChildren.forEach { $0.isHidden = ($0 !== touchpad) }
             setNeedsLayout()
             DispatchQueue.main.async { [weak self] in
@@ -350,8 +371,12 @@ final class StreamTouchControlsContainerView: UIView {
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, alpha > 0.01 else { return nil }
-        if mode == .hidden { // IQ-014 UI: nur das unsichtbare Touchpad nimmt Beruehrungen an
+        if mode == .hidden { // IQ-014 UI: unsichtbares Touchpad + (wenn eingeblendet) PS-Button
             guard bounds.contains(point) else { return nil }
+            if psOnlyPsButtonVisible && !psB.isHidden {
+                let localP = convert(point, to: psB)
+                if psB.point(inside: localP, with: event) { return psB.hitTest(localP, with: event) ?? psB }
+            }
             let local = convert(point, to: touchpad)
             return touchpad.hitTest(local, with: event) ?? touchpad
         }
@@ -392,8 +417,14 @@ final class StreamTouchControlsContainerView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if mode == .hidden { // IQ-014 UI: unsichtbares Touchpad deckt den ganzen Bildschirm ab
+        if mode == .hidden { // IQ-014 UI: unsichtbares Touchpad deckt den ganzen Bildschirm ab; PS-Button unten mittig
+            let w = bounds.width
+            let h = bounds.height
+            let m = min(w, h)
+            let s = min(CGFloat(1.12), max(CGFloat(0.88), m / 390))
             touchpad.frame = bounds
+            let pss: CGFloat = 48 * s
+            psB.frame = CGRect(x: (w - pss) / 2, y: h - pss - safeAreaInsets.bottom, width: pss, height: pss)
             return
         }
         let w = bounds.width
