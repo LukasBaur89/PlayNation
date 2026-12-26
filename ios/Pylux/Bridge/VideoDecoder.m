@@ -279,6 +279,8 @@ static _Atomic uint64_t g_shadeN = 0; // IQ-021 Depth-Shade Frames
 static _Atomic int g_shadeOn = 0;
 static _Atomic uint64_t g_stereoN = 0; // IQ-022 Stereo (Anaglyph) Frames
 static _Atomic int g_stereoOn = 0;
+static _Atomic uint64_t g_edgeN = 0; // IQ-024 Depth-Contact-Shadow/Rim-Light Frames
+static _Atomic int g_edgeOn = 0;
 static _Atomic int g_cineOn = 0;
 static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     float inferEma = 0.0f, inferLast = 0.0f, loadMs = -1.0f; int32_t infN = 0, errN = 0, mstate = 0; uint32_t outFmt = 0; int32_t facesN = 0;
@@ -286,7 +288,7 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     return @{@"warp": @(atomic_load(&g_dpWarpN)), @"skip": @(atomic_load(&g_dpSkipN)), @"sub": @(atomic_load(&g_dpSubN)),
              @"have": @(atomic_load(&g_dpHave)), @"trk": @(atomic_load(&g_dpTrk)),
              @"hx": @((double)atomic_load(&g_dpHeadXm) / 1000.0), @"hy": @((double)atomic_load(&g_dpHeadYm) / 1000.0),
-             @"shiftPx": @((double)atomic_load(&g_dpShiftPxMilli) / 1000.0), @"cine": @(atomic_load(&g_cineN)), @"cineOn": @(atomic_load(&g_cineOn)), @"shade": @(atomic_load(&g_shadeN)), @"shadeOn": @(atomic_load(&g_shadeOn)), @"stereo": @(atomic_load(&g_stereoN)), @"stereoOn": @(atomic_load(&g_stereoOn)), @"faces": @(facesN),
+             @"shiftPx": @((double)atomic_load(&g_dpShiftPxMilli) / 1000.0), @"cine": @(atomic_load(&g_cineN)), @"cineOn": @(atomic_load(&g_cineOn)), @"shade": @(atomic_load(&g_shadeN)), @"shadeOn": @(atomic_load(&g_shadeOn)), @"stereo": @(atomic_load(&g_stereoN)), @"stereoOn": @(atomic_load(&g_stereoOn)), @"edge": @(atomic_load(&g_edgeN)), @"edgeOn": @(atomic_load(&g_edgeOn)), @"faces": @(facesN),
              @"inferN": @(infN), @"errN": @(errN), @"inferMsEma": @((double)inferEma), @"inferMsLast": @((double)inferLast),
              @"model": @(mstate), @"loadMs": @((double)loadMs), @"fmt": @(outFmt)};
 }
@@ -431,6 +433,44 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float4 Lc = src.sample(s, clamp(uv - float2(disp, 0.0), float2(0.0), float2(1.0)));\n"
     "    float4 Rc = src.sample(s, clamp(uv + float2(disp, 0.0), float2(0.0), float2(1.0)));\n"
     "    dst.write(float4(Lc.r, Rc.g, Rc.b, 1.0), gid);\n"
+    "}\n"
+    "kernel void px_dp_edgefx(texture2d<float, access::sample> src [[texture(0)]],\n"
+    "                         texture2d<float, access::sample> depth [[texture(1)]],\n"
+    "                         texture2d<float, access::write> dst [[texture(2)]],\n"
+    "                         constant float4 &p0 [[buffer(0)]],\n"
+    "                         constant float4 &p1 [[buffer(1)]],\n"
+    "                         uint2 gid [[thread_position_in_grid]]) {\n"
+    "    uint w = dst.get_width(); uint h = dst.get_height();\n"
+    "    if (gid.x >= w || gid.y >= h) return;\n"
+    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
+    "    float4 c = src.sample(s, uv);\n"
+    "    float d = clamp(depth.sample(s, uv).r, 0.0, 1.0);\n"
+    "    float2 rp = float2(p0.w / float(w), p0.w / float(h));\n"
+    "    float halo = 0.0;\n"
+    "    float2 dirs[8] = { float2(1.0, 0.0), float2(-1.0, 0.0), float2(0.0, 1.0), float2(0.0, -1.0), float2(0.7071, 0.7071), float2(-0.7071, 0.7071), float2(0.7071, -0.7071), float2(-0.7071, -0.7071) };\n"
+    "    for (int i = 0; i < 8; ++i) {\n"
+    "        float dn = clamp(depth.sample(s, clamp(uv + dirs[i] * rp, float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "        halo = max(halo, dn - d);\n"
+    "    }\n"
+    "    float thr = max(p0.z, 0.02);\n"
+    "    float shadow = smoothstep(thr, thr * 2.2, halo) * p0.x;\n"
+    "    float rim = 0.0;\n"
+    "    float2 Ld = float2(p1.x, p1.y); float ll = length(Ld);\n"
+    "    if (ll > 0.001) {\n"
+    "        float dnL = clamp(depth.sample(s, clamp(uv + (Ld / ll) * rp, float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "        rim = smoothstep(thr, thr * 2.0, d - dnL) * p0.y;\n"
+    "    }\n"
+    "    if (p1.z > 0.5) {\n"
+    "        float2 q = float2(uv.x, 1.0 - uv.y);\n"
+    "        float mx = 1.0 - smoothstep(0.17, 0.25, q.x);\n"
+    "        float my = 1.0 - smoothstep(0.20, 0.30, q.y);\n"
+    "        float mm = mx * my; shadow *= (1.0 - mm); rim *= (1.0 - mm);\n"
+    "    }\n"
+    "    float3 rgb = c.rgb;\n"
+    "    rgb *= (1.0 - shadow);\n"
+    "    rgb *= (1.0 + rim);\n"
+    "    dst.write(float4(max(rgb, float3(0.0)), 1.0), gid);\n"
     "}\n";
 }
 static NSString *PXA64ShaderSource(void) {
@@ -1948,6 +1988,20 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.autoY"];
         } else if ([k isEqualToString:@"depthPop"] || [k isEqualToString:@"px.depthPop"]) { // IQ-023: statischer Perspektiv-Pop (Vordergrund relativ zum Hintergrund vergroessert, 0..0.8, Default 0)
             float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.8f) f = 0.8f; [ud2 setFloat:f forKey:@"px.depthPop"];
+        } else if ([k isEqualToString:@"edgeFx"] || [k isEqualToString:@"px.edgeFx"]) { // IQ-024: Depth-Contact-Shadow + Rim-Light (Bild-only, Default aus)
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.edgeFx"];
+        } else if ([k isEqualToString:@"edgeShadow"] || [k isEqualToString:@"px.edgeShadow"]) { // Kontaktschatten-Staerke 0..0.3 (Default 0.10)
+            float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.3f) f = 0.3f; [ud2 setFloat:f forKey:@"px.edgeShadow"];
+        } else if ([k isEqualToString:@"edgeRim"] || [k isEqualToString:@"px.edgeRim"]) { // Rim-Light-Staerke 0..0.2 (Default 0.06)
+            float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.2f) f = 0.2f; [ud2 setFloat:f forKey:@"px.edgeRim"];
+        } else if ([k isEqualToString:@"edgeThresh"] || [k isEqualToString:@"px.edgeThresh"]) { // Tiefenkanten-Schwelle 0.02..0.5 (Default 0.10)
+            float f = [v floatValue]; if (f < 0.02f) f = 0.02f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.edgeThresh"];
+        } else if ([k isEqualToString:@"edgeRadius"] || [k isEqualToString:@"px.edgeRadius"]) { // Kanten-Radius in Quellpixeln 1..12 (Default 3)
+            float f = [v floatValue]; if (f < 1.0f) f = 1.0f; if (f > 12.0f) f = 12.0f; [ud2 setFloat:f forKey:@"px.edgeRadius"];
+        } else if ([k isEqualToString:@"edgeLightX"] || [k isEqualToString:@"px.edgeLightX"]) { // Lichtrichtung X -1..1 (Default -0.5)
+            float f = [v floatValue]; if (f < -1.0f) f = -1.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.edgeLightX"];
+        } else if ([k isEqualToString:@"edgeLightY"] || [k isEqualToString:@"px.edgeLightY"]) { // Lichtrichtung Y -1..1 (Default -0.7)
+            float f = [v floatValue]; if (f < -1.0f) f = -1.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.edgeLightY"];
         } else if ([k isEqualToString:@"depthSmooth"] || [k isEqualToString:@"px.depthSmooth"]) { // IQ-020: Tiefen-Temporal-Glaettung 0..0.9 (Default 0.55)
             float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.9f) f = 0.9f;
             [ud2 setFloat:f forKey:@"px.depthSmooth"];
@@ -5064,6 +5118,10 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     MTLPixelFormat _cineFmt;
     id<MTLComputePipelineState> _shadePipe; // IQ-021 Depth-Shade
     id<MTLComputePipelineState> _stereoPipe; // IQ-022 Stereo Anaglyph
+    id<MTLComputePipelineState> _edgePipe; // IQ-024 Contact-Shadow + Rim-Light
+    id<MTLTexture> _edgeOutTex;
+    NSUInteger _edgeW, _edgeH;
+    MTLPixelFormat _edgeFmt;
     id<MTLTexture> _stereoOutTex;
     NSUInteger _stereoW, _stereoH;
     MTLPixelFormat _stereoFmt;
@@ -5418,13 +5476,15 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _cinePipe = [self pipeline:dpLib name:@"px_dp_cine"];
             _shadePipe = [self pipeline:dpLib name:@"px_dp_shade"];
             _stereoPipe = [self pipeline:dpLib name:@"px_dp_stereo"];
+            _edgePipe = [self pipeline:dpLib name:@"px_dp_edgefx"];
         }
         if (!_dpExtractPipe || !_dpWarpPipe) {
             os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[DPar] Shader/Pipeline-Fehler: %{public}@", dpErr.localizedDescription ?: @"?");
         }
         _dpActiveLast = NO; _dpFrameCount = 0; _dpLastSubmitT = 0.0; _dpDepthCopy = NULL; _dpOutTex = nil; _dpDepthTex = nil;
         _cineOutTex = nil; _cineW = 0; _cineH = 0; _cineFmt = (MTLPixelFormat)0; _shadeOutTex = nil; _shadeW = 0; _shadeH = 0; _shadeFmt = (MTLPixelFormat)0;
-        _stereoOutTex = nil; _stereoW = 0; _stereoH = 0; _stereoFmt = (MTLPixelFormat)0; _dpTrackLast = NO;
+        _stereoOutTex = nil; _stereoW = 0; _stereoH = 0; _stereoFmt = (MTLPixelFormat)0;
+        _edgeOutTex = nil; _edgeW = 0; _edgeH = 0; _edgeFmt = (MTLPixelFormat)0; _dpTrackLast = NO;
         MTLTextureDescriptor *dpd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:PX_DP_W height:PX_DP_H mipmapped:NO];
         dpd.usage = MTLTextureUsageShaderRead; dpd.storageMode = MTLStorageModeShared;
         _dpDepthTex = [_device newTextureWithDescriptor:dpd];
@@ -5480,6 +5540,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _cineOutTex = nil; _cineW = 0; _cineH = 0; // IQ-018: Depth-Cinematic-Zieltextur bei Reset neu erzeugen
     _shadeOutTex = nil; _shadeW = 0; _shadeH = 0; // IQ-021: Depth-Shade-Zieltextur
     _stereoOutTex = nil; _stereoW = 0; _stereoH = 0; // IQ-022: Stereo-Zieltextur
+    _edgeOutTex = nil; _edgeW = 0; _edgeH = 0; // IQ-024: Edge-FX-Zieltextur
     if (_frozen) { CVPixelBufferRelease(_frozen); _frozen = NULL; }
     _texClarity = nil;
     _texSmaaPreEdges = nil;
@@ -6794,12 +6855,15 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             BOOL popCfg = (([dpUD objectForKey:@"px.depthPop"] ? [dpUD floatForKey:@"px.depthPop"] : 0.0f) > 0.005f)
                          && !magic && tenBit && sw == 1920 && sh == 1080 && _dpExtractPipe && _dpWarpPipe;
             BOOL warpCfg = dpCfg || autoCfg || popCfg;
-            BOOL engOn = warpCfg || cineCfg || shadeCfg || stereoCfg;
+            BOOL edgeCfg = ([dpUD objectForKey:@"px.edgeFx"] ? [dpUD boolForKey:@"px.edgeFx"] : NO)
+                         && !magic && tenBit && sw == 1920 && sh == 1080 && _dpExtractPipe && _edgePipe;
+            BOOL engOn = warpCfg || cineCfg || shadeCfg || stereoCfg || edgeCfg;
             if (engOn != _dpActiveLast) { _dpActiveLast = engOn; PXDepthParallaxSetActive(engOn ? 1 : 0); }
             if (dpCfg != _dpTrackLast) { _dpTrackLast = dpCfg; PXDepthParallaxSetTracking(dpCfg ? 1 : 0); }
             atomic_store(&g_cineOn, cineCfg ? 1 : 0);
             atomic_store(&g_shadeOn, shadeCfg ? 1 : 0);
             atomic_store(&g_stereoOn, stereoCfg ? 1 : 0);
+            atomic_store(&g_edgeOn, edgeCfg ? 1 : 0);
             if (engOn) {
                 CFAbsoluteTime dpNow = CACurrentMediaTime();
                 if (!_dpDepthCopy) _dpDepthCopy = (uint16_t *)calloc((size_t)PX_DP_W * (size_t)PX_DP_H, sizeof(uint16_t));
@@ -6814,6 +6878,12 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     shd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; shd.storageMode = MTLStorageModePrivate;
                     _shadeOutTex = [_device newTextureWithDescriptor:shd];
                     _shadeW = (NSUInteger)sw; _shadeH = (NSUInteger)sh; _shadeFmt = srcTex.pixelFormat;
+                }
+                if (edgeCfg && (!_edgeOutTex || _edgeW != (NSUInteger)sw || _edgeH != (NSUInteger)sh || _edgeFmt != srcTex.pixelFormat)) {
+                    MTLTextureDescriptor *eod = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:srcTex.pixelFormat width:(NSUInteger)sw height:(NSUInteger)sh mipmapped:NO];
+                    eod.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; eod.storageMode = MTLStorageModePrivate;
+                    _edgeOutTex = [_device newTextureWithDescriptor:eod];
+                    _edgeW = (NSUInteger)sw; _edgeH = (NSUInteger)sh; _edgeFmt = srcTex.pixelFormat;
                 }
                 if (stereoCfg && (!_stereoOutTex || _stereoW != (NSUInteger)sw || _stereoH != (NSUInteger)sh || _stereoFmt != srcTex.pixelFormat)) {
                     MTLTextureDescriptor *sto = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:srcTex.pixelFormat width:(NSUInteger)sw height:(NSUInteger)sh mipmapped:NO];
@@ -6941,6 +7011,28 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     } else {
                         atomic_fetch_add(&g_dpSkipN, 1);
                     }
+                }
+                // 2b2) IQ-024 Depth-Contact-Shadow + Rim-Light: schmale dunkle Kante auf der Hintergrundseite, dezente Lichtkante auf der Vordergrundseite (nur an stabilen Tiefenkanten, kein Blur)
+                if (edgeCfg && depthReady && _edgeOutTex) {
+                    float eShadow = [dpUD objectForKey:@"px.edgeShadow"] ? [dpUD floatForKey:@"px.edgeShadow"] : 0.10f;
+                    float eRim = [dpUD objectForKey:@"px.edgeRim"] ? [dpUD floatForKey:@"px.edgeRim"] : 0.06f;
+                    float eThr = [dpUD objectForKey:@"px.edgeThresh"] ? [dpUD floatForKey:@"px.edgeThresh"] : 0.10f;
+                    float eRad = [dpUD objectForKey:@"px.edgeRadius"] ? [dpUD floatForKey:@"px.edgeRadius"] : 3.0f;
+                    float eLX = [dpUD objectForKey:@"px.edgeLightX"] ? [dpUD floatForKey:@"px.edgeLightX"] : -0.5f;
+                    float eLY = [dpUD objectForKey:@"px.edgeLightY"] ? [dpUD floatForKey:@"px.edgeLightY"] : -0.7f;
+                    float eHud = ([dpUD objectForKey:@"px.depthHudMask"] ? [dpUD boolForKey:@"px.depthHudMask"] : YES) ? 1.0f : 0.0f;
+                    float eP0[4] = { eShadow, eRim, eThr, eRad };
+                    float eP1[4] = { eLX, eLY, eHud, 0.0f };
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:srcTex atIndex:0];
+                    [enc setTexture:_dpDepthTex atIndex:1];
+                    [enc setTexture:_edgeOutTex atIndex:2];
+                    [enc setBytes:eP0 length:sizeof(eP0) atIndex:0];
+                    [enc setBytes:eP1 length:sizeof(eP1) atIndex:1];
+                    [self dispatch:enc pipe:_edgePipe w:sw h:sh];
+                    [enc endEncoding];
+                    srcTex = _edgeOutTex;
+                    atomic_fetch_add(&g_edgeN, 1);
                 }
                 // 2c) IQ-022 Stereo: Anaglyph Rot/Cyan aus der Tiefenkarte (statisches 3D-Pop-out mit Rot-Cyan-Brille, ohne Kopfbewegung)
                 if (stereoCfg && depthReady && _stereoOutTex) {
