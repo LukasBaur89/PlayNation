@@ -1842,6 +1842,12 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:[v floatValue] forKey:@"px.depthSimY"];
         } else if ([k isEqualToString:@"depthDump"] || [k isEqualToString:@"px.depthDump"]) { // Diagnose: Tiefenkarte einmalig dumpen
             [ud2 setBool:([v intValue] != 0) forKey:@"px.depthDump"];
+        } else if ([k isEqualToString:@"headFlipX"] || [k isEqualToString:@"px.headFlipX"]) { // IQ-017 Light-Head: Achsen-Feintuning
+            [ud2 setFloat:[v floatValue] forKey:@"px.headFlipX"];
+        } else if ([k isEqualToString:@"headFlipY"] || [k isEqualToString:@"px.headFlipY"]) {
+            [ud2 setFloat:[v floatValue] forKey:@"px.headFlipY"];
+        } else if ([k isEqualToString:@"headSwap"] || [k isEqualToString:@"px.headSwap"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.headSwap"];
         } else if ([k isEqualToString:@"depthCine"] || [k isEqualToString:@"px.depthCine"]) { // IQ-018: Depth-Cinematic (DOF + Haze, Default aus)
             [ud2 setBool:([v intValue] != 0) forKey:@"px.depthCine"];
         } else if ([k isEqualToString:@"depthCineFocus"] || [k isEqualToString:@"px.depthCineFocus"]) {

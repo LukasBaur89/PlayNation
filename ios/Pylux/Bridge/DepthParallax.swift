@@ -1,13 +1,15 @@
-// IQ-015 Depth-Parallax (Spatial Window v1)
-// Head-getrackte 2.5D-Parallaxe: Depth Anything V2 Small (CoreML/ANE) + ARKit TrueDepth Face Tracking.
-// Liefert dem Decoder (VideoDecoder.m) eine normalisierte Tiefenkarte (Float16, 518x392) und
-// geglaettete Kopf-Offsets. Komplett passiv: Flag px.depthParallax Default AUS -> alles aus.
-// Rollback: px.depthParallax=0 (Decoder ruft SetActive(0), Session/Inferenz gestoppt, keine Aenderung am Bild).
+// IQ-017 Depth-Parallax v2 "Light-Head" (Spatial Window v2)
+// Leichtes Kopftracking statt ARKit: AVCaptureSession (Frontkamera, 640x480 @ ~15-20 Hz)
+// + Vision VNDetectFaceRectanglesRequest (nur Bounding-Box -> Position + Groesse, kein Mesh/ARKit).
+// Tiefe: Depth Anything V2 Small (CoreML/ANE, async latest-wins ~15 Hz) + leichte zeitliche Glaettung.
+// Ausgabe an VideoDecoder.m (px_dp_warp): normalisierte Tiefenkarte (Float16 518x392) + Kopf-Offsets hx/hy.
+// Flag px.depthParallax Default AUS. Rollback: Flag 0 -> alles aus, Bild exakt wie vorher.
 
 import Foundation
 import UIKit
 import AVFoundation
-import ARKit
+import Vision
+import CoreMedia
 import CoreML
 import CoreImage
 import CoreVideo
@@ -18,19 +20,21 @@ private let kDPW = 518
 private let kDPH = 392
 private let kDPCount = kDPW * kDPH
 
-final class DepthParallaxEngine: NSObject, ARSessionDelegate {
+final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     static let shared = DepthParallaxEngine()
 
     // MARK: - Modell / Inferenz (nur auf inferQueue)
     private let inferQueue = DispatchQueue(label: "px.depthparallax.infer", qos: .userInitiated)
-    private let arQueue = DispatchQueue(label: "px.depthparallax.arkit", qos: .userInteractive)
+    private let camQueue = DispatchQueue(label: "px.depthparallax.cam", qos: .userInteractive)
     private let ciContext = CIContext(options: [.cacheIntermediates: false])
+    private let visionQueue = DispatchQueue(label: "px.depthparallax.vision", qos: .userInteractive)
     private var model: MLModel?
     private var argbBuffer: CVPixelBuffer?
     private var inferRunning = false
     private var modelFailT: CFAbsoluteTime = 0
     private var normScratch: [Float] = []
     private var sortScratch: [Float] = []
+    private var depthPrev: [Float] = []
 
     // MARK: - Gemeinsamer Zustand (lock)
     private let lock = NSLock()
@@ -41,8 +45,8 @@ final class DepthParallaxEngine: NSObject, ARSessionDelegate {
     private var depthValid = false
     private var headX: Float = 0
     private var headY: Float = 0
+    private var headZ: Float = 0
     private var trkState: Int32 = 0
-    private var orientRaw: Int = 0 // 1 portrait, 2 portraitUpsideDown, 3 landscapeLeft, 4 landscapeRight
     private var inferN: Int32 = 0
     private var errN: Int32 = 0
     private var inferMsEma: Float = 0
@@ -50,24 +54,30 @@ final class DepthParallaxEngine: NSObject, ARSessionDelegate {
     private var modelState: Int32 = 0 // 0 nicht geladen, 1 ok, 2 Fehler
     private var loadMs: Float = -1
     private var outFmt: UInt32 = 0
-    private var dumpFrames: Int32 = 0
+    private var facesSeen: Int32 = 0
 
-    // MARK: - Kopftracking (nur arQueue bzw. main beim Start/Stop)
-    private var session: ARSession?
-    private var lastFaceSeen: CFAbsoluteTime = 0
-    private var sessionStartT: CFAbsoluteTime = 0
+    // MARK: - Kopftracking (camQueue; Start/Stop auf main)
+    private var camSession: AVCaptureSession?
+    private var camOutput: AVCaptureVideoDataOutput?
+    private var camStarting = false
+    private var lastFaceT: CFAbsoluteTime = 0
+    private var lastProcT: CFAbsoluteTime = 0
     private var faceWasSeen = false
     private var centerInit = false
-    private var centerXM: Float = 0
-    private var centerYM: Float = 0
-    private var fastXM: Float = 0
-    private var fastYM: Float = 0
-    private var lastAnchorT: CFAbsoluteTime = 0
+    private var centerX: Float = 0
+    private var centerY: Float = 0
+    private var fastX: Float = 0
+    private var fastY: Float = 0
+    private var centerSize: Float = 0
+    private var fastSize: Float = 0
+    private var sizeInit = false
+    private var lastSizeT: CFAbsoluteTime = 0
 
     private override init() {
         super.init()
         normScratch = [Float](repeating: 0, count: kDPCount)
         sortScratch = [Float](repeating: 0, count: kDPCount)
+        depthPrev = [Float](repeating: 0, count: kDPCount)
     }
 
     // MARK: - Aktivierung (main)
@@ -83,11 +93,11 @@ final class DepthParallaxEngine: NSObject, ARSessionDelegate {
         }
     }
 
-    // Kopftracking (ARKit TrueDepth) getrennt schaltbar: Depth-Cinematic braucht nur die Inferenz, kein ARKit.
+    // Leichtes Kopftracking (AVCapture + Vision Face-Rect) getrennt schaltbar: Depth-Cinematic braucht kein Tracking.
     func setTracking(_ on: Bool) {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            if on { self.startTracking() } else { self.stopTracking() }
+            if on { self.startCamera() } else { self.stopCamera() }
         }
     }
 
@@ -96,68 +106,116 @@ final class DepthParallaxEngine: NSObject, ARSessionDelegate {
         if let s = scenes.first(where: { $0.activationState == .foregroundActive }) {
             return s.interfaceOrientation
         }
-        if let s = scenes.first {
-            return s.interfaceOrientation
-        }
+        if let s = scenes.first { return s.interfaceOrientation }
         return .landscapeRight
     }
 
-    private func startTracking() {
+    private func startCamera() {
         inferQueue.async { [weak self] in self?.loadModelIfNeeded() }
-        guard session == nil else { return }
-        guard ARFaceTrackingConfiguration.isSupported else {
-            setTrkOnly(5)
-            dpLog.info("ARKit face tracking not supported on this device")
-            return
-        }
+        guard camSession == nil && !camStarting else { return }
         let auth = AVCaptureDevice.authorizationStatus(for: .video)
         if auth == .denied || auth == .restricted {
             setTrkOnly(4)
-            dpLog.info("camera access denied/restricted; face tracking off")
+            dpLog.info("camera access denied/restricted; light tracking off")
             return
         }
-        let o = currentInterfaceOrientation()
-        var raw = 3
-        switch o {
-        case .portrait: raw = 1
-        case .portraitUpsideDown: raw = 2
-        case .landscapeLeft: raw = 3
-        case .landscapeRight: raw = 4
-        default: raw = 3
+        if auth == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if granted { self.startCamera() } else { self.setTrkOnly(4) }
+                }
+            }
+            return
         }
+        guard let dev = AVCaptureDevice.default(.builtInTrueDepthCamera, for: .video, position: .front)
+                ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) else {
+            setTrkOnly(5)
+            dpLog.info("no front camera device")
+            return
+        }
+        camStarting = true
+        let s = AVCaptureSession()
+        s.beginConfiguration()
+        s.sessionPreset = .vga640x480
+        do {
+            let input = try AVCaptureDeviceInput(device: dev)
+            if s.canAddInput(input) { s.addInput(input) }
+        } catch {
+            s.commitConfiguration()
+            camStarting = false
+            setTrkOnly(6)
+            dpLog.error("camera input failed: \(error.localizedDescription, privacy: .public)")
+            return
+        }
+        let out = AVCaptureVideoDataOutput()
+        out.alwaysDiscardsLateVideoFrames = true
+        out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+        out.setSampleBufferDelegate(self, queue: camQueue)
+        if s.canAddOutput(out) { s.addOutput(out) }
+        if let c = out.connection(with: .video) {
+            let o = currentInterfaceOrientation()
+            var ang = 0
+            switch o {
+            case .portrait: ang = 0
+            case .landscapeRight: ang = 90
+            case .portraitUpsideDown: ang = 180
+            case .landscapeLeft: ang = 270
+            default: ang = 0
+            }
+            if c.isVideoRotationAngleSupported(CGFloat(ang)) { c.videoRotationAngle = CGFloat(ang) }
+            if c.isVideoMirroringSupported { c.isVideoMirrored = true }
+        }
+        do {
+            try dev.lockForConfiguration()
+            let dur = CMTime(value: 1, timescale: 15)
+            if dev.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.minFrameRate <= 15.0 }) {
+                dev.activeVideoMinFrameDuration = dur
+                dev.activeVideoMaxFrameDuration = dur
+            }
+            dev.unlockForConfiguration()
+        } catch { /* Rate bleibt Default; Throttle im Delegate */ }
+        s.commitConfiguration()
         lock.lock()
-        orientRaw = raw
         faceWasSeen = false
         centerInit = false
+        sizeInit = false
         headX = 0
         headY = 0
-        sessionStartT = CACurrentMediaTime()
-        lastFaceSeen = 0
+        headZ = 0
         trkState = 1
         lock.unlock()
-        let cfg = ARFaceTrackingConfiguration()
-        cfg.worldAlignment = .camera
-        cfg.isLightEstimationEnabled = false
-        cfg.maximumNumberOfTrackedFaces = 1
-        let s = ARSession()
-        s.delegate = self
-        s.delegateQueue = arQueue
-        session = s
-        s.run(cfg, options: [.resetTracking, .removeExistingAnchors])
-        dpLog.info("ARSession face tracking started, orientation raw=\(raw, privacy: .public)")
+        camSession = s
+        camOutput = out
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            s.startRunning()
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.camStarting = false
+                self.lock.lock()
+                if self.camSession === s && self.trkState == 1 { self.trkState = 3 }
+                self.lock.unlock()
+                dpLog.info("light camera tracker started (640x480, Vision face rect)")
+            }
+        }
     }
 
-    private func stopTracking() {
-        session?.pause()
-        session?.delegate = nil
-        session = nil
+    private func stopCamera() {
+        let s = camSession
+        let out = camOutput
+        camSession = nil
+        camOutput = nil
+        out?.setSampleBufferDelegate(nil, queue: nil)
         lock.lock()
         headX = 0
         headY = 0
+        headZ = 0
         trkState = 0
         faceWasSeen = false
         centerInit = false
+        sizeInit = false
         lock.unlock()
+        if let s { DispatchQueue.global(qos: .utility).async { s.stopRunning() } }
     }
 
     private func setTrkOnly(_ st: Int32) {
@@ -166,93 +224,105 @@ final class DepthParallaxEngine: NSObject, ARSessionDelegate {
         lock.unlock()
     }
 
-    // MARK: - ARSessionDelegate (arQueue)
+    // MARK: - AVCaptureVideoDataOutputSampleBufferDelegate (camQueue)
 
-    func session(_ session: ARSession, didFailWithError error: Error) {
-        let auth = AVCaptureDevice.authorizationStatus(for: .video)
-        let st: Int32 = (auth == .denied || auth == .restricted) ? 4 : 6
-        setTrkOnly(st)
-        dpLog.error("ARSession failed (state \(st, privacy: .public)): \(error.localizedDescription, privacy: .public)")
-    }
-
-    func session(_ session: ARSession, didAdd anchors: [ARAnchor]) {
-        processAnchors(anchors)
-    }
-
-    func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) {
-        processAnchors(anchors)
-    }
-
-    func session(_ session: ARSession, didUpdate frame: ARFrame) {
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         let now = CACurrentMediaTime()
-        lock.lock()
-        if faceWasSeen {
-            if (now - lastFaceSeen) > 0.30 {
-                // Gesicht verloren: Parallaxe weich auf 0 fahren (kein Sprung)
-                headX *= 0.88
-                headY *= 0.88
-                if abs(headX) < 0.002 { headX = 0 }
-                if abs(headY) < 0.002 { headY = 0 }
-                trkState = 3
-                if (now - lastFaceSeen) > 0.8 {
-                    faceWasSeen = false
-                    centerInit = false
-                }
-            }
-        } else if trkState == 1 && (now - sessionStartT) > 2.0 {
-            trkState = 3 // laeuft, aber (noch) kein Gesicht gesehen
+        if now - lastProcT < 0.045 { return } // max ~22 Hz Vision-Calls
+        lastProcT = now
+        let req = VNDetectFaceRectanglesRequest()
+        let handler = VNImageRequestHandler(cmSampleBuffer: sampleBuffer, orientation: .up, options: [:])
+        do {
+            try handler.perform([req])
+        } catch {
+            return
         }
+        if let f = req.results?.first {
+            let bb = f.boundingBox
+            processFace(u: Float(bb.midX), v: Float(bb.midY), size: Float(bb.width), now: now)
+        } else {
+            processNoFace(now: now)
+        }
+    }
+
+    private func processFace(u: Float, v: Float, size: Float, now: CFAbsoluteTime) {
+        // Puffer ist per Connection auf UI-Orientierung gedreht und gespiegelt -> u/v sind Bildschirmachsen
+        // (u: 0 links .. 1 rechts, v: 0 unten .. 1 oben). Feintuning per Live-Parameter:
+        let ud = UserDefaults.standard
+        let flipX: Float = ud.object(forKey: "px.headFlipX") != nil ? ud.float(forKey: "px.headFlipX") : 1.0
+        let flipY: Float = ud.object(forKey: "px.headFlipY") != nil ? ud.float(forKey: "px.headFlipY") : 1.0
+        let swap: Bool = ud.bool(forKey: "px.headSwap")
+        var rx = u - 0.5
+        var ry = v - 0.5
+        if swap { let t = rx; rx = ry; ry = t }
+        rx *= flipX
+        ry *= flipY
+        lock.lock()
+        if !centerInit || !faceWasSeen || (now - lastFaceT) > 0.6 {
+            centerX = rx
+            centerY = ry
+            fastX = rx
+            fastY = ry
+            centerInit = true
+            lastFaceT = 0
+        }
+        let prevT = lastFaceT
+        faceWasSeen = true
+        lastFaceT = now
+        // dt aus Kamera-Takt (ca. 15-22 Hz), robust begrenzt
+        var dt: Float = 0.055
+        if prevT > 0 { dt = Float(max(0.02, min(0.12, now - prevT))) }
+        let aFast = 1.0 - expf(-dt / 0.06)   // ~60 ms Glaettung
+        fastX += (rx - fastX) * aFast
+        fastY += (ry - fastY) * aFast
+        let aSlow = 1.0 - expf(-dt / 6.0)    // Drift-Baseline ~6 s (Ruheposition = kein Effekt)
+        centerX += (rx - centerX) * aSlow
+        centerY += (ry - centerY) * aSlow
+        let hx = tanhf((fastX - centerX) / 0.12) // ~0.12 Bildbreiten-Anteil = volle Staerke (ca. 7-9 cm seitlich)
+        let hy = tanhf((fastY - centerY) / 0.16) // ca. 5-6 cm vertikal
+        // Naehe (Dolly): Gesichtsbreite waechst, wenn der Kopf naeher kommt
+        if !sizeInit || (now - lastSizeT) > 0.6 {
+            centerSize = size
+            fastSize = size
+            sizeInit = true
+        }
+        lastSizeT = now
+        fastSize += (size - fastSize) * aFast
+        centerSize += (size - centerSize) * aSlow
+        let z = tanhf((fastSize - centerSize) / max(0.02 * max(centerSize, 0.08), 0.004))
+        headX = max(-1.0, min(1.0, hx))
+        headY = max(-1.0, min(1.0, hy))
+        headZ = max(-1.0, min(1.0, z))
+        trkState = 2
+        facesSeen &+= 1
         lock.unlock()
     }
 
-    private func processAnchors(_ anchors: [ARAnchor]) {
-        var face: ARFaceAnchor?
-        for a in anchors {
-            if let f = a as? ARFaceAnchor {
-                face = f
-                break
-            }
-        }
-        guard let f = face else { return }
-        let t = f.transform.columns.3
-        let now = CACurrentMediaTime()
+    private func processNoFace(now: CFAbsoluteTime) {
         lock.lock()
-        let raw = orientRaw
-        // Hardware-Portrait-Achsen (x rechts, y oben) -> Bildschirmachsen (rechts, oben)
-        var sx: Float = t.x
-        var sy: Float = t.y
-        switch raw {
-        case 3: sx = t.y; sy = -t.x       // landscapeLeft (Home-Button links)
-        case 4: sx = -t.y; sy = t.x       // landscapeRight
-        case 2: sx = -t.x; sy = -t.y      // portraitUpsideDown
-        default: sx = t.x; sy = t.y       // portrait
+        if faceWasSeen {
+            if (now - lastFaceT) > 0.30 {
+                // Gesicht verloren: Parallaxe weich auf 0 (kein Sprung)
+                let k: Float = 0.72
+                fastX -= (fastX - centerX) * (1.0 - k)
+                fastY -= (fastY - centerY) * (1.0 - k)
+                fastSize -= (fastSize - centerSize) * (1.0 - k)
+                let hx = (fastX - centerX) / 0.12
+                let hy = (fastY - centerY) / 0.16
+                let z = (fastSize - centerSize) / max(0.02 * max(centerSize, 0.08), 0.004)
+                headX = max(-1.0, min(1.0, tanhf(hx)))
+                headY = max(-1.0, min(1.0, tanhf(hy)))
+                headZ = max(-1.0, min(1.0, tanhf(z)))
+                trkState = 3
+                if (now - lastFaceT) > 0.9 {
+                    faceWasSeen = false
+                    centerInit = false
+                    sizeInit = false
+                }
+            }
+        } else if trkState == 1 {
+            trkState = 3
         }
-        if !centerInit || !faceWasSeen || (now - lastFaceSeen) > 0.6 {
-            centerXM = sx
-            centerYM = sy
-            fastXM = sx
-            fastYM = sy
-            centerInit = true
-            lastAnchorT = 0
-        }
-        faceWasSeen = true
-        lastFaceSeen = now
-        var dt: Float = 0.016
-        if lastAnchorT > 0 {
-            dt = Float(max(0.004, min(0.1, now - lastAnchorT)))
-        }
-        lastAnchorT = now
-        let aFast = 1.0 - expf(-dt / 0.06)   // ~60 ms Glaettung
-        fastXM += (sx - fastXM) * aFast
-        fastYM += (sy - fastYM) * aFast
-        let aSlow = 1.0 - expf(-dt / 6.0)    // Drift-Baseline ~6 s (Ruheposition = kein Effekt)
-        centerXM += (sx - centerXM) * aSlow
-        centerYM += (sy - centerYM) * aSlow
-        let hx = tanhf((fastXM - centerXM) / 0.08)  // 8 cm lateral = 1.0
-        let hy = tanhf((fastYM - centerYM) / 0.05)  // 5 cm vertikal = 1.0
-        headX = max(-1.0, min(1.0, hx))
-        headY = max(-1.0, min(1.0, hy))
-        trkState = 2
         lock.unlock()
     }
 
@@ -386,24 +456,44 @@ final class DepthParallaxEngine: NSObject, ARSessionDelegate {
         let lo = sortScratch[Int(Double(kDPCount) * 0.02)]
         let hi = sortScratch[Int(Double(kDPCount) * 0.98)]
         let invert = UserDefaults.standard.bool(forKey: "px.depthInvert")
+        let smooth: Float = UserDefaults.standard.object(forKey: "px.depthSmooth") != nil ? max(0.0, min(0.8, UserDefaults.standard.float(forKey: "px.depthSmooth"))) : 0.35
         let range = hi - lo
         var outHalf = [Float16](repeating: 0, count: kDPCount)
+        lock.lock()
+        let havePrev = depthValid
+        lock.unlock()
         if range > 1e-6 {
             let scale = 1.0 / range
-            for i in 0..<kDPCount {
-                var v = (normScratch[i] - lo) * scale
-                if v < 0 { v = 0 } else if v > 1 { v = 1 }
-                if invert { v = 1.0 - v }
-                outHalf[i] = Float16(v)
+            if smooth > 0.001 && havePrev {
+                let wNew = 1.0 - smooth
+                for i in 0..<kDPCount {
+                    var v = (normScratch[i] - lo) * scale
+                    if v < 0 { v = 0 } else if v > 1 { v = 1 }
+                    if invert { v = 1.0 - v }
+                    let p = depthPrev[i]
+                    // nur glaetten, wenn Vorwert plausibel (kein Sprung > 0.5)
+                    let diff = v - p
+                    let w = (diff > -0.5 && diff < 0.5) ? wNew : 1.0
+                    let mixed = v * w + p * (1.0 - w)
+                    depthPrev[i] = mixed
+                    outHalf[i] = Float16(mixed)
+                }
+            } else {
+                for i in 0..<kDPCount {
+                    var v = (normScratch[i] - lo) * scale
+                    if v < 0 { v = 0 } else if v > 1 { v = 1 }
+                    if invert { v = 1.0 - v }
+                    depthPrev[i] = v
+                    outHalf[i] = Float16(v)
+                }
             }
         } else {
-            for i in 0..<kDPCount { outHalf[i] = Float16(0.5) }
+            for i in 0..<kDPCount { outHalf[i] = depthPrev[i] > 0 ? Float16(depthPrev[i]) : Float16(0.5) }
         }
         lock.lock()
         depthHalf = outHalf
         depthGen &+= 1
         depthValid = true
-        dumpFrames += 1
         lock.unlock()
         if UserDefaults.standard.bool(forKey: "px.depthDump") {
             dumpDepth(outHalf, lo: lo, hi: hi, invert: invert)
@@ -467,16 +557,9 @@ final class DepthParallaxEngine: NSObject, ARSessionDelegate {
                 let v = q[i]
                 dst[i] = v.isFinite ? v : 0
             }
-        } else if ma.dataType == .double {
-            let q = p.assumingMemoryBound(to: Double.self)
-            for i in 0..<kDPCount {
-                let v = Float(q[i])
-                dst[i] = v.isFinite ? v : 0
-            }
         }
     }
 
-    // Debug: Tiefenkarte einmalig in Documents/depth_last.bin (+json) schreiben (px.depthDump=1, One-Shot)
     private func dumpDepth(_ half: [Float16], lo: Float, hi: Float, invert: Bool) {
         UserDefaults.standard.set(false, forKey: "px.depthDump")
         guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
@@ -500,11 +583,13 @@ final class DepthParallaxEngine: NSObject, ARSessionDelegate {
 
     func copyLatest(dst: UnsafeMutableRawPointer?, w: UnsafeMutablePointer<Int32>?, h: UnsafeMutablePointer<Int32>?,
                     gen: UnsafeMutablePointer<UInt64>?, copied: UnsafeMutablePointer<Int32>?,
-                    hx: UnsafeMutablePointer<Float>?, hy: UnsafeMutablePointer<Float>?, trk: UnsafeMutablePointer<Int32>?) -> Int32 {
+                    hx: UnsafeMutablePointer<Float>?, hy: UnsafeMutablePointer<Float>?, trk: UnsafeMutablePointer<Int32>?,
+                    hz: UnsafeMutablePointer<Float>?) -> Int32 {
         copied?.pointee = 0
         lock.lock()
         hx?.pointee = headX
         hy?.pointee = headY
+        hz?.pointee = headZ
         trk?.pointee = trkState
         let valid = depthValid
         let g = depthGen
@@ -527,7 +612,7 @@ final class DepthParallaxEngine: NSObject, ARSessionDelegate {
 
     func stats(inferEma: UnsafeMutablePointer<Float>?, inferLast: UnsafeMutablePointer<Float>?, inN: UnsafeMutablePointer<Int32>?,
                eN: UnsafeMutablePointer<Int32>?, mState: UnsafeMutablePointer<Int32>?, lMs: UnsafeMutablePointer<Float>?,
-               fmt: UnsafeMutablePointer<UInt32>?) -> Int32 {
+               fmt: UnsafeMutablePointer<UInt32>?, faces: UnsafeMutablePointer<Int32>?) -> Int32 {
         lock.lock()
         inferEma?.pointee = inferMsEma
         inferLast?.pointee = inferMsLast
@@ -536,6 +621,7 @@ final class DepthParallaxEngine: NSObject, ARSessionDelegate {
         mState?.pointee = modelState
         lMs?.pointee = loadMs
         fmt?.pointee = outFmt
+        faces?.pointee = facesSeen
         lock.unlock()
         return 1
     }
@@ -564,14 +650,14 @@ public func PXDepthParallaxSubmit(_ pb: CVPixelBuffer?) -> Int32 {
 public func PXDepthParallaxCopyLatest(_ dst: UnsafeMutableRawPointer?, _ w: UnsafeMutablePointer<Int32>?, _ h: UnsafeMutablePointer<Int32>?,
                                       _ gen: UnsafeMutablePointer<UInt64>?, _ copied: UnsafeMutablePointer<Int32>?,
                                       _ hx: UnsafeMutablePointer<Float>?, _ hy: UnsafeMutablePointer<Float>?,
-                                      _ trk: UnsafeMutablePointer<Int32>?) -> Int32 {
-    return DepthParallaxEngine.shared.copyLatest(dst: dst, w: w, h: h, gen: gen, copied: copied, hx: hx, hy: hy, trk: trk)
+                                      _ trk: UnsafeMutablePointer<Int32>?, _ hz: UnsafeMutablePointer<Float>?) -> Int32 {
+    return DepthParallaxEngine.shared.copyLatest(dst: dst, w: w, h: h, gen: gen, copied: copied, hx: hx, hy: hy, trk: trk, hz: hz)
 }
 
 @_cdecl("PXDepthParallaxStats")
 public func PXDepthParallaxStats(_ inferEma: UnsafeMutablePointer<Float>?, _ inferLast: UnsafeMutablePointer<Float>?,
                                  _ inN: UnsafeMutablePointer<Int32>?, _ eN: UnsafeMutablePointer<Int32>?,
                                  _ mState: UnsafeMutablePointer<Int32>?, _ lMs: UnsafeMutablePointer<Float>?,
-                                 _ fmt: UnsafeMutablePointer<UInt32>?) -> Int32 {
-    return DepthParallaxEngine.shared.stats(inferEma: inferEma, inferLast: inferLast, inN: inN, eN: eN, mState: mState, lMs: lMs, fmt: fmt)
+                                 _ fmt: UnsafeMutablePointer<UInt32>?, _ faces: UnsafeMutablePointer<Int32>?) -> Int32 {
+    return DepthParallaxEngine.shared.stats(inferEma: inferEma, inferLast: inferLast, inN: inN, eN: eN, mState: mState, lMs: lMs, fmt: fmt, faces: faces)
 }
