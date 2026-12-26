@@ -275,7 +275,8 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         // dt aus Kamera-Takt (ca. 15-22 Hz), robust begrenzt
         var dt: Float = 0.055
         if prevT > 0 { dt = Float(max(0.02, min(0.12, now - prevT))) }
-        let aFast = 1.0 - expf(-dt / 0.14)   // ~140 ms Glaettung (ruhiger gegen Vision-Box-Jitter)
+        let tauFast: Float = ud.object(forKey: "px.headSmooth") != nil ? max(0.03, min(0.60, ud.float(forKey: "px.headSmooth"))) : 0.14
+        let aFast = 1.0 - expf(-dt / tauFast)   // IQ-022: Glaettung live tunbar (px.headSmooth, Default 140 ms)
         fastX += (rx - fastX) * aFast
         fastY += (ry - fastY) * aFast
         let aSlow = 1.0 - expf(-dt / 6.0)    // Drift-Baseline ~6 s (Ruheposition = kein Effekt)
@@ -294,8 +295,10 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         centerSize += (size - centerSize) * aSlow
         let z = tanhf((fastSize - centerSize) / max(0.02 * max(centerSize, 0.08), 0.004))
         // IQ-020: Totzone/Hysterese gegen Mikro-Jitter der Gesichtsbox -> kein Flimmern im Stand
-        let dead: Float = 0.006
-        let aOut = min(1.0, dt / 0.16)
+        // IQ-022: Totzone + Ausgangs-Rampe live tunbar (px.headDead, px.headOut)
+        let dead: Float = ud.object(forKey: "px.headDead") != nil ? max(0.0, min(0.20, ud.float(forKey: "px.headDead"))) : 0.006
+        let tauOut: Float = ud.object(forKey: "px.headOut") != nil ? max(0.02, min(1.0, ud.float(forKey: "px.headOut"))) : 0.16
+        let aOut = min(1.0, dt / tauOut)
         let candX = max(-1.0, min(1.0, hx))
         let candY = max(-1.0, min(1.0, hy))
         if fabsf(candX - headX) > dead { headX += (candX - headX) * aOut }

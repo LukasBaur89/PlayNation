@@ -277,6 +277,8 @@ static _Atomic int g_dpHave = 0, g_dpTrk = 0, g_dpHeadXm = 0, g_dpHeadYm = 0, g_
 static _Atomic uint64_t g_cineN = 0; // IQ-018 Depth-Cinematic Frames
 static _Atomic uint64_t g_shadeN = 0; // IQ-021 Depth-Shade Frames
 static _Atomic int g_shadeOn = 0;
+static _Atomic uint64_t g_stereoN = 0; // IQ-022 Stereo (Anaglyph) Frames
+static _Atomic int g_stereoOn = 0;
 static _Atomic int g_cineOn = 0;
 static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     float inferEma = 0.0f, inferLast = 0.0f, loadMs = -1.0f; int32_t infN = 0, errN = 0, mstate = 0; uint32_t outFmt = 0; int32_t facesN = 0;
@@ -284,7 +286,7 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     return @{@"warp": @(atomic_load(&g_dpWarpN)), @"skip": @(atomic_load(&g_dpSkipN)), @"sub": @(atomic_load(&g_dpSubN)),
              @"have": @(atomic_load(&g_dpHave)), @"trk": @(atomic_load(&g_dpTrk)),
              @"hx": @((double)atomic_load(&g_dpHeadXm) / 1000.0), @"hy": @((double)atomic_load(&g_dpHeadYm) / 1000.0),
-             @"shiftPx": @((double)atomic_load(&g_dpShiftPxMilli) / 1000.0), @"cine": @(atomic_load(&g_cineN)), @"cineOn": @(atomic_load(&g_cineOn)), @"shade": @(atomic_load(&g_shadeN)), @"shadeOn": @(atomic_load(&g_shadeOn)), @"faces": @(facesN),
+             @"shiftPx": @((double)atomic_load(&g_dpShiftPxMilli) / 1000.0), @"cine": @(atomic_load(&g_cineN)), @"cineOn": @(atomic_load(&g_cineOn)), @"shade": @(atomic_load(&g_shadeN)), @"shadeOn": @(atomic_load(&g_shadeOn)), @"stereo": @(atomic_load(&g_stereoN)), @"stereoOn": @(atomic_load(&g_stereoOn)), @"faces": @(facesN),
              @"inferN": @(infN), @"errN": @(errN), @"inferMsEma": @((double)inferEma), @"inferMsLast": @((double)inferLast),
              @"model": @(mstate), @"loadMs": @((double)loadMs), @"fmt": @(outFmt)};
 }
@@ -307,6 +309,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                       texture2d<float, access::write> dst [[texture(2)]],\n"
     "                       constant float4 &p0 [[buffer(0)]],\n"
     "                       constant float4 &p1 [[buffer(1)]],\n"
+    "                       constant float4 &p2 [[buffer(2)]],\n"
     "                       uint2 gid [[thread_position_in_grid]]) {\n"
     "    uint w = dst.get_width(); uint h = dst.get_height();\n"
     "    if (gid.x >= w || gid.y >= h) return;\n"
@@ -334,7 +337,9 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    }\n"
     "    float dd = max(d - p1.z, 0.0);\n"
     "    float2 spx = float2(p0.x * p0.z, -p0.y * p0.w) * dd * mask;\n"
-    "    float2 uv2 = clamp(uv + spx / float2(1920.0, 1080.0), float2(0.0), float2(1.0));\n"
+    "    float zf = clamp(1.0 + p2.x * p2.y * dd, 0.55, 1.9);\n"
+    "    float2 uv2 = float2(0.5) + (uv - float2(0.5) - spx / float2(1920.0, 1080.0)) / zf;\n"
+    "    uv2 = clamp(uv2, float2(0.0), float2(1.0));\n"
     "    float4 c = src.sample(s, uv2);\n"
     "    dst.write(c, gid);\n"
     "}\n"
@@ -402,6 +407,30 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    if (p0.y > 0.0001) { float Y = dot(rgb, float3(0.2627, 0.6780, 0.0593)); rgb = mix(rgb, float3(Y), clamp(p0.y, 0.0, 0.3) * bg); }\n"
     "    if (p0.z > 0.0001) { float k = clamp(p0.z, 0.0, 3.0); rgb *= mix(float3(1.0), float3(1.0 - 0.02 * k, 1.0 - 0.005 * k, 1.0 + 0.02 * k), bg); }\n"
     "    dst.write(float4(max(rgb, float3(0.0)), 1.0), gid);\n"
+    "}\n"
+    "kernel void px_dp_stereo(texture2d<float, access::sample> src [[texture(0)]],\n"
+    "                         texture2d<float, access::sample> depth [[texture(1)]],\n"
+    "                         texture2d<float, access::write> dst [[texture(2)]],\n"
+    "                         constant float4 &p0 [[buffer(0)]],\n"
+    "                         constant float4 &p1 [[buffer(1)]],\n"
+    "                         uint2 gid [[thread_position_in_grid]]) {\n"
+    "    uint w = dst.get_width(); uint h = dst.get_height();\n"
+    "    if (gid.x >= w || gid.y >= h) return;\n"
+    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
+    "    float d = clamp(depth.sample(s, uv).r, 0.0, 1.0);\n"
+    "    float mask = 1.0;\n"
+    "    if (p1.x > 0.5) {\n"
+    "        float2 q = float2(uv.x, 1.0 - uv.y);\n"
+    "        float mx = 1.0 - smoothstep(0.17, 0.25, q.x);\n"
+    "        float my = 1.0 - smoothstep(0.20, 0.30, q.y);\n"
+    "        mask = 1.0 - mx * my;\n"
+    "    }\n"
+    "    float dd = max(d - p0.y, 0.0) * mask;\n"
+    "    float disp = p0.x * dd / float(w);\n"
+    "    float4 Lc = src.sample(s, clamp(uv - float2(disp, 0.0), float2(0.0), float2(1.0)));\n"
+    "    float4 Rc = src.sample(s, clamp(uv + float2(disp, 0.0), float2(0.0), float2(1.0)));\n"
+    "    dst.write(float4(Lc.r, Rc.g, Rc.b, 1.0), gid);\n"
     "}\n";
 }
 static NSString *PXA64ShaderSource(void) {
@@ -1897,6 +1926,18 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 3.0f) f = 3.0f; [ud2 setFloat:f forKey:@"px.depthShadeCool"];
         } else if ([k isEqualToString:@"depthShadeEdgeK"] || [k isEqualToString:@"px.depthShadeEdgeK"]) {
             float f = [v floatValue]; if (f < 1.0f) f = 1.0f; if (f > 40.0f) f = 40.0f; [ud2 setFloat:f forKey:@"px.depthShadeEdgeK"];
+        } else if ([k isEqualToString:@"depthDolly"] || [k isEqualToString:@"px.depthDolly"]) { // IQ-022: Dolly-Zoom des Vordergrunds bei Kopfnähe (Default 0=aus, 0..2)
+            float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.depthDolly"];
+        } else if ([k isEqualToString:@"stereoMode"] || [k isEqualToString:@"px.stereoMode"]) { // IQ-022: 0=aus, 1=Anaglyph Rot/Cyan (3D-Brille)
+            [ud2 setInteger:[v intValue] forKey:@"px.stereoMode"];
+        } else if ([k isEqualToString:@"stereoPX"] || [k isEqualToString:@"px.stereoPX"]) { // IQ-022: Disparitaet fuer nahe Objekte in Quellpixeln (Default 14, negativ=tauschen)
+            float f = [v floatValue]; if (f < -64.0f) f = -64.0f; if (f > 64.0f) f = 64.0f; [ud2 setFloat:f forKey:@"px.stereoPX"];
+        } else if ([k isEqualToString:@"headSmooth"] || [k isEqualToString:@"px.headSmooth"]) { // IQ-022: Tracking-Glaettung in s (Default 0.14)
+            float f = [v floatValue]; if (f < 0.03f) f = 0.03f; if (f > 0.6f) f = 0.6f; [ud2 setFloat:f forKey:@"px.headSmooth"];
+        } else if ([k isEqualToString:@"headDead"] || [k isEqualToString:@"px.headDead"]) { // IQ-022: Totzone (Default 0.006)
+            float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.2f) f = 0.2f; [ud2 setFloat:f forKey:@"px.headDead"];
+        } else if ([k isEqualToString:@"headOut"] || [k isEqualToString:@"px.headOut"]) { // IQ-022: Ausgangs-Rampe in s (Default 0.16)
+            float f = [v floatValue]; if (f < 0.02f) f = 0.02f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.headOut"];
         } else if ([k isEqualToString:@"depthSmooth"] || [k isEqualToString:@"px.depthSmooth"]) { // IQ-020: Tiefen-Temporal-Glaettung 0..0.9 (Default 0.55)
             float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.9f) f = 0.9f;
             [ud2 setFloat:f forKey:@"px.depthSmooth"];
@@ -5012,6 +5053,10 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     NSUInteger _cineW, _cineH;
     MTLPixelFormat _cineFmt;
     id<MTLComputePipelineState> _shadePipe; // IQ-021 Depth-Shade
+    id<MTLComputePipelineState> _stereoPipe; // IQ-022 Stereo Anaglyph
+    id<MTLTexture> _stereoOutTex;
+    NSUInteger _stereoW, _stereoH;
+    MTLPixelFormat _stereoFmt;
     id<MTLTexture> _shadeOutTex;
     NSUInteger _shadeW, _shadeH;
     MTLPixelFormat _shadeFmt;
@@ -5362,12 +5407,14 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _dpWarpPipe = [self pipeline:dpLib name:@"px_dp_warp"];
             _cinePipe = [self pipeline:dpLib name:@"px_dp_cine"];
             _shadePipe = [self pipeline:dpLib name:@"px_dp_shade"];
+            _stereoPipe = [self pipeline:dpLib name:@"px_dp_stereo"];
         }
         if (!_dpExtractPipe || !_dpWarpPipe) {
             os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[DPar] Shader/Pipeline-Fehler: %{public}@", dpErr.localizedDescription ?: @"?");
         }
         _dpActiveLast = NO; _dpFrameCount = 0; _dpLastSubmitT = 0.0; _dpDepthCopy = NULL; _dpOutTex = nil; _dpDepthTex = nil;
-        _cineOutTex = nil; _cineW = 0; _cineH = 0; _cineFmt = (MTLPixelFormat)0; _shadeOutTex = nil; _shadeW = 0; _shadeH = 0; _shadeFmt = (MTLPixelFormat)0; _dpTrackLast = NO;
+        _cineOutTex = nil; _cineW = 0; _cineH = 0; _cineFmt = (MTLPixelFormat)0; _shadeOutTex = nil; _shadeW = 0; _shadeH = 0; _shadeFmt = (MTLPixelFormat)0;
+        _stereoOutTex = nil; _stereoW = 0; _stereoH = 0; _stereoFmt = (MTLPixelFormat)0; _dpTrackLast = NO;
         MTLTextureDescriptor *dpd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:PX_DP_W height:PX_DP_H mipmapped:NO];
         dpd.usage = MTLTextureUsageShaderRead; dpd.storageMode = MTLStorageModeShared;
         _dpDepthTex = [_device newTextureWithDescriptor:dpd];
@@ -5422,6 +5469,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _dpOutTex = nil; _dpOutW = 0; _dpOutH = 0; // IQ-015: Parallax-Zieltextur bei Reset neu erzeugen
     _cineOutTex = nil; _cineW = 0; _cineH = 0; // IQ-018: Depth-Cinematic-Zieltextur bei Reset neu erzeugen
     _shadeOutTex = nil; _shadeW = 0; _shadeH = 0; // IQ-021: Depth-Shade-Zieltextur
+    _stereoOutTex = nil; _stereoW = 0; _stereoH = 0; // IQ-022: Stereo-Zieltextur
     if (_frozen) { CVPixelBufferRelease(_frozen); _frozen = NULL; }
     _texClarity = nil;
     _texSmaaPreEdges = nil;
@@ -6728,11 +6776,14 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                          && !magic && tenBit && sw == 1920 && sh == 1080 && _dpExtractPipe && _cinePipe;
             BOOL shadeCfg = ([dpUD objectForKey:@"px.depthShade"] ? [dpUD boolForKey:@"px.depthShade"] : NO)
                          && !magic && tenBit && sw == 1920 && sh == 1080 && _dpExtractPipe && _shadePipe;
-            BOOL engOn = dpCfg || cineCfg || shadeCfg;
+            BOOL stereoCfg = ([dpUD integerForKey:@"px.stereoMode"] == 1)
+                         && !magic && tenBit && sw == 1920 && sh == 1080 && _dpExtractPipe && _stereoPipe;
+            BOOL engOn = dpCfg || cineCfg || shadeCfg || stereoCfg;
             if (engOn != _dpActiveLast) { _dpActiveLast = engOn; PXDepthParallaxSetActive(engOn ? 1 : 0); }
             if (dpCfg != _dpTrackLast) { _dpTrackLast = dpCfg; PXDepthParallaxSetTracking(dpCfg ? 1 : 0); }
             atomic_store(&g_cineOn, cineCfg ? 1 : 0);
             atomic_store(&g_shadeOn, shadeCfg ? 1 : 0);
+            atomic_store(&g_stereoOn, stereoCfg ? 1 : 0);
             if (engOn) {
                 CFAbsoluteTime dpNow = CACurrentMediaTime();
                 if (!_dpDepthCopy) _dpDepthCopy = (uint16_t *)calloc((size_t)PX_DP_W * (size_t)PX_DP_H, sizeof(uint16_t));
@@ -6747,6 +6798,12 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     shd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; shd.storageMode = MTLStorageModePrivate;
                     _shadeOutTex = [_device newTextureWithDescriptor:shd];
                     _shadeW = (NSUInteger)sw; _shadeH = (NSUInteger)sh; _shadeFmt = srcTex.pixelFormat;
+                }
+                if (stereoCfg && (!_stereoOutTex || _stereoW != (NSUInteger)sw || _stereoH != (NSUInteger)sh || _stereoFmt != srcTex.pixelFormat)) {
+                    MTLTextureDescriptor *sto = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:srcTex.pixelFormat width:(NSUInteger)sw height:(NSUInteger)sh mipmapped:NO];
+                    sto.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; sto.storageMode = MTLStorageModePrivate;
+                    _stereoOutTex = [_device newTextureWithDescriptor:sto];
+                    _stereoW = (NSUInteger)sw; _stereoH = (NSUInteger)sh; _stereoFmt = srcTex.pixelFormat;
                 }
                 if (cineCfg && (!_cineOutTex || _cineW != (NSUInteger)sw || _cineH != (NSUInteger)sh || _cineFmt != srcTex.pixelFormat)) {
                     MTLTextureDescriptor *cod = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:srcTex.pixelFormat width:(NSUInteger)sw height:(NSUInteger)sh mipmapped:NO];
@@ -6841,14 +6898,17 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     atomic_store(&g_dpShiftPxMilli, (int)lrintf(dpStr * fmaxf(fabsf(dpHXc), fabsf(dpHYc)) * 1000.0f));
                     if (_dpOutTex && depthReady && dpStr > 0.01f && (fabsf(dpHX) + fabsf(dpHY)) > 0.0005f) {
                         float dpP0[4] = { dpHXc, dpHYc, dpStr, dpStr };
-                        float dpEdge = ([dpUD objectForKey:@"px.depthEdge"] ? [dpUD boolForKey:@"px.depthEdge"] : YES) ? 1.0f : 0.0f;
+                        float dpEdge = ([dpUD objectForKey:@"px.depthEdge"] ? [dpUD boolForKey:@"px.depthEdge"] : NO) ? 1.0f : 0.0f; // IQ-022: Default AUS (verursachte Flimmern)
                     float dpP1[4] = { dpGamma, dpHud, dpPivot, dpEdge };
+                    float dpDolly = [dpUD objectForKey:@"px.depthDolly"] ? [dpUD floatForKey:@"px.depthDolly"] : 0.0f;
+                    float dpP2[4] = { dpDolly, fmaxf(-1.0f, fminf(1.0f, dpHZ)), 0.0f, 0.0f };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcTex atIndex:0];
                         [enc setTexture:_dpDepthTex atIndex:1];
                         [enc setTexture:_dpOutTex atIndex:2];
                         [enc setBytes:dpP0 length:sizeof(dpP0) atIndex:0];
                         [enc setBytes:dpP1 length:sizeof(dpP1) atIndex:1];
+                        [enc setBytes:dpP2 length:sizeof(dpP2) atIndex:2];
                         [self dispatch:enc pipe:_dpWarpPipe w:sw h:sh];
                         [enc endEncoding];
                         srcTex = _dpOutTex;
@@ -6856,6 +6916,24 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     } else {
                         atomic_fetch_add(&g_dpSkipN, 1);
                     }
+                }
+                // 2c) IQ-022 Stereo: Anaglyph Rot/Cyan aus der Tiefenkarte (statisches 3D-Pop-out mit Rot-Cyan-Brille, ohne Kopfbewegung)
+                if (stereoCfg && depthReady && _stereoOutTex) {
+                    float stPX = [dpUD objectForKey:@"px.stereoPX"] ? [dpUD floatForKey:@"px.stereoPX"] : 14.0f;
+                    float stPivot = [dpUD objectForKey:@"px.depthPivot"] ? [dpUD floatForKey:@"px.depthPivot"] : 0.55f;
+                    float stHud = ([dpUD objectForKey:@"px.depthHudMask"] ? [dpUD boolForKey:@"px.depthHudMask"] : YES) ? 1.0f : 0.0f;
+                    float stP0[4] = { stPX, stPivot, 0.0f, 0.0f };
+                    float stP1[4] = { stHud, 0.0f, 0.0f, 0.0f };
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:srcTex atIndex:0];
+                    [enc setTexture:_dpDepthTex atIndex:1];
+                    [enc setTexture:_stereoOutTex atIndex:2];
+                    [enc setBytes:stP0 length:sizeof(stP0) atIndex:0];
+                    [enc setBytes:stP1 length:sizeof(stP1) atIndex:1];
+                    [self dispatch:enc pipe:_stereoPipe w:sw h:sh];
+                    [enc endEncoding];
+                    srcTex = _stereoOutTex;
+                    atomic_fetch_add(&g_stereoN, 1);
                 }
             }
         }
