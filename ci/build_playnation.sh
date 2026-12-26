@@ -259,7 +259,7 @@ xcodebuild -project ios/Pylux.xcodeproj -scheme Pylux -sdk iphoneos -configurati
   CODE_SIGN_IDENTITY="" DEVELOPMENT_TEAM="" \
   MARKETING_VERSION=1.0.0 CURRENT_PROJECT_VERSION="$BUILD_NUM" \
   PRODUCT_NAME=PlayNation PRODUCT_MODULE_NAME=PlayNation \
-  OTHER_LDFLAGS='$(inherited) -L$(SRCROOT)/Vendor/placebo/lib -lplacebo -lshaderc_combined -L$(SRCROOT)/Vendor/moltenvk/lib -lMoltenVK -L$(SRCROOT)/Pylux/Vendor/MagicSR -lmagic_sr -lc++ -lm -framework Metal -framework MetalFX -framework MetalKit -framework MetalPerformanceShaders -framework QuartzCore -framework IOSurface -framework CoreGraphics -framework Foundation -framework UIKit -framework CoreML' \
+  OTHER_LDFLAGS='$(inherited) -L$(SRCROOT)/Vendor/placebo/lib -lplacebo -lshaderc_combined -L$(SRCROOT)/Vendor/moltenvk/lib -lMoltenVK -L$(SRCROOT)/Pylux/Vendor/MagicSR -lmagic_sr -lc++ -lm -framework Metal -framework MetalFX -framework MetalKit -framework MetalPerformanceShaders -framework QuartzCore -framework IOSurface -framework CoreGraphics -framework Foundation -framework UIKit -framework CoreML -framework ARKit -framework AVFoundation -framework CoreImage' \
   OTHER_CFLAGS='$(inherited) -DPL_STATIC -DPL_HAVE_PTHREAD' \
   HEADER_SEARCH_PATHS='$(inherited) $(SRCROOT)/Vendor/placebo/include $(SRCROOT)/Vendor/moltenvk/include $(SRCROOT)/Pylux/Vendor/MagicSR' \
   build
@@ -278,6 +278,12 @@ if [ -d tools/CoreMLProbe/HevcRestoreV1.mlpackage ]; then
   xcrun coremlcompiler compile tools/CoreMLProbe/HevcRestoreV1.mlpackage "$APP/" 2>&1 | tail -2 || true
 fi
 if [ -d "$APP/HevcRestoreV1.mlmodelc" ]; then echo "HevcRestoreV1.mlmodelc im Bundle"; else echo "WARN: HevcRestoreV1.mlmodelc fehlt"; fi
+# IQ-015 Depth-Parallax: Depth Anything V2 Small (Apple CoreML, Apache-2.0), Runtime-Flag px.depthParallax Default aus
+step "CoreML-Modell DepthAnythingV2SmallF16"
+if [ -d tools/CoreMLProbe/DepthAnythingV2SmallF16.mlpackage ]; then
+  xcrun coremlcompiler compile tools/CoreMLProbe/DepthAnythingV2SmallF16.mlpackage "$APP/" 2>&1 | tail -2 || true
+fi
+if [ -d "$APP/DepthAnythingV2SmallF16.mlmodelc" ]; then echo "DepthAnythingV2SmallF16.mlmodelc im Bundle"; else echo "WARN: DepthAnythingV2SmallF16.mlmodelc fehlt"; fi
 # A62.2: keine PiperSR-Diagnoseassets im App-Bundle (auch aus gecachtem DerivedData entfernen)
 rm -rf "$APP/PiperSR_2x.mlmodelc" "$APP/PiperSR_2x_video_720p.mlmodelc" "$APP/PiperSR_2x_raw.mlpackage"
 mkdir -p out/Payload

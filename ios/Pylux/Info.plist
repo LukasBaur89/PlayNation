@@ -25,5 +25,7 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>PlayNation nutzt die Frontkamera (TrueDepth) fuer die kopfbewegte 3D-Parallaxe (Spatial Window) des Streams. Ohne Freigabe bleibt das Bild unveraendert.</string>
 </dict>
 </plist>

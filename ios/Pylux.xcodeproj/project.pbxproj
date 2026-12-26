@@ -42,6 +42,7 @@
 		F6396001 /* VisionFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6396002 /* VisionFlow.swift */; }; // 6396
 		F6397001 /* A62Probe.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6397002 /* A62Probe.swift */; }; // A62
 		F6425001 /* ScreenRec.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6425002 /* ScreenRec.swift */; }; // 6425
+		F6430001 /* DepthParallax.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6430002 /* DepthParallax.swift */; }; // IQ-015
 		A1000145 /* PyluxAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000146 /* PyluxAppDelegate.swift */; };
 		A1000147 /* StreamTouchControlsOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000148 /* StreamTouchControlsOverlay.swift */; };
 		A1000151 /* StreamRumbleFeedback.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000152 /* StreamRumbleFeedback.swift */; };
@@ -152,6 +153,7 @@
 		F6396002 /* VisionFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisionFlow.swift; sourceTree = "<group>"; }; // 6396
 		F6397002 /* A62Probe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = A62Probe.swift; sourceTree = "<group>"; }; // A62
 		F6425002 /* ScreenRec.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenRec.swift; sourceTree = "<group>"; }; // 6425
+		F6430002 /* DepthParallax.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DepthParallax.swift; sourceTree = "<group>"; }; // IQ-015
 		C9000003 /* smaa-area.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "smaa-area.png"; sourceTree = "<group>"; };
 		C9000004 /* smaa-search.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "smaa-search.png"; sourceTree = "<group>"; };
 		B7000003 /* mc_interface.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = mc_interface.h; sourceTree = "<group>"; };
@@ -249,6 +251,7 @@
 				F6396002 /* VisionFlow.swift */, // 6396
 				F6397002 /* A62Probe.swift */, // A62
 				F6425002 /* ScreenRec.swift */, // 6425
+				F6430002 /* DepthParallax.swift */, // IQ-015
 				A1000190 /* PyluxChiakiLog.h */,
 				A1000191 /* PyluxChiakiLog.m */,
 				A1000100 /* DiscoveryBridge.h */,
@@ -424,6 +427,7 @@
 				F6396001 /* VisionFlow.swift in Sources */, // 6396
 				F6397001 /* A62Probe.swift in Sources */, // A62
 				F6425001 /* ScreenRec.swift in Sources */, // 6425
+				F6430001 /* DepthParallax.swift in Sources */, // IQ-015
 				A1000007 /* VideoDecoder.m in Sources */,
 				A1000300 /* placebo_framegen.cpp in Sources */,
 				A1000008 /* SessionEventReceiver.m in Sources */,
