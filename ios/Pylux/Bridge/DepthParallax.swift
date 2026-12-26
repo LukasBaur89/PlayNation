@@ -74,19 +74,20 @@ final class DepthParallaxEngine: NSObject, ARSessionDelegate {
 
     func setActive(_ on: Bool) {
         DispatchQueue.main.async { [weak self] in
-            self?.applyActive(on)
+            guard let self else { return }
+            self.lock.lock()
+            self.active = on
+            if !on { self.pendingBuffer = nil }
+            self.lock.unlock()
+            if on { self.inferQueue.async { [weak self] in self?.loadModelIfNeeded() } }
         }
     }
 
-    private func applyActive(_ on: Bool) {
-        lock.lock()
-        active = on
-        if !on { pendingBuffer = nil }
-        lock.unlock()
-        if on {
-            startTracking()
-        } else {
-            stopTracking()
+    // Kopftracking (ARKit TrueDepth) getrennt schaltbar: Depth-Cinematic braucht nur die Inferenz, kein ARKit.
+    func setTracking(_ on: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if on { self.startTracking() } else { self.stopTracking() }
         }
     }
 
@@ -545,6 +546,11 @@ final class DepthParallaxEngine: NSObject, ARSessionDelegate {
 @_cdecl("PXDepthParallaxSetActive")
 public func PXDepthParallaxSetActive(_ on: Int32) {
     DepthParallaxEngine.shared.setActive(on != 0)
+}
+
+@_cdecl("PXDepthParallaxSetTracking")
+public func PXDepthParallaxSetTracking(_ on: Int32) {
+    DepthParallaxEngine.shared.setTracking(on != 0)
 }
 
 @_cdecl("PXDepthParallaxSubmit")
