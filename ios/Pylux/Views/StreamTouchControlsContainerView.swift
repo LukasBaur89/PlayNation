@@ -228,11 +228,22 @@ final class StreamTouchControlsContainerView: UIView {
     }
 
     @objc private func psOnlyTapRevealTapped() {
-        guard mode == .psOnly || mode == .touchpadOnly, !psOnlyPsButtonVisible else { return }
+        guard mode == .psOnly || mode == .touchpadOnly || mode == .hidden, !psOnlyPsButtonVisible else { return }
         psOnlyPsButtonVisible = true
         psB.isHidden = false
-        psOnlyTapRevealView.isUserInteractionEnabled = false
-        psOnlyTapRevealView.passThroughTarget = nil
+        if mode == .hidden {
+            // IQ-014 UI: .hidden zeigt PS-Button + Touchpad-Schalter; kein Input an das Spiel.
+            hiddenTpToggle.isHidden = false
+            bringSubviewToFront(hiddenTpToggle)
+            bringSubviewToFront(psB)
+            // Tap-Reveal-Flaeche bleibt aktiv (Touchpad ist nur per Schalter an), damit der Nutzer
+            // die eingeblendete Bedienung ueberhaupt erreichen kann.
+            psOnlyTapRevealView.passThroughTarget = nil
+            psOnlyTapRevealView.isUserInteractionEnabled = true
+        } else {
+            psOnlyTapRevealView.isUserInteractionEnabled = false
+            psOnlyTapRevealView.passThroughTarget = nil
+        }
         schedulePsOnlyPsButtonHide()
         setNeedsLayout()
     }
