@@ -449,6 +449,7 @@ struct StreamView: View {
     private var psButton: some View {
         Button {
             session.input.pulseButton(UInt32(1 << 15))
+            NotificationCenter.default.post(name: Notification.Name("pxHiddenPsToggle"), object: nil) // IQ-014 UI: .hidden-Modus mit umschalten
             scheduleHideOverlay()
         } label: {
             Text("PS")
