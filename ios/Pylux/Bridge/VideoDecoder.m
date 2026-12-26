@@ -234,6 +234,35 @@ static void PXA64TailAppend(const PXA64TailRec *rec) {
     fwrite(rec, sizeof(*rec), 1, f);
     fflush(f);
 }
+// IQ-014 HEVC-Restoration v1 (CoreML Luma, nur Unique-Frames, Default AUS px.hevcRestore)
+static _Atomic uint64_t g_hcrApplied = 0, g_hcrBypass = 0, g_hcrErr = 0;
+static _Atomic int g_hcrInferUsLast = 0, g_hcrInferUsEma = 0, g_hcrTotalUsEma = 0, g_hcrState = 0;
+static double g_hcrLoadMs = -1.0;
+static NSDictionary *PXHcrPerfSnapshot(void) {
+    return @{@"applied": @(atomic_load(&g_hcrApplied)), @"bypass": @(atomic_load(&g_hcrBypass)), @"err": @(atomic_load(&g_hcrErr)),
+             @"inferMsLast": @((double)atomic_load(&g_hcrInferUsLast) / 1000.0), @"inferMsEma": @((double)atomic_load(&g_hcrInferUsEma) / 1000.0),
+             @"totalMsEma": @((double)atomic_load(&g_hcrTotalUsEma) / 1000.0), @"loadMs": @(g_hcrLoadMs), @"state": @(g_hcrState)};
+}
+static NSString *PXHcrShaderSource(void) {
+    return @"#include <metal_stdlib>\n"
+    "using namespace metal;\n"
+    "kernel void px_hcr_pre(texture2d<float, access::read> y [[texture(0)]],\n"
+    "                       device half *out [[buffer(0)]],\n"
+    "                       uint2 gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= 1920u || gid.y >= 1080u) return;\n"
+    "    float s = y.read(gid).r;\n"
+    "    float yy = clamp((s * 1023.0 - 64.0) / 876.0, 0.0, 1.0);\n"
+    "    out[gid.y * 1920u + gid.x] = (half)yy;\n"
+    "}\n"
+    "kernel void px_hcr_post(device const half *in [[buffer(0)]],\n"
+    "                        texture2d<float, access::write> y [[texture(0)]],\n"
+    "                        uint2 gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= 1920u || gid.y >= 1080u) return;\n"
+    "    float yy = float(in[gid.y * 1920u + gid.x]);\n"
+    "    float code = clamp(yy * 876.0 + 64.0, 64.0, 940.0);\n"
+    "    y.write(float4(code / 1023.0, 0.0, 0.0, 1.0), gid);\n"
+    "}\n";
+}
 static NSString *PXA64ShaderSource(void) {
     return @"#include <metal_stdlib>\n"
     "using namespace metal;\n"
@@ -1684,6 +1713,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.preVtAuDump"];
         } else if ([k isEqualToString:@"a64"] || [k isEqualToString:@"a64Mode"] || [k isEqualToString:@"px.a64Mode"]) { // A64.20: V2-Init CoreML-Restpfad (Runtime-Flag, Default aus)
             [ud2 setBool:([v intValue] != 0) forKey:@"px.a64Mode"];
+        } else if ([k isEqualToString:@"hevcRestore"] || [k isEqualToString:@"px.hevcRestore"]) { // IQ-014: CoreML HEVC-Restoration v1 (Default aus)
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.hevcRestore"];
         } else if ([k isEqualToString:@"a64Reset"] || [k isEqualToString:@"px.a64Reset"]) { // A64.20: Init-Zustand zuruecksetzen (nur wenn nicht busy/ready)
             if ([v intValue] != 0) PXA64ResetState();
         } else if ([k isEqualToString:@"hdrLinear"] || [k isEqualToString:@"px.hdrLinear"]) { // A64.20: Testkonfiguration Shipping-Default (aus)
@@ -4755,6 +4786,16 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLBuffer> _a64NonFiniteBuf;
     id<MTLTexture> _a64WarmY, _a64WarmC, _a64WarmBase, _a64ScratchYA, _a64ScratchYB, _a64YCopy;
     CVMetalTextureCacheRef _a64TexCache;
+    // IQ-014 HEVC-Restoration v1 (CoreML Luma, Flag px.hevcRestore, Default AUS)
+    id<MTLComputePipelineState> _hcrPrePipe, _hcrPostPipe;
+    NSURL *_hcrModelURL;
+    MLModel *_hcrModel; BOOL _hcrLoadTried;
+    MLPredictionOptions *_hcrOpts;
+    MLMultiArray *_hcrInMA;
+    MLDictionaryFeatureProvider *_hcrInProv;
+    id<MTLBuffer> _hcrInBuf;
+    id<MTLTexture> _hcrYOut;
+    _Atomic int _hcrBusy;
     CVMetalTextureCacheRef _texCache;
     id<MTLTexture> _texYUV, _texYUV2; BOOL _yuvFlip; // 6421 Pingpong
     id<MTLTexture> _texEasu;
@@ -5066,6 +5107,31 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         CVMetalTextureCacheCreate(kCFAllocatorDefault, NULL, _device, NULL, &_a64TexCache);
         os_log(g_vdec_log, "[A64] init pre=%d post=%d model=%{public}@ queue=%d in0=%d in1=%d",
                _a64PrePipe != nil, _a64PostPipe != nil, _a64ModelURL.lastPathComponent ?: @"missing", _a64Queue != nil, _a64InBuf0 != nil, _a64InBuf1 != nil);
+    }
+    // IQ-014 HEVC-Restoration v1 vorbereiten (Modell wird erst bei px.hevcRestore=1 geladen)
+    {
+        atomic_init(&_hcrBusy, 0);
+        NSError *hcrErr = nil;
+        id<MTLLibrary> hcrLib = [_device newLibraryWithSource:PXHcrShaderSource() options:nil error:&hcrErr];
+        if (hcrLib) {
+            _hcrPrePipe = [self pipeline:hcrLib name:@"px_hcr_pre"];
+            _hcrPostPipe = [self pipeline:hcrLib name:@"px_hcr_post"];
+        } else {
+            os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[HCR] Shader compile failed: %{public}@", hcrErr.localizedDescription ?: @"?");
+        }
+        _hcrModelURL = [NSBundle.mainBundle URLForResource:@"HevcRestoreV1" withExtension:@"mlmodelc"];
+        _hcrOpts = [MLPredictionOptions new];
+        NSError *hme = nil;
+        _hcrInMA = [[MLMultiArray alloc] initWithShape:@[@1, @1, @1080, @1920] dataType:MLMultiArrayDataTypeFloat16 error:&hme];
+        if (_hcrInMA) {
+            _hcrInProv = [[MLDictionaryFeatureProvider alloc] initWithDictionary:@{@"input": _hcrInMA} error:&hme];
+            _hcrInBuf = [_device newBufferWithBytesNoCopy:_hcrInMA.dataPointer length:(NSUInteger)(1080 * 1920 * 2) options:MTLResourceStorageModeShared deallocator:nil];
+        }
+        MTLTextureDescriptor *hy = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Unorm width:1920 height:1080 mipmapped:NO];
+        hy.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; hy.storageMode = MTLStorageModePrivate;
+        _hcrYOut = [_device newTextureWithDescriptor:hy];
+        os_log(g_vdec_log, "[HCR] init pre=%d post=%d model=%{public}@ inBuf=%d out=%d",
+               _hcrPrePipe != nil, _hcrPostPipe != nil, _hcrModelURL.lastPathComponent ?: @"missing", _hcrInBuf != nil, _hcrYOut != nil);
     }
     _ready = YES;
     os_log(g_vdec_log, "[Upscale] MetalFX spatial scaler ready on %{public}@", _device.name);
@@ -5680,6 +5746,82 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
 // ============================================================================
 // A64.20: V2-Init CoreML-Residualpfad (Methoden)
 // ============================================================================
+// IQ-014 HEVC-Restoration v1: synchroner CoreML-Luma-Restore eines Unique-Frames (1920x1080 10-bit).
+// Rueckgabe: R16Unorm-Textur mit restauriertem Y (oder nil = Bypass, Pipeline laeuft unveraendert weiter).
+- (id<MTLTexture>)hcrRestoreY:(id<MTLTexture>)yTex {
+    if (!_hcrPrePipe || !_hcrPostPipe || !_hcrInBuf || !_hcrInProv || !_hcrYOut || !_hcrModelURL) { atomic_fetch_add(&g_hcrBypass, 1); return nil; }
+    if (atomic_exchange_explicit(&_hcrBusy, 1, memory_order_acq_rel) != 0) { atomic_fetch_add(&g_hcrBypass, 1); return nil; }
+    id<MTLTexture> result = nil;
+    CFAbsoluteTime tAll = CACurrentMediaTime();
+    if (!_hcrLoadTried) {
+        _hcrLoadTried = YES;
+        NSError *err = nil;
+        MLModelConfiguration *cfg = [MLModelConfiguration new];
+        cfg.computeUnits = MLComputeUnitsCPUAndNeuralEngine;
+        CFAbsoluteTime tl = CFAbsoluteTimeGetCurrent();
+        _hcrModel = [MLModel modelWithContentsOfURL:_hcrModelURL configuration:cfg error:&err];
+        g_hcrLoadMs = (CFAbsoluteTimeGetCurrent() - tl) * 1000.0;
+        g_hcrState = _hcrModel ? 1 : 2;
+        os_log(g_vdec_log, "[HCR] model load %.1f ms ok=%d err=%{public}@", g_hcrLoadMs, _hcrModel != nil, err.localizedDescription ?: @"-");
+    }
+    if (_hcrModel) {
+        id<MTLCommandBuffer> cb0 = [_queue commandBuffer];
+        id<MTLComputeCommandEncoder> e0 = cb0 ? [cb0 computeCommandEncoder] : nil;
+        if (cb0 && e0) {
+            [e0 setComputePipelineState:_hcrPrePipe];
+            [e0 setTexture:yTex atIndex:0];
+            [e0 setBuffer:_hcrInBuf offset:0 atIndex:0];
+            [e0 dispatchThreads:MTLSizeMake(1920, 1080, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+            [e0 endEncoding];
+            [cb0 commit]; [cb0 waitUntilCompleted];
+            if (cb0.error) {
+                atomic_fetch_add(&g_hcrErr, 1);
+                os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[HCR] pre blit error: %{public}@", cb0.error.localizedDescription ?: @"?");
+            } else {
+                CFAbsoluteTime ti0 = CACurrentMediaTime();
+                NSError *perr = nil;
+                id<MLFeatureProvider> res = [_hcrModel predictionFromFeatures:_hcrInProv options:_hcrOpts error:&perr];
+                double inferMs = (CACurrentMediaTime() - ti0) * 1000.0;
+                {
+                    int us = (int)(inferMs * 1000.0);
+                    int prev = atomic_load(&g_hcrInferUsEma);
+                    atomic_store(&g_hcrInferUsLast, us);
+                    atomic_store(&g_hcrInferUsEma, (prev == 0) ? us : (prev + (us - prev) / 8));
+                }
+                MLMultiArray *ma = res ? [[res featureValueForName:@"output"] multiArrayValue] : nil;
+                BOOL okOut = (ma != nil && ma.dataType == MLMultiArrayDataTypeFloat16 && ma.count == 1 * 1080 * 1920);
+                id<MTLBuffer> rb = okOut ? [_device newBufferWithBytesNoCopy:ma.dataPointer length:(NSUInteger)(1080 * 1920 * 2) options:MTLResourceStorageModeShared deallocator:nil] : nil;
+                if (okOut && rb) {
+                    id<MTLCommandBuffer> cb1 = [_queue commandBuffer];
+                    id<MTLComputeCommandEncoder> e1 = cb1 ? [cb1 computeCommandEncoder] : nil;
+                    if (cb1 && e1) {
+                        [e1 setComputePipelineState:_hcrPostPipe];
+                        [e1 setBuffer:rb offset:0 atIndex:0];
+                        [e1 setTexture:_hcrYOut atIndex:0];
+                        [e1 dispatchThreads:MTLSizeMake(1920, 1080, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+                        [e1 endEncoding];
+                        [cb1 commit]; [cb1 waitUntilCompleted];
+                        if (!cb1.error) result = _hcrYOut;
+                        else { atomic_fetch_add(&g_hcrErr, 1); os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[HCR] post blit error: %{public}@", cb1.error.localizedDescription ?: @"?"); }
+                    } else atomic_fetch_add(&g_hcrErr, 1);
+                } else {
+                    atomic_fetch_add(&g_hcrErr, 1);
+                    if (g_hcrErr <= 3) os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[HCR] invalid prediction: %{public}@", perr.localizedDescription ?: @"shape/dtype");
+                }
+            }
+        } else atomic_fetch_add(&g_hcrErr, 1);
+    }
+    if (result) atomic_fetch_add(&g_hcrApplied, 1);
+    {
+        double totalMs = (CACurrentMediaTime() - tAll) * 1000.0;
+        int us = (int)(totalMs * 1000.0);
+        int prev = atomic_load(&g_hcrTotalUsEma);
+        atomic_store(&g_hcrTotalUsEma, (prev == 0) ? us : (prev + (us - prev) / 8));
+    }
+    atomic_store_explicit(&_hcrBusy, 0, memory_order_release);
+    return result;
+}
+
 - (int)a64PrepareFrame:(id<MTLCommandBuffer>)cb yTex:(id<MTLTexture>)yTex cTex:(id<MTLTexture>)cTex spatial:(id<MTLTexture>)spatial entryMt:(double)entryMt slotOut:(int *)slotOut {
     BOOL want = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.a64Mode"];
     os_unfair_lock_lock(&g_a64Lock); g_a64EnableLast = want ? 1 : 0; int st = g_a64State; os_unfair_lock_unlock(&g_a64Lock);
@@ -6056,11 +6198,18 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             { if (completion) completion(nil); return nil; } // 6428
         }
 
+        // IQ-014 HEVC-Restoration v1: optionaler Luma-Restore (nur Unique-Frames, nur 1920x1080 10-bit, Default AUS)
+        id<MTLTexture> yTexUse = yTex;
+        { NSNumber *hcrNum = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.hevcRestore"];
+          if (hcrNum && [hcrNum boolValue] && tenBit && sw == 1920 && sh == 1080) {
+              id<MTLTexture> yRestored = [self hcrRestoreY:yTex];
+              if (yRestored) yTexUse = yRestored;
+          } }
         id<MTLCommandBuffer> cb = [_queue commandBuffer];
         id<MTLComputeCommandEncoder> enc = PXNewCE6534(cb, pcSB1_6534, 0, 1, PCP6534_YUV, &pcMask6534);
 
         // 1. YCbCr -> RGB
-        [enc setTexture:yTex atIndex:0];
+        [enc setTexture:yTexUse atIndex:0];
         [enc setTexture:cTex atIndex:1];
         id<MTLTexture> yuvDst = _yuvFlip ? _texYUV2 : _texYUV; _yuvFlip = !_yuvFlip; // 6421 Pingpong: abwechselndes Ziel
         [enc setTexture:yuvDst atIndex:2];
@@ -6098,7 +6247,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             // 6575: opt-in Visual-Quality-Test (Defaults 0 = identisch zu 6573): yTex als read-Binding (3), Flags an buffer(6/7)
             int visualDetail = ([[NSUserDefaults standardUserDefaults] objectForKey:@"px.visualDetail"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.visualDetail"] : NO) ? 1 : 0;
             int visualCool = ([[NSUserDefaults standardUserDefaults] objectForKey:@"px.visualHighlightCool"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.visualHighlightCool"] : NO) ? 1 : 0;
-            [enc setTexture:yTex atIndex:3];
+            [enc setTexture:yTexUse atIndex:3];
             [enc setBytes:&visualDetail length:sizeof(visualDetail) atIndex:6];
             [enc setBytes:&visualCool length:sizeof(visualCool) atIndex:7];
         }
@@ -10965,6 +11114,7 @@ static void PXPerfTickSample(void) {
         @"p95_1s": @(p951s6483), @"calmWins": @(g_calmWins6483), @"rOver33RunMax": @(g_over33RunMaxW6483), @"evN": @(g_evCount6483), @"winN": @(g_winRendN6483), // 6483 1s-Fenster + Burst
         @"inN": @(g_inCount6484), @"piperSlowResume": @(g_piperSlowResume6484 ? 1 : 0), // 6484
         @"a64": PXA64PerfSnapshot(), // A64.20: V2-Init CoreML-Prototyp (Default aus)
+        @"hcr": PXHcrPerfSnapshot(), // IQ-014: HEVC-Restoration v1 (CoreML Luma, Default aus)
         @"ptsGrid": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.ptsGrid"]), @"slotSkip": @((double)(g_pSlotSkip6485 - g_pSecLastSlotSkip6485) / dt), @"monotonicFix": @((double)(g_pMonotonicFix6485 - g_pSecLastMonotonicFix6485) / dt), @"phaseErrMs": @(g_lastPhaseErrMs6485), @"gridSlot": @(g_lastSlot6485), // 6485 PTS-Gitter
         @"outN": @(g_outCount6486), @"rawSlot": @(g_lastRawSlot6485), @"monoFixLast": @(g_lastMonotonicFixed6485), // 6486
         @"shed6487": @(g_shedLast6487), @"shedFps": @((double)(g_pShed6487 - g_pSecLastShed6487) / dt), @"stage2Shed": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.stage2Shed"] ? [[NSUserDefaults standardUserDefaults] integerForKey:@"px.stage2Shed"] : 0), // 6487/6488 Default aus

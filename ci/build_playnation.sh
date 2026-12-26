@@ -272,6 +272,12 @@ if [ -d tools/CoreMLProbe/A64ResidualV2.mlpackage ]; then
   xcrun coremlcompiler compile tools/CoreMLProbe/A64ResidualV2.mlpackage "$APP/" 2>&1 | tail -2 || true
 fi
 if [ -d "$APP/A64ResidualV2.mlmodelc" ]; then echo "A64ResidualV2.mlmodelc im Bundle"; else echo "WARN: A64ResidualV2.mlmodelc fehlt"; fi
+# IQ-014 HEVC-Restoration v1 (CoreML Luma, Runtime-Flag px.hevcRestore Default aus)
+step "CoreML-Modell HevcRestoreV1"
+if [ -d tools/CoreMLProbe/HevcRestoreV1.mlpackage ]; then
+  xcrun coremlcompiler compile tools/CoreMLProbe/HevcRestoreV1.mlpackage "$APP/" 2>&1 | tail -2 || true
+fi
+if [ -d "$APP/HevcRestoreV1.mlmodelc" ]; then echo "HevcRestoreV1.mlmodelc im Bundle"; else echo "WARN: HevcRestoreV1.mlmodelc fehlt"; fi
 # A62.2: keine PiperSR-Diagnoseassets im App-Bundle (auch aus gecachtem DerivedData entfernen)
 rm -rf "$APP/PiperSR_2x.mlmodelc" "$APP/PiperSR_2x_video_720p.mlmodelc" "$APP/PiperSR_2x_raw.mlpackage"
 mkdir -p out/Payload

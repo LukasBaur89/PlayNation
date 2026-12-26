@@ -1,0 +1,33 @@
+{
+ "ckpt": "/mnt/e/pxplay/work/hevc_restore_out/best.pt",
+ "ckpt_step": 250,
+ "dev_mae": 0.0043686945670439545,
+ "params": 5250,
+ "inputs": [
+  [
+   "input",
+   [
+    1,
+    1,
+    1080,
+    1920
+   ],
+   65552
+  ]
+ ],
+ "outputs": [
+  [
+   "output",
+   [
+    1,
+    1,
+    1080,
+    1920
+   ],
+   65552
+  ]
+ ],
+ "opset": "iOS18 mlprogram float16",
+ "torch_out_mean_rand": 0.49874165654182434,
+ "torch_in_mean_rand": 0.5001014471054077
+}
