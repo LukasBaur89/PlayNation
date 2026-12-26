@@ -1767,6 +1767,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.a61Minimal"];
         } else if ([k isEqualToString:@"a62Probe"] || [k isEqualToString:@"px.a62Probe"]) { // A62: diagnostischer VTFrameProcessor-Probe (Optical Flow + Low-Latency SR), kein Renderpfad-Einfluss
             [ud2 setBool:([v intValue] != 0) forKey:@"px.a62Probe"];
+        } else if ([k isEqualToString:@"a62LfiOnly"] || [k isEqualToString:@"px.a62LfiOnly"]) { // IQ-016: A62-Probe nur Low-Latency-Frame-Interpolation
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.a62LfiOnly"];
         } else if ([k isEqualToString:@"streamDiag"] || [k isEqualToString:@"px.streamDiag"]) { // A64.7c: nur Metadaten-Diagnose, Default aus, kein Verhaltenseinfluss
             [ud2 setBool:([v intValue] != 0) forKey:@"px.streamDiag"];
         } else if ([k isEqualToString:@"preVtAuDump"] || [k isEqualToString:@"px.preVtAuDump"]) { // IQ-013: opt-in pre-VT HEVC AU diagnostic dump, Default aus

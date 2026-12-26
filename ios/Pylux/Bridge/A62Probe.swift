@@ -6,6 +6,8 @@ import Foundation
 import VideoToolbox
 import CoreVideo
 import CoreMedia
+import CoreImage
+import CoreGraphics
 import QuartzCore
 
 private func a62fourcc(_ v: OSType) -> String {
@@ -593,12 +595,127 @@ private func a62run(prev: CVPixelBuffer, cur: CVPixelBuffer, outW: Int, outH: In
     // 3) Synthetischer Verschiebetest (Bewegungsrichtung) fuer VT und Vision
     out["synthetic"] = await a62syntheticDirection(w: 1920, h: 1080, dx: 8, dy: 4, acc: accuracy)
 
+    // IQ-016: Leichtgewichts-Modus nur fuer den Low-Latency-Frame-Interpolation-Probe (px.a62LfiOnly=1)
+    if UserDefaults.standard.bool(forKey: "px.a62LfiOnly") {
+        out["lfiOnly"] = true
+        out["lfi"] = await a62lfiSection(prev: prev, cur: cur)
+        out["thermalEnd"] = ProcessInfo.processInfo.thermalState.rawValue
+        out["lowPowerEnd"] = ProcessInfo.processInfo.isLowPowerModeEnabled ? 1 : 0
+        out["done"] = Date().timeIntervalSince1970
+        return out
+    }
+    // 5) Low-Latency Frame Interpolation (iOS 26 VideoToolbox, ML-basiert)
+    out["lfi"] = await a62lfiSection(prev: prev, cur: cur)
+
     // 4) Low-Latency Super-Resolution (1.5x zuerst, dann weitere unterstuetzte Faktoren)
     out["lsr"] = await a62lsrSection(src: cur, outW: outW, outH: outH)
 
     out["thermalEnd"] = ProcessInfo.processInfo.thermalState.rawValue
     out["lowPowerEnd"] = ProcessInfo.processInfo.isLowPowerModeEnabled ? 1 : 0
     out["done"] = Date().timeIntervalSince1970
+    return out
+}
+
+// IQ-016: Probe fuer Apples neue ML-basierte Low-Latency-Frame-Interpolation (VideoToolbox, iOS 26).
+// Zweck: isSupported auf dem iPad M1, unterstuetzte Pixelformate (HDR-Erhalt?), Latenz pro Zwischenbild,
+// und ein echtes Beispiel-Zwischenbild (Phase 0.5) als PNG.
+@available(iOS 26.0, *)
+private func a62lfiSection(prev: CVPixelBuffer, cur: CVPixelBuffer) async -> [String: Any] {
+    var out: [String: Any] = [:]
+    out["isSupported"] = VTLowLatencyFrameInterpolationConfiguration.isSupported
+    out["maxDim1"] = VTLowLatencyFrameInterpolationConfiguration.maximumDimension(forSpatialScaleFactor: 1) ?? -1
+    out["maxPix1"] = VTLowLatencyFrameInterpolationConfiguration.maximumPixelCount(forSpatialScaleFactor: 1) ?? -1
+    guard VTLowLatencyFrameInterpolationConfiguration.isSupported else {
+        out["note"] = "not supported on this device"
+        return out
+    }
+    guard let cfg = VTLowLatencyFrameInterpolationConfiguration(frameWidth: 1920, frameHeight: 1080, numberOfInterpolatedFrames: 1) else {
+        out["cfg"] = "nil"
+        return out
+    }
+    out["cfg"] = "ok"
+    out["nInterp"] = cfg.numberOfInterpolatedFrames
+    out["supportedPixelFormats"] = cfg.supportedPixelFormats.map { a62fourcc($0) }
+    out["sourceAttrs"] = a62attrs(cfg.sourcePixelBufferAttributes)
+    out["destAttrs"] = a62attrs(cfg.destinationPixelBufferAttributes)
+    let srcFmt = CVPixelBufferGetPixelFormatType(prev)
+    out["srcFmt"] = a62fourcc(srcFmt)
+    var srcPrev: CVPixelBuffer = prev
+    var srcCur: CVPixelBuffer = cur
+    let direct = cfg.supportedPixelFormats.contains(srcFmt) && CVPixelBufferGetWidth(prev) == 1920 && CVPixelBufferGetHeight(prev) == 1080
+    out["srcDirect"] = direct
+    if !direct {
+        let prefer: [OSType] = [kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr10BiPlanarFullRange,
+                                kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange,
+                                kCVPixelFormatType_32BGRA, kCVPixelFormatType_32ARGB, kCVPixelFormatType_OneComponent8]
+        guard let f = a62pickFormat(cfg.supportedPixelFormats, prefer: prefer),
+              let p2 = a62convert(prev, w: 1920, h: 1080, fmt: f),
+              let c2 = a62convert(cur, w: 1920, h: 1080, fmt: f) else {
+            out["err"] = "no compatible source format / convert failed"
+            return out
+        }
+        srcPrev = p2
+        srcCur = c2
+        out["srcUsed"] = a62fourcc(f)
+    } else {
+        out["srcUsed"] = a62fourcc(srcFmt)
+    }
+    var dstFmt: OSType = CVPixelBufferGetPixelFormatType(srcCur)
+    var dstExtra: [String: Any] = [:]
+    for (k, v) in cfg.destinationPixelBufferAttributes {
+        dstExtra[k] = v
+        if k == (kCVPixelBufferPixelFormatTypeKey as String), let num = v as? NSNumber { dstFmt = num.uint32Value }
+    }
+    out["dstFmt"] = a62fourcc(dstFmt)
+    guard let dst = a62makeBuffer(w: 1920, h: 1080, fmt: dstFmt, extra: dstExtra) else {
+        out["err"] = "dst alloc failed"
+        return out
+    }
+    let proc = VTFrameProcessor()
+    do { try proc.startSession(configuration: cfg) } catch {
+        out["startErr"] = "\(error)"
+        return out
+    }
+    defer { proc.endSession() }
+    var times: [Double] = []
+    let n = 5
+    for i in 0..<n {
+        let tsP = CMTime(value: CMTimeValue(4000 + i), timescale: 60000)
+        let tsC = CMTime(value: CMTimeValue(4001 + i), timescale: 60000)
+        let tsD = CMTime(value: CMTimeValue(4000 + i), timescale: 60000)
+        guard let fPrev = VTFrameProcessorFrame(buffer: srcPrev, presentationTimeStamp: tsP),
+              let fCur = VTFrameProcessorFrame(buffer: srcCur, presentationTimeStamp: tsC),
+              let fDst = VTFrameProcessorFrame(buffer: dst, presentationTimeStamp: tsD) else {
+            out["err"] = "frame wrap nil"
+            break
+        }
+        guard let params = VTLowLatencyFrameInterpolationParameters(sourceFrame: fCur, previousFrame: fPrev, interpolationPhase: [0.5], destinationFrames: [fDst]) else {
+            out["err"] = "params init nil"
+            break
+        }
+        let t0 = CACurrentMediaTime()
+        do { _ = try await proc.process(parameters: params) } catch {
+            out["err"] = "process: \(error)"
+            break
+        }
+        times.append((CACurrentMediaTime() - t0) * 1000.0)
+    }
+    out["n"] = times.count
+    out["p50ms"] = a62san(a62pct(times, 0.5))
+    out["p95ms"] = a62san(a62pct(times, 0.95))
+    out["minMs"] = a62san(times.min() ?? -1.0)
+    out["maxMs"] = a62san(times.max() ?? -1.0)
+    out["dstAttach"] = a62attach(dst)
+    do {
+        let ci = CIImage(cvPixelBuffer: dst)
+        if let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+            let cs = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+            try CIContext().writePNGRepresentation(of: ci, to: dir.appendingPathComponent("vtlfi_mid.png"), format: .RGBA8, colorSpace: cs)
+            out["png"] = "vtlfi_mid.png"
+        }
+    } catch {
+        out["pngErr"] = "\(error)"
+    }
     return out
 }
 
