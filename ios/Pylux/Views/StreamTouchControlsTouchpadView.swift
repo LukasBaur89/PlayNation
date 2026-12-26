@@ -34,6 +34,10 @@ final class PyluxTouchpadView: UIView {
     var onChange: (() -> Void)?
     var hapticLight: (() -> Void)?
     var hapticMedium: (() -> Void)?
+    /// IQ-014 UI: im ausgeblendeten Modus bleibt das Touchpad aktiv, zeichnet aber nichts.
+    var visualsHidden = false {
+        didSet { if oldValue != visualsHidden { setNeedsDisplay() } }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -167,6 +171,7 @@ final class PyluxTouchpadView: UIView {
     }
 
     override func draw(_ rect: CGRect) {
+        guard !visualsHidden else { return } // IQ-014 UI: unsichtbares Touchpad (keine Zeichnung)
         // Android `TouchpadView.onDraw`: no drawable unless `pointerTouches` has an active finger (idle = invisible).
         let buttonOn = (padState.buttons & UInt32(1 << 14)) != 0
         let touching = !byPointer.isEmpty

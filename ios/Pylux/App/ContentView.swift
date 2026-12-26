@@ -379,69 +379,27 @@ struct PXHomeView: View {
     let onSettings: () -> Void
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .topTrailing) {
             PXBackground().ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    Image(systemName: "play.tv.fill")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundColor(.white)
-                    Text("PlayNation")
-                        .font(.system(size: 24, weight: .heavy, design: .rounded))
-                        .foregroundColor(.white)
-                    Spacer()
-                    Button(action: onSettings) {
-                        Image(systemName: "gearshape.fill")
-                            .font(.system(size: 18))
-                            .foregroundColor(.white.opacity(0.85))
-                            .frame(width: 44, height: 40)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
+            // IQ-014 UI (ChatGPT Runde 61): nur mittig die eigene Konsole, sonst nichts.
+            RemotePlayView(isLoggedIn: isLoggedIn, onSignInTapped: onSignIn, centeredConsole: true)
+                .environmentObject(hostStore)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                VStack(spacing: 12) {
-                    PXMenuButton(
-                        title: "Lokal verbinden",
-                        icon: "wifi",
-                        action: { hostStore.setDiscoveryActive(true) }
-                    )
-                    PXMenuButton(
-                        title: "Remote verbinden",
-                        icon: "globe",
-                        action: {
-                            if isLoggedIn {
-                                hostStore.setDiscoveryActive(true)
-                            } else {
-                                onSignIn()
-                            }
-                        }
-                    )
-                    PXMenuButton(
-                        title: "Konsole aufwecken",
-                        icon: "power",
-                        action: { hostStore.setDiscoveryActive(true) }
-                    )
-                    if !isLoggedIn {
-                        Button(action: onSignIn) {
-                            Text("PSN anmelden")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(.white)
-                                .padding(.vertical, 8)
-                                .frame(maxWidth: .infinity)
-                                .background(PXTheme.card)
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
-                        }
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 14)
-
-                RemotePlayView(isLoggedIn: isLoggedIn, onSignInTapped: onSignIn)
-                    .environmentObject(hostStore)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Einziger weiterer Knopf: dezentes Zahnrad fuer die Einstellungen.
+            Button(action: onSettings) {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundColor(.white.opacity(0.55))
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(Color.white.opacity(0.06)))
+                    .overlay(Circle().stroke(Color.white.opacity(0.08), lineWidth: 1))
             }
+            .buttonStyle(.plain)
+            .padding(.trailing, 16)
+            .padding(.top, 8)
+            .accessibilityLabel("Einstellungen")
         }
     }
 }

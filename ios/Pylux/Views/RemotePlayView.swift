@@ -25,17 +25,28 @@ struct RemotePlayView: View {
     
     let isLoggedIn: Bool
     let onSignInTapped: () -> Void
+    /// IQ-014 UI: schlichte zentrale Konsolen-Karte (ein Gerät im Mittelpunkt, sonst nichts).
+    var centeredConsole: Bool = false
 
     var body: some View {
         ZStack {
-            if hostStore.displayHosts.isEmpty {
-                emptyStateView
+            if centeredConsole {
+                centeredConsoleView
             } else {
-                hostListView
-            }
+                if hostStore.displayHosts.isEmpty {
+                    emptyStateView
+                } else {
+                    hostListView
+                }
 
-            // FAB - bottom right (matches Android's FloatingActionButton)
-            fabOverlay
+                // FAB - bottom right (matches Android's FloatingActionButton)
+                fabOverlay
+            }
+        }
+        .onAppear {
+            if centeredConsole, hostStore.displayHosts.isEmpty, !hostStore.discoveryActive {
+                hostStore.setDiscoveryActive(true)
+            }
         }
         .sheet(isPresented: $showRegistration) {
             NavigationStack {
@@ -166,6 +177,61 @@ struct RemotePlayView: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 300)
             }
+        }
+    }
+
+    // MARK: - IQ-014 UI: zentrale Konsole (Home)
+
+    @ViewBuilder
+    private var centeredConsoleView: some View {
+        if hostStore.displayHosts.isEmpty {
+            // 0 Konsolen: dezentes Plus -> Suche/Registrierung
+            Button {
+                if hostStore.discoveryActive { showRegistration = true } else { hostStore.setDiscoveryActive(true) }
+            } label: {
+                ZStack {
+                    Circle().fill(Color.white.opacity(0.05)).frame(width: 96, height: 96)
+                    Circle().stroke(Color.white.opacity(0.14), lineWidth: 1).frame(width: 96, height: 96)
+                    Image(systemName: "plus")
+                        .font(.system(size: 32, weight: .light))
+                        .foregroundColor(.white.opacity(0.72))
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Konsole suchen oder hinzufügen")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if hostStore.displayHosts.count == 1 {
+            let host = hostStore.displayHosts[0]
+            PXConsoleCard(
+                host: host,
+                onTap: { hostTriggered(host) },
+                onWakeup: host.isRegistered ? { hostStore.wakeupHost(host) } : nil,
+                onEdit: {
+                    if case .manual(let mh) = host { manualHostToEdit = mh.manualHost }
+                },
+                onDelete: { hostToDelete = host; showDeleteAlert = true }
+            )
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            // Mehrere Konsolen: horizontales Paging, immer genau eine Karte im Mittelpunkt.
+            TabView {
+                ForEach(hostStore.displayHosts) { host in
+                    PXConsoleCard(
+                        host: host,
+                        onTap: { hostTriggered(host) },
+                        onWakeup: host.isRegistered ? { hostStore.wakeupHost(host) } : nil,
+                        onEdit: {
+                            if case .manual(let mh) = host { manualHostToEdit = mh.manualHost }
+                        },
+                        onDelete: { hostToDelete = host; showDeleteAlert = true }
+                    )
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 24)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .automatic))
+            .indexViewStyle(.page(backgroundDisplayMode: .never))
         }
     }
 
@@ -416,4 +482,107 @@ struct RemotePlayView: View {
         )
     }
 
+}
+
+// MARK: - IQ-014 UI: schlichte moderne Konsolen-Karte (Home)
+
+struct PXConsoleCard: View {
+    let host: DisplayHost
+    var onTap: () -> Void = {}
+    var onWakeup: (() -> Void)?
+    var onEdit: (() -> Void)?
+    var onDelete: (() -> Void)?
+
+    private var displayName: String {
+        let n = (host.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !n.isEmpty { return n }
+        return host.isPS5 ? "PlayStation 5" : "PlayStation 4"
+    }
+
+    private var status: (text: String, color: Color) {
+        if case .discovered(let dh) = host {
+            switch dh.discoveredHost.state {
+            case .ready: return ("Bereit", Color(red: 0.30, green: 0.85, blue: 0.45))
+            case .standby: return ("Standby", Color(red: 1.0, green: 0.66, blue: 0.26))
+            default: break
+            }
+        }
+        return host.isRegistered ? ("Registriert", Color(red: 0.30, green: 0.85, blue: 0.45))
+                                 : ("Nicht registriert", Color(red: 1.0, green: 0.66, blue: 0.26))
+    }
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                ZStack {
+                    Circle()
+                        .fill(LinearGradient(colors: [
+                            Color(red: 0.22, green: 0.42, blue: 1.0).opacity(0.34),
+                            Color(red: 0.46, green: 0.30, blue: 0.95).opacity(0.16)
+                        ], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(width: 108, height: 108)
+                    Circle().stroke(Color.white.opacity(0.14), lineWidth: 1).frame(width: 108, height: 108)
+                    Text(host.isPS5 ? "PS5" : "PS4")
+                        .font(.system(size: 30, weight: .heavy, design: .rounded))
+                        .foregroundColor(.white)
+                }
+                .padding(.bottom, 22)
+
+                Text(displayName)
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .padding(.horizontal, 20)
+
+                HStack(spacing: 7) {
+                    Circle().fill(status.color).frame(width: 8, height: 8)
+                    Text(status.text)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundColor(.white.opacity(0.62))
+                }
+                .padding(.top, 10)
+
+                Spacer(minLength: 0)
+
+                HStack(spacing: 6) {
+                    Text("Verbinden")
+                        .font(.system(size: 15, weight: .semibold))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .bold))
+                }
+                .foregroundColor(.white.opacity(0.92))
+                .padding(.horizontal, 22)
+                .padding(.vertical, 12)
+                .background(Capsule().fill(Color.white.opacity(0.13)))
+                .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+                .padding(.bottom, 26)
+            }
+            .frame(maxWidth: 460)
+            .frame(height: 336)
+            .padding(.horizontal, 14)
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: 34, style: .continuous)
+                        .fill(LinearGradient(colors: [Color(white: 0.135), Color(white: 0.062)], startPoint: .top, endPoint: .bottom))
+                    RoundedRectangle(cornerRadius: 34, style: .continuous)
+                        .fill(RadialGradient(colors: [Color(red: 0.25, green: 0.42, blue: 1.0).opacity(0.20), .clear], center: .top, startRadius: 6, endRadius: 330))
+                    RoundedRectangle(cornerRadius: 34, style: .continuous)
+                        .stroke(LinearGradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0.04)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                }
+            )
+            .shadow(color: .black.opacity(0.55), radius: 28, x: 0, y: 16)
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            if host.isRegistered {
+                Button { onWakeup?() } label: { Label("Aufwecken", systemImage: "power") }
+            }
+            if case .manual = host {
+                Button { onEdit?() } label: { Label("Bearbeiten", systemImage: "pencil") }
+                Button(role: .destructive) { onDelete?() } label: { Label("Entfernen", systemImage: "trash") }
+            }
+        }
+    }
 }

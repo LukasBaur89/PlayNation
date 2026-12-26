@@ -261,25 +261,36 @@ final class StreamTouchControlsContainerView: UIView {
 
     // MARK: - Mode (SwiftUI)
 
+    private var hasAppliedMode = false // IQ-014 UI: erster Aufruf muss immer anwenden (Initialzustand = .hidden)
+
     func apply(mode: StreamTouchControlsMode, streamInput: StreamInput) {
-        if self.mode == mode, self.streamInput === streamInput {
+        if hasAppliedMode, self.mode == mode, self.streamInput === streamInput {
             return
         }
+        hasAppliedMode = true
         self.streamInput = streamInput
         self.mode = mode
         switch mode {
         case .hidden:
+            // IQ-014 UI: ausgeblendet = unsichtbares Vollbild-Touchpad. Keine sichtbaren Buttons,
+            // aber Tippen/Wischen auf dem Bildschirm bleibt Touchpad-Input (PS-Menue bedienbar).
             cancelPsOnlyHideTimer()
             psOnlyTapRevealView.isUserInteractionEnabled = false
             psOnlyTapRevealView.passThroughTarget = nil
-            isHidden = true
+            isHidden = false
             resetAll()
-            streamInput.clearTouchOverlayState()
+            touchpad.visualsHidden = true
+            fullChildren.forEach { $0.isHidden = ($0 !== touchpad) }
+            setNeedsLayout()
+            DispatchQueue.main.async { [weak self] in
+                self?.publish()
+            }
         case .full:
             cancelPsOnlyHideTimer()
             psOnlyTapRevealView.isUserInteractionEnabled = false
             psOnlyTapRevealView.passThroughTarget = nil
             isHidden = false
+            touchpad.visualsHidden = false
             fullChildren.forEach { $0.isHidden = false }
             setNeedsLayout()
             DispatchQueue.main.async { [weak self] in
@@ -290,6 +301,7 @@ final class StreamTouchControlsContainerView: UIView {
             psOnlyTapRevealView.isUserInteractionEnabled = false
             psOnlyTapRevealView.passThroughTarget = nil
             isHidden = false
+            touchpad.visualsHidden = false
             fullChildren.forEach { $0.isHidden = ($0 !== touchpad && $0 !== psB) }
             psOnlyPsButtonVisible = true
             psB.isHidden = false
@@ -300,6 +312,7 @@ final class StreamTouchControlsContainerView: UIView {
             }
         case .psOnly:
             isHidden = false
+            touchpad.visualsHidden = false
             resetAll()
             fullChildren.forEach { $0.isHidden = ($0 !== psB) }
             psOnlyPsButtonVisible = true
@@ -336,7 +349,12 @@ final class StreamTouchControlsContainerView: UIView {
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard !isHidden, alpha > 0.01, mode != .hidden else { return nil }
+        guard !isHidden, alpha > 0.01 else { return nil }
+        if mode == .hidden { // IQ-014 UI: nur das unsichtbare Touchpad nimmt Beruehrungen an
+            guard bounds.contains(point) else { return nil }
+            let local = convert(point, to: touchpad)
+            return touchpad.hitTest(local, with: event) ?? touchpad
+        }
         if mode == .psOnly {
             if psOnlyPsButtonVisible {
                 guard psB.point(inside: convert(point, to: psB), with: event) else { return nil }
@@ -374,7 +392,10 @@ final class StreamTouchControlsContainerView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard mode != .hidden else { return }
+        if mode == .hidden { // IQ-014 UI: unsichtbares Touchpad deckt den ganzen Bildschirm ab
+            touchpad.frame = bounds
+            return
+        }
         let w = bounds.width
         let h = bounds.height
         let m = min(w, h)
