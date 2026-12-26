@@ -337,7 +337,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    }\n"
     "    float dd = max(d - p1.z, 0.0);\n"
     "    float2 spx = float2(p0.x * p0.z, -p0.y * p0.w) * dd * mask;\n"
-    "    float zf = clamp(1.0 + p2.x * p2.y * dd, 0.55, 1.9);\n"
+    "    float zf = clamp(1.0 + (p2.x * p2.y + p2.z) * dd, 0.55, 1.9);\n"
     "    float2 uv2 = float2(0.5) + (uv - float2(0.5) - spx / float2(1920.0, 1080.0)) / zf;\n"
     "    uv2 = clamp(uv2, float2(0.0), float2(1.0));\n"
     "    float4 c = src.sample(s, uv2);\n"
@@ -1938,6 +1938,16 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.2f) f = 0.2f; [ud2 setFloat:f forKey:@"px.headDead"];
         } else if ([k isEqualToString:@"headOut"] || [k isEqualToString:@"px.headOut"]) { // IQ-022: Ausgangs-Rampe in s (Default 0.16)
             float f = [v floatValue]; if (f < 0.02f) f = 0.02f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.headOut"];
+        } else if ([k isEqualToString:@"autoParallax"] || [k isEqualToString:@"px.autoParallax"]) { // IQ-023: Bild-only Auto-Parallaxe (synthetische Mikro-Kamerafahrt, KEIN Kopftracking/Kamera)
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.autoParallax"];
+        } else if ([k isEqualToString:@"autoPX"] || [k isEqualToString:@"px.autoPX"]) { // IQ-023: Amplitude in Quellpixeln bei vollem Ausschlag (Default 6)
+            float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 40.0f) f = 40.0f; [ud2 setFloat:f forKey:@"px.autoPX"];
+        } else if ([k isEqualToString:@"autoHz"] || [k isEqualToString:@"px.autoHz"]) { // IQ-023: Frequenz der Auto-Parallaxe in Hz (Default 0.2 = 5 s Periode)
+            float f = [v floatValue]; if (f < 0.02f) f = 0.02f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.autoHz"];
+        } else if ([k isEqualToString:@"autoY"] || [k isEqualToString:@"px.autoY"]) { // IQ-023: vertikaler Anteil 0..1 (Default 0.35)
+            float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.autoY"];
+        } else if ([k isEqualToString:@"depthPop"] || [k isEqualToString:@"px.depthPop"]) { // IQ-023: statischer Perspektiv-Pop (Vordergrund relativ zum Hintergrund vergroessert, 0..0.8, Default 0)
+            float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.8f) f = 0.8f; [ud2 setFloat:f forKey:@"px.depthPop"];
         } else if ([k isEqualToString:@"depthSmooth"] || [k isEqualToString:@"px.depthSmooth"]) { // IQ-020: Tiefen-Temporal-Glaettung 0..0.9 (Default 0.55)
             float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.9f) f = 0.9f;
             [ud2 setFloat:f forKey:@"px.depthSmooth"];
@@ -6778,7 +6788,13 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                          && !magic && tenBit && sw == 1920 && sh == 1080 && _dpExtractPipe && _shadePipe;
             BOOL stereoCfg = ([dpUD integerForKey:@"px.stereoMode"] == 1)
                          && !magic && tenBit && sw == 1920 && sh == 1080 && _dpExtractPipe && _stereoPipe;
-            BOOL engOn = dpCfg || cineCfg || shadeCfg || stereoCfg;
+            BOOL autoCfg = (([dpUD objectForKey:@"px.autoParallax"] ? [dpUD boolForKey:@"px.autoParallax"] : NO)
+                            && ([dpUD objectForKey:@"px.autoPX"] ? [dpUD floatForKey:@"px.autoPX"] : 6.0f) > 0.05f)
+                         && !magic && tenBit && sw == 1920 && sh == 1080 && _dpExtractPipe && _dpWarpPipe;
+            BOOL popCfg = (([dpUD objectForKey:@"px.depthPop"] ? [dpUD floatForKey:@"px.depthPop"] : 0.0f) > 0.005f)
+                         && !magic && tenBit && sw == 1920 && sh == 1080 && _dpExtractPipe && _dpWarpPipe;
+            BOOL warpCfg = dpCfg || autoCfg || popCfg;
+            BOOL engOn = warpCfg || cineCfg || shadeCfg || stereoCfg;
             if (engOn != _dpActiveLast) { _dpActiveLast = engOn; PXDepthParallaxSetActive(engOn ? 1 : 0); }
             if (dpCfg != _dpTrackLast) { _dpTrackLast = dpCfg; PXDepthParallaxSetTracking(dpCfg ? 1 : 0); }
             atomic_store(&g_cineOn, cineCfg ? 1 : 0);
@@ -6787,7 +6803,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             if (engOn) {
                 CFAbsoluteTime dpNow = CACurrentMediaTime();
                 if (!_dpDepthCopy) _dpDepthCopy = (uint16_t *)calloc((size_t)PX_DP_W * (size_t)PX_DP_H, sizeof(uint16_t));
-                if (dpCfg && (!_dpOutTex || _dpOutW != (NSUInteger)sw || _dpOutH != (NSUInteger)sh || _dpOutFmt != srcTex.pixelFormat)) {
+                if (warpCfg && (!_dpOutTex || _dpOutW != (NSUInteger)sw || _dpOutH != (NSUInteger)sh || _dpOutFmt != srcTex.pixelFormat)) {
                     MTLTextureDescriptor *dod = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:srcTex.pixelFormat width:(NSUInteger)sw height:(NSUInteger)sh mipmapped:NO];
                     dod.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; dod.storageMode = MTLStorageModePrivate;
                     _dpOutTex = [_device newTextureWithDescriptor:dod];
@@ -6885,10 +6901,17 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     srcTex = _cineOutTex;
                     atomic_fetch_add(&g_cineN, 1);
                 }
-                // 2b) IQ-015 Head-Warp (nur wenn Parallaxe an und Kopf-Offset != 0)
-                if (dpCfg) {
+                // 2b) IQ-015 Head-Warp + IQ-023 Auto-Parallax/Pop (Bild-only, ohne Kopf/Tracking)
+                if (warpCfg) {
                     if ([dpUD boolForKey:@"px.depthSim"]) { dpHX = [dpUD floatForKey:@"px.depthSimX"]; dpHY = [dpUD floatForKey:@"px.depthSimY"]; }
                     float dpStr = [dpUD objectForKey:@"px.depthStrength"] ? [dpUD floatForKey:@"px.depthStrength"] : 12.0f; if (dpStr < 0.0f) dpStr = 0.0f; if (dpStr > 40.0f) dpStr = 40.0f;
+                    if (!dpCfg) { // IQ-023: synthetische Mikro-Kamerafahrt (Lissajous) - kein Kamera-/Kopftracking aktiv
+                        dpStr = [dpUD objectForKey:@"px.autoPX"] ? [dpUD floatForKey:@"px.autoPX"] : 6.0f; if (dpStr < 0.0f) dpStr = 0.0f; if (dpStr > 40.0f) dpStr = 40.0f;
+                        float aHz = [dpUD objectForKey:@"px.autoHz"] ? [dpUD floatForKey:@"px.autoHz"] : 0.2f; if (aHz < 0.02f) aHz = 0.02f; if (aHz > 2.0f) aHz = 2.0f;
+                        float aY = [dpUD objectForKey:@"px.autoY"] ? [dpUD floatForKey:@"px.autoY"] : 0.35f; if (aY < 0.0f) aY = 0.0f; if (aY > 1.0f) aY = 1.0f;
+                        float ph = (float)(dpNow * 2.0 * 3.14159265358979 * (double)aHz);
+                        dpHX = sinf(ph); dpHY = sinf(ph * 0.5f + 1.2f) * aY;
+                    }
                     float dpGamma = [dpUD objectForKey:@"px.depthGamma"] ? [dpUD floatForKey:@"px.depthGamma"] : 1.0f; if (dpGamma < 0.25f) dpGamma = 0.25f; if (dpGamma > 4.0f) dpGamma = 4.0f;
                     float dpPivot = [dpUD objectForKey:@"px.depthPivot"] ? [dpUD floatForKey:@"px.depthPivot"] : 0.0f; if (dpPivot < 0.0f) dpPivot = 0.0f; if (dpPivot > 0.9f) dpPivot = 0.9f;
                     float dpHud = ([dpUD objectForKey:@"px.depthHudMask"] ? [dpUD boolForKey:@"px.depthHudMask"] : YES) ? 1.0f : 0.0f;
@@ -6896,12 +6919,14 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     atomic_store(&g_dpHeadXm, (int)lrintf(dpHXc * 1000.0f));
                     atomic_store(&g_dpHeadYm, (int)lrintf(dpHYc * 1000.0f));
                     atomic_store(&g_dpShiftPxMilli, (int)lrintf(dpStr * fmaxf(fabsf(dpHXc), fabsf(dpHYc)) * 1000.0f));
-                    if (_dpOutTex && depthReady && dpStr > 0.01f && (fabsf(dpHX) + fabsf(dpHY)) > 0.0005f) {
+                    float dpPop = [dpUD objectForKey:@"px.depthPop"] ? [dpUD floatForKey:@"px.depthPop"] : 0.0f; if (dpPop < 0.0f) dpPop = 0.0f; if (dpPop > 0.8f) dpPop = 0.8f;
+                    BOOL dpMove = (dpStr > 0.01f) && ((fabsf(dpHX) + fabsf(dpHY)) > 0.0005f);
+                    if (_dpOutTex && depthReady && (dpMove || dpPop > 0.005f)) {
                         float dpP0[4] = { dpHXc, dpHYc, dpStr, dpStr };
                         float dpEdge = ([dpUD objectForKey:@"px.depthEdge"] ? [dpUD boolForKey:@"px.depthEdge"] : NO) ? 1.0f : 0.0f; // IQ-022: Default AUS (verursachte Flimmern)
                     float dpP1[4] = { dpGamma, dpHud, dpPivot, dpEdge };
                     float dpDolly = [dpUD objectForKey:@"px.depthDolly"] ? [dpUD floatForKey:@"px.depthDolly"] : 0.0f;
-                    float dpP2[4] = { dpDolly, fmaxf(-1.0f, fminf(1.0f, dpHZ)), 0.0f, 0.0f };
+                    float dpP2[4] = { dpDolly, (dpCfg ? fmaxf(-1.0f, fminf(1.0f, dpHZ)) : 0.0f), dpPop, 0.0f };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcTex atIndex:0];
                         [enc setTexture:_dpDepthTex atIndex:1];
