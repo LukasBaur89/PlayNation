@@ -6646,8 +6646,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 float dpHXc = fmaxf(-1.0f, fminf(1.0f, dpHX)), dpHYc = fmaxf(-1.0f, fminf(1.0f, dpHY));
                 atomic_store(&g_dpHave, dpHave ? 1 : 0); atomic_store(&g_dpTrk, (int)dpTrk);
                 atomic_store(&g_dpHeadXm, (int)lrintf(dpHXc * 1000.0f));
-                atomic_store(&g_dpHeadYm, (int)lrintf(dPHYc * 1000.0f));
-                atomic_store(&g_dpShiftPxMilli, (int)lrintf(dpStr * fmaxf(fabsf(dpHXc), fabsf(dPHYc)) * 1000.0f));
+                atomic_store(&g_dpHeadYm, (int)lrintf(dpHYc * 1000.0f));
+                atomic_store(&g_dpShiftPxMilli, (int)lrintf(dpStr * fmaxf(fabsf(dpHXc), fabsf(dpHYc)) * 1000.0f));
                 if (_dpOutTex && _dpDepthTex && dpHave && dpW == PX_DP_W && dpH == PX_DP_H && dpStr > 0.01f && (fabsf(dpHX) + fabsf(dpHY)) > 0.0005f) {
                     if (dpCopied) [_dpDepthTex replaceRegion:MTLRegionMake2D(0, 0, PX_DP_W, PX_DP_H) mipmapLevel:0 withBytes:_dpDepthCopy bytesPerRow:PX_DP_W * 2];
                     float dpP0[4] = { dpHXc, dpHYc, dpStr, dpStr };
