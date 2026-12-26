@@ -311,6 +311,17 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
     "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
     "    float d = clamp(depth.sample(s, uv).r, 0.0, 1.0);\n"
+    "    if (p1.w > 0.5) {\n"
+    "        float2 tx = float2(1.0 / 518.0, 1.0 / 392.0) * 2.5;\n"
+    "        float da = depth.sample(s, clamp(uv + float2(-tx.x, -tx.y), float2(0.0), float2(1.0))).r;\n"
+    "        float db = depth.sample(s, clamp(uv + float2(tx.x, -tx.y), float2(0.0), float2(1.0))).r;\n"
+    "        float dc = depth.sample(s, clamp(uv + float2(-tx.x, tx.y), float2(0.0), float2(1.0))).r;\n"
+    "        float dd = depth.sample(s, clamp(uv + float2(tx.x, tx.y), float2(0.0), float2(1.0))).r;\n"
+    "        float lo = min(min(da, db), min(dc, dd));\n"
+    "        float hi = max(max(da, db), max(dc, dd));\n"
+    "        float rng = hi - lo;\n"
+    "        if (rng > 0.04) { d = clamp((d - lo) / rng, 0.0, 1.0); }\n"
+    "    }\n"
     "    d = pow(d, max(p1.x, 0.05));\n"
     "    float mask = 1.0;\n"
     "    if (p1.y > 0.5) {\n"
@@ -1848,6 +1859,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:[v floatValue] forKey:@"px.headFlipY"];
         } else if ([k isEqualToString:@"headSwap"] || [k isEqualToString:@"px.headSwap"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.headSwap"];
+        } else if ([k isEqualToString:@"depthEdge"] || [k isEqualToString:@"px.depthEdge"]) { // IQ-019: Tiefenkanten-Schaerfung fuer knackige Objekt-Silhouetten (Default an)
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.depthEdge"];
         } else if ([k isEqualToString:@"depthCine"] || [k isEqualToString:@"px.depthCine"]) { // IQ-018: Depth-Cinematic (DOF + Haze, Default aus)
             [ud2 setBool:([v intValue] != 0) forKey:@"px.depthCine"];
         } else if ([k isEqualToString:@"depthCineFocus"] || [k isEqualToString:@"px.depthCineFocus"]) {
@@ -6753,7 +6766,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     atomic_store(&g_dpShiftPxMilli, (int)lrintf(dpStr * fmaxf(fabsf(dpHXc), fabsf(dpHYc)) * 1000.0f));
                     if (_dpOutTex && depthReady && dpStr > 0.01f && (fabsf(dpHX) + fabsf(dpHY)) > 0.0005f) {
                         float dpP0[4] = { dpHXc, dpHYc, dpStr, dpStr };
-                        float dpP1[4] = { dpGamma, dpHud, dpPivot, 0.0f };
+                        float dpEdge = ([dpUD objectForKey:@"px.depthEdge"] ? [dpUD boolForKey:@"px.depthEdge"] : YES) ? 1.0f : 0.0f;
+                    float dpP1[4] = { dpGamma, dpHud, dpPivot, dpEdge };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcTex atIndex:0];
                         [enc setTexture:_dpDepthTex atIndex:1];
