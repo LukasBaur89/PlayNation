@@ -39,6 +39,8 @@ final class StreamTouchControlsContainerView: UIView {
     /// IQ-014 UI: im .hidden-Modus ist das unsichtbare Touchpad nur aktiv, waehrend das PS5-Menue offen ist
     /// (umgeschaltet durch PS-Taste, damit Tippen im Spiel nicht ungewollt das Spiel-Menue oeffnet).
     private var hiddenTouchpadActive = false
+    /// IQ-014 UI: expliziter Touchpad-Schalter in der eingeblendeten Bedienung (nur .hidden-Modus).
+    private let hiddenTpToggle = UIButton(type: .system)
 
     /// PS-only / touchpad-only: after 5s hide PS; tap outside the touchpad (or anywhere in PS-only) to show PS again.
     private static let psMinimalChromeAutoHideDelay: TimeInterval = 5
@@ -120,6 +122,18 @@ final class StreamTouchControlsContainerView: UIView {
         tap.cancelsTouchesInView = true
         psOnlyTapRevealView.addGestureRecognizer(tap)
 
+        // IQ-014 UI: kleiner Touchpad-Schalter neben dem PS-Button (nur .hidden-Modus, nach Tippen sichtbar).
+        hiddenTpToggle.isHidden = true
+        hiddenTpToggle.setImage(UIImage(systemName: "hand.tap.fill"), for: .normal)
+        hiddenTpToggle.tintColor = .white
+        hiddenTpToggle.backgroundColor = UIColor(white: 0.10, alpha: 0.55)
+        hiddenTpToggle.layer.cornerRadius = 22
+        hiddenTpToggle.layer.borderWidth = 1
+        hiddenTpToggle.layer.borderColor = UIColor(white: 1.0, alpha: 0.28).cgColor
+        hiddenTpToggle.addTarget(self, action: #selector(hiddenTpToggleTapped), for: .touchUpInside)
+        hiddenTpToggle.accessibilityLabel = "Touchpad"
+        addSubview(hiddenTpToggle)
+
         touchpad.onChange = { [weak self] in self?.publish() }
         touchpad.onTouchDown = { [weak self] in self?.psRevealFromHiddenTouch() } // IQ-014 UI
         touchpad.hapticLight = { [weak self] in self?.playLightHaptic() }
@@ -131,35 +145,50 @@ final class StreamTouchControlsContainerView: UIView {
         wireSticks()
         wireDpad()
         wireTriggers()
-        // PS-Taste in der Stream-Leiste (StreamView.psButton) schaltet den gleichen Modus um.
-        NotificationCenter.default.addObserver(self, selector: #selector(pxHiddenPsToggleNote), name: Notification.Name("pxHiddenPsToggle"), object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     deinit {
         cancelPsOnlyHideTimer()
-        NotificationCenter.default.removeObserver(self)
     }
 
-    @objc private func pxHiddenPsToggleNote() { toggleHiddenTouchpadForPsMenu() }
-
-    /// IQ-014 UI: PS gedrueckt -> PS5-Menue offen (Touchpad fuer Tippen aktiv) / PS erneut -> zurueck ins Spiel.
-    private func toggleHiddenTouchpadForPsMenu() {
+    /// IQ-014 UI: expliziter Touchpad-Schalter (ChatGPT Runde 64: kein Auto-Toggle per PS-Druck).
+    @objc private func hiddenTpToggleTapped() {
         guard mode == .hidden else { return }
         hiddenTouchpadActive.toggle()
+        applyHiddenTpState()
+        if !psOnlyPsButtonVisible {
+            psOnlyPsButtonVisible = true
+            psB.isHidden = false
+            hiddenTpToggle.isHidden = false
+            setNeedsLayout()
+        }
+        schedulePsOnlyPsButtonHide()
+    }
+
+    private func applyHiddenTpState() {
         touchpad.isUserInteractionEnabled = hiddenTouchpadActive
-        psOnlyTapRevealView.isUserInteractionEnabled = !hiddenTouchpadActive
+        touchpad.visualsHidden = true
         psOnlyTapRevealView.passThroughTarget = nil
+        psOnlyTapRevealView.isUserInteractionEnabled = true
+        hiddenTpToggle.backgroundColor = hiddenTouchpadActive
+            ? UIColor(red: 0.12, green: 0.42, blue: 0.92, alpha: 0.85)
+            : UIColor(white: 0.10, alpha: 0.55)
+        hiddenTpToggle.layer.borderColor = (hiddenTouchpadActive
+            ? UIColor(white: 1.0, alpha: 0.75)
+            : UIColor(white: 1.0, alpha: 0.28)).cgColor
         setNeedsLayout()
     }
 
-    /// IQ-014 UI: Tippen im ausgeblendeten Modus (bei aktivem Touchpad) blendet den PS-Button kurz ein.
+    /// IQ-014 UI: Tippen im ausgeblendeten Modus (bei aktivem Touchpad) blendet PS-Button + Schalter kurz ein.
     private func psRevealFromHiddenTouch() {
         guard mode == .hidden else { return }
         if !psOnlyPsButtonVisible {
             psOnlyPsButtonVisible = true
             psB.isHidden = false
+            hiddenTpToggle.isHidden = false
+            bringSubviewToFront(hiddenTpToggle)
             bringSubviewToFront(psB)
             setNeedsLayout()
         }
@@ -186,9 +215,15 @@ final class StreamTouchControlsContainerView: UIView {
         guard mode == .psOnly || mode == .touchpadOnly || mode == .hidden else { return }
         psOnlyPsButtonVisible = false
         psB.isHidden = true
-        // IQ-014 UI: in .hidden ist die Tap-Reveal-Flaeche wieder aktiv (kein Touchpad-Pass an das Spiel).
+        hiddenTpToggle.isHidden = true
+        // IQ-014 UI: in .hidden ist die Tap-Reveal-Flaeche aktiv (kein Touchpad-Pass an das Spiel).
         psOnlyTapRevealView.passThroughTarget = (mode == .touchpadOnly) ? touchpad : nil
         psOnlyTapRevealView.isUserInteractionEnabled = true
+        if mode == .hidden {
+            // Touchpad-Zustand bleibt beim Auto-Hide erhalten; Schalter ist dann nur unsichtbar.
+            touchpad.isUserInteractionEnabled = hiddenTouchpadActive
+            psOnlyTapRevealView.isUserInteractionEnabled = !hiddenTouchpadActive
+        }
         setNeedsLayout()
     }
 
@@ -277,7 +312,6 @@ final class StreamTouchControlsContainerView: UIView {
             if down {
                 self.controlsState.buttons |= psBit
                 self.onPSButtonPressed?()
-                self.toggleHiddenTouchpadForPsMenu() // IQ-014 UI: PS-Menue auf/zu (nur .hidden)
             } else {
                 self.controlsState.buttons &= ~psBit
             }
@@ -316,9 +350,11 @@ final class StreamTouchControlsContainerView: UIView {
             psOnlyPsButtonVisible = false
             psB.isHidden = true
             psB.isUserInteractionEnabled = true
+            hiddenTpToggle.isHidden = true
             fullChildren.forEach { $0.isHidden = ($0 !== touchpad) }
             psOnlyTapRevealView.passThroughTarget = nil
             psOnlyTapRevealView.isUserInteractionEnabled = true
+            applyHiddenTpState()
             setNeedsLayout()
             DispatchQueue.main.async { [weak self] in
                 self?.publish()
@@ -328,6 +364,7 @@ final class StreamTouchControlsContainerView: UIView {
             psOnlyTapRevealView.isUserInteractionEnabled = false
             psOnlyTapRevealView.passThroughTarget = nil
             isHidden = false
+            hiddenTpToggle.isHidden = true
             touchpad.visualsHidden = false
             touchpad.isUserInteractionEnabled = true
             fullChildren.forEach { $0.isHidden = false }
@@ -396,6 +433,10 @@ final class StreamTouchControlsContainerView: UIView {
             if psOnlyPsButtonVisible && !psB.isHidden {
                 let localP = convert(point, to: psB)
                 if psB.point(inside: localP, with: event) { return psB.hitTest(localP, with: event) ?? psB }
+                if !hiddenTpToggle.isHidden {
+                    let localT = convert(point, to: hiddenTpToggle)
+                    if hiddenTpToggle.point(inside: localT, with: event) { return hiddenTpToggle.hitTest(localT, with: event) ?? hiddenTpToggle }
+                }
             }
             if hiddenTouchpadActive && touchpad.isUserInteractionEnabled {
                 let local = convert(point, to: touchpad)
@@ -449,7 +490,15 @@ final class StreamTouchControlsContainerView: UIView {
             psOnlyTapRevealView.frame = bounds
             let pss: CGFloat = 48 * s
             psB.frame = CGRect(x: (w - pss) / 2, y: h - pss - safeAreaInsets.bottom, width: pss, height: pss)
-            if psOnlyPsButtonVisible { bringSubviewToFront(psB) } else { bringSubviewToFront(psOnlyTapRevealView) }
+            let tps: CGFloat = 42 * s
+            hiddenTpToggle.frame = CGRect(x: psB.frame.minX - 14 - tps, y: psB.frame.midY - tps / 2, width: tps, height: tps)
+            hiddenTpToggle.layer.cornerRadius = tps / 2
+            if psOnlyPsButtonVisible {
+                bringSubviewToFront(hiddenTpToggle)
+                bringSubviewToFront(psB)
+            } else {
+                bringSubviewToFront(psOnlyTapRevealView)
+            }
             return
         }
         let w = bounds.width
