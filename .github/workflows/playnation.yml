@@ -7,6 +7,10 @@ on:
         description: "Build number"
         required: false
         default: "5000"
+      runner:
+        description: "Runner label (leer = macos-15-intel)"
+        required: false
+        default: "macos-15-intel"
 
 permissions:
   contents: write
@@ -54,7 +58,7 @@ jobs:
 
   build:
     if: github.event.inputs.build_num != 'probe' && github.event.inputs.build_num != 'spatialexport' && github.event.inputs.build_num != 'iq014tests'
-    runs-on: macos-15-intel
+    runs-on: ${{ github.event.inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 120
     steps:
       - name: Checkout
