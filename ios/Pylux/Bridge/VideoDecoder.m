@@ -1859,6 +1859,9 @@ static void PXApplyLiveParams(void) {
             [ud2 setFloat:[v floatValue] forKey:@"px.headFlipY"];
         } else if ([k isEqualToString:@"headSwap"] || [k isEqualToString:@"px.headSwap"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.headSwap"];
+        } else if ([k isEqualToString:@"depthSmooth"] || [k isEqualToString:@"px.depthSmooth"]) { // IQ-020: Tiefen-Temporal-Glaettung 0..0.9 (Default 0.55)
+            float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.9f) f = 0.9f;
+            [ud2 setFloat:f forKey:@"px.depthSmooth"];
         } else if ([k isEqualToString:@"depthEdge"] || [k isEqualToString:@"px.depthEdge"]) { // IQ-019: Tiefenkanten-Schaerfung fuer knackige Objekt-Silhouetten (Default an)
             [ud2 setBool:([v intValue] != 0) forKey:@"px.depthEdge"];
         } else if ([k isEqualToString:@"depthCine"] || [k isEqualToString:@"px.depthCine"]) { // IQ-018: Depth-Cinematic (DOF + Haze, Default aus)

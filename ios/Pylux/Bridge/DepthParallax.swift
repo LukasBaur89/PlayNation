@@ -35,6 +35,9 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
     private var normScratch: [Float] = []
     private var sortScratch: [Float] = []
     private var depthPrev: [Float] = []
+    private var loEma: Float = 0
+    private var hiEma: Float = 0
+    private var depthEmaOK = false
 
     // MARK: - Gemeinsamer Zustand (lock)
     private let lock = NSLock()
@@ -272,7 +275,7 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         // dt aus Kamera-Takt (ca. 15-22 Hz), robust begrenzt
         var dt: Float = 0.055
         if prevT > 0 { dt = Float(max(0.02, min(0.12, now - prevT))) }
-        let aFast = 1.0 - expf(-dt / 0.06)   // ~60 ms Glaettung
+        let aFast = 1.0 - expf(-dt / 0.14)   // ~140 ms Glaettung (ruhiger gegen Vision-Box-Jitter)
         fastX += (rx - fastX) * aFast
         fastY += (ry - fastY) * aFast
         let aSlow = 1.0 - expf(-dt / 6.0)    // Drift-Baseline ~6 s (Ruheposition = kein Effekt)
@@ -290,8 +293,13 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         fastSize += (size - fastSize) * aFast
         centerSize += (size - centerSize) * aSlow
         let z = tanhf((fastSize - centerSize) / max(0.02 * max(centerSize, 0.08), 0.004))
-        headX = max(-1.0, min(1.0, hx))
-        headY = max(-1.0, min(1.0, hy))
+        // IQ-020: Totzone/Hysterese gegen Mikro-Jitter der Gesichtsbox -> kein Flimmern im Stand
+        let dead: Float = 0.006
+        let aOut = min(1.0, dt / 0.16)
+        let candX = max(-1.0, min(1.0, hx))
+        let candY = max(-1.0, min(1.0, hy))
+        if fabsf(candX - headX) > dead { headX += (candX - headX) * aOut }
+        if fabsf(candY - headY) > dead { headY += (candY - headY) * aOut }
         headZ = max(-1.0, min(1.0, z))
         trkState = 2
         facesSeen &+= 1
@@ -453,10 +461,20 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         // Perzentil-Normalisierung (2% / 98%): 0 = fern, 1 = nah (Depth Anything: groesser = naeher)
         for i in 0..<kDPCount { sortScratch[i] = normScratch[i] }
         sortScratch.sort()
-        let lo = sortScratch[Int(Double(kDPCount) * 0.02)]
-        let hi = sortScratch[Int(Double(kDPCount) * 0.98)]
+        let loRaw = sortScratch[Int(Double(kDPCount) * 0.02)]
+        let hiRaw = sortScratch[Int(Double(kDPCount) * 0.98)]
+        // IQ-020: Percentil-Grenzen zeitlich glaetten (kein globales Atmen der Tiefenskala)
+        let lo: Float
+        let hi: Float
+        if depthEmaOK {
+            let l2 = loEma + (loRaw - loEma) * 0.25
+            let h2 = hiEma + (hiRaw - hiEma) * 0.25
+            loEma = l2; hiEma = h2; lo = l2; hi = h2
+        } else {
+            lo = loRaw; hi = hiRaw; loEma = loRaw; hiEma = hiRaw; depthEmaOK = true
+        }
         let invert = UserDefaults.standard.bool(forKey: "px.depthInvert")
-        let smooth: Float = UserDefaults.standard.object(forKey: "px.depthSmooth") != nil ? max(0.0, min(0.8, UserDefaults.standard.float(forKey: "px.depthSmooth"))) : 0.35
+        let smooth: Float = UserDefaults.standard.object(forKey: "px.depthSmooth") != nil ? max(0.0, min(0.8, UserDefaults.standard.float(forKey: "px.depthSmooth"))) : 0.55
         let range = hi - lo
         var outHalf = [Float16](repeating: 0, count: kDPCount)
         lock.lock()
