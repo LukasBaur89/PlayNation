@@ -604,7 +604,7 @@ kernel void px_dp_tdp_prop(texture2d<float, access::sample> depthPrev [[texture(
             prop = clamp(depthPrev.sample(s, uv2).r, 0.0, 1.0);
             float rawCf = clamp(rawConfTex.sample(s, uv).g, 0.0, 1.0);
             float cfProd = clamp(confTex.sample(s, uv).r, 0.0, 1.0);
-            float mag = length(f259);
+            float mag = length(fD) * 0.5;
             float yc = clamp(lumaCur.sample(s, uv).r, 0.0, 1.0);
             float2 luvPrev = clamp(uv2, float2(0.0), float2(1.0));
             float yp = clamp(lumaPrev.sample(s, luvPrev).r, 0.0, 1.0);

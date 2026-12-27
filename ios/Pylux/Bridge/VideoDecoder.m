@@ -952,7 +952,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "            prop = clamp(depthPrev.sample(s, uv2).r, 0.0, 1.0);\n"
     "            float rawCf = clamp(rawConfTex.sample(s, uv).g, 0.0, 1.0);\n"
     "            float cfProd = clamp(confTex.sample(s, uv).r, 0.0, 1.0);\n"
-    "            float mag = length(f259);\n"
+    "            float mag = length(fD) * 0.5;\n"
     "            float yc = clamp(lumaCur.sample(s, uv).r, 0.0, 1.0);\n"
     "            float2 luvPrev = clamp(uv2, float2(0.0), float2(1.0));\n"
     "            float yp = clamp(lumaPrev.sample(s, luvPrev).r, 0.0, 1.0);\n"
