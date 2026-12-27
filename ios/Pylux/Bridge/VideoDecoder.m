@@ -313,6 +313,7 @@ static float *g_tdpAlignPtr = NULL; // [a, b, valid, count]
 static _Atomic uint64_t g_mpxN = 0, g_mpxOn = 0; // IQ-043 MPX
 static _Atomic int g_mpxValid = 0;
 static _Atomic int g_tdpFlowSrc = 0; static _Atomic uint64_t g_tdpSkipMask = 0;
+static _Atomic int g_mpxDebug = 0; static float g_mpxNNear = 0, g_mpxNFar = 0, g_mpxMeanDepth = 0, g_mpxQ33 = 0, g_mpxQ67 = 0, g_mpxQGap = 0, g_mpxMeanConf = 0, g_mpxStaticFlow = 0; static float g_mpxGmvX = 0, g_mpxGmvY = 0, g_mpxPanAct = 0;
 static float g_mpxShiftPx = 0.0f, g_mpxPanPx = 0.0f, g_mpxRelPx = 0.0f;
 static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     float inferEma = 0.0f, inferLast = 0.0f, loadMs = -1.0f; int32_t infN = 0, errN = 0, mstate = 0; uint32_t outFmt = 0; int32_t facesN = 0;
@@ -341,6 +342,9 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"tdpFlowSrc": @(atomic_load(&g_tdpFlowSrc)), @"tdpSkip": @(atomic_load(&g_tdpSkipMask)),
              @"tdpAlignA": @((double)tA), @"tdpAlignB": @((double)tB), @"tdpAlignValid": @((double)tV), @"tdpAlignCount": @((double)tN),
              @"mpxOn": @(atomic_load(&g_mpxOn)), @"mpxFrames": @(atomic_load(&g_mpxN)), @"mpxValid": @(atomic_load(&g_mpxValid)),
+             @"mpxDebug": @(atomic_load(&g_mpxDebug)), @"mpxNNear": @((double)g_mpxNNear), @"mpxNFar": @((double)g_mpxNFar), @"mpxMeanDepth": @((double)g_mpxMeanDepth),
+             @"mpxQ33": @((double)g_mpxQ33), @"mpxQ67": @((double)g_mpxQ67), @"mpxQGap": @((double)g_mpxQGap), @"mpxMeanConf": @((double)g_mpxMeanConf),
+             @"mpxStaticFlow": @((double)g_mpxStaticFlow), @"mpxGmvX": @((double)g_mpxGmvX), @"mpxGmvY": @((double)g_mpxGmvY), @"mpxPanAct": @((double)g_mpxPanAct),
              @"mpxShiftPx": @((double)g_mpxShiftPx), @"mpxPanPx": @((double)g_mpxPanPx), @"mpxRelPx": @((double)g_mpxRelPx),
              @"inferN": @(infN), @"errN": @(errN), @"inferMsEma": @((double)inferEma), @"inferMsLast": @((double)inferLast),
              @"model": @(mstate), @"loadMs": @((double)loadMs), @"fmt": @(outFmt)};
@@ -560,102 +564,74 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    if (gid.x >= 1u || gid.y >= 1u) return;\n"
     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
     "    float minConf = p.x; float minPan = p.y; float maxPan = p.z; float maxExtra = p.w;\n"
-    "    float gain = p2.x; float minRel = p2.y;\n"
+    "    float gain = p2.x; float minRel = p2.y; float gmvX = p2.z; float gmvY = p2.w;\n"
     "    float cut = cutTex.read(uint2(0u, 0u)).r; float blk = blackTex.read(uint2(0u, 0u)).r;\n"
     "    int hm = int(hudMask.x + 0.5);\n"
-    "    float sumN = 0.0; float sumF = 0.0; int nN = 0; int nF = 0;\n"
+    "    float histD[16]; for (int i = 0; i < 16; ++i) histD[i] = 0.0;\n"
+    "    float histF[64]; for (int i = 0; i < 64; ++i) histF[i] = 0.0;\n"
+    "    float sumD = 0.0; float sumConf = 0.0; float cntAll = 0.0; float cntConf = 0.0;\n"
     "    if (!(cut > 0.5) && !(blk > 0.5)) {\n"
     "        for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {\n"
     "            float2 uv = float2((float(x) + 0.5) / 33.0, (float(y) + 0.5) / 25.0);\n"
     "            bool hud = false;\n"
     "            for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { hud = true; break; } } }\n"
     "            if (hud) continue;\n"
+    "            float d = depthTex.sample(s, uv).r;\n"
+    "            if (!isfinite(d)) continue;\n"
+    "            d = clamp(d, 0.0, 1.0);\n"
     "            float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);\n"
-    "            if (cf < minConf) continue;\n"
-    "            float d = clamp(depthTex.sample(s, uv).r, 0.0, 1.0);\n"
-    "            float2 f = flowTex.sample(s, uv).rg;\n"
-    "            if (d >= 0.65) { sumN += f.x; nN += 1; }\n"
-    "            else if (d <= 0.35) { sumF += f.x; nF += 1; }\n"
+    "            float fx = flowTex.sample(s, uv).rg.x;\n"
+    "            int binD = clamp(int(d * 16.0), 0, 15); histD[binD] += 1.0;\n"
+    "            sumD += d; sumConf += cf; cntAll += 1.0;\n"
+    "            if (cf >= minConf) {\n"
+    "                cntConf += 1.0;\n"
+    "                int binF = clamp(int((fx + 8.0) * 4.0), 0, 63); histF[binF] += 1.0;\n"
+    "            }\n"
     "        } }\n"
     "    }\n"
-    "    float valid = 0.0; float shiftPx = 0.0; float panPx = 0.0; float relPx = 0.0;\n"
-    "    if (nN >= 8 && nF >= 8) {\n"
+    "    float q33 = 0.0; float q67 = 0.0;\n"
+    "    if (cntAll > 0.0) {\n"
+    "        float t33 = cntAll * 0.33; float t67 = cntAll * 0.67; float acc = 0.0; bool g33 = false; bool g67 = false;\n"
+    "        for (int i = 0; i < 16; ++i) { acc += histD[i]; float center = (float(i) + 0.5) / 16.0; if (!g33 && acc >= t33) { q33 = center; g33 = true; } if (!g67 && acc >= t67) { q67 = center; g67 = true; } }\n"
+    "    }\n"
+    "    float staticMedian = 0.0;\n"
+    "    if (cntConf > 0.0) {\n"
+    "        float t50 = cntConf * 0.5; float acc = 0.0;\n"
+    "        for (int i = 0; i < 64; ++i) { acc += histF[i]; if (acc >= t50) { staticMedian = (float(i) + 0.5) / 4.0 - 8.0; break; } }\n"
+    "    }\n"
+    "    float meanDepth = cntAll > 0.0 ? sumD / cntAll : 0.0;\n"
+    "    float meanConf = cntAll > 0.0 ? sumConf / cntAll : 0.0;\n"
+    "    float qGap = q67 - q33;\n"
+    "    float sumN = 0.0; float sumF = 0.0; int nN = 0; int nF = 0; int nNPre = 0; int nFPre = 0;\n"
+    "    if (!(cut > 0.5) && !(blk > 0.5) && cntAll > 0.0) {\n"
+    "        for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {\n"
+    "            float2 uv = float2((float(x) + 0.5) / 33.0, (float(y) + 0.5) / 25.0);\n"
+    "            bool hud = false;\n"
+    "            for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { hud = true; break; } } }\n"
+    "            if (hud) continue;\n"
+    "            float d = depthTex.sample(s, uv).r; if (!isfinite(d)) continue; d = clamp(d, 0.0, 1.0);\n"
+    "            float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);\n"
+    "            float fx = flowTex.sample(s, uv).rg.x;\n"
+    "            if (d <= q33) { nFPre += 1; if (cf >= minConf) { sumF += fx; nF += 1; } }\n"
+    "            if (d >= q67) { nNPre += 1; if (cf >= minConf) { sumN += fx; nN += 1; } }\n"
+    "        } }\n"
+    "    }\n"
+    "    float toSrc = 1920.0 / 259.0;\n"
+    "    float panPx = fabs(staticMedian) * toSrc;\n"
+    "    float panAct = clamp((panPx - minPan) / max(maxPan - minPan, 1e-3), 0.0, 1.0);\n"
+    "    float valid = 0.0; float shiftPx = 0.0; float relPx = 0.0;\n"
+    "    if (qGap >= 0.05 && nN >= 8 && nF >= 8 && panAct > 0.0) {\n"
     "        float fN = sumN / float(nN); float fF = sumF / float(nF);\n"
-    "        float fRel = fN - fF;\n"
-    "        float toSrc = 1920.0 / 259.0;\n"
-    "        panPx = fabs(fF) * toSrc; relPx = fRel * toSrc;\n"
-    "        float panAct = clamp((panPx - minPan) / max(maxPan - minPan, 1e-3), 0.0, 1.0);\n"
-    "        if (panAct > 0.0 && fabs(relPx) >= minRel) {\n"
+    "        float fRel = fN - fF; relPx = fRel * toSrc;\n"
+    "        if (fabs(relPx) >= minRel) {\n"
     "            float dir = (fRel < 0.0) ? 1.0 : -1.0;\n"
     "            shiftPx = clamp(dir * gain * fabs(relPx) * panAct, -maxExtra, maxExtra);\n"
     "            valid = 1.0;\n"
     "        }\n"
     "    }\n"
     "    outP[0] = valid; outP[1] = shiftPx; outP[2] = panPx; outP[3] = relPx;\n"
-    "}\n"
-    "kernel void px_dp_combined(texture2d<float, access::sample> src [[texture(0)]],\n"
-    "                            texture2d<float, access::sample> depth [[texture(1)]],\n"
-    "                            texture2d<float, access::write> dst [[texture(2)]],\n"
-    "                            texture2d<float, access::sample> coeff [[texture(3)]],\n"
-    "                            texture2d<float, access::sample> guide [[texture(4)]],\n"
-    "                            texture2d<float, access::sample> black [[texture(5)]],\n"
-    "                            constant float4 &p0 [[buffer(0)]],\n"
-    "                            constant float4 &p1 [[buffer(1)]],\n"
-    "                            constant float4 &p2 [[buffer(2)]],\n"
-    "                            constant float4 &p3 [[buffer(3)]],\n"
-    "                            constant float4 *hudRects [[buffer(4)]],\n"
-    "                            constant float4 &p5 [[buffer(5)]],\n"
-    "                            uint2 gid [[thread_position_in_grid]]) {\n"
-    "    uint w = dst.get_width(); uint h = dst.get_height();\n"
-    "    if (gid.x >= w || gid.y >= h) return;\n"
-    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
-    "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
-    "    float4 c0 = src.sample(s, uv);\n"
-    "    int hm = int(p5.x + 0.5);\n"
-    "    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(c0, gid); return; } } }\n"
-    "    if (black.sample(s, float2(0.5, 0.5)).r > 0.5) { dst.write(c0, gid); return; }\n"
-    "    float gOn = p3.x; float pw = max(p3.y, 0.01); float flatK = clamp(p3.z, 0.0, 1.0); float meshShift = p3.w;\n"
-    "    float d = pxGuideD(depth, coeff, guide, uv, pw, gOn);\n"
-    "    if (d < 0.0) { dst.write(c0, gid); return; }\n"
-    "    // Immersion radial (wie px_dp_immersion)\n"
-    "    float pivot = clamp(p0.x, 0.05, 0.90); float gam = max(p0.y, 0.05); float maxS = clamp(p0.z, 1.0, 1.25); float K = maxS - 1.0;\n"
-    "    float q = clamp((d - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);\n"
-    "    float z = pow(max(q, 0.0), gam);\n"
-    "    float2 tx = float2(1.0 / 518.0, 1.0 / 392.0);\n"
-    "    float dxa = clamp(depth.sample(s, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
-    "    float dxb = clamp(depth.sample(s, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
-    "    float dya = clamp(depth.sample(s, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
-    "    float dyb = clamp(depth.sample(s, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
-    "    float edge = max(fabs(dxa - dxb), fabs(dya - dyb));\n"
-    "    float thr = max(p0.w, 0.005);\n"
-    "    float edgeConf = 1.0 - smoothstep(thr, thr * 2.0, edge);\n"
-    "    float conf = mix(1.0, edgeConf, clamp(p1.x, 0.0, 1.0));\n"
-    "    float mg = clamp(p1.y, 0.0, 1.0) * flatK;\n"
-    "    float scale = clamp(1.0 + K * z * conf * mg, 1.0, maxS);\n"
-    "    float2 center = float2(clamp(p1.z, 0.0, 1.0), clamp(p1.w, 0.0, 1.0));\n"
-    "    float2 radial = uv - center;\n"
-    "    float2 srcUV = center + radial / scale;\n"
-    "    if (srcUV.x < 0.0 || srcUV.x > 1.0 || srcUV.y < 0.0 || srcUV.y > 1.0) { dst.write(c0, gid); return; }\n"
-    "    float d2 = pxGuideD(depth, coeff, guide, srcUV, pw, gOn);\n"
-    "    if (d2 < 0.0) { dst.write(c0, gid); return; }\n"
-    "    float q2 = clamp((d2 - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);\n"
-    "    float scale2 = clamp(1.0 + K * pow(max(q2, 0.0), gam) * conf * mg, 1.0, maxS);\n"
-    "    float2 immUV = center + radial / scale2;\n"
-    "    // Mesh-Horizontal-Disparity (inverse) + Depth-Edge-Guard an derselben Quelle (EIN Sample)\n"
-    "    float e2 = max(fabs(clamp(depth.sample(s, clamp(srcUV + float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0) - clamp(depth.sample(s, clamp(srcUV - float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0)),\n"
-    "                   fabs(clamp(depth.sample(s, clamp(srcUV + float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0) - clamp(depth.sample(s, clamp(srcUV - float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0)));\n"
-    "    float guard = 1.0 - smoothstep(thr, thr * 2.0, e2);\n"
-    "    float kR = max(p2.z, 1.01);\n"
-    "    float dcl = clamp(d2, 0.0, 1.0);\n"
-    "    float Z = 1.0 / (1.0 + dcl * (kR - 1.0));\n"
-    "    float disparity = clamp((1.0 / Z - 1.0) / (kR - 1.0), 0.0, 1.0);\n"
-    "    if (p2.w > 0.5) disparity = smoothstep(0.25, 0.90, dcl);\n"
-    "    disparity *= guard;\n"
-    "    float2 finalUV = immUV;\n"
-    "    finalUV.x = immUV.x + (meshShift * disparity) / 1920.0;\n"
-    "    finalUV = clamp(finalUV, float2(0.0), float2(1.0));\n"
-    "    float4 c = src.sample(s, finalUV);\n"
-    "    dst.write(c, gid);\n"
+    "    outP[4] = float(nN); outP[5] = float(nF); outP[6] = meanDepth; outP[7] = q33; outP[8] = q67; outP[9] = qGap;\n"
+    "    outP[10] = meanConf; outP[11] = staticMedian; outP[12] = gmvX; outP[13] = gmvY; outP[14] = panAct; outP[15] = float(nNPre + nFPre);\n"
     "}\n"
     "kernel void px_dp_immersion(texture2d<float, access::sample> src [[texture(0)]],\n"
     "                            texture2d<float, access::sample> depth [[texture(1)]],\n"
@@ -3478,6 +3454,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!(f == f)) f = 0.5f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.tdpAlignMinCorr"];
         } else if ([k isEqualToString:@"mpx"] || [k isEqualToString:@"px.mpx"]) { // IQ-043 MPX-01 (in px_dp_immersion integriert)
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.mpx"];
+        } else if ([k isEqualToString:@"mpxDebug"] || [k isEqualToString:@"px.mpxDebug"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.mpxDebug"];
         } else if ([k isEqualToString:@"mpxGain"] || [k isEqualToString:@"px.mpxGain"]) {
             float f = [v floatValue]; if (!(f == f)) f = 0.15f; if (f < 0.0f) f = 0.0f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.mpxGain"];
         } else if ([k isEqualToString:@"mpxGainMax"] || [k isEqualToString:@"px.mpxGainMax"]) {
@@ -7161,10 +7139,10 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _tdpStatsTex = [_device newTextureWithDescriptor:ts]; _tdpStats2Tex = [_device newTextureWithDescriptor:ts];
             _tdpAlignBuf = [_device newBufferWithLength:16 options:MTLResourceStorageModeShared];
             if (_tdpAlignBuf) { memset(_tdpAlignBuf.contents, 0, 16); g_tdpAlignPtr = (float *)_tdpAlignBuf.contents; }
-            _mpxBufA = [_device newBufferWithLength:16 options:MTLResourceStorageModeShared];
-            _mpxBufB = [_device newBufferWithLength:16 options:MTLResourceStorageModeShared];
-            if (_mpxBufA) memset(_mpxBufA.contents, 0, 16);
-            if (_mpxBufB) memset(_mpxBufB.contents, 0, 16);
+            _mpxBufA = [_device newBufferWithLength:64 options:MTLResourceStorageModeShared];
+            _mpxBufB = [_device newBufferWithLength:64 options:MTLResourceStorageModeShared];
+            if (_mpxBufA) memset(_mpxBufA.contents, 0, 64);
+            if (_mpxBufB) memset(_mpxBufB.contents, 0, 64);
             _mpxFlip = NO; _mpxEmaShift = 0.0f;
         }
         MTLTextureDescriptor *lrg = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:259 height:196 mipmapped:NO];
@@ -8920,7 +8898,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 }
 
                 // 2a00m) IQ-043 (6669) MPX-01: Near/Mid/Far-Flow-Analyse (33x25) -> globaler signed Shift (EMA) -> in px_dp_immersion
-                    BOOL mpxCfg = ([dpUD objectForKey:@"px.mpx"] ? [dpUD boolForKey:@"px.mpx"] : NO) && ([dpUD objectForKey:@"px.immersion"] ? [dpUD boolForKey:@"px.immersion"] : NO) && _mpxAnalyzePipe && _mpxBufA && _mpxBufB && depthReady && (tdpRan ? (tdpDepthOut != nil) : (_dpDepthTex != nil));
+                    BOOL mpxApply = ([dpUD objectForKey:@"px.mpx"] ? [dpUD boolForKey:@"px.mpx"] : NO) && !([dpUD objectForKey:@"px.mpxDebug"] ? [dpUD boolForKey:@"px.mpxDebug"] : NO); BOOL mpxDbgOn = ([dpUD objectForKey:@"px.mpxDebug"] ? [dpUD boolForKey:@"px.mpxDebug"] : NO); BOOL mpxCfg = (mpxApply || mpxDbgOn) && ([dpUD objectForKey:@"px.immersion"] ? [dpUD boolForKey:@"px.immersion"] : NO) && _mpxAnalyzePipe && _mpxBufA && _mpxBufB && depthReady && (tdpRan ? (tdpDepthOut != nil) : (_dpDepthTex != nil));
                     if (mpxCfg && !tdpRan && _lumaPipe && _blockStructPipe && _blockPipe && _cutPipe && _lumaStatsPipe && _blackPipe && _lumaCurTex && _lumaPrevTex && _structBlockTex && _flowTex && _confTex && _sadTex && _cutTex && _blackTex && _lumaPartialTex && _meanCurTex && _meanPrevTex) {
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcTex atIndex:0]; [enc setTexture:_lumaCurTex atIndex:1];
@@ -8952,7 +8930,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [mbm endEncoding];
                     }
                 float mpxAmpUV = 0.0f; float mpxPivot = 0.5f; float mpxGamma = 1.0f; BOOL mpxActive = NO;
-                if (!mpxCfg) { _mpxEmaShift = 0.0f; _mpxFlip = NO; atomic_store(&g_mpxOn, 0); atomic_store(&g_mpxValid, 0); }
+                if (!mpxCfg) { _mpxEmaShift = 0.0f; _mpxFlip = NO; atomic_store(&g_mpxOn, 0); atomic_store(&g_mpxValid, 0); atomic_store(&g_mpxDebug, 0); }
                 if (mpxCfg) {
                     float mGain = [dpUD objectForKey:@"px.mpxGain"] ? [dpUD floatForKey:@"px.mpxGain"] : 0.12f;
                     float mGainMax = [dpUD objectForKey:@"px.mpxGainMax"] ? [dpUD floatForKey:@"px.mpxGainMax"] : 0.15f;
@@ -8982,9 +8960,10 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float target = (rv > 0.5f) ? rs : 0.0f;
                     _mpxEmaShift = mEma * _mpxEmaShift + (1.0f - mEma) * target;
                     if (fabsf(_mpxEmaShift) < 0.005f) _mpxEmaShift = 0.0f;
-                    memset(wBuf.contents, 0, 16);
+                    memset(wBuf.contents, 0, 64);
                     float mp0[4] = { mConf, mMinPan, mMaxPan, mMaxExtra };
-                    float mp2[4] = { mGain, mMinRel, 0.0f, 0.0f };
+                    float mGmvX = _prevGmX; float mGmvY = _prevGmY;
+                    float mp2[4] = { mGain, mMinRel, mGmvX, mGmvY };
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:(tdpRan ? tdpDepthOut : _dpDepthTex) atIndex:0]; [enc setTexture:_flowTex atIndex:1]; [enc setTexture:_confTex atIndex:2]; [enc setTexture:_cutTex atIndex:3]; [enc setTexture:_blackTex atIndex:4];
                     [enc setBuffer:wBuf offset:0 atIndex:0];
@@ -8994,8 +8973,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float limUV = mMaxExtra / 1920.0f;
                     mpxAmpUV = _mpxEmaShift / 1920.0f;
                     if (mpxAmpUV > limUV) mpxAmpUV = limUV; if (mpxAmpUV < -limUV) mpxAmpUV = -limUV;
-                    mpxPivot = mPivot; mpxGamma = mGamma; mpxActive = YES;
+                    mpxPivot = mPivot; mpxGamma = mGamma; mpxActive = mpxApply;
                     g_mpxShiftPx = _mpxEmaShift; g_mpxPanPx = rptr[2]; g_mpxRelPx = rptr[3];
+                    g_mpxNNear = rptr[4]; g_mpxNFar = rptr[5]; g_mpxMeanDepth = rptr[6]; g_mpxQ33 = rptr[7]; g_mpxQ67 = rptr[8]; g_mpxQGap = rptr[9]; g_mpxMeanConf = rptr[10]; g_mpxStaticFlow = rptr[11]; g_mpxGmvX = rptr[12]; g_mpxGmvY = rptr[13]; g_mpxPanAct = rptr[14]; atomic_store(&g_mpxDebug, mpxDbgOn ? 1 : 0);
                     atomic_store(&g_mpxValid, rv > 0.5f ? 1 : 0);
                     atomic_store(&g_mpxOn, 1); atomic_fetch_add(&g_mpxN, 1);
                 }

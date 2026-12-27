@@ -212,102 +212,74 @@ kernel void px_dp_mpx_analyze(texture2d<float, access::sample> depthTex [[textur
     if (gid.x >= 1u || gid.y >= 1u) return;
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
     float minConf = p.x; float minPan = p.y; float maxPan = p.z; float maxExtra = p.w;
-    float gain = p2.x; float minRel = p2.y;
+    float gain = p2.x; float minRel = p2.y; float gmvX = p2.z; float gmvY = p2.w;
     float cut = cutTex.read(uint2(0u, 0u)).r; float blk = blackTex.read(uint2(0u, 0u)).r;
     int hm = int(hudMask.x + 0.5);
-    float sumN = 0.0; float sumF = 0.0; int nN = 0; int nF = 0;
+    float histD[16]; for (int i = 0; i < 16; ++i) histD[i] = 0.0;
+    float histF[64]; for (int i = 0; i < 64; ++i) histF[i] = 0.0;
+    float sumD = 0.0; float sumConf = 0.0; float cntAll = 0.0; float cntConf = 0.0;
     if (!(cut > 0.5) && !(blk > 0.5)) {
         for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {
             float2 uv = float2((float(x) + 0.5) / 33.0, (float(y) + 0.5) / 25.0);
             bool hud = false;
             for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { hud = true; break; } } }
             if (hud) continue;
+            float d = depthTex.sample(s, uv).r;
+            if (!isfinite(d)) continue;
+            d = clamp(d, 0.0, 1.0);
             float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);
-            if (cf < minConf) continue;
-            float d = clamp(depthTex.sample(s, uv).r, 0.0, 1.0);
-            float2 f = flowTex.sample(s, uv).rg;
-            if (d >= 0.65) { sumN += f.x; nN += 1; }
-            else if (d <= 0.35) { sumF += f.x; nF += 1; }
+            float fx = flowTex.sample(s, uv).rg.x;
+            int binD = clamp(int(d * 16.0), 0, 15); histD[binD] += 1.0;
+            sumD += d; sumConf += cf; cntAll += 1.0;
+            if (cf >= minConf) {
+                cntConf += 1.0;
+                int binF = clamp(int((fx + 8.0) * 4.0), 0, 63); histF[binF] += 1.0;
+            }
         } }
     }
-    float valid = 0.0; float shiftPx = 0.0; float panPx = 0.0; float relPx = 0.0;
-    if (nN >= 8 && nF >= 8) {
+    float q33 = 0.0; float q67 = 0.0;
+    if (cntAll > 0.0) {
+        float t33 = cntAll * 0.33; float t67 = cntAll * 0.67; float acc = 0.0; bool g33 = false; bool g67 = false;
+        for (int i = 0; i < 16; ++i) { acc += histD[i]; float center = (float(i) + 0.5) / 16.0; if (!g33 && acc >= t33) { q33 = center; g33 = true; } if (!g67 && acc >= t67) { q67 = center; g67 = true; } }
+    }
+    float staticMedian = 0.0;
+    if (cntConf > 0.0) {
+        float t50 = cntConf * 0.5; float acc = 0.0;
+        for (int i = 0; i < 64; ++i) { acc += histF[i]; if (acc >= t50) { staticMedian = (float(i) + 0.5) / 4.0 - 8.0; break; } }
+    }
+    float meanDepth = cntAll > 0.0 ? sumD / cntAll : 0.0;
+    float meanConf = cntAll > 0.0 ? sumConf / cntAll : 0.0;
+    float qGap = q67 - q33;
+    float sumN = 0.0; float sumF = 0.0; int nN = 0; int nF = 0; int nNPre = 0; int nFPre = 0;
+    if (!(cut > 0.5) && !(blk > 0.5) && cntAll > 0.0) {
+        for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {
+            float2 uv = float2((float(x) + 0.5) / 33.0, (float(y) + 0.5) / 25.0);
+            bool hud = false;
+            for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { hud = true; break; } } }
+            if (hud) continue;
+            float d = depthTex.sample(s, uv).r; if (!isfinite(d)) continue; d = clamp(d, 0.0, 1.0);
+            float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);
+            float fx = flowTex.sample(s, uv).rg.x;
+            if (d <= q33) { nFPre += 1; if (cf >= minConf) { sumF += fx; nF += 1; } }
+            if (d >= q67) { nNPre += 1; if (cf >= minConf) { sumN += fx; nN += 1; } }
+        } }
+    }
+    float toSrc = 1920.0 / 259.0;
+    float panPx = fabs(staticMedian) * toSrc;
+    float panAct = clamp((panPx - minPan) / max(maxPan - minPan, 1e-3), 0.0, 1.0);
+    float valid = 0.0; float shiftPx = 0.0; float relPx = 0.0;
+    if (qGap >= 0.05 && nN >= 8 && nF >= 8 && panAct > 0.0) {
         float fN = sumN / float(nN); float fF = sumF / float(nF);
-        float fRel = fN - fF;
-        float toSrc = 1920.0 / 259.0;
-        panPx = fabs(fF) * toSrc; relPx = fRel * toSrc;
-        float panAct = clamp((panPx - minPan) / max(maxPan - minPan, 1e-3), 0.0, 1.0);
-        if (panAct > 0.0 && fabs(relPx) >= minRel) {
+        float fRel = fN - fF; relPx = fRel * toSrc;
+        if (fabs(relPx) >= minRel) {
             float dir = (fRel < 0.0) ? 1.0 : -1.0;
             shiftPx = clamp(dir * gain * fabs(relPx) * panAct, -maxExtra, maxExtra);
             valid = 1.0;
         }
     }
     outP[0] = valid; outP[1] = shiftPx; outP[2] = panPx; outP[3] = relPx;
-}
-kernel void px_dp_combined(texture2d<float, access::sample> src [[texture(0)]],
-                            texture2d<float, access::sample> depth [[texture(1)]],
-                            texture2d<float, access::write> dst [[texture(2)]],
-                            texture2d<float, access::sample> coeff [[texture(3)]],
-                            texture2d<float, access::sample> guide [[texture(4)]],
-                            texture2d<float, access::sample> black [[texture(5)]],
-                            constant float4 &p0 [[buffer(0)]],
-                            constant float4 &p1 [[buffer(1)]],
-                            constant float4 &p2 [[buffer(2)]],
-                            constant float4 &p3 [[buffer(3)]],
-                            constant float4 *hudRects [[buffer(4)]],
-                            constant float4 &p5 [[buffer(5)]],
-                            uint2 gid [[thread_position_in_grid]]) {
-    uint w = dst.get_width(); uint h = dst.get_height();
-    if (gid.x >= w || gid.y >= h) return;
-    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
-    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
-    float4 c0 = src.sample(s, uv);
-    int hm = int(p5.x + 0.5);
-    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(c0, gid); return; } } }
-    if (black.sample(s, float2(0.5, 0.5)).r > 0.5) { dst.write(c0, gid); return; }
-    float gOn = p3.x; float pw = max(p3.y, 0.01); float flatK = clamp(p3.z, 0.0, 1.0); float meshShift = p3.w;
-    float d = pxGuideD(depth, coeff, guide, uv, pw, gOn);
-    if (d < 0.0) { dst.write(c0, gid); return; }
-    // Immersion radial (wie px_dp_immersion)
-    float pivot = clamp(p0.x, 0.05, 0.90); float gam = max(p0.y, 0.05); float maxS = clamp(p0.z, 1.0, 1.25); float K = maxS - 1.0;
-    float q = clamp((d - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);
-    float z = pow(max(q, 0.0), gam);
-    float2 tx = float2(1.0 / 518.0, 1.0 / 392.0);
-    float dxa = clamp(depth.sample(s, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
-    float dxb = clamp(depth.sample(s, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
-    float dya = clamp(depth.sample(s, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
-    float dyb = clamp(depth.sample(s, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
-    float edge = max(fabs(dxa - dxb), fabs(dya - dyb));
-    float thr = max(p0.w, 0.005);
-    float edgeConf = 1.0 - smoothstep(thr, thr * 2.0, edge);
-    float conf = mix(1.0, edgeConf, clamp(p1.x, 0.0, 1.0));
-    float mg = clamp(p1.y, 0.0, 1.0) * flatK;
-    float scale = clamp(1.0 + K * z * conf * mg, 1.0, maxS);
-    float2 center = float2(clamp(p1.z, 0.0, 1.0), clamp(p1.w, 0.0, 1.0));
-    float2 radial = uv - center;
-    float2 srcUV = center + radial / scale;
-    if (srcUV.x < 0.0 || srcUV.x > 1.0 || srcUV.y < 0.0 || srcUV.y > 1.0) { dst.write(c0, gid); return; }
-    float d2 = pxGuideD(depth, coeff, guide, srcUV, pw, gOn);
-    if (d2 < 0.0) { dst.write(c0, gid); return; }
-    float q2 = clamp((d2 - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);
-    float scale2 = clamp(1.0 + K * pow(max(q2, 0.0), gam) * conf * mg, 1.0, maxS);
-    float2 immUV = center + radial / scale2;
-    // Mesh-Horizontal-Disparity (inverse) + Depth-Edge-Guard an derselben Quelle (EIN Sample)
-    float e2 = max(fabs(clamp(depth.sample(s, clamp(srcUV + float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0) - clamp(depth.sample(s, clamp(srcUV - float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0)),
-                   fabs(clamp(depth.sample(s, clamp(srcUV + float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0) - clamp(depth.sample(s, clamp(srcUV - float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0)));
-    float guard = 1.0 - smoothstep(thr, thr * 2.0, e2);
-    float kR = max(p2.z, 1.01);
-    float dcl = clamp(d2, 0.0, 1.0);
-    float Z = 1.0 / (1.0 + dcl * (kR - 1.0));
-    float disparity = clamp((1.0 / Z - 1.0) / (kR - 1.0), 0.0, 1.0);
-    if (p2.w > 0.5) disparity = smoothstep(0.25, 0.90, dcl);
-    disparity *= guard;
-    float2 finalUV = immUV;
-    finalUV.x = immUV.x + (meshShift * disparity) / 1920.0;
-    finalUV = clamp(finalUV, float2(0.0), float2(1.0));
-    float4 c = src.sample(s, finalUV);
-    dst.write(c, gid);
+    outP[4] = float(nN); outP[5] = float(nF); outP[6] = meanDepth; outP[7] = q33; outP[8] = q67; outP[9] = qGap;
+    outP[10] = meanConf; outP[11] = staticMedian; outP[12] = gmvX; outP[13] = gmvY; outP[14] = panAct; outP[15] = float(nNPre + nFPre);
 }
 kernel void px_dp_immersion(texture2d<float, access::sample> src [[texture(0)]],
                             texture2d<float, access::sample> depth [[texture(1)]],
