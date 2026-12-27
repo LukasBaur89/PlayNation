@@ -317,7 +317,9 @@ kernel void px_depth_jbu(texture2d<float, access::sample> depthLow [[texture(0)]
                          uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 960u || gid.y >= 540u) return;
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    constexpr sampler sn(coord::normalized, filter::nearest, address::clamp_to_edge);
     float sigY = max(p.x, 1e-4); float sigD = max(p.y, 1e-4); float eps = max(p.z, 1e-6); float cl = max(p.w, 0.0);
+    float kY = 0.5 / (sigY * sigY); float kD = 0.5 / (sigD * sigD);
     float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);
     float2 dp = uv * float2(518.0, 392.0) - 0.5;
     int x0 = int(floor(dp.x)); int y0 = int(floor(dp.y));
@@ -325,27 +327,26 @@ kernel void px_depth_jbu(texture2d<float, access::sample> depthLow [[texture(0)]
     float3 w3 = float3(0.2126, 0.7152, 0.0722);
     float Yp = dot(srcOrig.sample(s, uv).rgb, w3);
     Yp = log2(1.0 + clamp(Yp, 0.0, 16.0)) / log2(17.0);
+    float d4[4]; float y4[4]; float b4[4];
     float dB = 0.0; float dMin = 1.0; float dMax = 0.0;
     for (int j = 0; j < 2; ++j) { for (int i = 0; i < 2; ++i) {
+        int k = j * 2 + i;
         int xi = clamp(x0 + i, 0, 517); int yi = clamp(y0 + j, 0, 391);
         float bi = (i == 0 ? (1.0 - fx) : fx) * (j == 0 ? (1.0 - fy) : fy);
         float2 duv = (float2(xi, yi) + 0.5) / float2(518.0, 392.0);
-        float di = clamp(depthLow.sample(s, duv).r, 0.0, 1.0);
+        float di = clamp(depthLow.sample(sn, duv).r, 0.0, 1.0);
+        float Yi = dot(srcOrig.sample(sn, duv).rgb, w3);
+        Yi = log2(1.0 + clamp(Yi, 0.0, 16.0)) / log2(17.0);
+        d4[k] = di; y4[k] = Yi; b4[k] = bi;
         dB += bi * di; if (di < dMin) dMin = di; if (di > dMax) dMax = di;
     } }
     float sumW = 0.0; float sumD = 0.0;
-    for (int j = 0; j < 2; ++j) { for (int i = 0; i < 2; ++i) {
-        float bi = (i == 0 ? (1.0 - fx) : fx) * (j == 0 ? (1.0 - fy) : fy);
-        if (bi < 1e-5) continue;
-        int xi = clamp(x0 + i, 0, 517); int yi = clamp(y0 + j, 0, 391);
-        float2 duv = (float2(xi, yi) + 0.5) / float2(518.0, 392.0);
-        float di = clamp(depthLow.sample(s, duv).r, 0.0, 1.0);
-        float Yi = dot(srcOrig.sample(s, duv).rgb, w3);
-        Yi = log2(1.0 + clamp(Yi, 0.0, 16.0)) / log2(17.0);
-        float dy = (Yi - Yp) / sigY; float dd = (di - dB) / sigD;
-        float wgt = bi * exp(-0.5 * dy * dy) * exp(-0.5 * dd * dd);
-        sumW += wgt; sumD += wgt * di;
-    } }
+    for (int k = 0; k < 4; ++k) {
+        float bi = b4[k]; if (bi < 1e-5) continue;
+        float dy = y4[k] - Yp; float dd = d4[k] - dB;
+        float wgt = bi * exp(-(dy * dy) * kY - (dd * dd) * kD);
+        sumW += wgt; sumD += wgt * d4[k];
+    }
     float dJ = (sumW > eps) ? (sumD / sumW) : dB;
     dJ = clamp(dJ, clamp(dMin - cl, 0.0, 1.0), clamp(dMax + cl, 0.0, 1.0));
     outD.write(float4(clamp(dJ, 0.0, 1.0), 0.0, 0.0, 1.0), gid);
