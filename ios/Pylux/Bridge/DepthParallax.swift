@@ -42,6 +42,8 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
     // MARK: - Gemeinsamer Zustand (lock)
     private let lock = NSLock()
     private var pendingBuffer: CVPixelBuffer?
+    private var pendingJobID: UInt64 = 0
+    private var latestJobID: UInt64 = 0
     private var active = false
     private var depthHalf = [Float16](repeating: 0, count: kDPCount)
     private var depthGen: UInt64 = 0
@@ -339,13 +341,14 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
 
     // MARK: - Depth Submit / Inferenz
 
-    func submit(_ pb: CVPixelBuffer) {
+    func submit(_ pb: CVPixelBuffer, jobID: UInt64 = 0) {
         lock.lock()
         if !active {
             lock.unlock()
             return
         }
         pendingBuffer = pb
+        pendingJobID = jobID
         var start = false
         if !inferRunning {
             inferRunning = true
@@ -361,6 +364,7 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         while true {
             lock.lock()
             let pb = pendingBuffer
+            let jobID = pendingJobID
             pendingBuffer = nil
             let stillActive = active
             if pb == nil {
@@ -374,7 +378,7 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
             guard let m = model else { continue }
             let t0 = CACurrentMediaTime()
             do {
-                try runInference(model: m, pb: pb)
+                try runInference(model: m, pb: pb, jobID: jobID)
                 let ms = Float((CACurrentMediaTime() - t0) * 1000.0)
                 lock.lock()
                 inferN += 1
@@ -439,7 +443,7 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         return nil
     }
 
-    private func runInference(model m: MLModel, pb: CVPixelBuffer) throws {
+    private func runInference(model m: MLModel, pb: CVPixelBuffer, jobID: UInt64) throws {
         guard let inBuf = ensureARGBBuffer() else {
             throw NSError(domain: "px.depthparallax", code: 1)
         }
@@ -470,8 +474,8 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         let lo: Float
         let hi: Float
         if depthEmaOK {
-            let l2 = loEma + (loRaw - loEma) * 0.25
-            let h2 = hiEma + (hiRaw - hiEma) * 0.25
+            let l2 = loEma + (loRaw - loEma) * 0.15
+            let h2 = hiEma + (hiRaw - hiEma) * 0.15
             loEma = l2; hiEma = h2; lo = l2; hi = h2
         } else {
             lo = loRaw; hi = hiRaw; loEma = loRaw; hiEma = hiRaw; depthEmaOK = true
@@ -514,6 +518,7 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         lock.lock()
         depthHalf = outHalf
         depthGen &+= 1
+        latestJobID = jobID
         depthValid = true
         lock.unlock()
         if UserDefaults.standard.bool(forKey: "px.depthDump") {
@@ -605,7 +610,7 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
     func copyLatest(dst: UnsafeMutableRawPointer?, w: UnsafeMutablePointer<Int32>?, h: UnsafeMutablePointer<Int32>?,
                     gen: UnsafeMutablePointer<UInt64>?, copied: UnsafeMutablePointer<Int32>?,
                     hx: UnsafeMutablePointer<Float>?, hy: UnsafeMutablePointer<Float>?, trk: UnsafeMutablePointer<Int32>?,
-                    hz: UnsafeMutablePointer<Float>?) -> Int32 {
+                    hz: UnsafeMutablePointer<Float>?, jobID: UnsafeMutablePointer<UInt64>?) -> Int32 {
         copied?.pointee = 0
         lock.lock()
         hx?.pointee = headX
@@ -614,6 +619,7 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         trk?.pointee = trkState
         let valid = depthValid
         let g = depthGen
+        jobID?.pointee = latestJobID
         if valid {
             w?.pointee = Int32(kDPW)
             h?.pointee = Int32(kDPH)
@@ -672,7 +678,23 @@ public func PXDepthParallaxCopyLatest(_ dst: UnsafeMutableRawPointer?, _ w: Unsa
                                       _ gen: UnsafeMutablePointer<UInt64>?, _ copied: UnsafeMutablePointer<Int32>?,
                                       _ hx: UnsafeMutablePointer<Float>?, _ hy: UnsafeMutablePointer<Float>?,
                                       _ trk: UnsafeMutablePointer<Int32>?, _ hz: UnsafeMutablePointer<Float>?) -> Int32 {
-    return DepthParallaxEngine.shared.copyLatest(dst: dst, w: w, h: h, gen: gen, copied: copied, hx: hx, hy: hy, trk: trk, hz: hz)
+    return DepthParallaxEngine.shared.copyLatest(dst: dst, w: w, h: h, gen: gen, copied: copied, hx: hx, hy: hy, trk: trk, hz: hz, jobID: nil)
+}
+
+@_cdecl("PXDepthParallaxSubmitV2")
+public func PXDepthParallaxSubmitV2(_ pb: CVPixelBuffer?, _ jobID: UInt64) -> Int32 {
+    guard let pb else { return 0 }
+    DepthParallaxEngine.shared.submit(pb, jobID: jobID)
+    return 1
+}
+
+@_cdecl("PXDepthParallaxCopyLatestV2")
+public func PXDepthParallaxCopyLatestV2(_ dst: UnsafeMutableRawPointer?, _ w: UnsafeMutablePointer<Int32>?, _ h: UnsafeMutablePointer<Int32>?,
+                                      _ gen: UnsafeMutablePointer<UInt64>?, _ copied: UnsafeMutablePointer<Int32>?,
+                                      _ hx: UnsafeMutablePointer<Float>?, _ hy: UnsafeMutablePointer<Float>?,
+                                      _ trk: UnsafeMutablePointer<Int32>?, _ hz: UnsafeMutablePointer<Float>?,
+                                      _ jobID: UnsafeMutablePointer<UInt64>?) -> Int32 {
+    return DepthParallaxEngine.shared.copyLatest(dst: dst, w: w, h: h, gen: gen, copied: copied, hx: hx, hy: hy, trk: trk, hz: hz, jobID: jobID)
 }
 
 @_cdecl("PXDepthParallaxStats")

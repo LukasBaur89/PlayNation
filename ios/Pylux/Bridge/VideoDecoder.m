@@ -269,6 +269,8 @@ extern void PXDepthParallaxSetActive(int32_t on);
 extern void PXDepthParallaxSetTracking(int32_t on); // IQ-018: ARKit-Tracking getrennt vom Depth-Engine-Toggle
 extern int32_t PXDepthParallaxSubmit(CVPixelBufferRef _Nonnull pb);
 extern int32_t PXDepthParallaxCopyLatest(void * _Nullable dst, int32_t * _Nullable w, int32_t * _Nullable h, uint64_t * _Nullable gen, int32_t * _Nullable copied, float * _Nullable headX, float * _Nullable headY, int32_t * _Nullable trk, float * _Nullable headZ); // IQ-017: 9. Arg headZ
+extern int32_t PXDepthParallaxSubmitV2(CVPixelBufferRef _Nonnull pb, uint64_t jobID); // IQ-031: Luma-Job-Zuordnung
+extern int32_t PXDepthParallaxCopyLatestV2(void * _Nullable dst, int32_t * _Nullable w, int32_t * _Nullable h, uint64_t * _Nullable gen, int32_t * _Nullable copied, float * _Nullable headX, float * _Nullable headY, int32_t * _Nullable trk, float * _Nullable headZ, uint64_t * _Nullable jobID);
 extern void PXDepthParallaxStats(float * _Nullable inferMsEma, float * _Nullable inferMsLast, int32_t * _Nullable inferN, int32_t * _Nullable errN, int32_t * _Nullable modelState, float * _Nullable loadMs, uint32_t * _Nullable outFmt, int32_t * _Nullable faces); // IQ-017: 8. Arg facesSeen
 #define PX_DP_W 518
 #define PX_DP_H 392
@@ -506,6 +508,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                            texture2d<float, access::write> dst [[texture(2)]],\n"
     "                            texture2d<float, access::sample> coeff [[texture(3)]],\n"
     "                            texture2d<float, access::sample> guide [[texture(4)]],\n"
+    "                            texture2d<float, access::sample> black [[texture(5)]],\n"
     "                            constant float4 &p0 [[buffer(0)]],\n"
     "                            constant float4 &p1 [[buffer(1)]],\n"
     "                            constant float4 &p2 [[buffer(2)]],\n"
@@ -517,6 +520,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
     "    float4 c0 = src.sample(s, uv);\n"
     "    if (p2.x > 0.5 && uv.x < 0.24 && uv.y > 0.78) { dst.write(c0, gid); return; }\n"
+    "    if (black.sample(s, float2(0.5, 0.5)).r > 0.5) { dst.write(c0, gid); return; }\n"
     "    float gOn = p3.x; float pw = max(p3.y, 0.01); float flatK = clamp(p3.z, 0.0, 1.0);\n"
     "    float d = pxGuideD(depth, coeff, guide, uv, pw, gOn);\n"
     "    if (d < 0.0) { dst.write(c0, gid); return; }\n"
@@ -527,11 +531,10 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float q = clamp((d - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);\n"
     "    float z = pow(max(q, 0.0), gam);\n"
     "    float2 tx = float2(1.0 / 518.0, 1.0 / 392.0);\n"
-    "    float dxa = pxGuideD(depth, coeff, guide, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0)), pw, gOn);\n"
-    "    float dxb = pxGuideD(depth, coeff, guide, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0)), pw, gOn);\n"
-    "    float dya = pxGuideD(depth, coeff, guide, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0)), pw, gOn);\n"
-    "    float dyb = pxGuideD(depth, coeff, guide, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0)), pw, gOn);\n"
-    "    if (dxa < 0.0) dxa = d; if (dxb < 0.0) dxb = d; if (dya < 0.0) dya = d; if (dyb < 0.0) dyb = d;\n"
+    "    float dxa = clamp(depth.sample(s, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float dxb = clamp(depth.sample(s, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float dya = clamp(depth.sample(s, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float dyb = clamp(depth.sample(s, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
     "    float edge = max(fabs(dxa - dxb), fabs(dya - dyb));\n"
     "    float thr = max(p0.w, 0.005);\n"
     "    float edgeConf = 1.0 - smoothstep(thr, thr * 2.0, edge);\n"
@@ -556,13 +559,13 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                           texture2d<float, access::write> coeff [[texture(2)]],\n"
     "                           constant float4 &p0 [[buffer(0)]],\n"
     "                           uint2 gid [[thread_position_in_grid]]) {\n"
-    "    if (gid.x >= 518 || gid.y >= 392) return;\n"
+    "    if (gid.x >= 259 || gid.y >= 196) return;\n"
     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
-    "    float2 uv = (float2(gid) + 0.5) / float2(518.0, 392.0);\n"
+    "    float2 uv = (float2(gid) + 0.5) / float2(259.0, 196.0);\n"
     "    int R = int(clamp(p0.y, 1.0, 3.0));\n"
     "    float eps = max(p0.x, 0.00001);\n"
     "    float mY = 0.0; float mD = 0.0; float mYY = 0.0; float mYD = 0.0; int n = 0;\n"
-    "    float2 t = float2(1.0 / 518.0, 1.0 / 392.0);\n"
+    "    float2 t = float2(1.0 / 259.0, 1.0 / 196.0);\n"
     "    for (int dy = -R; dy <= R; ++dy) {\n"
     "        for (int dx = -R; dx <= R; ++dx) {\n"
     "            float2 u2 = clamp(uv + float2(float(dx), float(dy)) * t, float2(0.0), float2(1.0));\n"
@@ -613,33 +616,38 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    if (gid.x >= 259 || gid.y >= 196) return;\n"
     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
     "    float2 uv = (float2(gid) + 0.5) / float2(259.0, 196.0);\n"
-    "    float3 c = min(src.sample(s, uv).rgb, float3(8.0));\n"
-    "    float Y = dot(c, float3(0.2126, 0.7152, 0.0722));\n"
-    "    float Y8 = clamp(log2(1.0 + Y) / log2(17.0), 0.0, 1.0);\n"
+    "    float3 c = src.sample(s, uv).rgb;\n"
+    "    float Yl = dot(c, float3(0.2126, 0.7152, 0.0722));\n"
+    "    float Yn = clamp(Yl, 0.0, 16.0);\n"
+    "    if (!isfinite(Yn)) Yn = 0.0;\n"
+    "    float Y8 = log2(1.0 + Yn) / log2(17.0);\n"
     "    dst.write(float4(Y8, 0.0, 0.0, 1.0), gid);\n"
     "}\n"
     "kernel void px_dp_blockmatch(texture2d<float, access::read> cur [[texture(0)]],\n"
     "                             texture2d<float, access::read> prev [[texture(1)]],\n"
     "                             texture2d<float, access::write> flow [[texture(2)]],\n"
     "                             texture2d<float, access::write> conf [[texture(3)]],\n"
+    "                             texture2d<float, access::write> sadT [[texture(4)]],\n"
     "                             uint2 gid [[thread_position_in_grid]]) {\n"
     "    if (gid.x >= 33 || gid.y >= 25) return;\n"
     "    int2 origin = int2(gid) * 8;\n"
-    "    float best = 10.0; int2 bestOff = int2(0);\n"
+    "    float sads[33]; int2 offs[33]; int n = 0;\n"
     "    for (int oy = -4; oy <= 4; oy += 2) { for (int ox = -4; ox <= 4; ox += 2) {\n"
-    "        float sad = pxBlockSAD(cur, prev, origin, int2(ox, oy));\n"
-    "        if (sad < best) { best = sad; bestOff = int2(ox, oy); }\n"
-    "    } }\n"
-    "    float sads[25]; int2 offs[25]; int n = 0;\n"
-    "    for (int oy = -2; oy <= 2; ++oy) { for (int ox = -2; ox <= 2; ++ox) {\n"
-    "        int2 off = bestOff + int2(ox, oy); offs[n] = off; sads[n] = pxBlockSAD(cur, prev, origin, off); n += 1;\n"
+    "        int2 off = int2(ox, oy); offs[n] = off; sads[n] = pxBlockSAD(cur, prev, origin, off); n += 1;\n"
     "    } }\n"
     "    int bi = 0; for (int i = 1; i < n; ++i) { if (sads[i] < sads[bi]) bi = i; }\n"
+    "    int2 coarseBest = offs[bi];\n"
+    "    for (int oy = -1; oy <= 1; ++oy) { for (int ox = -1; ox <= 1; ++ox) {\n"
+    "        if (ox == 0 && oy == 0) continue;\n"
+    "        int2 off = coarseBest + int2(ox, oy); offs[n] = off; sads[n] = pxBlockSAD(cur, prev, origin, off); n += 1;\n"
+    "    } }\n"
+    "    bi = 0; for (int i = 1; i < n; ++i) { if (sads[i] < sads[bi]) bi = i; }\n"
     "    int2 bOff = offs[bi]; float s1 = sads[bi]; float s2 = 10.0;\n"
     "    for (int i = 0; i < n; ++i) { int2 dd = offs[i] - bOff; if (max(abs(dd.x), abs(dd.y)) > 1 && sads[i] < s2) s2 = sads[i]; }\n"
     "    flow.write(float4(float(bOff.x), float(bOff.y), 0.0, 0.0), gid);\n"
     "    float cf = clamp((s2 - s1) / max(s2, 0.001), 0.0, 1.0) * exp(-s1 / 0.06);\n"
     "    conf.write(float4(cf, 0.0, 0.0, 0.0), gid);\n"
+    "    sadT.write(float4(s1, 0.0, 0.0, 0.0), gid);\n"
     "}\n"
     "kernel void px_dp_temporal(texture2d<float, access::sample> aiDepth [[texture(0)]],\n"
     "                           texture2d<float, access::sample> histDepth [[texture(1)]],\n"
@@ -647,7 +655,8 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                           texture2d<float, access::sample> confTex [[texture(3)]],\n"
     "                           texture2d<float, access::sample> lumaCur [[texture(4)]],\n"
     "                           texture2d<float, access::sample> lumaPrev [[texture(5)]],\n"
-    "                           texture2d<float, access::write> dst [[texture(6)]],\n"
+    "                           texture2d<float, access::sample> cutTex [[texture(6)]],\n"
+    "                           texture2d<float, access::write> dst [[texture(7)]],\n"
     "                           constant float4 &p0 [[buffer(0)]],\n"
     "                           uint2 gid [[thread_position_in_grid]]) {\n"
     "    if (gid.x >= 518 || gid.y >= 392) return;\n"
@@ -656,6 +665,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float ai = clamp(aiDepth.sample(s, uv).r, 0.0, 1.0);\n"
     "    float2 f259 = flowTex.sample(s, uv).rg;\n"
     "    float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);\n"
+    "    float cut = cutTex.sample(s, float2(0.5, 0.5)).r;\n"
     "    float2 uv2 = uv + (f259 * 2.0) / float2(518.0, 392.0);\n"
     "    float h = ai; float wHist = 0.0;\n"
     "    if (uv2.x >= 0.0 && uv2.x <= 1.0 && uv2.y >= 0.0 && uv2.y <= 1.0) {\n"
@@ -664,7 +674,8 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "        float yc = lumaCur.sample(s, uv).r;\n"
     "        float yp = lumaPrev.sample(s, luv2).r;\n"
     "        float photo = exp(-fabs(yc - yp) / 0.06);\n"
-    "        wHist = clamp(p0.x, 0.0, 0.9) * cf * photo;\n"
+    "        wHist = clamp(p0.x, 0.0, 0.9) * cf * photo * clamp(p0.y, 0.0, 1.0);\n"
+    "        if (cut > 0.5) wHist = 0.0;\n"
     "    }\n"
     "    float res = mix(ai, h, wHist);\n"
     "    dst.write(float4(clamp(res, 0.0, 1.0), 0.0, 0.0, 1.0), gid);\n"
@@ -686,6 +697,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                         texture2d<float, access::write> dst [[texture(2)]],\n"
     "                         texture2d<float, access::sample> coeff [[texture(3)]],\n"
     "                         texture2d<float, access::sample> guide [[texture(4)]],\n"
+    "                         texture2d<float, access::sample> black [[texture(5)]],\n"
     "                         constant float4 &p0 [[buffer(0)]],\n"
     "                         constant float4 &p1 [[buffer(1)]],\n"
     "                         constant float4 &p2 [[buffer(2)]],\n"
@@ -697,17 +709,17 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
     "    float4 c0 = src.sample(s, uv);\n"
     "    if (p2.x > 0.5 && uv.x < 0.24 && uv.y > 0.78) { dst.write(c0, gid); return; }\n"
+    "    if (black.sample(s, float2(0.5, 0.5)).r > 0.5) { dst.write(c0, gid); return; }\n"
     "    float gOn = p3.x; float pw = max(p3.y, 0.01); float flatK = clamp(p3.z, 0.0, 1.0);\n"
     "    float d = pxGuideD(depth, coeff, guide, uv, pw, gOn);\n"
     "    if (d < 0.0) { dst.write(c0, gid); return; }\n"
     "    float dg = pow(clamp(d, 0.0, 1.0), max(p2.y, 0.05));\n"
     "    float sc = pxDepthScale(dg, p0.x, p0.y, p0.z);\n"
     "    float2 tx = float2(2.0 / float(w), 2.0 / float(h));\n"
-    "    float dxl = pxGuideD(depth, coeff, guide, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0)), pw, gOn);\n"
-    "    float dxr = pxGuideD(depth, coeff, guide, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0)), pw, gOn);\n"
-    "    float dyt = pxGuideD(depth, coeff, guide, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0)), pw, gOn);\n"
-    "    float dyb = pxGuideD(depth, coeff, guide, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0)), pw, gOn);\n"
-    "    if (dxl < 0.0) dxl = d; if (dxr < 0.0) dxr = d; if (dyt < 0.0) dyt = d; if (dyb < 0.0) dyb = d;\n"
+    "    float dxl = clamp(depth.sample(s, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float dxr = clamp(depth.sample(s, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float dyt = clamp(depth.sample(s, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float dyb = clamp(depth.sample(s, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
     "    float g = fabs(dxl - dxr) + fabs(dyt - dyb);\n"
     "    float thr = max(p1.z, 0.005);\n"
     "    float E = smoothstep(thr, thr * 2.0, g);\n"
@@ -717,6 +729,45 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float2 sp = pivot + (uv - pivot) / max(fs, 0.5);\n"
     "    if (sp.x < 0.0 || sp.x > 1.0 || sp.y < 0.0 || sp.y > 1.0) { dst.write(c0, gid); return; }\n"
     "    dst.write(src.sample(s, sp), gid);\n"
+    "}\n"
+    "kernel void px_dp_cut(texture2d<float, access::read> conf [[texture(0)]],\n"
+    "                      texture2d<float, access::read> sadT [[texture(1)]],\n"
+    "                      texture2d<float, access::write> cut [[texture(2)]],\n"
+    "                      uint gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= 1 || gid.y >= 1) return;\n"
+    "    int valid = 0; float sumSad = 0.0; int n = 33 * 25;\n"
+    "    for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {\n"
+    "        float c = conf.read(uint2(x, y)).r; float s = sadT.read(uint2(x, y)).r;\n"
+    "        if (c > 0.5 && s < 1.0) valid += 1;\n"
+    "        sumSad += s;\n"
+    "    } }\n"
+    "    float frac = float(valid) / float(n); float meanSad = sumSad / float(n);\n"
+    "    float isCut = (frac < 0.20 && meanSad > 0.12) ? 1.0 : 0.0;\n"
+    "    cut.write(float4(isCut, 0.0, 0.0, 1.0), uint2(0, 0));\n"
+    "}\n"
+    "kernel void px_dp_luma_stats(texture2d<float, access::read> luma [[texture(0)]],\n"
+    "                             texture2d<float, access::write> partial [[texture(1)]],\n"
+    "                             uint gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= 64) return;\n"
+    "    int total = 259 * 196; int per = (total + 63) / 64;\n"
+    "    int start = int(gid.x) * per; int endIdx = min(start + per, total);\n"
+    "    float sum = 0.0;\n"
+    "    for (int i = start; i < endIdx; ++i) { int x = i % 259; int y = i / 259; sum += luma.read(uint2(x, y)).r; }\n"
+    "    partial.write(float4(sum, 0.0, 0.0, 0.0), uint2(gid.x, 0));\n"
+    "}\n"
+    "kernel void px_dp_black_update(texture2d<float, access::read> partial [[texture(0)]],\n"
+    "                               texture2d<float, access::read> meanPrev [[texture(1)]],\n"
+    "                               texture2d<float, access::write> meanCur [[texture(2)]],\n"
+    "                               texture2d<float, access::write> blackOut [[texture(3)]],\n"
+    "                               uint gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= 1 || gid.y >= 1) return;\n"
+    "    float sum = 0.0;\n"
+    "    for (int i = 0; i < 64; ++i) sum += partial.read(uint2(i, 0)).r;\n"
+    "    float mean = sum / float(259 * 196);\n"
+    "    meanCur.write(float4(mean, 0.0, 0.0, 1.0), uint2(0, 0));\n"
+    "    float prev = meanPrev.read(uint2(0, 0)).r;\n"
+    "    float isBlack = (mean < 0.015 && prev < 0.015) ? 1.0 : 0.0;\n"
+    "    blackOut.write(float4(isBlack, 0.0, 0.0, 1.0), uint2(0, 0));\n"
     "}\n";
 }
 static NSString *PXA64ShaderSource(void) {
@@ -5431,6 +5482,14 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     NSUInteger _layerW, _layerH;
     MTLPixelFormat _layerFmt;
     BOOL _dpHistValid, _dpTempValid, _guideValid;
+    id<MTLComputePipelineState> _lumaStatsPipe, _blackPipe, _cutPipe; // IQ-031
+    id<MTLTexture> _sadTex, _cutTex, _lumaPartialTex, _meanCurTex, _meanPrevTex, _blackTex, _blackZeroTex;
+    id<MTLTexture> _lumaRing[4];
+    uint64_t _lumaRingJob[4];
+    uint64_t _dpJobCounter;
+    double _dpLastDepthT;
+    BOOL _blackValid;
+    BOOL _tempWasOn;
     id<MTLComputePipelineState> _immPipe; // IQ-025 Depth-aware Radial Projection
     id<MTLTexture> _immOutTex;
     NSUInteger _immW, _immH;
@@ -5801,6 +5860,9 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _blockPipe = [self pipeline:dpLib name:@"px_dp_blockmatch"];
             _tempPipe = [self pipeline:dpLib name:@"px_dp_temporal"];
             _layerPipe = [self pipeline:dpLib name:@"px_dp_layers"];
+            _lumaStatsPipe = [self pipeline:dpLib name:@"px_dp_luma_stats"];
+            _blackPipe = [self pipeline:dpLib name:@"px_dp_black_update"];
+            _cutPipe = [self pipeline:dpLib name:@"px_dp_cut"];
         }
         if (!_dpExtractPipe || !_dpWarpPipe) {
             os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[DPar] Shader/Pipeline-Fehler: %{public}@", dpErr.localizedDescription ?: @"?");
@@ -5813,7 +5875,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         MTLTextureDescriptor *dpd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:PX_DP_W height:PX_DP_H mipmapped:NO];
         dpd.usage = MTLTextureUsageShaderRead; dpd.storageMode = MTLStorageModeShared;
         _dpDepthTex = [_device newTextureWithDescriptor:dpd];
-        MTLTextureDescriptor *gcd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:PX_DP_W height:PX_DP_H mipmapped:NO];
+        MTLTextureDescriptor *gcd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:259 height:196 mipmapped:NO];
         gcd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; gcd.storageMode = MTLStorageModePrivate;
         _dpGuideCoeff = [_device newTextureWithDescriptor:gcd];
         MTLTextureDescriptor *ghd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:960 height:540 mipmapped:NO];
@@ -5831,6 +5893,28 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         MTLTextureDescriptor *tdd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:PX_DP_W height:PX_DP_H mipmapped:NO];
         tdd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; tdd.storageMode = MTLStorageModePrivate;
         _dpTempTex = [_device newTextureWithDescriptor:tdd]; _dpHistTex = [_device newTextureWithDescriptor:tdd];
+        MTLTextureDescriptor *lrg = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:259 height:196 mipmapped:NO];
+        lrg.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; lrg.storageMode = MTLStorageModePrivate;
+        for (int ri = 0; ri < 4; ++ri) { _lumaRing[ri] = [_device newTextureWithDescriptor:lrg]; _lumaRingJob[ri] = 0; }
+        MTLTextureDescriptor *sdd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:33 height:25 mipmapped:NO];
+        sdd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; sdd.storageMode = MTLStorageModePrivate;
+        _sadTex = [_device newTextureWithDescriptor:sdd];
+        MTLTextureDescriptor *ctd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:1 height:1 mipmapped:NO];
+        ctd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; ctd.storageMode = MTLStorageModePrivate;
+        _cutTex = [_device newTextureWithDescriptor:ctd];
+        MTLTextureDescriptor *lpd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float width:64 height:1 mipmapped:NO];
+        lpd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; lpd.storageMode = MTLStorageModePrivate;
+        _lumaPartialTex = [_device newTextureWithDescriptor:lpd];
+        MTLTextureDescriptor *mnd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float width:1 height:1 mipmapped:NO];
+        mnd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; mnd.storageMode = MTLStorageModeShared;
+        _meanCurTex = [_device newTextureWithDescriptor:mnd]; _meanPrevTex = [_device newTextureWithDescriptor:mnd];
+        _blackTex = [_device newTextureWithDescriptor:mnd]; _blackZeroTex = [_device newTextureWithDescriptor:mnd];
+        float zeroF = 0.0f;
+        [_meanCurTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&zeroF bytesPerRow:4];
+        [_meanPrevTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&zeroF bytesPerRow:4];
+        [_blackTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&zeroF bytesPerRow:4];
+        [_blackZeroTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&zeroF bytesPerRow:4];
+        _dpJobCounter = 0; _dpLastDepthT = 0.0; _blackValid = NO;
         _dpHistValid = NO; _dpTempValid = NO;
         os_log(g_vdec_log, "[DPar] init extract=%d warp=%d cine=%d shade=%d depthTex=%d", _dpExtractPipe != nil, _dpWarpPipe != nil, _cinePipe != nil, _shadePipe != nil, _dpDepthTex != nil);
     }
@@ -5887,6 +5971,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _edgeOutTex = nil; _edgeW = 0; _edgeH = 0; // IQ-024: Edge-FX-Zieltextur
     _immOutTex = nil; _immW = 0; _immH = 0; // IQ-025: Immersion-Zieltextur
     _layerOutTex = nil; _layerW = 0; _layerH = 0; _dpHistValid = NO; _dpTempValid = NO; _guideValid = NO; // IQ-030
+    _dpLastDepthT = 0.0; _blackValid = NO; _tempWasOn = NO; for (int ri = 0; ri < 4; ++ri) _lumaRingJob[ri] = 0; // IQ-031
 
     if (_frozen) { CVPixelBufferRelease(_frozen); _frozen = NULL; }
     _texClarity = nil;
@@ -7283,9 +7368,19 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [enc setTexture:dpIn atIndex:1];
                                 [self dispatch:enc pipe:_dpExtractPipe w:PX_DP_W h:PX_DP_H];
                                 [enc endEncoding];
+                                uint64_t jobID = ++_dpJobCounter;
+                                int lslot = (int)(jobID & 3);
+                                if (_lumaPipe && _lumaRing[lslot]) {
+                                    enc = [cb computeCommandEncoder];
+                                    [enc setTexture:srcTex atIndex:0];
+                                    [enc setTexture:_lumaRing[lslot] atIndex:1];
+                                    [self dispatch:enc pipe:_lumaPipe w:259 h:196];
+                                    [enc endEncoding];
+                                    _lumaRingJob[lslot] = jobID;
+                                }
                                 CVPixelBufferRef pbCap = dpPB;
                                 [cb addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull doneCb) {
-                                    if (doneCb.status == MTLCommandBufferStatusCompleted) PXDepthParallaxSubmit(pbCap);
+                                    if (doneCb.status == MTLCommandBufferStatusCompleted) PXDepthParallaxSubmitV2(pbCap, jobID);
                                     CVPixelBufferRelease(pbCap);
                                 }];
                                 atomic_fetch_add(&g_dpSubN, 1);
@@ -7298,8 +7393,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 }
                 // 2) Neueste Tiefe + Kopf-Offset holen; Tiefe nur bei neuer Generation hochladen
                 int32_t dpW = 0, dpH = 0, dpCopied = 0, dpTrk = 0; uint64_t dpGen = 0; float dpHX = 0.0f, dpHY = 0.0f;
-                float dpHZ = 0.0f;
-                int32_t dpHave = PXDepthParallaxCopyLatest(_dpDepthCopy, &dpW, &dpH, &dpGen, &dpCopied, &dpHX, &dpHY, &dpTrk, &dpHZ); // IQ-017: ABI mit headZ
+                float dpHZ = 0.0f; uint64_t dpJobID = 0;
+                int32_t dpHave = PXDepthParallaxCopyLatestV2(_dpDepthCopy, &dpW, &dpH, &dpGen, &dpCopied, &dpHX, &dpHY, &dpTrk, &dpHZ, &dpJobID); // IQ-031: jobID fuer Luma-Zuordnung
                 BOOL depthReady = (_dpDepthTex && dpHave && dpW == PX_DP_W && dpH == PX_DP_H);
                 if (depthReady && dpCopied) {
                     [_dpDepthTex replaceRegion:MTLRegionMake2D(0, 0, PX_DP_W, PX_DP_H) mipmapLevel:0 withBytes:_dpDepthCopy bytesPerRow:PX_DP_W * 2];
@@ -7321,62 +7416,102 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 // 2a00) IQ-028 Temporal Depth (motion-kompensiert, 15 Hz) + IQ-027 Guided Upsampling (farbgefuehrte Tiefenrekonstruktion)
                 BOOL dpGuideOn = ([dpUD objectForKey:@"px.depthGuide"] ? [dpUD boolForKey:@"px.depthGuide"] : NO) && depthReady && _guideABPipe && _guideApplyPipe && _dpGuideCoeff && _dpDepthTexHi;
                 BOOL dpTempOn = ([dpUD objectForKey:@"px.depthTemporal"] ? [dpUD boolForKey:@"px.depthTemporal"] : NO) && depthReady && _lumaPipe && _blockPipe && _tempPipe && _lumaCurTex && _lumaPrevTex && _flowTex && _confTex && _dpTempTex && _dpHistTex;
+                if (!dpTempOn) { _dpHistValid = NO; _dpTempValid = NO; }
+                if (dpTempOn != _tempWasOn) { _guideValid = NO; _tempWasOn = dpTempOn; }
                 if (dpTempOn && dpCopied) {
-                    float tHist = [dpUD objectForKey:@"px.temporalHistory"] ? [dpUD floatForKey:@"px.temporalHistory"] : 0.45f;
-                    if (tHist < 0.0f) tHist = 0.0f; if (tHist > 0.9f) tHist = 0.9f;
-                    enc = [cb computeCommandEncoder];
-                    [enc setTexture:srcTex atIndex:0];
-                    [enc setTexture:_lumaCurTex atIndex:1];
-                    [self dispatch:enc pipe:_lumaPipe w:259 h:196];
-                    [enc endEncoding];
-                    if (_dpHistValid) {
-                        enc = [cb computeCommandEncoder];
-                        [enc setTexture:_lumaCurTex atIndex:0];
-                        [enc setTexture:_lumaPrevTex atIndex:1];
-                        [enc setTexture:_flowTex atIndex:2];
-                        [enc setTexture:_confTex atIndex:3];
-                        [self dispatch:enc pipe:_blockPipe w:33 h:25];
-                        [enc endEncoding];
-                        float tp0[4] = { tHist, 0.0f, 0.0f, 0.0f };
-                        enc = [cb computeCommandEncoder];
-                        [enc setTexture:_dpDepthTex atIndex:0];
-                        [enc setTexture:_dpHistTex atIndex:1];
-                        [enc setTexture:_flowTex atIndex:2];
-                        [enc setTexture:_confTex atIndex:3];
-                        [enc setTexture:_lumaCurTex atIndex:4];
-                        [enc setTexture:_lumaPrevTex atIndex:5];
-                        [enc setTexture:_dpTempTex atIndex:6];
-                        [enc setBytes:tp0 length:sizeof(tp0) atIndex:0];
-                        [self dispatch:enc pipe:_tempPipe w:PX_DP_W h:PX_DP_H];
-                        [enc endEncoding];
+                    BOOL lumaOK = (dpJobID != 0) && (_lumaRingJob[dpJobID & 3] == dpJobID) && _lumaRing[dpJobID & 3] != nil;
+                    if (!lumaOK) {
+                        _dpHistValid = NO; _dpTempValid = NO;
                     } else {
-                        id<MTLBlitCommandEncoder> be0 = [cb blitCommandEncoder];
-                        [be0 copyFromTexture:_dpDepthTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(PX_DP_W, PX_DP_H, 1) toTexture:_dpTempTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
-                        [be0 endEncoding];
-                        _dpHistValid = YES;
+                        id<MTLTexture> lCur = _lumaRing[dpJobID & 3];
+                        float tHist = [dpUD objectForKey:@"px.temporalHistory"] ? [dpUD floatForKey:@"px.temporalHistory"] : 0.45f;
+                        if (tHist < 0.0f) tHist = 0.0f; if (tHist > 0.9f) tHist = 0.9f;
+                        double nowT = CACurrentMediaTime();
+                        float tFac = 1.0f;
+                        if (_dpLastDepthT > 0.0) {
+                            double dt = nowT - _dpLastDepthT;
+                            if (dt > 0.15) { _dpHistValid = NO; tFac = 0.0f; }
+                            else if (dt > 0.10) { tFac = (float)((0.15 - dt) / 0.05); }
+                        }
+                        _dpLastDepthT = nowT;
+                        // Black-Guard: Luma-Statistik des zur Tiefe passenden Snapshots (2 aufeinanderfolgende Jobs)
+                        if (_lumaStatsPipe && _blackPipe && _lumaPartialTex && _meanCurTex && _meanPrevTex && _blackTex) {
+                            enc = [cb computeCommandEncoder];
+                            [enc setTexture:lCur atIndex:0];
+                            [enc setTexture:_lumaPartialTex atIndex:1];
+                            [self dispatch:enc pipe:_lumaStatsPipe w:64 h:1];
+                            [enc endEncoding];
+                            enc = [cb computeCommandEncoder];
+                            [enc setTexture:_lumaPartialTex atIndex:0];
+                            [enc setTexture:_meanPrevTex atIndex:1];
+                            [enc setTexture:_meanCurTex atIndex:2];
+                            [enc setTexture:_blackTex atIndex:3];
+                            [self dispatch:enc pipe:_blackPipe w:1 h:1];
+                            [enc endEncoding];
+                            id<MTLBlitCommandEncoder> bm = [cb blitCommandEncoder];
+                            [bm copyFromTexture:_meanCurTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(1, 1, 1) toTexture:_meanPrevTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                            [bm endEncoding];
+                            _blackValid = YES;
+                        }
+                        if (_dpHistValid) {
+                            enc = [cb computeCommandEncoder];
+                            [enc setTexture:lCur atIndex:0];
+                            [enc setTexture:_lumaPrevTex atIndex:1];
+                            [enc setTexture:_flowTex atIndex:2];
+                            [enc setTexture:_confTex atIndex:3];
+                            [enc setTexture:_sadTex atIndex:4];
+                            [self dispatch:enc pipe:_blockPipe w:33 h:25];
+                            [enc endEncoding];
+                            if (_cutPipe && _cutTex) {
+                                enc = [cb computeCommandEncoder];
+                                [enc setTexture:_confTex atIndex:0];
+                                [enc setTexture:_sadTex atIndex:1];
+                                [enc setTexture:_cutTex atIndex:2];
+                                [self dispatch:enc pipe:_cutPipe w:1 h:1];
+                                [enc endEncoding];
+                            }
+                            float tp0[4] = { tHist, tFac, 0.0f, 0.0f };
+                            enc = [cb computeCommandEncoder];
+                            [enc setTexture:_dpDepthTex atIndex:0];
+                            [enc setTexture:_dpHistTex atIndex:1];
+                            [enc setTexture:_flowTex atIndex:2];
+                            [enc setTexture:_confTex atIndex:3];
+                            [enc setTexture:lCur atIndex:4];
+                            [enc setTexture:_lumaPrevTex atIndex:5];
+                            [enc setTexture:_cutTex atIndex:6];
+                            [enc setTexture:_dpTempTex atIndex:7];
+                            [enc setBytes:tp0 length:sizeof(tp0) atIndex:0];
+                            [self dispatch:enc pipe:_tempPipe w:PX_DP_W h:PX_DP_H];
+                            [enc endEncoding];
+                        } else {
+                            id<MTLBlitCommandEncoder> be0 = [cb blitCommandEncoder];
+                            [be0 copyFromTexture:_dpDepthTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(PX_DP_W, PX_DP_H, 1) toTexture:_dpTempTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                            [be0 endEncoding];
+                            _dpHistValid = YES;
+                        }
+                        {
+                            id<MTLBlitCommandEncoder> be1 = [cb blitCommandEncoder];
+                            [be1 copyFromTexture:_dpTempTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(PX_DP_W, PX_DP_H, 1) toTexture:_dpHistTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                            [be1 copyFromTexture:lCur sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(259, 196, 1) toTexture:_lumaPrevTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                            [be1 endEncoding];
+                        }
+                        _dpTempValid = YES;
+                        atomic_fetch_add(&g_tempN, 1);
                     }
-                    {
-                        id<MTLBlitCommandEncoder> be1 = [cb blitCommandEncoder];
-                        [be1 copyFromTexture:_dpTempTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(PX_DP_W, PX_DP_H, 1) toTexture:_dpHistTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
-                        [be1 copyFromTexture:_lumaCurTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(259, 196, 1) toTexture:_lumaPrevTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
-                        [be1 endEncoding];
-                    }
-                    _dpTempValid = YES;
-                    atomic_fetch_add(&g_tempN, 1);
                 }
                 id<MTLTexture> depthLow = (dpTempOn && _dpTempValid) ? _dpTempTex : _dpDepthTex;
                 if (!dpTempOn) _dpHistValid = NO;
                 if (!dpGuideOn) _guideValid = NO;
                 if (dpGuideOn && dpCopied) {
                     float gEps = [dpUD objectForKey:@"px.depthGuideEps"] ? [dpUD floatForKey:@"px.depthGuideEps"] : 0.001f;
-                    float gR = [dpUD objectForKey:@"px.depthGuideR"] ? [dpUD floatForKey:@"px.depthGuideR"] : 2.0f;
+                    float gR = [dpUD objectForKey:@"px.depthGuideR"] ? [dpUD floatForKey:@"px.depthGuideR"] : 1.0f;
                     float gp0[4] = { gEps, gR, 1.0f, 0.0f };
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:depthLow atIndex:0];
                     [enc setTexture:srcTex atIndex:1];
                     [enc setTexture:_dpGuideCoeff atIndex:2];
                     [enc setBytes:gp0 length:sizeof(gp0) atIndex:0];
-                    [self dispatch:enc pipe:_guideABPipe w:PX_DP_W h:PX_DP_H];
+                    [self dispatch:enc pipe:_guideABPipe w:259 h:196];
                     [enc endEncoding];
                     _guideValid = YES;
                 }
@@ -7412,6 +7547,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     [enc setTexture:_immOutTex atIndex:2];
                     [enc setTexture:_dpGuideCoeff atIndex:3];
                     [enc setTexture:srcOrig atIndex:4];
+                    [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:5];
                     [enc setBytes:i0 length:sizeof(i0) atIndex:0];
                     [enc setBytes:i1 length:sizeof(i1) atIndex:1];
                     [enc setBytes:i2 length:sizeof(i2) atIndex:2];
@@ -7442,6 +7578,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     [enc setTexture:_layerOutTex atIndex:2];
                     [enc setTexture:_dpGuideCoeff atIndex:3];
                     [enc setTexture:srcOrig atIndex:4];
+                    [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:5];
                     [enc setBytes:lp0 length:sizeof(lp0) atIndex:0];
                     [enc setBytes:lp1 length:sizeof(lp1) atIndex:1];
                     [enc setBytes:lp2 length:sizeof(lp2) atIndex:2];
