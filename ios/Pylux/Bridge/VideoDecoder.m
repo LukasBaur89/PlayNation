@@ -281,6 +281,9 @@ static _Atomic uint64_t g_stereoN = 0; // IQ-022 Stereo (Anaglyph) Frames
 static _Atomic int g_stereoOn = 0;
 static _Atomic uint64_t g_edgeN = 0; // IQ-024 Depth-Contact-Shadow/Rim-Light Frames
 static _Atomic int g_edgeOn = 0;
+static _Atomic uint64_t g_immN = 0; // IQ-025 Depth-aware Radial Projection (Immersion) Frames
+static _Atomic int g_immOn = 0;
+static _Atomic int g_immMotionM = 0; // Szenenbewegungsmass (MAD Tiefe) * 1000
 static _Atomic int g_cineOn = 0;
 static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     float inferEma = 0.0f, inferLast = 0.0f, loadMs = -1.0f; int32_t infN = 0, errN = 0, mstate = 0; uint32_t outFmt = 0; int32_t facesN = 0;
@@ -288,7 +291,7 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     return @{@"warp": @(atomic_load(&g_dpWarpN)), @"skip": @(atomic_load(&g_dpSkipN)), @"sub": @(atomic_load(&g_dpSubN)),
              @"have": @(atomic_load(&g_dpHave)), @"trk": @(atomic_load(&g_dpTrk)),
              @"hx": @((double)atomic_load(&g_dpHeadXm) / 1000.0), @"hy": @((double)atomic_load(&g_dpHeadYm) / 1000.0),
-             @"shiftPx": @((double)atomic_load(&g_dpShiftPxMilli) / 1000.0), @"cine": @(atomic_load(&g_cineN)), @"cineOn": @(atomic_load(&g_cineOn)), @"shade": @(atomic_load(&g_shadeN)), @"shadeOn": @(atomic_load(&g_shadeOn)), @"stereo": @(atomic_load(&g_stereoN)), @"stereoOn": @(atomic_load(&g_stereoOn)), @"edge": @(atomic_load(&g_edgeN)), @"edgeOn": @(atomic_load(&g_edgeOn)), @"faces": @(facesN),
+             @"shiftPx": @((double)atomic_load(&g_dpShiftPxMilli) / 1000.0), @"cine": @(atomic_load(&g_cineN)), @"cineOn": @(atomic_load(&g_cineOn)), @"shade": @(atomic_load(&g_shadeN)), @"shadeOn": @(atomic_load(&g_shadeOn)), @"stereo": @(atomic_load(&g_stereoN)), @"stereoOn": @(atomic_load(&g_stereoOn)), @"edge": @(atomic_load(&g_edgeN)), @"edgeOn": @(atomic_load(&g_edgeOn)), @"imm": @(atomic_load(&g_immN)), @"immOn": @(atomic_load(&g_immOn)), @"immM": @((double)atomic_load(&g_immMotionM) / 1000.0), @"faces": @(facesN),
              @"inferN": @(infN), @"errN": @(errN), @"inferMsEma": @((double)inferEma), @"inferMsLast": @((double)inferLast),
              @"model": @(mstate), @"loadMs": @((double)loadMs), @"fmt": @(outFmt)};
 }
@@ -471,6 +474,47 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    rgb *= (1.0 - shadow);\n"
     "    rgb *= (1.0 + rim);\n"
     "    dst.write(float4(max(rgb, float3(0.0)), 1.0), gid);\n"
+    "}\n"
+    "kernel void px_dp_immersion(texture2d<float, access::sample> src [[texture(0)]],\n"
+    "                            texture2d<float, access::sample> depth [[texture(1)]],\n"
+    "                            texture2d<float, access::write> dst [[texture(2)]],\n"
+    "                            constant float4 &p0 [[buffer(0)]],\n"
+    "                            constant float4 &p1 [[buffer(1)]],\n"
+    "                            constant float4 &p2 [[buffer(2)]],\n"
+    "                            uint2 gid [[thread_position_in_grid]]) {\n"
+    "    uint w = dst.get_width(); uint h = dst.get_height();\n"
+    "    if (gid.x >= w || gid.y >= h) return;\n"
+    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
+    "    float4 c0 = src.sample(s, uv);\n"
+    "    if (p2.x > 0.5 && uv.x < 0.24 && uv.y > 0.78) { dst.write(c0, gid); return; }\n"
+    "    float d = clamp(depth.sample(s, uv).r, 0.0, 1.0);\n"
+    "    float pivot = clamp(p0.x, 0.05, 0.90);\n"
+    "    float gam = max(p0.y, 0.05);\n"
+    "    float maxS = clamp(p0.z, 1.0, 1.25);\n"
+    "    float K = maxS - 1.0;\n"
+    "    float q = clamp((d - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);\n"
+    "    float z = pow(max(q, 0.0), gam);\n"
+    "    float2 tx = float2(1.0 / 518.0, 1.0 / 392.0);\n"
+    "    float dxa = depth.sample(s, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0))).r;\n"
+    "    float dxb = depth.sample(s, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0))).r;\n"
+    "    float dya = depth.sample(s, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0))).r;\n"
+    "    float dyb = depth.sample(s, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0))).r;\n"
+    "    float edge = max(fabs(dxa - dxb), fabs(dya - dyb));\n"
+    "    float thr = max(p0.w, 0.005);\n"
+    "    float edgeConf = 1.0 - smoothstep(thr, thr * 2.0, edge);\n"
+    "    float conf = mix(1.0, edgeConf, clamp(p1.x, 0.0, 1.0));\n"
+    "    float mg = clamp(p1.y, 0.0, 1.0);\n"
+    "    float scale = clamp(1.0 + K * z * conf * mg, 1.0, maxS);\n"
+    "    float2 center = float2(clamp(p1.z, 0.0, 1.0), clamp(p1.w, 0.0, 1.0));\n"
+    "    float2 radial = uv - center;\n"
+    "    float2 srcUV = clamp(center + radial / scale, float2(0.0005), float2(0.9995));\n"
+    "    float d2 = clamp(depth.sample(s, srcUV).r, 0.0, 1.0);\n"
+    "    float q2 = clamp((d2 - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);\n"
+    "    float scale2 = clamp(1.0 + K * pow(max(q2, 0.0), gam) * conf * mg, 1.0, maxS);\n"
+    "    srcUV = clamp(center + radial / scale2, float2(0.0), float2(1.0));\n"
+    "    float4 c = src.sample(s, srcUV);\n"
+    "    dst.write(c, gid);\n"
     "}\n";
 }
 static NSString *PXA64ShaderSource(void) {
@@ -1978,6 +2022,26 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.2f) f = 0.2f; [ud2 setFloat:f forKey:@"px.headDead"];
         } else if ([k isEqualToString:@"headOut"] || [k isEqualToString:@"px.headOut"]) { // IQ-022: Ausgangs-Rampe in s (Default 0.16)
             float f = [v floatValue]; if (f < 0.02f) f = 0.02f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.headOut"];
+        } else if ([k isEqualToString:@"immersion"] || [k isEqualToString:@"px.immersion"]) { // IQ-025: Depth-aware Radial Projection (Immersion), Default aus
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.immersion"];
+        } else if ([k isEqualToString:@"immersionPivot"] || [k isEqualToString:@"px.immersionPivot"]) { // 0.05..0.90 (Default 0.35)
+            float f = [v floatValue]; if (f < 0.05f) f = 0.05f; if (f > 0.9f) f = 0.9f; [ud2 setFloat:f forKey:@"px.immersionPivot"];
+        } else if ([k isEqualToString:@"immersionGamma"] || [k isEqualToString:@"px.immersionGamma"]) { // 0.05..2.0 (Default 0.65)
+            float f = [v floatValue]; if (f < 0.05f) f = 0.05f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.immersionGamma"];
+        } else if ([k isEqualToString:@"immersionMaxScale"] || [k isEqualToString:@"px.immersionMaxScale"]) { // 1.0..1.25 (Default 1.018)
+            float f = [v floatValue]; if (f < 1.0f) f = 1.0f; if (f > 1.25f) f = 1.25f; [ud2 setFloat:f forKey:@"px.immersionMaxScale"];
+        } else if ([k isEqualToString:@"immersionEdgeProtect"] || [k isEqualToString:@"px.immersionEdgeProtect"]) { // 0..1 (Default 0.85)
+            float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.immersionEdgeProtect"];
+        } else if ([k isEqualToString:@"immersionEdgeThresh"] || [k isEqualToString:@"px.immersionEdgeThresh"]) { // 0.005..0.25 (Default 0.08)
+            float f = [v floatValue]; if (f < 0.005f) f = 0.005f; if (f > 0.25f) f = 0.25f; [ud2 setFloat:f forKey:@"px.immersionEdgeThresh"];
+        } else if ([k isEqualToString:@"immersionCX"] || [k isEqualToString:@"px.immersionCX"]) { // 0.0..1.0 (Default 0.5)
+            float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.immersionCX"];
+        } else if ([k isEqualToString:@"immersionCY"] || [k isEqualToString:@"px.immersionCY"]) {
+            float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.immersionCY"];
+        } else if ([k isEqualToString:@"immersionMotionCut"] || [k isEqualToString:@"px.immersionMotionCut"]) { // 0..1 (Default 0.7)
+            float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.immersionMotionCut"];
+        } else if ([k isEqualToString:@"immersionHud"] || [k isEqualToString:@"px.immersionHud"]) { // HUD unten links schuetzen (Default an)
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.immersionHud"];
         } else if ([k isEqualToString:@"autoParallax"] || [k isEqualToString:@"px.autoParallax"]) { // IQ-023: Bild-only Auto-Parallaxe (synthetische Mikro-Kamerafahrt, KEIN Kopftracking/Kamera)
             [ud2 setBool:([v intValue] != 0) forKey:@"px.autoParallax"];
         } else if ([k isEqualToString:@"autoPX"] || [k isEqualToString:@"px.autoPX"]) { // IQ-023: Amplitude in Quellpixeln bei vollem Ausschlag (Default 6)
@@ -5119,6 +5183,11 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _shadePipe; // IQ-021 Depth-Shade
     id<MTLComputePipelineState> _stereoPipe; // IQ-022 Stereo Anaglyph
     id<MTLComputePipelineState> _edgePipe; // IQ-024 Contact-Shadow + Rim-Light
+    id<MTLComputePipelineState> _immPipe; // IQ-025 Depth-aware Radial Projection
+    id<MTLTexture> _immOutTex;
+    NSUInteger _immW, _immH;
+    MTLPixelFormat _immFmt;
+    uint16_t *_immPrev;
     id<MTLTexture> _edgeOutTex;
     NSUInteger _edgeW, _edgeH;
     MTLPixelFormat _edgeFmt;
@@ -5477,6 +5546,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _shadePipe = [self pipeline:dpLib name:@"px_dp_shade"];
             _stereoPipe = [self pipeline:dpLib name:@"px_dp_stereo"];
             _edgePipe = [self pipeline:dpLib name:@"px_dp_edgefx"];
+            _immPipe = [self pipeline:dpLib name:@"px_dp_immersion"];
         }
         if (!_dpExtractPipe || !_dpWarpPipe) {
             os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[DPar] Shader/Pipeline-Fehler: %{public}@", dpErr.localizedDescription ?: @"?");
@@ -5484,7 +5554,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         _dpActiveLast = NO; _dpFrameCount = 0; _dpLastSubmitT = 0.0; _dpDepthCopy = NULL; _dpOutTex = nil; _dpDepthTex = nil;
         _cineOutTex = nil; _cineW = 0; _cineH = 0; _cineFmt = (MTLPixelFormat)0; _shadeOutTex = nil; _shadeW = 0; _shadeH = 0; _shadeFmt = (MTLPixelFormat)0;
         _stereoOutTex = nil; _stereoW = 0; _stereoH = 0; _stereoFmt = (MTLPixelFormat)0;
-        _edgeOutTex = nil; _edgeW = 0; _edgeH = 0; _edgeFmt = (MTLPixelFormat)0; _dpTrackLast = NO;
+        _edgeOutTex = nil; _edgeW = 0; _edgeH = 0; _edgeFmt = (MTLPixelFormat)0;
+        _immOutTex = nil; _immW = 0; _immH = 0; _immFmt = (MTLPixelFormat)0; _immPrev = NULL; _dpTrackLast = NO;
         MTLTextureDescriptor *dpd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:PX_DP_W height:PX_DP_H mipmapped:NO];
         dpd.usage = MTLTextureUsageShaderRead; dpd.storageMode = MTLStorageModeShared;
         _dpDepthTex = [_device newTextureWithDescriptor:dpd];
@@ -5541,6 +5612,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _shadeOutTex = nil; _shadeW = 0; _shadeH = 0; // IQ-021: Depth-Shade-Zieltextur
     _stereoOutTex = nil; _stereoW = 0; _stereoH = 0; // IQ-022: Stereo-Zieltextur
     _edgeOutTex = nil; _edgeW = 0; _edgeH = 0; // IQ-024: Edge-FX-Zieltextur
+    _immOutTex = nil; _immW = 0; _immH = 0; // IQ-025: Immersion-Zieltextur
     if (_frozen) { CVPixelBufferRelease(_frozen); _frozen = NULL; }
     _texClarity = nil;
     _texSmaaPreEdges = nil;
@@ -6857,13 +6929,17 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             BOOL warpCfg = dpCfg || autoCfg || popCfg;
             BOOL edgeCfg = ([dpUD objectForKey:@"px.edgeFx"] ? [dpUD boolForKey:@"px.edgeFx"] : NO)
                          && !magic && tenBit && sw == 1920 && sh == 1080 && _dpExtractPipe && _edgePipe;
-            BOOL engOn = warpCfg || cineCfg || shadeCfg || stereoCfg || edgeCfg;
+            float immMaxS = [dpUD objectForKey:@"px.immersionMaxScale"] ? [dpUD floatForKey:@"px.immersionMaxScale"] : 1.018f;
+            BOOL immCfg = ([dpUD objectForKey:@"px.immersion"] ? [dpUD boolForKey:@"px.immersion"] : NO) && immMaxS > 1.0005f
+                         && !magic && tenBit && sw == 1920 && sh == 1080 && _dpExtractPipe && _immPipe;
+            BOOL engOn = warpCfg || cineCfg || shadeCfg || stereoCfg || edgeCfg || immCfg;
             if (engOn != _dpActiveLast) { _dpActiveLast = engOn; PXDepthParallaxSetActive(engOn ? 1 : 0); }
             if (dpCfg != _dpTrackLast) { _dpTrackLast = dpCfg; PXDepthParallaxSetTracking(dpCfg ? 1 : 0); }
             atomic_store(&g_cineOn, cineCfg ? 1 : 0);
             atomic_store(&g_shadeOn, shadeCfg ? 1 : 0);
             atomic_store(&g_stereoOn, stereoCfg ? 1 : 0);
             atomic_store(&g_edgeOn, edgeCfg ? 1 : 0);
+            atomic_store(&g_immOn, immCfg ? 1 : 0);
             if (engOn) {
                 CFAbsoluteTime dpNow = CACurrentMediaTime();
                 if (!_dpDepthCopy) _dpDepthCopy = (uint16_t *)calloc((size_t)PX_DP_W * (size_t)PX_DP_H, sizeof(uint16_t));
@@ -6878,6 +6954,12 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     shd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; shd.storageMode = MTLStorageModePrivate;
                     _shadeOutTex = [_device newTextureWithDescriptor:shd];
                     _shadeW = (NSUInteger)sw; _shadeH = (NSUInteger)sh; _shadeFmt = srcTex.pixelFormat;
+                }
+                if (immCfg && (!_immOutTex || _immW != (NSUInteger)sw || _immH != (NSUInteger)sh || _immFmt != srcTex.pixelFormat)) {
+                    MTLTextureDescriptor *imd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:srcTex.pixelFormat width:(NSUInteger)sw height:(NSUInteger)sh mipmapped:NO];
+                    imd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; imd.storageMode = MTLStorageModePrivate;
+                    _immOutTex = [_device newTextureWithDescriptor:imd];
+                    _immW = (NSUInteger)sw; _immH = (NSUInteger)sh; _immFmt = srcTex.pixelFormat;
                 }
                 if (edgeCfg && (!_edgeOutTex || _edgeW != (NSUInteger)sw || _edgeH != (NSUInteger)sh || _edgeFmt != srcTex.pixelFormat)) {
                     MTLTextureDescriptor *eod = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:srcTex.pixelFormat width:(NSUInteger)sw height:(NSUInteger)sh mipmapped:NO];
@@ -6931,7 +7013,50 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 float dpHZ = 0.0f;
                 int32_t dpHave = PXDepthParallaxCopyLatest(_dpDepthCopy, &dpW, &dpH, &dpGen, &dpCopied, &dpHX, &dpHY, &dpTrk, &dpHZ); // IQ-017: ABI mit headZ
                 BOOL depthReady = (_dpDepthTex && dpHave && dpW == PX_DP_W && dpH == PX_DP_H);
-                if (depthReady && dpCopied) [_dpDepthTex replaceRegion:MTLRegionMake2D(0, 0, PX_DP_W, PX_DP_H) mipmapLevel:0 withBytes:_dpDepthCopy bytesPerRow:PX_DP_W * 2];
+                if (depthReady && dpCopied) {
+                    [_dpDepthTex replaceRegion:MTLRegionMake2D(0, 0, PX_DP_W, PX_DP_H) mipmapLevel:0 withBytes:_dpDepthCopy bytesPerRow:PX_DP_W * 2];
+                    // IQ-025: Szenenbewegungsmass (MAD der Tiefe, 15 Hz) fuer Motion-Cut (Randfall: schnelle Schnitte/Schwenks)
+                    if (!_immPrev) { _immPrev = (uint16_t *)calloc((size_t)PX_DP_W * (size_t)PX_DP_H, sizeof(uint16_t)); if (_immPrev) memcpy(_immPrev, _dpDepthCopy, (size_t)PX_DP_W * (size_t)PX_DP_H * 2); }
+                    else {
+                        const _Float16 *a = (const _Float16 *)_dpDepthCopy; const _Float16 *b = (const _Float16 *)_immPrev;
+                        float sum = 0.0f; int n = PX_DP_W * PX_DP_H;
+                        for (int i = 0; i < n; ++i) { float df = (float)a[i] - (float)b[i]; sum += fabsf(df); }
+                        float mad = sum / (float)n;
+                        float sm = (float)atomic_load(&g_immMotionM) / 1000.0f;
+                        sm += (mad - sm) * 0.35f;
+                        atomic_store(&g_immMotionM, (int)lrintf(sm * 1000.0f));
+                        memcpy(_immPrev, _dpDepthCopy, (size_t)n * 2);
+                    }
+                }
+                // 2a0) IQ-025 Depth-aware Radial Projection (Immersion): inverse Abbildung, kantenbewusste Konfidenz, HUD-Schutz, Motion-Cut
+                if (immCfg && depthReady && _immOutTex) {
+                    float iPivot = [dpUD objectForKey:@"px.immersionPivot"] ? [dpUD floatForKey:@"px.immersionPivot"] : 0.35f;
+                    float iGamma = [dpUD objectForKey:@"px.immersionGamma"] ? [dpUD floatForKey:@"px.immersionGamma"] : 0.65f;
+                    float iMaxS = [dpUD objectForKey:@"px.immersionMaxScale"] ? [dpUD floatForKey:@"px.immersionMaxScale"] : 1.018f;
+                    float iThr = [dpUD objectForKey:@"px.immersionEdgeThresh"] ? [dpUD floatForKey:@"px.immersionEdgeThresh"] : 0.08f;
+                    float iEdgeP = [dpUD objectForKey:@"px.immersionEdgeProtect"] ? [dpUD floatForKey:@"px.immersionEdgeProtect"] : 0.85f;
+                    float iCut = [dpUD objectForKey:@"px.immersionMotionCut"] ? [dpUD floatForKey:@"px.immersionMotionCut"] : 0.7f;
+                    float iCX = [dpUD objectForKey:@"px.immersionCX"] ? [dpUD floatForKey:@"px.immersionCX"] : 0.5f;
+                    float iCY = [dpUD objectForKey:@"px.immersionCY"] ? [dpUD floatForKey:@"px.immersionCY"] : 0.5f;
+                    float iHud = (([dpUD objectForKey:@"px.depthHudMask"] ? [dpUD boolForKey:@"px.depthHudMask"] : YES) && ([dpUD objectForKey:@"px.immersionHud"] ? [dpUD boolForKey:@"px.immersionHud"] : YES)) ? 1.0f : 0.0f;
+                    float iMad = (float)atomic_load(&g_immMotionM) / 1000.0f;
+                    float iCutN = fmaxf(0.0f, fminf(1.0f, (iMad - 0.03f) / 0.15f));
+                    float iMg = 1.0f - fmaxf(0.0f, fminf(1.0f, iCut)) * iCutN;
+                    float i0[4] = { iPivot, iGamma, iMaxS, iThr };
+                    float i1[4] = { iEdgeP, iMg, iCX, iCY };
+                    float i2[4] = { iHud, 0.0f, 0.0f, 0.0f };
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:srcTex atIndex:0];
+                    [enc setTexture:_dpDepthTex atIndex:1];
+                    [enc setTexture:_immOutTex atIndex:2];
+                    [enc setBytes:i0 length:sizeof(i0) atIndex:0];
+                    [enc setBytes:i1 length:sizeof(i1) atIndex:1];
+                    [enc setBytes:i2 length:sizeof(i2) atIndex:2];
+                    [self dispatch:enc pipe:_immPipe w:sw h:sh];
+                    [enc endEncoding];
+                    srcTex = _immOutTex;
+                    atomic_fetch_add(&g_immN, 1);
+                }
                 atomic_store(&g_dpHave, dpHave ? 1 : 0); atomic_store(&g_dpTrk, (int)dpTrk);
                 // 2-pre) IQ-021 Depth-conditioned Surface Shading (statisch, kein Blur, keine Bewegung; ChatGPT-Empfehlung)
                 if (shadeCfg && depthReady && _shadeOutTex) {
