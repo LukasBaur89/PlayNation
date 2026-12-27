@@ -38,6 +38,7 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
     private var loEma: Float = 0
     private var hiEma: Float = 0
     private var depthEmaOK = false
+    private var depthRangeFrozen = false
 
     // MARK: - Gemeinsamer Zustand (lock)
     private let lock = NSLock()
@@ -473,7 +474,10 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         // IQ-020: Percentil-Grenzen zeitlich glaetten (kein globales Atmen der Tiefenskala)
         let lo: Float
         let hi: Float
-        if depthEmaOK {
+        lock.lock(); let rangeFrozen = depthRangeFrozen; lock.unlock()
+        if rangeFrozen && depthEmaOK {
+            lo = loEma; hi = hiEma
+        } else if depthEmaOK {
             let l2 = loEma + (loRaw - loEma) * 0.15
             let h2 = hiEma + (hiRaw - hiEma) * 0.15
             loEma = l2; hiEma = h2; lo = l2; hi = h2
@@ -482,7 +486,7 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         }
         let invert = UserDefaults.standard.bool(forKey: "px.depthInvert")
         let smooth: Float = UserDefaults.standard.object(forKey: "px.depthSmooth") != nil ? max(0.0, min(0.8, UserDefaults.standard.float(forKey: "px.depthSmooth"))) : 0.55
-        let range = hi - lo
+        let range = max(hi - lo, 0.05)
         var outHalf = [Float16](repeating: 0, count: kDPCount)
         lock.lock()
         let havePrev = depthValid
@@ -615,6 +619,12 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         lock.unlock()
     }
 
+    func setRangeFrozen(_ frozen: Bool) {
+        lock.lock()
+        depthRangeFrozen = frozen
+        lock.unlock()
+    }
+
     func copyLatest(dst: UnsafeMutableRawPointer?, w: UnsafeMutablePointer<Int32>?, h: UnsafeMutablePointer<Int32>?,
                     gen: UnsafeMutablePointer<UInt64>?, copied: UnsafeMutablePointer<Int32>?,
                     hx: UnsafeMutablePointer<Float>?, hy: UnsafeMutablePointer<Float>?, trk: UnsafeMutablePointer<Int32>?,
@@ -703,6 +713,11 @@ public func PXDepthParallaxCopyLatestV2(_ dst: UnsafeMutableRawPointer?, _ w: Un
                                       _ trk: UnsafeMutablePointer<Int32>?, _ hz: UnsafeMutablePointer<Float>?,
                                       _ jobID: UnsafeMutablePointer<UInt64>?) -> Int32 {
     return DepthParallaxEngine.shared.copyLatest(dst: dst, w: w, h: h, gen: gen, copied: copied, hx: hx, hy: hy, trk: trk, hz: hz, jobID: jobID)
+}
+
+@_cdecl("PXDepthParallaxSetRangeFrozen")
+public func PXDepthParallaxSetRangeFrozen(_ frozen: Int32) {
+    DepthParallaxEngine.shared.setRangeFrozen(frozen != 0)
 }
 
 @_cdecl("PXDepthParallaxResetDepthRange")

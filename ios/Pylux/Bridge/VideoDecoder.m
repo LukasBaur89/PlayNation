@@ -268,6 +268,7 @@ static NSString *PXHcrShaderSource(void) {
 extern void PXDepthParallaxSetActive(int32_t on);
 extern void PXDepthParallaxSetTracking(int32_t on); // IQ-018: ARKit-Tracking getrennt vom Depth-Engine-Toggle
 extern void PXDepthParallaxResetDepthRange(void); // IQ-035: Perzentil-lo/hi-EMA bei bestaetigtem Cut neu initialisieren
+extern void PXDepthParallaxSetRangeFrozen(int32_t frozen); // IQ-036: Range-EMA waehrend Schwarzblende einfrieren
 extern int32_t PXDepthParallaxSubmit(CVPixelBufferRef _Nonnull pb);
 extern int32_t PXDepthParallaxCopyLatest(void * _Nullable dst, int32_t * _Nullable w, int32_t * _Nullable h, uint64_t * _Nullable gen, int32_t * _Nullable copied, float * _Nullable headX, float * _Nullable headY, int32_t * _Nullable trk, float * _Nullable headZ); // IQ-017: 9. Arg headZ
 extern int32_t PXDepthParallaxSubmitV2(CVPixelBufferRef _Nonnull pb, uint64_t jobID); // IQ-031: Luma-Job-Zuordnung
@@ -289,6 +290,7 @@ static _Atomic int g_immOn = 0;
 static _Atomic int g_immMotionM = 0; // Szenenbewegungsmass (MAD Tiefe) * 1000
 static _Atomic int g_dpStdM = 1000; // IQ-030: Tiefen-Standardabweichung * 1000 (flache Tiefe -> Projektion aus)
 static float *g_telemPtr = NULL; // IQ-032: asynchroner Temporal-Telemetrie-Snapshot (avgCf, validFlow, meanSad, cutFlag)
+static float *g_blackPtr = NULL; // IQ-036: asynchroner Black-Guard-Snapshot (1 = schwarz)
 static _Atomic uint64_t g_tempN = 0; // IQ-028 Temporal Depth Frames
 static _Atomic int g_tempOn = 0;
 static _Atomic uint64_t g_layerN = 0; // IQ-028 Multi-Layer Projection Frames
@@ -5543,6 +5545,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     BOOL _blackValid;
     BOOL _tempWasOn;
     BOOL _lastCutFlag;
+    BOOL _lastBlack;
+    id<MTLBuffer> _blackReadBuf;
     id<MTLComputePipelineState> _telemPipe;
     id<MTLTexture> _telemTex;
     id<MTLBuffer> _telemBuf;
@@ -5976,6 +5980,9 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         _telemTex = [_device newTextureWithDescriptor:tmd];
         _telemBuf = [_device newBufferWithLength:16 options:MTLResourceStorageModeShared];
         if (_telemBuf) { memset(_telemBuf.contents, 0, 16); g_telemPtr = (float *)_telemBuf.contents; }
+        _blackReadBuf = [_device newBufferWithLength:4 options:MTLResourceStorageModeShared];
+        if (_blackReadBuf) { memset(_blackReadBuf.contents, 0, 4); g_blackPtr = (float *)_blackReadBuf.contents; }
+        _lastBlack = NO;
         _dpJobCounter = 0; _dpLastDepthT = 0.0; _blackValid = NO;
         _dpHistValid = NO; _dpTempValid = NO;
         os_log(g_vdec_log, "[DPar] init extract=%d warp=%d cine=%d shade=%d depthTex=%d", _dpExtractPipe != nil, _dpWarpPipe != nil, _cinePipe != nil, _shadePipe != nil, _dpDepthTex != nil);
@@ -6033,7 +6040,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _edgeOutTex = nil; _edgeW = 0; _edgeH = 0; // IQ-024: Edge-FX-Zieltextur
     _immOutTex = nil; _immW = 0; _immH = 0; // IQ-025: Immersion-Zieltextur
     _layerOutTex = nil; _layerW = 0; _layerH = 0; _dpHistValid = NO; _dpTempValid = NO; _guideValid = NO; // IQ-030
-    _dpLastDepthT = 0.0; _blackValid = NO; _tempWasOn = NO; _lastCutFlag = NO; for (int ri = 0; ri < 4; ++ri) _lumaRingJob[ri] = 0; // IQ-031
+    _dpLastDepthT = 0.0; _blackValid = NO; _tempWasOn = NO; _lastCutFlag = NO; _lastBlack = NO; for (int ri = 0; ri < 4; ++ri) _lumaRingJob[ri] = 0; // IQ-031
 
     if (_frozen) { CVPixelBufferRelease(_frozen); _frozen = NULL; }
     _texClarity = nil;
@@ -7512,6 +7519,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc endEncoding];
                             id<MTLBlitCommandEncoder> bm = [cb blitCommandEncoder];
                             [bm copyFromTexture:_meanCurTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(1, 1, 1) toTexture:_meanPrevTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                            if (_blackReadBuf) [bm copyFromTexture:_blackTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(1, 1, 1) toBuffer:_blackReadBuf destinationOffset:0 destinationBytesPerRow:4 destinationBytesPerImage:4];
                             [bm endEncoding];
                             _blackValid = YES;
                         }
@@ -7579,6 +7587,18 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     _lastCutFlag = cutNow;
                 } else {
                     _lastCutFlag = NO;
+                }
+                if (dpTempOn && g_blackPtr) {
+                    BOOL blackNow = g_blackPtr[0] > 0.5f;
+                    if (blackNow != _lastBlack) {
+                        PXDepthParallaxSetRangeFrozen(blackNow ? 1 : 0);
+                        if (!blackNow) PXDepthParallaxResetDepthRange();
+                        _lastBlack = blackNow;
+                    }
+                } else if (_lastBlack) {
+                    PXDepthParallaxSetRangeFrozen(0);
+                    PXDepthParallaxResetDepthRange();
+                    _lastBlack = NO;
                 }
                 id<MTLTexture> depthLow = (dpTempOn && _dpTempValid) ? _dpTempTex : _dpDepthTex;
                 if (!dpTempOn) _dpHistValid = NO;
