@@ -570,12 +570,12 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "}\n"
     "inline float pxBlockSAD(texture2d<float, access::read> cur, texture2d<float, access::read> prev, int2 origin, int2 off) {\n"
     "    float sum = 0.0;\n"
-    "    for (int y = 0; y < 8; ++y) { for (int x = 0; x < 8; ++x) {\n"
+    "    for (int y = 0; y < 8; y += 2) { for (int x = 0; x < 8; x += 2) {\n"
     "        int2 p = origin + int2(x, y); int2 q = p + off;\n"
     "        if (p.x < 0 || p.y < 0 || p.x >= 259 || p.y >= 196 || q.x < 0 || q.y < 0 || q.x >= 259 || q.y >= 196) return 10.0;\n"
     "        sum += fabs(cur.read(uint2(p)).r - prev.read(uint2(q)).r);\n"
     "    } }\n"
-    "    return sum / 64.0;\n"
+    "    return sum / 16.0;\n"
     "}\n"
     "kernel void px_dp_luma(texture2d<float, access::sample> src [[texture(0)]],\n"
     "                       texture2d<float, access::write> dst [[texture(1)]],\n"
@@ -2258,7 +2258,7 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.depthGuide"];
         } else if ([k isEqualToString:@"depthGuideEps"] || [k isEqualToString:@"px.depthGuideEps"]) { // Regularisierung (Default 0.003)
             float f = [v floatValue]; if (f < 0.00005f) f = 0.00005f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.depthGuideEps"];
-        } else if ([k isEqualToString:@"depthGuideR"] || [k isEqualToString:@"px.depthGuideR"]) { // Fensterradius in Tiefentexeln 1..3 (Default 2)
+        } else if ([k isEqualToString:@"depthGuideR"] || [k isEqualToString:@"px.depthGuideR"]) { // Fensterradius in Tiefentexeln 1..3 (Default 1 = 3x3)
             float f = [v floatValue]; if (f < 1.0f) f = 1.0f; if (f > 3.0f) f = 3.0f; [ud2 setFloat:f forKey:@"px.depthGuideR"];
         } else if ([k isEqualToString:@"depthBand"] || [k isEqualToString:@"px.depthBand"]) { // IQ-026: starre Nah-Schicht: dd saturiert per smoothstep(pivot, pivot+band, d) -> Objekte verschieben sich starr statt Textur-Shear (0=alt linear, 0..0.5)
             float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.depthBand"];
@@ -5773,7 +5773,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         MTLTextureDescriptor *gcd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:PX_DP_W height:PX_DP_H mipmapped:NO];
         gcd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; gcd.storageMode = MTLStorageModePrivate;
         _dpGuideCoeff = [_device newTextureWithDescriptor:gcd];
-        MTLTextureDescriptor *ghd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:1920 height:1080 mipmapped:NO];
+        MTLTextureDescriptor *ghd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:960 height:540 mipmapped:NO];
         ghd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; ghd.storageMode = MTLStorageModePrivate;
         _dpDepthTexHi = [_device newTextureWithDescriptor:ghd];
         MTLTextureDescriptor *lrd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:259 height:196 mipmapped:NO];
@@ -7320,7 +7320,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 id<MTLTexture> depthLow = (dpTempOn && _dpTempValid) ? _dpTempTex : _dpDepthTex;
                 if (dpGuideOn && dpCopied) {
                     float gEps = [dpUD objectForKey:@"px.depthGuideEps"] ? [dpUD floatForKey:@"px.depthGuideEps"] : 0.003f;
-                    float gR = [dpUD objectForKey:@"px.depthGuideR"] ? [dpUD floatForKey:@"px.depthGuideR"] : 2.0f;
+                    float gR = [dpUD objectForKey:@"px.depthGuideR"] ? [dpUD floatForKey:@"px.depthGuideR"] : 1.0f;
                     float gp0[4] = { gEps, gR, 0.0f, 0.0f };
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:depthLow atIndex:0];
@@ -7334,7 +7334,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     [enc setTexture:_dpGuideCoeff atIndex:1];
                     [enc setTexture:_dpDepthTexHi atIndex:2];
                     [enc setBytes:gp0 length:sizeof(gp0) atIndex:0];
-                    [self dispatch:enc pipe:_guideApplyPipe w:sw h:sh];
+                    [self dispatch:enc pipe:_guideApplyPipe w:960 h:540];
                     [enc endEncoding];
                 }
                 id<MTLTexture> depthTex = (dpGuideOn && _dpDepthTexHi) ? _dpDepthTexHi : depthLow;
