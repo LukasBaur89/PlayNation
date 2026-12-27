@@ -312,6 +312,7 @@ static _Atomic int g_tdpOn = 0;
 static float *g_tdpAlignPtr = NULL; // [a, b, valid, count]
 static _Atomic uint64_t g_mpxN = 0, g_mpxOn = 0; // IQ-043 MPX
 static _Atomic int g_mpxValid = 0;
+static _Atomic int g_tdpFlowSrc = 0; static _Atomic uint64_t g_tdpSkipMask = 0;
 static float g_mpxShiftPx = 0.0f, g_mpxPanPx = 0.0f, g_mpxRelPx = 0.0f;
 static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     float inferEma = 0.0f, inferLast = 0.0f, loadMs = -1.0f; int32_t infN = 0, errN = 0, mstate = 0; uint32_t outFmt = 0; int32_t facesN = 0;
@@ -337,6 +338,7 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"oldrFgPct": @((double)oFg), @"oldrBgPct": @((double)oBg), @"oldrBasePct": @((double)oBase), @"oldrEdgePct": @((double)oEg), @"oldrProjPct": @((double)oProj), @"oldrBaseWinPct": @((double)oBaseWin),
              @"oldrFilledPct": @((double)oFilled), @"oldrUnfilledPct": @((double)oUnfilled), @"oldrConflictPct": @((double)oConf), @"faces": @(facesN),
              @"tdpOn": @(atomic_load(&g_tdpOn)), @"tdpFrames": @(atomic_load(&g_tdpN)), @"tdpNewAI": @(atomic_load(&g_tdpNewAI)),
+             @"tdpFlowSrc": @(atomic_load(&g_tdpFlowSrc)), @"tdpSkip": @(atomic_load(&g_tdpSkipMask)),
              @"tdpAlignA": @((double)tA), @"tdpAlignB": @((double)tB), @"tdpAlignValid": @((double)tV), @"tdpAlignCount": @((double)tN),
              @"mpxOn": @(atomic_load(&g_mpxOn)), @"mpxFrames": @(atomic_load(&g_mpxN)), @"mpxValid": @(atomic_load(&g_mpxValid)),
              @"mpxShiftPx": @((double)g_mpxShiftPx), @"mpxPanPx": @((double)g_mpxPanPx), @"mpxRelPx": @((double)g_mpxRelPx),
@@ -828,12 +830,14 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                            texture2d<float, access::sample> aiDepth [[texture(5)]],\n"
     "                            texture2d<float, access::read> cutTex [[texture(6)]],\n"
     "                            texture2d<float, access::read> blackTex [[texture(7)]],\n"
+    "                            texture2d<float, access::sample> visionFlow [[texture(11)]],\n"
     "                            texture2d<float, access::write> s0 [[texture(8)]],\n"
     "                            texture2d<float, access::write> s1 [[texture(9)]],\n"
     "                            constant float4 &p0 [[buffer(0)]],\n"
     "                            constant float4 &p1 [[buffer(1)]],\n"
     "                            constant float4 *hudRects [[buffer(2)]],\n"
     "                            constant float4 &hudMask [[buffer(3)]],\n"
+    "                            constant float4 &p3 [[buffer(4)]],\n"
     "                            uint2 gid [[thread_position_in_grid]]) {\n"
     "    if (gid.x >= 33u || gid.y >= 25u) return;\n"
     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -850,14 +854,13 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "            if (pxTdpHudAt(uv, hudRects, hudMask.x)) continue;\n"
     "            float rawCf = clamp(rawConfTex.sample(s, uv).g, 0.0, 1.0);\n"
     "            if (rawCf < minRaw) continue;\n"
-    "            float2 f259 = flowTex.sample(s, uv).rg;\n"
-    "            float2 fD = f259 * 2.0;\n"
+    "            float2 fD; if (p3.x > 0.5) { fD = visionFlow.sample(s, uv).rg * p3.yz; } else { float2 f259 = flowTex.sample(s, uv).rg; fD = f259 * 2.0; }\n"
     "            float2 pf = float2(ix, iy) + fD;\n"
     "            if (pf.x < 0.0 || pf.y < 0.0 || pf.x > 517.0 || pf.y > 391.0) continue;\n"
     "            float2 uv2 = uv + fD / float2(518.0, 392.0);\n"
     "            float prop = clamp(depthPrev.sample(s, uv2).r, 0.0, 1.0);\n"
     "            float yc = clamp(lumaCur.sample(s, uv).r, 0.0, 1.0);\n"
-    "            float2 luvPrev = clamp(uv + f259 / float2(259.0, 196.0), float2(0.0), float2(1.0));\n"
+    "            float2 luvPrev = clamp(uv2, float2(0.0), float2(1.0));\n"
     "            float yp = clamp(lumaPrev.sample(s, luvPrev).r, 0.0, 1.0);\n"
     "            float photo = exp(-fabs(yc - yp) / 0.06);\n"
     "            if (photo < photoCut) continue;\n"
@@ -921,11 +924,13 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                           texture2d<float, access::read> cutTex [[texture(7)]],\n"
     "                           texture2d<float, access::read> blackTex [[texture(8)]],\n"
     "                           texture2d<float, access::write> dstDepth [[texture(9)]],\n"
+    "                           texture2d<float, access::sample> visionFlow [[texture(11)]],\n"
     "                           texture2d<float, access::write> dstConf [[texture(10)]],\n"
     "                           device const float *alignAB [[buffer(0)]],\n"
     "                           constant float4 &p0 [[buffer(1)]],\n"
     "                           constant float4 &p1 [[buffer(2)]],\n"
     "                           constant float4 &p2 [[buffer(3)]],\n"
+    "                           constant float4 &p3 [[buffer(4)]],\n"
     "                           uint2 gid [[thread_position_in_grid]]) {\n"
     "    if (gid.x >= 518u || gid.y >= 392u) return;\n"
     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -940,8 +945,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float prop = clamp(depthPrev.sample(s, uv).r, 0.0, 1.0);\n"
     "    float pconf = 0.0;\n"
     "    if (!(cut > 0.5) && !(blk > 0.5) && !(forceReset > 0.5)) {\n"
-    "        float2 f259 = flowTex.sample(s, uv).rg;\n"
-    "        float2 fD = f259 * 2.0;\n"
+    "        float2 fD; if (p3.x > 0.5) { fD = visionFlow.sample(s, uv).rg * p3.yz; } else { float2 f259 = flowTex.sample(s, uv).rg; fD = f259 * 2.0; }\n"
     "        float2 pf = float2(gid) + fD;\n"
     "        if (pf.x >= 0.0 && pf.y >= 0.0 && pf.x <= 517.0 && pf.y <= 391.0) {\n"
     "            float2 uv2 = uv + fD / float2(518.0, 392.0);\n"
@@ -950,7 +954,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "            float cfProd = clamp(confTex.sample(s, uv).r, 0.0, 1.0);\n"
     "            float mag = length(f259);\n"
     "            float yc = clamp(lumaCur.sample(s, uv).r, 0.0, 1.0);\n"
-    "            float2 luvPrev = clamp(uv + f259 / float2(259.0, 196.0), float2(0.0), float2(1.0));\n"
+    "            float2 luvPrev = clamp(uv2, float2(0.0), float2(1.0));\n"
     "            float yp = clamp(lumaPrev.sample(s, luvPrev).r, 0.0, 1.0);\n"
     "            float photo = exp(-fabs(yc - yp) / 0.06);\n"
     "            float ed = pxTdpEdgeAt(depthPrev, uv2, prop);\n"
@@ -3431,6 +3435,10 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!(f == f)) f = 0.60f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.tdpMinRawCf"];
         } else if ([k isEqualToString:@"tdpAlignMinRange"] || [k isEqualToString:@"px.tdpAlignMinRange"]) {
             float f = [v floatValue]; if (!(f == f)) f = 0.15f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.tdpAlignMinRange"];
+        } else if ([k isEqualToString:@"tdpVisionFlow"] || [k isEqualToString:@"px.tdpVisionFlow"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.tdpVisionFlow"];
+        } else if ([k isEqualToString:@"tdpSkip"] || [k isEqualToString:@"px.tdpSkip"]) {
+            int gi = [v intValue]; if (gi < 0) gi = 0; if (gi > 63) gi = 63; [ud2 setInteger:gi forKey:@"px.tdpSkip"];
         } else if ([k isEqualToString:@"layerGamma"] || [k isEqualToString:@"px.layerGamma"]) { // Default 0.65
             float f = [v floatValue]; if (f < 0.05f) f = 0.05f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.layerGamma"];
         } else if ([k isEqualToString:@"layerPivotX"] || [k isEqualToString:@"px.layerPivotX"]) { // Default 0.5
@@ -8747,34 +8755,60 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     id<MTLTexture> lCur = _tdpFlip ? _tdpLumaB : _tdpLumaA; id<MTLTexture> lPrev = _tdpFlip ? _tdpLumaA : _tdpLumaB;
                     id<MTLTexture> dPrev = _tdpFlip ? _tdpDepthB : _tdpDepthA; id<MTLTexture> dCurr = _tdpFlip ? _tdpDepthA : _tdpDepthB;
                     id<MTLTexture> cCurr = _tdpFlip ? _tdpConfA : _tdpConfB;
+                    int tdpSkip = [dpUD objectForKey:@"px.tdpSkip"] ? (int)[dpUD integerForKey:@"px.tdpSkip"] : 0; tdpSkip &= 63;
+                    atomic_store(&g_tdpSkipMask, (uint64_t)tdpSkip);
+                    BOOL tdpVisOn = [dpUD objectForKey:@"px.tdpVisionFlow"] ? [dpUD boolForKey:@"px.tdpVisionFlow"] : YES;
+                    CVPixelBufferRef tdpVPB = NULL; CVMetalTextureRef tdpVRef = NULL; id<MTLTexture> tdpVFlow = nil;
+                    if (tdpVisOn) {
+                        uint64_t vDiv = 1, vGen = 0; int32_t vFrameNo = 0, vValid = 0;
+                        tdpVPB = (CVPixelBufferRef)PXVisionSnapshotRetain(&vDiv, &vGen, &vFrameNo, &vValid, (int32_t)_tFrame, kPXMaxVisionAgeFramesA57);
+                        if (tdpVPB && vValid != 0) {
+                            size_t bpp = CVPixelBufferGetWidth(tdpVPB) ? (CVPixelBufferGetBytesPerRow(tdpVPB) / CVPixelBufferGetWidth(tdpVPB)) : 0;
+                            MTLPixelFormat mf = (bpp == 8) ? MTLPixelFormatRG32Float : (bpp == 16) ? MTLPixelFormatRGBA32Float : MTLPixelFormatInvalid;
+                            if (mf != MTLPixelFormatInvalid) {
+                                size_t vw = CVPixelBufferGetWidth(tdpVPB), vh = CVPixelBufferGetHeight(tdpVPB);
+                                if (CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, _texCache, tdpVPB, NULL, mf, vw, vh, 0, &tdpVRef) == kCVReturnSuccess && tdpVRef) tdpVFlow = CVMetalTextureGetTexture(tdpVRef);
+                            }
+                        }
+                        if (!tdpVFlow) { if (tdpVRef) { CFRelease(tdpVRef); tdpVRef = NULL; } if (tdpVPB) { CVPixelBufferRelease(tdpVPB); tdpVPB = NULL; } }
+                    }
+                    BOOL useVFlow = (tdpVFlow != nil);
+                    atomic_store(&g_tdpFlowSrc, useVFlow ? 1 : 0);
+                    float tvf[4] = { useVFlow ? 1.0f : 0.0f, 518.0f / 343.0f, 392.0f / 210.0f, 0.0f };
                     BOOL tdpNewAI = dpCopied && dpJobID != 0 && dpJobID != _tdpLastAIJob && (_dpJobCounter - dpJobID) <= 3;
                     if (tdpNewAI) _tdpLastAIJob = dpJobID;
                     // 30 Hz: Luma + Struktur + Blockmatch-Flow + Cut + Black
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:srcTex atIndex:0]; [enc setTexture:lCur atIndex:1];
                     [self dispatch:enc pipe:_lumaPipe w:259 h:196]; [enc endEncoding];
-                    enc = [cb computeCommandEncoder];
-                    [enc setTexture:lCur atIndex:0]; [enc setTexture:_structBlockTex atIndex:1];
-                    [self dispatch:enc pipe:_blockStructPipe w:33 h:25]; [enc endEncoding];
+                    if ((tdpSkip & 4) == 0) {
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:lCur atIndex:0]; [enc setTexture:_structBlockTex atIndex:1];
+                        [self dispatch:enc pipe:_blockStructPipe w:33 h:25]; [enc endEncoding];
+                    }
                     float texTLo2 = [dpUD objectForKey:@"px.texTLo"] ? [dpUD floatForKey:@"px.texTLo"] : 0.00008f;
                     float texTHi2 = [dpUD objectForKey:@"px.texTHi"] ? [dpUD floatForKey:@"px.texTHi"] : 0.00050f;
                     float texJLo2 = [dpUD objectForKey:@"px.texJLo"] ? [dpUD floatForKey:@"px.texJLo"] : 0.00002f;
                     float texJHi2 = [dpUD objectForKey:@"px.texJHi"] ? [dpUD floatForKey:@"px.texJHi"] : 0.00014f;
                     if (!(texTLo2 >= 0.0f)) texTLo2 = 0.0f;
                     float texP2[4] = { texTLo2, texTHi2, texJLo2, texJHi2 };
-                    enc = [cb computeCommandEncoder];
-                    [enc setTexture:lCur atIndex:0]; [enc setTexture:lPrev atIndex:1]; [enc setTexture:_flowTex atIndex:2]; [enc setTexture:_confTex atIndex:3]; [enc setTexture:_sadTex atIndex:4]; [enc setTexture:_structBlockTex atIndex:5];
-                    [enc setBytes:texP2 length:sizeof(texP2) atIndex:0];
-                    [self dispatch:enc pipe:_blockPipe w:33 h:25]; [enc endEncoding];
-                    enc = [cb computeCommandEncoder];
-                    [enc setTexture:_confTex atIndex:0]; [enc setTexture:_sadTex atIndex:1]; [enc setTexture:_cutTex atIndex:2];
-                    [self dispatch:enc pipe:_cutPipe w:1 h:1]; [enc endEncoding];
-                    enc = [cb computeCommandEncoder];
-                    [enc setTexture:lCur atIndex:0]; [enc setTexture:_lumaPartialTex atIndex:1];
-                    [self dispatch:enc pipe:_lumaStatsPipe w:64 h:1]; [enc endEncoding];
-                    enc = [cb computeCommandEncoder];
-                    [enc setTexture:_lumaPartialTex atIndex:0]; [enc setTexture:_meanPrevTex atIndex:1]; [enc setTexture:_meanCurTex atIndex:2]; [enc setTexture:_blackTex atIndex:3];
-                    [self dispatch:enc pipe:_blackPipe w:1 h:1]; [enc endEncoding];
+                    if ((tdpSkip & 1) == 0) {
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:lCur atIndex:0]; [enc setTexture:lPrev atIndex:1]; [enc setTexture:_flowTex atIndex:2]; [enc setTexture:_confTex atIndex:3]; [enc setTexture:_sadTex atIndex:4]; [enc setTexture:_structBlockTex atIndex:5];
+                        [enc setBytes:texP2 length:sizeof(texP2) atIndex:0];
+                        [self dispatch:enc pipe:_blockPipe w:33 h:25]; [enc endEncoding];
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:_confTex atIndex:0]; [enc setTexture:_sadTex atIndex:1]; [enc setTexture:_cutTex atIndex:2];
+                        [self dispatch:enc pipe:_cutPipe w:1 h:1]; [enc endEncoding];
+                    }
+                    if ((tdpSkip & 2) == 0) {
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:lCur atIndex:0]; [enc setTexture:_lumaPartialTex atIndex:1];
+                        [self dispatch:enc pipe:_lumaStatsPipe w:64 h:1]; [enc endEncoding];
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:_lumaPartialTex atIndex:0]; [enc setTexture:_meanPrevTex atIndex:1]; [enc setTexture:_meanCurTex atIndex:2]; [enc setTexture:_blackTex atIndex:3];
+                        [self dispatch:enc pipe:_blackPipe w:1 h:1]; [enc endEncoding];
+                    }
                     {
                         id<MTLBlitCommandEncoder> tbm = [cb blitCommandEncoder];
                         [tbm copyFromTexture:_meanCurTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(1, 1, 1) toTexture:_meanPrevTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
@@ -8786,11 +8820,11 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float tp3[4] = { tAlignOn ? 1.0f : 0.0f, tAlignMinCorr, (float)tAlignMinPix, tAlignMinRange };
                     float ts0[4] = { tMinRaw, tPhotoCut, tEdgeTh, 0.0f };
                     float ts1[4] = { tEdgeProt, tMaxFlow, 0.0f, 0.0f };
-                    if (tdpNewAI) {
-                        // 15 Hz: Fit-Statistik (33x25, jedes 2. Pixel) + Alignment (1 Thread) -> _tdpAlignBuf
+                    if (tdpNewAI && (tdpSkip & 8) == 0) {
+                        // 15 Hz: Fit-Statistik (33x25, jedes 2. Pixel) + Alignment (1 Thread) -> _tdpAlignBuf (Vision-Flow oder Blockmatch)
                         enc = [cb computeCommandEncoder];
-                        [enc setTexture:dPrev atIndex:0]; [enc setTexture:_flowTex atIndex:1]; [enc setTexture:_sadTex atIndex:2]; [enc setTexture:lCur atIndex:3]; [enc setTexture:lPrev atIndex:4]; [enc setTexture:_dpDepthTex atIndex:5]; [enc setTexture:_cutTex atIndex:6]; [enc setTexture:_blackTex atIndex:7]; [enc setTexture:_tdpStatsTex atIndex:8]; [enc setTexture:_tdpStats2Tex atIndex:9];
-                        [enc setBytes:ts0 length:sizeof(ts0) atIndex:0]; [enc setBytes:ts1 length:sizeof(ts1) atIndex:1]; [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:3];
+                        [enc setTexture:dPrev atIndex:0]; [enc setTexture:_flowTex atIndex:1]; [enc setTexture:_sadTex atIndex:2]; [enc setTexture:lCur atIndex:3]; [enc setTexture:lPrev atIndex:4]; [enc setTexture:_dpDepthTex atIndex:5]; [enc setTexture:_cutTex atIndex:6]; [enc setTexture:_blackTex atIndex:7]; [enc setTexture:_tdpStatsTex atIndex:8]; [enc setTexture:_tdpStats2Tex atIndex:9]; [enc setTexture:(tdpVFlow ? tdpVFlow : _flowTex) atIndex:11];
+                        [enc setBytes:ts0 length:sizeof(ts0) atIndex:0]; [enc setBytes:ts1 length:sizeof(ts1) atIndex:1]; [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:3]; [enc setBytes:tvf length:sizeof(tvf) atIndex:4];
                         [self dispatch:enc pipe:_tdpStatsPipe w:33 h:25]; [enc endEncoding];
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:_tdpStatsTex atIndex:0]; [enc setTexture:_tdpStats2Tex atIndex:1]; [enc setTexture:_cutTex atIndex:2]; [enc setTexture:_blackTex atIndex:3];
@@ -8798,12 +8832,21 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [self dispatch:enc pipe:_tdpAlignPipe w:1 h:1]; [enc endEncoding];
                     }
                     // 30 Hz: EIN 518x392-Pass (Propagation + optionale Fusion, schreibt depth/conf direkt)
-                    enc = [cb computeCommandEncoder];
-                    [enc setTexture:dPrev atIndex:0]; [enc setTexture:_flowTex atIndex:1]; [enc setTexture:_sadTex atIndex:2]; [enc setTexture:_confTex atIndex:3]; [enc setTexture:lCur atIndex:4]; [enc setTexture:lPrev atIndex:5]; [enc setTexture:_dpDepthTex atIndex:6]; [enc setTexture:_cutTex atIndex:7]; [enc setTexture:_blackTex atIndex:8]; [enc setTexture:dCurr atIndex:9]; [enc setTexture:cCurr atIndex:10];
-                    [enc setBuffer:_tdpAlignBuf offset:0 atIndex:0]; [enc setBytes:tp0 length:sizeof(tp0) atIndex:1]; [enc setBytes:tp1 length:sizeof(tp1) atIndex:2]; [enc setBytes:tp2 length:sizeof(tp2) atIndex:3];
-                    [self dispatch:enc pipe:_tdpPropPipe w:PX_DP_W h:PX_DP_H]; [enc endEncoding];
-                    _tdpFlip = !_tdpFlip; _tdpPrimed = YES; _tdpResetPending = NO;
-                    tdpDepthOut = dCurr; tdpRan = YES;
+                    if ((tdpSkip & 16) == 0) {
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:dPrev atIndex:0]; [enc setTexture:_flowTex atIndex:1]; [enc setTexture:_sadTex atIndex:2]; [enc setTexture:_confTex atIndex:3]; [enc setTexture:lCur atIndex:4]; [enc setTexture:lPrev atIndex:5]; [enc setTexture:_dpDepthTex atIndex:6]; [enc setTexture:_cutTex atIndex:7]; [enc setTexture:_blackTex atIndex:8]; [enc setTexture:dCurr atIndex:9]; [enc setTexture:cCurr atIndex:10]; [enc setTexture:(tdpVFlow ? tdpVFlow : _flowTex) atIndex:11];
+                        [enc setBuffer:_tdpAlignBuf offset:0 atIndex:0]; [enc setBytes:tp0 length:sizeof(tp0) atIndex:1]; [enc setBytes:tp1 length:sizeof(tp1) atIndex:2]; [enc setBytes:tp2 length:sizeof(tp2) atIndex:3]; [enc setBytes:tvf length:sizeof(tvf) atIndex:4];
+                        [self dispatch:enc pipe:_tdpPropPipe w:PX_DP_W h:PX_DP_H]; [enc endEncoding];
+                        _tdpFlip = !_tdpFlip; _tdpPrimed = YES; _tdpResetPending = NO;
+                        tdpDepthOut = dCurr; tdpRan = YES;
+                    }
+                    if (tdpVRef || tdpVPB) {
+                        CVMetalTextureRef holdVRef = tdpVRef; CVPixelBufferRef holdVPB = tdpVPB;
+                        [cb addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull doneCbTdp) {
+                            if (holdVRef) CFRelease(holdVRef);
+                            if (holdVPB) CVPixelBufferRelease(holdVPB);
+                        }];
+                    }
                     atomic_store(&g_tdpOn, 1); atomic_fetch_add(&g_tdpN, 1); if (tdpNewAI) atomic_fetch_add(&g_tdpNewAI, 1);
                 }
 

@@ -482,12 +482,14 @@ kernel void px_dp_tdp_stats(texture2d<float, access::sample> depthPrev [[texture
                             texture2d<float, access::sample> aiDepth [[texture(5)]],
                             texture2d<float, access::read> cutTex [[texture(6)]],
                             texture2d<float, access::read> blackTex [[texture(7)]],
+                            texture2d<float, access::sample> visionFlow [[texture(11)]],
                             texture2d<float, access::write> s0 [[texture(8)]],
                             texture2d<float, access::write> s1 [[texture(9)]],
                             constant float4 &p0 [[buffer(0)]],
                             constant float4 &p1 [[buffer(1)]],
                             constant float4 *hudRects [[buffer(2)]],
                             constant float4 &hudMask [[buffer(3)]],
+                            constant float4 &p3 [[buffer(4)]],
                             uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 33u || gid.y >= 25u) return;
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
@@ -504,14 +506,13 @@ kernel void px_dp_tdp_stats(texture2d<float, access::sample> depthPrev [[texture
             if (pxTdpHudAt(uv, hudRects, hudMask.x)) continue;
             float rawCf = clamp(rawConfTex.sample(s, uv).g, 0.0, 1.0);
             if (rawCf < minRaw) continue;
-            float2 f259 = flowTex.sample(s, uv).rg;
-            float2 fD = f259 * 2.0;
+            float2 fD; if (p3.x > 0.5) { fD = visionFlow.sample(s, uv).rg * p3.yz; } else { float2 f259 = flowTex.sample(s, uv).rg; fD = f259 * 2.0; }
             float2 pf = float2(ix, iy) + fD;
             if (pf.x < 0.0 || pf.y < 0.0 || pf.x > 517.0 || pf.y > 391.0) continue;
             float2 uv2 = uv + fD / float2(518.0, 392.0);
             float prop = clamp(depthPrev.sample(s, uv2).r, 0.0, 1.0);
             float yc = clamp(lumaCur.sample(s, uv).r, 0.0, 1.0);
-            float2 luvPrev = clamp(uv + f259 / float2(259.0, 196.0), float2(0.0), float2(1.0));
+            float2 luvPrev = clamp(uv2, float2(0.0), float2(1.0));
             float yp = clamp(lumaPrev.sample(s, luvPrev).r, 0.0, 1.0);
             float photo = exp(-fabs(yc - yp) / 0.06);
             if (photo < photoCut) continue;
@@ -575,11 +576,13 @@ kernel void px_dp_tdp_prop(texture2d<float, access::sample> depthPrev [[texture(
                            texture2d<float, access::read> cutTex [[texture(7)]],
                            texture2d<float, access::read> blackTex [[texture(8)]],
                            texture2d<float, access::write> dstDepth [[texture(9)]],
+                           texture2d<float, access::sample> visionFlow [[texture(11)]],
                            texture2d<float, access::write> dstConf [[texture(10)]],
                            device const float *alignAB [[buffer(0)]],
                            constant float4 &p0 [[buffer(1)]],
                            constant float4 &p1 [[buffer(2)]],
                            constant float4 &p2 [[buffer(3)]],
+                           constant float4 &p3 [[buffer(4)]],
                            uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 518u || gid.y >= 392u) return;
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
@@ -594,8 +597,7 @@ kernel void px_dp_tdp_prop(texture2d<float, access::sample> depthPrev [[texture(
     float prop = clamp(depthPrev.sample(s, uv).r, 0.0, 1.0);
     float pconf = 0.0;
     if (!(cut > 0.5) && !(blk > 0.5) && !(forceReset > 0.5)) {
-        float2 f259 = flowTex.sample(s, uv).rg;
-        float2 fD = f259 * 2.0;
+        float2 fD; if (p3.x > 0.5) { fD = visionFlow.sample(s, uv).rg * p3.yz; } else { float2 f259 = flowTex.sample(s, uv).rg; fD = f259 * 2.0; }
         float2 pf = float2(gid) + fD;
         if (pf.x >= 0.0 && pf.y >= 0.0 && pf.x <= 517.0 && pf.y <= 391.0) {
             float2 uv2 = uv + fD / float2(518.0, 392.0);
@@ -604,7 +606,7 @@ kernel void px_dp_tdp_prop(texture2d<float, access::sample> depthPrev [[texture(
             float cfProd = clamp(confTex.sample(s, uv).r, 0.0, 1.0);
             float mag = length(f259);
             float yc = clamp(lumaCur.sample(s, uv).r, 0.0, 1.0);
-            float2 luvPrev = clamp(uv + f259 / float2(259.0, 196.0), float2(0.0), float2(1.0));
+            float2 luvPrev = clamp(uv2, float2(0.0), float2(1.0));
             float yp = clamp(lumaPrev.sample(s, luvPrev).r, 0.0, 1.0);
             float photo = exp(-fabs(yc - yp) / 0.06);
             float ed = pxTdpEdgeAt(depthPrev, uv2, prop);
