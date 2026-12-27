@@ -866,12 +866,12 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    for (int i = 0; i < 64; ++i) { float4 pv = partial.read(uint2(i, 0)); sum += pv.r; bcnt += pv.g; }\n"
     "    float total = float(259 * 196);\n"
     "    float mean = sum / total; float frac = bcnt / total;\n"
-    "    meanCur.write(float4(mean, frac, 0.0, 1.0), uint2(0, 0));\n"
-    "    float2 pv2 = meanPrev.read(uint2(0, 0)).rg;\n"
+    "    float4 pv4 = meanPrev.read(uint2(0, 0));\n"
     "    bool candNow = (mean <= 0.003 && frac >= 0.999);\n"
-    "    bool candPrev = (pv2.x <= 0.003 && pv2.y >= 0.999);\n"
-    "    float isBlack = blackOut.read(uint2(0, 0)).r > 0.5 ? 1.0 : 0.0;\n"
+    "    bool candPrev = (pv4.x <= 0.003 && pv4.y >= 0.999);\n"
+    "    float isBlack = pv4.z > 0.5 ? 1.0 : 0.0;\n"
     "    if (candNow && candPrev) isBlack = 1.0; else if (!candNow && !candPrev) isBlack = 0.0;\n"
+    "    meanCur.write(float4(mean, frac, isBlack, 1.0), uint2(0, 0));\n"
     "    blackOut.write(float4(isBlack, 0.0, 0.0, 1.0), uint2(0, 0));\n"
     "}\n"
     "kernel void px_dp_telemetry(texture2d<float, access::read> conf [[texture(0)]],\n"
@@ -6377,14 +6377,14 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         _lumaPartialTex = [_device newTextureWithDescriptor:lpd];
         MTLTextureDescriptor *mnd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float width:1 height:1 mipmapped:NO];
         mnd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; mnd.storageMode = MTLStorageModeShared;
-        MTLTextureDescriptor *mnd2 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG32Float width:1 height:1 mipmapped:NO]; // IQ-040b: (meanY8, blackFrac)
+        MTLTextureDescriptor *mnd2 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:1 height:1 mipmapped:NO]; // IQ-040b: (meanY8, blackFrac, blackState, 1)
         mnd2.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; mnd2.storageMode = MTLStorageModeShared;
         _meanCurTex = [_device newTextureWithDescriptor:mnd2]; _meanPrevTex = [_device newTextureWithDescriptor:mnd2];
         _blackTex = [_device newTextureWithDescriptor:mnd]; _blackZeroTex = [_device newTextureWithDescriptor:mnd];
         float zeroF = 0.0f;
-        float meanInit[2] = { 1.0f, 0.0f };
-        [_meanCurTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:meanInit bytesPerRow:8];
-        [_meanPrevTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:meanInit bytesPerRow:8];
+        float meanInit[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
+        [_meanCurTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:meanInit bytesPerRow:16];
+        [_meanPrevTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:meanInit bytesPerRow:16];
         [_blackTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&zeroF bytesPerRow:4];
         [_blackZeroTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&zeroF bytesPerRow:4];
         MTLTextureDescriptor *tmd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:1 height:1 mipmapped:NO];
@@ -7948,9 +7948,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     _guideValid = NO; _anchorValid = NO; _tempWasOn = dpTempOn;
                     if (dpTempOn) {
                         // IQ-040b: Black-Guard-Zustand bei Einschalten zuruecksetzen (zwei gueltige Frames noetig; nie alter Zustand)
-                        float meanInitT[2] = { 1.0f, 0.0f }; float zeroFT = 0.0f;
-                        if (_meanCurTex) [_meanCurTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:meanInitT bytesPerRow:8];
-                        if (_meanPrevTex) [_meanPrevTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:meanInitT bytesPerRow:8];
+                        float meanInitT[4] = { 1.0f, 0.0f, 0.0f, 1.0f }; float zeroFT = 0.0f;
+                        if (_meanCurTex) [_meanCurTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:meanInitT bytesPerRow:16];
+                        if (_meanPrevTex) [_meanPrevTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:meanInitT bytesPerRow:16];
                         if (_blackTex) [_blackTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&zeroFT bytesPerRow:4];
                         _blackValid = NO;
                     }

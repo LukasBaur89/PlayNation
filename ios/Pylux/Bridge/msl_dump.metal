@@ -550,12 +550,12 @@ kernel void px_dp_black_update(texture2d<float, access::read> partial [[texture(
     for (int i = 0; i < 64; ++i) { float4 pv = partial.read(uint2(i, 0)); sum += pv.r; bcnt += pv.g; }
     float total = float(259 * 196);
     float mean = sum / total; float frac = bcnt / total;
-    meanCur.write(float4(mean, frac, 0.0, 1.0), uint2(0, 0));
-    float2 pv2 = meanPrev.read(uint2(0, 0)).rg;
+    float4 pv4 = meanPrev.read(uint2(0, 0));
     bool candNow = (mean <= 0.003 && frac >= 0.999);
-    bool candPrev = (pv2.x <= 0.003 && pv2.y >= 0.999);
-    float isBlack = blackOut.read(uint2(0, 0)).r > 0.5 ? 1.0 : 0.0;
+    bool candPrev = (pv4.x <= 0.003 && pv4.y >= 0.999);
+    float isBlack = pv4.z > 0.5 ? 1.0 : 0.0;
     if (candNow && candPrev) isBlack = 1.0; else if (!candNow && !candPrev) isBlack = 0.0;
+    meanCur.write(float4(mean, frac, isBlack, 1.0), uint2(0, 0));
     blackOut.write(float4(isBlack, 0.0, 0.0, 1.0), uint2(0, 0));
 }
 kernel void px_dp_telemetry(texture2d<float, access::read> conf [[texture(0)]],
