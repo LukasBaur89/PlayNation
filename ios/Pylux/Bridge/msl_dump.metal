@@ -411,6 +411,151 @@ kernel void px_dp_temporal(texture2d<float, access::sample> aiDepth [[texture(0)
     float res = mix(ai, h, wHist);
     dst.write(float4(clamp(res, 0.0, 1.0), 0.0, 0.0, 1.0), gid);
 }
+kernel void px_dp_tdp_prop(texture2d<float, access::sample> depthPrev [[texture(0)]],
+                           texture2d<float, access::sample> flowTex [[texture(1)]],
+                           texture2d<float, access::sample> confTex [[texture(2)]],
+                           texture2d<float, access::sample> lumaCur [[texture(3)]],
+                           texture2d<float, access::sample> lumaPrev [[texture(4)]],
+                           texture2d<float, access::sample> aiDepth [[texture(5)]],
+                           texture2d<float, access::read> cutTex [[texture(6)]],
+                           texture2d<float, access::read> blackTex [[texture(7)]],
+                           texture2d<float, access::write> outInfo [[texture(8)]],
+                           constant float4 &p0 [[buffer(0)]],
+                           constant float4 &p1 [[buffer(1)]],
+                           constant float4 &p2 [[buffer(2)]],
+                           constant float4 *hudRects [[buffer(3)]],
+                           constant float4 &hudMask [[buffer(4)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 518u || gid.y >= 392u) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(518.0, 392.0);
+    float ai = clamp(aiDepth.sample(s, uv).r, 0.0, 1.0);
+    float minConf = p0.z; float photoCut = p0.w;
+    float edgeProt = p1.x; float maxFlow = p1.y; float haveAI = p1.z; float forceReset = p1.w;
+    float edgeTh = p2.w;
+    float cut = cutTex.read(uint2(0u, 0u)).r;
+    float blk = blackTex.read(uint2(0u, 0u)).r;
+    float2 f259 = flowTex.sample(s, uv).rg;
+    float2 fD = f259 * 2.0;
+    float2 pf = float2(gid) + fD;
+    bool inb = (pf.x >= 0.0 && pf.y >= 0.0 && pf.x <= 517.0 && pf.y <= 391.0);
+    float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);
+    float prop = clamp(depthPrev.sample(s, uv).r, 0.0, 1.0);
+    float conf = 0.0;
+    float fit = 0.0;
+    bool baseOK = inb && !(cut > 0.5) && !(blk > 0.5) && !(forceReset > 0.5);
+    if (baseOK) {
+        float2 uv2 = uv + fD / float2(518.0, 392.0);
+        prop = clamp(depthPrev.sample(s, uv2).r, 0.0, 1.0);
+        float mag = length(f259);
+        float yc = clamp(lumaCur.sample(s, uv).r, 0.0, 1.0);
+        float2 luvPrev = clamp(uv + f259 / float2(259.0, 196.0), float2(0.0), float2(1.0));
+        float yp = clamp(lumaPrev.sample(s, luvPrev).r, 0.0, 1.0);
+        float photo = exp(-fabs(yc - yp) / 0.06);
+        float dL = depthPrev.sample(s, uv2 + float2(-1.0 / 518.0, 0.0)).r;
+        float dR = depthPrev.sample(s, uv2 + float2( 1.0 / 518.0, 0.0)).r;
+        float dU = depthPrev.sample(s, uv2 + float2(0.0, -1.0 / 392.0)).r;
+        float dD = depthPrev.sample(s, uv2 + float2(0.0,  1.0 / 392.0)).r;
+        float ed = max(max(fabs(dR - dL), fabs(dD - dU)), max(fabs(prop - dL), max(fabs(prop - dR), max(fabs(prop - dU), fabs(prop - dD)))));
+        bool edgeStrong = ed > edgeTh;
+        bool gates = (cf >= minConf) && (photo >= photoCut) && (mag <= maxFlow);
+        conf = gates ? (edgeStrong ? (1.0 - clamp(edgeProt, 0.0, 1.0)) : 1.0) : 0.0;
+        int hm = int(hudMask.x + 0.5);
+        bool hud = false;
+        for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { hud = true; break; } } }
+        if (haveAI > 0.5 && !hud && !edgeStrong && conf > 0.5) fit = 1.0;
+    }
+    outInfo.write(float4(prop, conf, ai, fit), gid);
+}
+kernel void px_dp_tdp_stats(texture2d<float, access::read> info [[texture(0)]],
+                            texture2d<float, access::write> s0 [[texture(1)]],
+                            texture2d<float, access::write> s1 [[texture(2)]],
+                            uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 33u || gid.y >= 25u) return;
+    float sumAI = 0.0; float sumP = 0.0; float sumAI2 = 0.0; float sumAIP = 0.0; float sumP2 = 0.0; float cnt = 0.0;
+    uint x0 = gid.x * 16u; uint y0 = gid.y * 16u;
+    for (int dy = 0; dy < 16; ++dy) { for (int dx = 0; dx < 16; ++dx) {
+        uint ix = x0 + uint(dx); uint iy = y0 + uint(dy);
+        if (ix >= 518u || iy >= 392u) continue;
+        float4 v = info.read(uint2(ix, iy));
+        if (v.a > 0.5 && v.g > 0.05) { float a = v.b; float p = v.r; sumAI += a; sumP += p; sumAI2 += a * a; sumAIP += a * p; sumP2 += p * p; cnt += 1.0; }
+    } }
+    s0.write(float4(sumAI, sumP, sumAI2, sumAIP), gid);
+    s1.write(float4(sumP2, cnt, 0.0, 0.0), gid);
+}
+kernel void px_dp_tdp_align(texture2d<float, access::read> s0 [[texture(0)]],
+                            texture2d<float, access::read> s1 [[texture(1)]],
+                            texture2d<float, access::read> cutTex [[texture(2)]],
+                            texture2d<float, access::read> blackTex [[texture(3)]],
+                            device float *outAB [[buffer(0)]],
+                            constant float4 &p [[buffer(1)]],
+                            uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 1u || gid.y >= 1u) return;
+    float sumAI = 0.0; float sumP = 0.0; float sumAI2 = 0.0; float sumAIP = 0.0; float sumP2 = 0.0; float n = 0.0;
+    for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {
+        float4 a = s0.read(uint2(uint(x), uint(y)));
+        float2 b = s1.read(uint2(uint(x), uint(y))).rg;
+        sumAI += a.x; sumP += a.y; sumAI2 += a.z; sumAIP += a.w; sumP2 += b.x; n += b.y;
+    } }
+    float alignOn = p.x; float minCorr = p.y; float minN = p.z;
+    float cut = cutTex.read(uint2(0u, 0u)).r;
+    float blk = blackTex.read(uint2(0u, 0u)).r;
+    float a = 1.0; float b = 0.0; float valid = 0.0;
+    if (alignOn > 0.5 && n >= minN && !(cut > 0.5) && !(blk > 0.5)) {
+        float mA = sumAI / n; float mP = sumP / n;
+        float vA = sumAI2 / n - mA * mA; float vP = sumP2 / n - mP * mP; float cov = sumAIP / n - mA * mP;
+        if (vA > 1e-5 && vP > 1e-5) {
+            float corr = cov / sqrt(vA * vP);
+            a = cov / vA; b = mP - a * mA;
+            if (!isfinite(a)) a = 1.0;
+            if (!isfinite(b)) b = 0.0;
+            a = clamp(a, 0.75, 1.25); b = clamp(b, -0.2, 0.2);
+            if (corr >= minCorr) valid = 1.0;
+        }
+    }
+    if (valid < 0.5) { a = 1.0; b = 0.0; }
+    outAB[0] = a; outAB[1] = b; outAB[2] = valid; outAB[3] = n;
+}
+kernel void px_dp_tdp_fuse(texture2d<float, access::read> info [[texture(0)]],
+                           texture2d<float, access::sample> aiDepth [[texture(1)]],
+                           texture2d<float, access::write> dstDepth [[texture(2)]],
+                           texture2d<float, access::write> dstConf [[texture(3)]],
+                           texture2d<float, access::read> cutTex [[texture(4)]],
+                           texture2d<float, access::read> blackTex [[texture(5)]],
+                           device const float *alignAB [[buffer(0)]],
+                           constant float4 &p0 [[buffer(1)]],
+                           constant float4 &p1 [[buffer(2)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 518u || gid.y >= 392u) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(518.0, 392.0);
+    float4 inf = info.read(gid);
+    float prop = clamp(inf.r, 0.0, 1.0); float pconf = clamp(inf.g, 0.0, 1.0);
+    float ai = clamp(aiDepth.sample(s, uv).r, 0.0, 1.0);
+    float propW = clamp(p0.x, 0.0, 1.0); float aiW = clamp(p0.y, 0.0, 1.0);
+    float haveAI = p1.z; float forceReset = p1.w;
+    float cut = cutTex.read(uint2(0u, 0u)).r;
+    float blk = blackTex.read(uint2(0u, 0u)).r;
+    float a = alignAB[0]; float b = alignAB[1]; float av = alignAB[2];
+    float aiAl = clamp(a * ai + b, 0.0, 1.0);
+    float outD = prop; float outC = pconf;
+    if (forceReset > 0.5 || cut > 0.5 || blk > 0.5) {
+        outD = ai; outC = 0.5;
+    } else if (haveAI > 0.5) {
+        if (av > 0.5) {
+            if (pconf > 0.01) { float wP = propW * pconf; outD = wP * prop + (1.0 - wP) * aiAl; outC = max(pconf, 0.5); }
+            else { outD = aiAl; outC = 0.45; }
+        } else {
+            if (pconf > 0.3) { outD = prop; outC = pconf * 0.7; }
+            else { outD = ai; outC = 0.25; }
+        }
+    } else {
+        if (pconf > 0.3) { outD = prop; outC = pconf; }
+        else { outD = ai; outC = 0.25; }
+    }
+    dstDepth.write(float4(clamp(outD, 0.0, 1.0), 0.0, 0.0, 1.0), gid);
+    dstConf.write(float4(clamp(outC, 0.0, 1.0), 0.0, 0.0, 0.0), gid);
+}
 inline float pxSmoothLayer(float d, float a, float b, float m) {
     float rise = (a <= 0.0) ? 1.0 : smoothstep(a, a + m, d);
     float fall = (b >= 1.0) ? 1.0 : (1.0 - smoothstep(b - m, b, d));
