@@ -97,6 +97,14 @@ jobs:
               sed -i '' -E "s|/Applications/Xcode[^/]*\.app/Contents/Developer|${DEV}|g" "$f" || true
             done
           fi
+      - name: MSL-Syntaxcheck (Diagnose)
+        run: |
+          set +e
+          echo "=== MSL CHECK ===" > msl_diag.log
+          echo "xcode: $(xcode-select -p)" >> msl_diag.log
+          xcrun --sdk iphoneos metal -c ios/Pylux/Bridge/msl_dump.metal -o /tmp/msl.air >> msl_diag.log 2>&1
+          echo "MSL_RC=$?" >> msl_diag.log
+          cat msl_diag.log
       - name: PlayNation bauen
         env:
           BUILD_NUM: ${{ github.event.inputs.build_num }}
@@ -113,7 +121,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: playnation-build-log
-          path: build-playnation.log
+          path: |
+            build-playnation.log
+            msl_diag.log
           if-no-files-found: warn
 
       - name: IPA hochladen
