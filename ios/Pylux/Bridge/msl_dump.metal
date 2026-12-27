@@ -310,6 +310,46 @@ kernel void px_dp_mpx_analyze(texture2d<float, access::sample> depthTex [[textur
     outP[16] = float(nFPre); outP[17] = float(nN); outP[18] = float(nF); outP[19] = reason;
     outP[20] = gmvValid; outP[21] = relAct; outP[22] = smY; outP[23] = cntRaw;
 }
+kernel void px_depth_jbu(texture2d<float, access::sample> depthLow [[texture(0)]],
+                         texture2d<float, access::sample> srcOrig [[texture(1)]],
+                         texture2d<float, access::write> outD [[texture(2)]],
+                         constant float4 &p [[buffer(0)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float sigY = max(p.x, 1e-4); float sigD = max(p.y, 1e-4); float eps = max(p.z, 1e-6); float cl = max(p.w, 0.0);
+    float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);
+    float2 dp = uv * float2(518.0, 392.0) - 0.5;
+    int x0 = int(floor(dp.x)); int y0 = int(floor(dp.y));
+    float fx = dp.x - float(x0); float fy = dp.y - float(y0);
+    float3 w3 = float3(0.2126, 0.7152, 0.0722);
+    float Yp = dot(srcOrig.sample(s, uv).rgb, w3);
+    Yp = log2(1.0 + clamp(Yp, 0.0, 16.0)) / log2(17.0);
+    float dB = 0.0; float dMin = 1.0; float dMax = 0.0;
+    for (int j = 0; j < 2; ++j) { for (int i = 0; i < 2; ++i) {
+        int xi = clamp(x0 + i, 0, 517); int yi = clamp(y0 + j, 0, 391);
+        float bi = (i == 0 ? (1.0 - fx) : fx) * (j == 0 ? (1.0 - fy) : fy);
+        float2 duv = (float2(xi, yi) + 0.5) / float2(518.0, 392.0);
+        float di = clamp(depthLow.sample(s, duv).r, 0.0, 1.0);
+        dB += bi * di; if (di < dMin) dMin = di; if (di > dMax) dMax = di;
+    } }
+    float sumW = 0.0; float sumD = 0.0;
+    for (int j = 0; j < 2; ++j) { for (int i = 0; i < 2; ++i) {
+        float bi = (i == 0 ? (1.0 - fx) : fx) * (j == 0 ? (1.0 - fy) : fy);
+        if (bi < 1e-5) continue;
+        int xi = clamp(x0 + i, 0, 517); int yi = clamp(y0 + j, 0, 391);
+        float2 duv = (float2(xi, yi) + 0.5) / float2(518.0, 392.0);
+        float di = clamp(depthLow.sample(s, duv).r, 0.0, 1.0);
+        float Yi = dot(srcOrig.sample(s, duv).rgb, w3);
+        Yi = log2(1.0 + clamp(Yi, 0.0, 16.0)) / log2(17.0);
+        float dy = (Yi - Yp) / sigY; float dd = (di - dB) / sigD;
+        float wgt = bi * exp(-0.5 * dy * dy) * exp(-0.5 * dd * dd);
+        sumW += wgt; sumD += wgt * di;
+    } }
+    float dJ = (sumW > eps) ? (sumD / sumW) : dB;
+    dJ = clamp(dJ, clamp(dMin - cl, 0.0, 1.0), clamp(dMax + cl, 0.0, 1.0));
+    outD.write(float4(clamp(dJ, 0.0, 1.0), 0.0, 0.0, 1.0), gid);
+}
 kernel void px_dp_combined(texture2d<float, access::sample> src [[texture(0)]],
                             texture2d<float, access::sample> depth [[texture(1)]],
                             texture2d<float, access::write> dst [[texture(2)]],
@@ -328,39 +368,29 @@ kernel void px_dp_combined(texture2d<float, access::sample> src [[texture(0)]],
     uint w = dst.get_width(); uint h = dst.get_height();
     if (gid.x >= w || gid.y >= h) return;
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
-    constexpr sampler sn(coord::normalized, filter::nearest, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
     float4 c0 = src.sample(s, uv);
     int hm = int(p5.x + 0.5);
     for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(c0, gid); return; } } }
     if (black.sample(s, float2(0.5, 0.5)).r > 0.5) { dst.write(c0, gid); return; }
-    float gOn = p3.x; float pw = max(p3.y, 0.01); float flatK = clamp(p3.z, 0.0, 1.0); float meshShift = p3.w;
-    float thr = max(p0.w, 0.005);
-    float2 tx = float2(1.0 / 518.0, 1.0 / 392.0);
-    // Harte Kantenerkennung auf der Tiefe (nearest, keine Vermischung ueber FG/BG)
-    float dC = clamp(depth.sample(sn, uv).r, 0.0, 1.0);
-    float dL = clamp(depth.sample(sn, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
-    float dR = clamp(depth.sample(sn, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
-    float dU = clamp(depth.sample(sn, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
-    float dD = clamp(depth.sample(sn, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
-    float dMin = min(dC, min(min(dL, dR), min(dU, dD)));
-    float dMax = max(dC, max(max(dL, dR), max(dU, dD)));
-    float eRange = dMax - dMin;
-    float eGrad = max(fabs(dR - dL), fabs(dD - dU));
-    float eEdge = max(eRange, eGrad);
-    float edgeFade = 1.0 - smoothstep(thr, thr * 1.5, eEdge);
-    // Tiefe: weich (guide) nur in ebenen Bereichen, an Kanten harte Nearest-Tiefe des Pixels (keine Zwischenwerte)
-    float d = pxGuideD(depth, coeff, guide, uv, pw, gOn);
-    if (d < 0.0) d = dC;
-    if (eEdge > thr) d = dC;
-    // IQ-046 DepthBand: starre Nah-Schicht (smoothstep pivot..pivot+band), beeinflusst dasselbe Verschiebungsfeld
+    float flatK = clamp(p3.z, 0.0, 1.0); float meshShift = p3.w;
+    // depthRefined (960x540): lineare Abtastung + weicher Edge-Fade auf hochaufgeloester Tiefe
+    float d = clamp(depth.sample(s, uv).r, 0.0, 1.0);
+    float tx = 1.0 / 960.0; float ty = 1.0 / 540.0;
+    float dL = clamp(depth.sample(s, clamp(uv - float2(tx, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+    float dR = clamp(depth.sample(s, clamp(uv + float2(tx, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+    float dU = clamp(depth.sample(s, clamp(uv - float2(0.0, ty), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+    float dD = clamp(depth.sample(s, clamp(uv + float2(0.0, ty), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+    float dMaxN = max(max(dL, dR), max(dU, dD));
+    float eH = max(fabs(dR - dL), fabs(dD - dU));
+    float fadeH = 1.0 - smoothstep(0.04, 0.10, eH);
+    // optional DepthBand-Remap (Default 0 = aus)
     float band = p4.x; float pivB = clamp(p4.y, 0.05, 0.90);
     if (band > 0.003) { float bu = clamp((d - pivB) / band, 0.0, 1.0); float dd = (1.0 - pivB) * bu * bu * (3.0 - 2.0 * bu); d = clamp(dd / max(1.0 - pivB, 0.05), 0.0, 1.0); }
-    // PUMP: ein einziges Verschiebungsfeld aus derselben Tiefe; an Kanten wird Verschiebung ausgeblendet (edgeFade->0)
     float pivot = clamp(p0.x, 0.05, 0.90); float gam = max(p0.y, 0.05); float maxS = clamp(p0.z, 1.0, 1.25); float K = maxS - 1.0;
     float q = clamp((d - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);
     float z = pow(max(q, 0.0), gam);
-    float mg = clamp(p1.y, 0.0, 1.0) * flatK * edgeFade;
+    float mg = clamp(p1.y, 0.0, 1.0) * flatK * fadeH;
     float scale = clamp(1.0 + K * z * mg, 1.0, maxS);
     float2 center = float2(clamp(p1.z, 0.0, 1.0), clamp(p1.w, 0.0, 1.0));
     float2 radial = uv - center;
@@ -370,15 +400,14 @@ kernel void px_dp_combined(texture2d<float, access::sample> src [[texture(0)]],
     float Z = 1.0 / (1.0 + dcl * (kR - 1.0));
     float disparity = clamp((1.0 / Z - 1.0) / (kR - 1.0), 0.0, 1.0);
     if (p2.w > 0.5) disparity = smoothstep(0.25, 0.90, dcl);
-    disparity *= edgeFade;
+    disparity *= fadeH;
     float2 finalUV = srcUV;
     finalUV.x = srcUV.x + (meshShift * disparity) / 1920.0;
     finalUV = clamp(finalUV, float2(0.0), float2(1.0));
     float4 c = src.sample(s, finalUV);
-    // IQ-046b Directional Depth Relighting: einseitige Konturschattierung/Kontaktschatten an FG/BG-Kanten (linear, max 6%)
     if (p6.x > 0.5) {
-        float eConf = smoothstep(thr * 0.8, thr * 2.0, eEdge);
-        float bgSide = (dC < dMax - thr) ? 1.0 : 0.0;
+        float eConf = smoothstep(0.04, 0.10, eH);
+        float bgSide = (d < dMaxN - 0.04) ? 1.0 : 0.0;
         float2 g = float2(dR - dL, dD - dU);
         float gl = length(g) + 1e-6;
         float2 ld = normalize(float2(-0.6, -0.8));

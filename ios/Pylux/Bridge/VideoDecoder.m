@@ -665,6 +665,46 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    outP[16] = float(nFPre); outP[17] = float(nN); outP[18] = float(nF); outP[19] = reason;\n"
     "    outP[20] = gmvValid; outP[21] = relAct; outP[22] = smY; outP[23] = cntRaw;\n"
     "}\n"
+    "kernel void px_depth_jbu(texture2d<float, access::sample> depthLow [[texture(0)]],\n"
+    "                         texture2d<float, access::sample> srcOrig [[texture(1)]],\n"
+    "                         texture2d<float, access::write> outD [[texture(2)]],\n"
+    "                         constant float4 &p [[buffer(0)]],\n"
+    "                         uint2 gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= 960u || gid.y >= 540u) return;\n"
+    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    float sigY = max(p.x, 1e-4); float sigD = max(p.y, 1e-4); float eps = max(p.z, 1e-6); float cl = max(p.w, 0.0);\n"
+    "    float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);\n"
+    "    float2 dp = uv * float2(518.0, 392.0) - 0.5;\n"
+    "    int x0 = int(floor(dp.x)); int y0 = int(floor(dp.y));\n"
+    "    float fx = dp.x - float(x0); float fy = dp.y - float(y0);\n"
+    "    float3 w3 = float3(0.2126, 0.7152, 0.0722);\n"
+    "    float Yp = dot(srcOrig.sample(s, uv).rgb, w3);\n"
+    "    Yp = log2(1.0 + clamp(Yp, 0.0, 16.0)) / log2(17.0);\n"
+    "    float dB = 0.0; float dMin = 1.0; float dMax = 0.0;\n"
+    "    for (int j = 0; j < 2; ++j) { for (int i = 0; i < 2; ++i) {\n"
+    "        int xi = clamp(x0 + i, 0, 517); int yi = clamp(y0 + j, 0, 391);\n"
+    "        float bi = (i == 0 ? (1.0 - fx) : fx) * (j == 0 ? (1.0 - fy) : fy);\n"
+    "        float2 duv = (float2(xi, yi) + 0.5) / float2(518.0, 392.0);\n"
+    "        float di = clamp(depthLow.sample(s, duv).r, 0.0, 1.0);\n"
+    "        dB += bi * di; if (di < dMin) dMin = di; if (di > dMax) dMax = di;\n"
+    "    } }\n"
+    "    float sumW = 0.0; float sumD = 0.0;\n"
+    "    for (int j = 0; j < 2; ++j) { for (int i = 0; i < 2; ++i) {\n"
+    "        float bi = (i == 0 ? (1.0 - fx) : fx) * (j == 0 ? (1.0 - fy) : fy);\n"
+    "        if (bi < 1e-5) continue;\n"
+    "        int xi = clamp(x0 + i, 0, 517); int yi = clamp(y0 + j, 0, 391);\n"
+    "        float2 duv = (float2(xi, yi) + 0.5) / float2(518.0, 392.0);\n"
+    "        float di = clamp(depthLow.sample(s, duv).r, 0.0, 1.0);\n"
+    "        float Yi = dot(srcOrig.sample(s, duv).rgb, w3);\n"
+    "        Yi = log2(1.0 + clamp(Yi, 0.0, 16.0)) / log2(17.0);\n"
+    "        float dy = (Yi - Yp) / sigY; float dd = (di - dB) / sigD;\n"
+    "        float wgt = bi * exp(-0.5 * dy * dy) * exp(-0.5 * dd * dd);\n"
+    "        sumW += wgt; sumD += wgt * di;\n"
+    "    } }\n"
+    "    float dJ = (sumW > eps) ? (sumD / sumW) : dB;\n"
+    "    dJ = clamp(dJ, clamp(dMin - cl, 0.0, 1.0), clamp(dMax + cl, 0.0, 1.0));\n"
+    "    outD.write(float4(clamp(dJ, 0.0, 1.0), 0.0, 0.0, 1.0), gid);\n"
+    "}\n"
     "kernel void px_dp_combined(texture2d<float, access::sample> src [[texture(0)]],\n"
     "                            texture2d<float, access::sample> depth [[texture(1)]],\n"
     "                            texture2d<float, access::write> dst [[texture(2)]],\n"
@@ -683,39 +723,29 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    uint w = dst.get_width(); uint h = dst.get_height();\n"
     "    if (gid.x >= w || gid.y >= h) return;\n"
     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
-    "    constexpr sampler sn(coord::normalized, filter::nearest, address::clamp_to_edge);\n"
     "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
     "    float4 c0 = src.sample(s, uv);\n"
     "    int hm = int(p5.x + 0.5);\n"
     "    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(c0, gid); return; } } }\n"
     "    if (black.sample(s, float2(0.5, 0.5)).r > 0.5) { dst.write(c0, gid); return; }\n"
-    "    float gOn = p3.x; float pw = max(p3.y, 0.01); float flatK = clamp(p3.z, 0.0, 1.0); float meshShift = p3.w;\n"
-    "    float thr = max(p0.w, 0.005);\n"
-    "    float2 tx = float2(1.0 / 518.0, 1.0 / 392.0);\n"
-    "    // Harte Kantenerkennung auf der Tiefe (nearest, keine Vermischung ueber FG/BG)\n"
-    "    float dC = clamp(depth.sample(sn, uv).r, 0.0, 1.0);\n"
-    "    float dL = clamp(depth.sample(sn, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
-    "    float dR = clamp(depth.sample(sn, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
-    "    float dU = clamp(depth.sample(sn, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
-    "    float dD = clamp(depth.sample(sn, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
-    "    float dMin = min(dC, min(min(dL, dR), min(dU, dD)));\n"
-    "    float dMax = max(dC, max(max(dL, dR), max(dU, dD)));\n"
-    "    float eRange = dMax - dMin;\n"
-    "    float eGrad = max(fabs(dR - dL), fabs(dD - dU));\n"
-    "    float eEdge = max(eRange, eGrad);\n"
-    "    float edgeFade = 1.0 - smoothstep(thr, thr * 1.5, eEdge);\n"
-    "    // Tiefe: weich (guide) nur in ebenen Bereichen, an Kanten harte Nearest-Tiefe des Pixels (keine Zwischenwerte)\n"
-    "    float d = pxGuideD(depth, coeff, guide, uv, pw, gOn);\n"
-    "    if (d < 0.0) d = dC;\n"
-    "    if (eEdge > thr) d = dC;\n"
-    "    // IQ-046 DepthBand: starre Nah-Schicht (smoothstep pivot..pivot+band), beeinflusst dasselbe Verschiebungsfeld\n"
+    "    float flatK = clamp(p3.z, 0.0, 1.0); float meshShift = p3.w;\n"
+    "    // depthRefined (960x540): lineare Abtastung + weicher Edge-Fade auf hochaufgeloester Tiefe\n"
+    "    float d = clamp(depth.sample(s, uv).r, 0.0, 1.0);\n"
+    "    float tx = 1.0 / 960.0; float ty = 1.0 / 540.0;\n"
+    "    float dL = clamp(depth.sample(s, clamp(uv - float2(tx, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float dR = clamp(depth.sample(s, clamp(uv + float2(tx, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float dU = clamp(depth.sample(s, clamp(uv - float2(0.0, ty), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float dD = clamp(depth.sample(s, clamp(uv + float2(0.0, ty), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float dMaxN = max(max(dL, dR), max(dU, dD));\n"
+    "    float eH = max(fabs(dR - dL), fabs(dD - dU));\n"
+    "    float fadeH = 1.0 - smoothstep(0.04, 0.10, eH);\n"
+    "    // optional DepthBand-Remap (Default 0 = aus)\n"
     "    float band = p4.x; float pivB = clamp(p4.y, 0.05, 0.90);\n"
     "    if (band > 0.003) { float bu = clamp((d - pivB) / band, 0.0, 1.0); float dd = (1.0 - pivB) * bu * bu * (3.0 - 2.0 * bu); d = clamp(dd / max(1.0 - pivB, 0.05), 0.0, 1.0); }\n"
-    "    // PUMP: ein einziges Verschiebungsfeld aus derselben Tiefe; an Kanten wird Verschiebung ausgeblendet (edgeFade->0)\n"
     "    float pivot = clamp(p0.x, 0.05, 0.90); float gam = max(p0.y, 0.05); float maxS = clamp(p0.z, 1.0, 1.25); float K = maxS - 1.0;\n"
     "    float q = clamp((d - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);\n"
     "    float z = pow(max(q, 0.0), gam);\n"
-    "    float mg = clamp(p1.y, 0.0, 1.0) * flatK * edgeFade;\n"
+    "    float mg = clamp(p1.y, 0.0, 1.0) * flatK * fadeH;\n"
     "    float scale = clamp(1.0 + K * z * mg, 1.0, maxS);\n"
     "    float2 center = float2(clamp(p1.z, 0.0, 1.0), clamp(p1.w, 0.0, 1.0));\n"
     "    float2 radial = uv - center;\n"
@@ -725,15 +755,14 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float Z = 1.0 / (1.0 + dcl * (kR - 1.0));\n"
     "    float disparity = clamp((1.0 / Z - 1.0) / (kR - 1.0), 0.0, 1.0);\n"
     "    if (p2.w > 0.5) disparity = smoothstep(0.25, 0.90, dcl);\n"
-    "    disparity *= edgeFade;\n"
+    "    disparity *= fadeH;\n"
     "    float2 finalUV = srcUV;\n"
     "    finalUV.x = srcUV.x + (meshShift * disparity) / 1920.0;\n"
     "    finalUV = clamp(finalUV, float2(0.0), float2(1.0));\n"
     "    float4 c = src.sample(s, finalUV);\n"
-    "    // IQ-046b Directional Depth Relighting: einseitige Konturschattierung/Kontaktschatten an FG/BG-Kanten (linear, max 6%)\n"
     "    if (p6.x > 0.5) {\n"
-    "        float eConf = smoothstep(thr * 0.8, thr * 2.0, eEdge);\n"
-    "        float bgSide = (dC < dMax - thr) ? 1.0 : 0.0;\n"
+    "        float eConf = smoothstep(0.04, 0.10, eH);\n"
+    "        float bgSide = (d < dMaxN - 0.04) ? 1.0 : 0.0;\n"
     "        float2 g = float2(dR - dL, dD - dU);\n"
     "        float gl = length(g) + 1e-6;\n"
     "        float2 ld = normalize(float2(-0.6, -0.8));\n"
@@ -6799,6 +6828,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     BOOL _oldrPrimed;
     id<MTLComputePipelineState> _immPipe; // IQ-025 Depth-aware Radial Projection
     id<MTLComputePipelineState> _combPipe; // IQ-044 Shared Inverse Mapping
+    id<MTLComputePipelineState> _depthJbuPipe; // IQ-047 JBU
+    id<MTLTexture> _depthRefinedTex;
     id<MTLTexture> _immOutTex;
     NSUInteger _immW, _immH;
     MTLPixelFormat _immFmt;
@@ -7163,6 +7194,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _edgePipe = [self pipeline:dpLib name:@"px_dp_edgefx"];
             _immPipe = [self pipeline:dpLib name:@"px_dp_immersion"];
             _combPipe = [self pipeline:dpLib name:@"px_dp_combined"];
+            _depthJbuPipe = [self pipeline:dpLib name:@"px_depth_jbu"];
             _guideABPipe = [self pipeline:dpLib name:@"px_dp_guide_ab"];
             _guideApplyPipe = [self pipeline:dpLib name:@"px_dp_guide_apply"];
             _lumaPipe = [self pipeline:dpLib name:@"px_dp_luma"];
@@ -9393,8 +9425,20 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float cRelCon = [dpUD objectForKey:@"px.relightContact"] ? [dpUD floatForKey:@"px.relightContact"] : 0.05f; if (!isfinite(cRelCon)) cRelCon = 0.05f; if (cRelCon < 0.0f) cRelCon = 0.0f; if (cRelCon > 0.5f) cRelCon = 0.5f;
                     float cRelMax = [dpUD objectForKey:@"px.relightMax"] ? [dpUD floatForKey:@"px.relightMax"] : 0.06f; if (!isfinite(cRelMax)) cRelMax = 0.06f; if (cRelMax < 0.0f) cRelMax = 0.0f; if (cRelMax > 0.3f) cRelMax = 0.3f;
                     float cp5[4] = { cRelOn ? 1.0f : 0.0f, cRelInt, cRelCon, cRelMax };
+                    if (!_depthRefinedTex && _device && _depthJbuPipe) {
+                        MTLTextureDescriptor *drd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:960 height:540 mipmapped:NO];
+                        drd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; drd.storageMode = MTLStorageModePrivate;
+                        _depthRefinedTex = [_device newTextureWithDescriptor:drd];
+                    }
+                    if (_depthRefinedTex && _depthJbuPipe) {
+                        float jb[4] = { 0.06f, 0.12f, 1e-4f, 0.02f };
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:depthTex atIndex:0]; [enc setTexture:srcOrig atIndex:1]; [enc setTexture:_depthRefinedTex atIndex:2];
+                        [enc setBytes:jb length:sizeof(jb) atIndex:0];
+                        [self dispatch:enc pipe:_depthJbuPipe w:960 h:540]; [enc endEncoding];
+                    }
                     enc = [cb computeCommandEncoder];
-                    [enc setTexture:srcOrig atIndex:0]; [enc setTexture:depthTex atIndex:1]; [enc setTexture:_immOutTex atIndex:2]; [enc setTexture:_dpGuideCoeff atIndex:3]; [enc setTexture:srcOrig atIndex:4]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:5];
+                    [enc setTexture:srcOrig atIndex:0]; [enc setTexture:(_depthRefinedTex ? _depthRefinedTex : depthTex) atIndex:1]; [enc setTexture:_immOutTex atIndex:2]; [enc setTexture:_dpGuideCoeff atIndex:3]; [enc setTexture:srcOrig atIndex:4]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:5];
                     [enc setBytes:cp0 length:sizeof(cp0) atIndex:0]; [enc setBytes:cp1 length:sizeof(cp1) atIndex:1]; [enc setBytes:cp2 length:sizeof(cp2) atIndex:2]; [enc setBytes:cp3 length:sizeof(cp3) atIndex:3];
                     [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:4]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:5]; [enc setBytes:cp4 length:sizeof(cp4) atIndex:6]; [enc setBytes:cp5 length:sizeof(cp5) atIndex:7];
                     [self dispatch:enc pipe:_combPipe w:sw h:sh]; [enc endEncoding];
