@@ -609,7 +609,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float sum = 0.0;\n"
     "    for (int y = 0; y < 8; y += 2) { for (int x = 0; x < 8; x += 2) {\n"
     "        int2 p = origin + int2(x, y); int2 q = p + off;\n"
-    "        if (p.x < 0 || p.y < 0 || p.x >= 259 || p.y >= 196 || q.x < 0 || q.y < 0 || q.x >= 259 || q.y >= 196) return 10.0;\n"
+    "        p = clamp(p, int2(0), int2(258, 195)); q = clamp(q, int2(0), int2(258, 195));\n"
     "        sum += fabs(cur.read(uint2(p)).r - prev.read(uint2(q)).r);\n"
     "    } }\n"
     "    return sum / 16.0;\n"
