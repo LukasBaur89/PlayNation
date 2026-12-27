@@ -482,7 +482,7 @@ kernel void px_dp_layers(texture2d<float, access::sample> src [[texture(0)]],
 kernel void px_dp_cut(texture2d<float, access::read> conf [[texture(0)]],
                       texture2d<float, access::read> sadT [[texture(1)]],
                       texture2d<float, access::write> cut [[texture(2)]],
-                      uint gid [[thread_position_in_grid]]) {
+                      uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 1 || gid.y >= 1) return;
     int valid = 0; float sumSad = 0.0; int n = 33 * 25;
     for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {
@@ -496,7 +496,7 @@ kernel void px_dp_cut(texture2d<float, access::read> conf [[texture(0)]],
 }
 kernel void px_dp_luma_stats(texture2d<float, access::read> luma [[texture(0)]],
                              texture2d<float, access::write> partial [[texture(1)]],
-                             uint gid [[thread_position_in_grid]]) {
+                             uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 64) return;
     int total = 259 * 196; int per = (total + 63) / 64;
     int start = int(gid.x) * per; int endIdx = min(start + per, total);
@@ -508,7 +508,7 @@ kernel void px_dp_black_update(texture2d<float, access::read> partial [[texture(
                                texture2d<float, access::read> meanPrev [[texture(1)]],
                                texture2d<float, access::write> meanCur [[texture(2)]],
                                texture2d<float, access::write> blackOut [[texture(3)]],
-                               uint gid [[thread_position_in_grid]]) {
+                               uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 1 || gid.y >= 1) return;
     float sum = 0.0;
     for (int i = 0; i < 64; ++i) sum += partial.read(uint2(i, 0)).r;
@@ -522,7 +522,7 @@ kernel void px_dp_telemetry(texture2d<float, access::read> conf [[texture(0)]],
                             texture2d<float, access::read> sadT [[texture(1)]],
                             texture2d<float, access::sample> cutTex [[texture(2)]],
                             texture2d<float, access::write> telem [[texture(3)]],
-                            uint gid [[thread_position_in_grid]]) {
+                            uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 1 || gid.y >= 1) return;
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
     float sumCf = 0.0; float sumSad = 0.0; int valid = 0; int n = 33 * 25;
@@ -555,7 +555,7 @@ kernel void px_dp_build_anchors(texture2d<float, access::read> depthLow [[textur
 }
 kernel void px_dp_anchor_stats(texture2d<float, access::read> anchorT [[texture(0)]],
                                texture2d<float, access::write> outT [[texture(1)]],
-                               uint gid [[thread_position_in_grid]]) {
+                               uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 1 || gid.y >= 1) return;
     float valid = 0.0; float sumSpread = 0.0;
     for (int y = 0; y < 68; ++y) { for (int x = 0; x < 120; ++x) {
