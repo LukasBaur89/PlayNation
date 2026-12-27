@@ -536,9 +536,9 @@ kernel void px_dp_luma_stats(texture2d<float, access::read> luma [[texture(0)]],
     if (gid.x >= 64) return;
     int total = 259 * 196; int per = (total + 63) / 64;
     int start = int(gid.x) * per; int endIdx = min(start + per, total);
-    float sum = 0.0;
-    for (int i = start; i < endIdx; ++i) { int x = i % 259; int y = i / 259; sum += luma.read(uint2(x, y)).r; }
-    partial.write(float4(sum, 0.0, 0.0, 0.0), uint2(gid.x, 0));
+    float sum = 0.0; float black = 0.0;
+    for (int i = start; i < endIdx; ++i) { int x = i % 259; int y = i / 259; float v = luma.read(uint2(x, y)).r; sum += v; if (v * 255.0 <= 2.5) black += 1.0; }
+    partial.write(float4(sum, black, 0.0, 0.0), uint2(gid.x, 0));
 }
 kernel void px_dp_black_update(texture2d<float, access::read> partial [[texture(0)]],
                                texture2d<float, access::read> meanPrev [[texture(1)]],
@@ -546,12 +546,16 @@ kernel void px_dp_black_update(texture2d<float, access::read> partial [[texture(
                                texture2d<float, access::write> blackOut [[texture(3)]],
                                uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 1 || gid.y >= 1) return;
-    float sum = 0.0;
-    for (int i = 0; i < 64; ++i) sum += partial.read(uint2(i, 0)).r;
-    float mean = sum / float(259 * 196);
-    meanCur.write(float4(mean, 0.0, 0.0, 1.0), uint2(0, 0));
-    float prev = meanPrev.read(uint2(0, 0)).r;
-    float isBlack = (mean < 0.015 && prev < 0.015) ? 1.0 : 0.0;
+    float sum = 0.0; float bcnt = 0.0;
+    for (int i = 0; i < 64; ++i) { float4 pv = partial.read(uint2(i, 0)); sum += pv.r; bcnt += pv.g; }
+    float total = float(259 * 196);
+    float mean = sum / total; float frac = bcnt / total;
+    meanCur.write(float4(mean, frac, 0.0, 1.0), uint2(0, 0));
+    float2 pv2 = meanPrev.read(uint2(0, 0)).rg;
+    bool candNow = (mean <= 0.003 && frac >= 0.999);
+    bool candPrev = (pv2.x <= 0.003 && pv2.y >= 0.999);
+    float isBlack = blackOut.read(uint2(0, 0)).r > 0.5 ? 1.0 : 0.0;
+    if (candNow && candPrev) isBlack = 1.0; else if (!candNow && !candPrev) isBlack = 0.0;
     blackOut.write(float4(isBlack, 0.0, 0.0, 1.0), uint2(0, 0));
 }
 kernel void px_dp_telemetry(texture2d<float, access::read> conf [[texture(0)]],

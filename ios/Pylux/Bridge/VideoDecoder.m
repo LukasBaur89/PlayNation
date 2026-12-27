@@ -852,9 +852,9 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    if (gid.x >= 64) return;\n"
     "    int total = 259 * 196; int per = (total + 63) / 64;\n"
     "    int start = int(gid.x) * per; int endIdx = min(start + per, total);\n"
-    "    float sum = 0.0;\n"
-    "    for (int i = start; i < endIdx; ++i) { int x = i % 259; int y = i / 259; sum += luma.read(uint2(x, y)).r; }\n"
-    "    partial.write(float4(sum, 0.0, 0.0, 0.0), uint2(gid.x, 0));\n"
+    "    float sum = 0.0; float black = 0.0;\n"
+    "    for (int i = start; i < endIdx; ++i) { int x = i % 259; int y = i / 259; float v = luma.read(uint2(x, y)).r; sum += v; if (v * 255.0 <= 2.5) black += 1.0; }\n"
+    "    partial.write(float4(sum, black, 0.0, 0.0), uint2(gid.x, 0));\n"
     "}\n"
     "kernel void px_dp_black_update(texture2d<float, access::read> partial [[texture(0)]],\n"
     "                               texture2d<float, access::read> meanPrev [[texture(1)]],\n"
@@ -862,12 +862,16 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                               texture2d<float, access::write> blackOut [[texture(3)]],\n"
     "                               uint2 gid [[thread_position_in_grid]]) {\n"
     "    if (gid.x >= 1 || gid.y >= 1) return;\n"
-    "    float sum = 0.0;\n"
-    "    for (int i = 0; i < 64; ++i) sum += partial.read(uint2(i, 0)).r;\n"
-    "    float mean = sum / float(259 * 196);\n"
-    "    meanCur.write(float4(mean, 0.0, 0.0, 1.0), uint2(0, 0));\n"
-    "    float prev = meanPrev.read(uint2(0, 0)).r;\n"
-    "    float isBlack = (mean < 0.015 && prev < 0.015) ? 1.0 : 0.0;\n"
+    "    float sum = 0.0; float bcnt = 0.0;\n"
+    "    for (int i = 0; i < 64; ++i) { float4 pv = partial.read(uint2(i, 0)); sum += pv.r; bcnt += pv.g; }\n"
+    "    float total = float(259 * 196);\n"
+    "    float mean = sum / total; float frac = bcnt / total;\n"
+    "    meanCur.write(float4(mean, frac, 0.0, 1.0), uint2(0, 0));\n"
+    "    float2 pv2 = meanPrev.read(uint2(0, 0)).rg;\n"
+    "    bool candNow = (mean <= 0.003 && frac >= 0.999);\n"
+    "    bool candPrev = (pv2.x <= 0.003 && pv2.y >= 0.999);\n"
+    "    float isBlack = blackOut.read(uint2(0, 0)).r > 0.5 ? 1.0 : 0.0;\n"
+    "    if (candNow && candPrev) isBlack = 1.0; else if (!candNow && !candPrev) isBlack = 0.0;\n"
     "    blackOut.write(float4(isBlack, 0.0, 0.0, 1.0), uint2(0, 0));\n"
     "}\n"
     "kernel void px_dp_telemetry(texture2d<float, access::read> conf [[texture(0)]],\n"
@@ -6373,11 +6377,14 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         _lumaPartialTex = [_device newTextureWithDescriptor:lpd];
         MTLTextureDescriptor *mnd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR32Float width:1 height:1 mipmapped:NO];
         mnd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; mnd.storageMode = MTLStorageModeShared;
-        _meanCurTex = [_device newTextureWithDescriptor:mnd]; _meanPrevTex = [_device newTextureWithDescriptor:mnd];
+        MTLTextureDescriptor *mnd2 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG32Float width:1 height:1 mipmapped:NO]; // IQ-040b: (meanY8, blackFrac)
+        mnd2.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; mnd2.storageMode = MTLStorageModeShared;
+        _meanCurTex = [_device newTextureWithDescriptor:mnd2]; _meanPrevTex = [_device newTextureWithDescriptor:mnd2];
         _blackTex = [_device newTextureWithDescriptor:mnd]; _blackZeroTex = [_device newTextureWithDescriptor:mnd];
         float zeroF = 0.0f;
-        [_meanCurTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&zeroF bytesPerRow:4];
-        [_meanPrevTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&zeroF bytesPerRow:4];
+        float meanInit[2] = { 1.0f, 0.0f };
+        [_meanCurTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:meanInit bytesPerRow:8];
+        [_meanPrevTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:meanInit bytesPerRow:8];
         [_blackTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&zeroF bytesPerRow:4];
         [_blackZeroTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&zeroF bytesPerRow:4];
         MTLTextureDescriptor *tmd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:1 height:1 mipmapped:NO];
@@ -7936,8 +7943,18 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 // 2a00) IQ-028 Temporal Depth (motion-kompensiert, 15 Hz) + IQ-027 Guided Upsampling (farbgefuehrte Tiefenrekonstruktion)
                 BOOL dpGuideOn = ([dpUD objectForKey:@"px.depthGuide"] ? [dpUD boolForKey:@"px.depthGuide"] : NO) && depthReady && _guideABPipe && _guideApplyPipe && _dpGuideCoeff && _dpDepthTexHi;
                 BOOL dpTempOn = ([dpUD objectForKey:@"px.depthTemporal"] ? [dpUD boolForKey:@"px.depthTemporal"] : NO) && depthReady && _lumaPipe && _blockPipe && _tempPipe && _lumaCurTex && _lumaPrevTex && _flowTex && _confTex && _dpTempTex && _dpHistTex;
-                if (!dpTempOn) { _dpHistValid = NO; _dpTempValid = NO; }
-                if (dpTempOn != _tempWasOn) { _guideValid = NO; _anchorValid = NO; _tempWasOn = dpTempOn; }
+                if (!dpTempOn) { _dpHistValid = NO; _dpTempValid = NO; _blackValid = NO; }
+                if (dpTempOn != _tempWasOn) {
+                    _guideValid = NO; _anchorValid = NO; _tempWasOn = dpTempOn;
+                    if (dpTempOn) {
+                        // IQ-040b: Black-Guard-Zustand bei Einschalten zuruecksetzen (zwei gueltige Frames noetig; nie alter Zustand)
+                        float meanInitT[2] = { 1.0f, 0.0f }; float zeroFT = 0.0f;
+                        if (_meanCurTex) [_meanCurTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:meanInitT bytesPerRow:8];
+                        if (_meanPrevTex) [_meanPrevTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:meanInitT bytesPerRow:8];
+                        if (_blackTex) [_blackTex replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:&zeroFT bytesPerRow:4];
+                        _blackValid = NO;
+                    }
+                }
                 if (dpTempOn && dpCopied) {
                     BOOL lumaOK = (dpJobID != 0) && (_lumaRingJob[dpJobID & 3] == dpJobID) && _lumaRing[dpJobID & 3] != nil;
                     if (!lumaOK) {
@@ -8250,7 +8267,6 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 if (bgFillWanted && uiBypass) atomic_fetch_add(&g_fillSkipUIN, 1);
                 BOOL bgFillOn = bgFillWanted && meshCfg && !uiBypass && depthReady && _fillGuidePipe && _fillMaskPipe && _fillDilatePipe && _bgFillPipe && _depthFullTex && _validFullTex && _fillMaskRawTex && _fillMaskDilTex && _dpGuideCoeff && _meshOutTex;
                 if (meshCfg && depthReady && _meshOutTex && _meshDepthTex && sw == 1920 && sh == 1080 && !uiBypass) {
-                    BOOL meshBlack = (_blackValid && g_blackPtr) ? (g_blackPtr[0] > 0.5f) : NO;
                     float meshShift = [dpUD objectForKey:@"px.meshMaxShift"] ? [dpUD floatForKey:@"px.meshMaxShift"] : 5.0f;
                     float meshCut = [dpUD objectForKey:@"px.meshCut"] ? [dpUD floatForKey:@"px.meshCut"] : 0.08f;
                     float meshRatio = [dpUD objectForKey:@"px.meshRatio"] ? [dpUD floatForKey:@"px.meshRatio"] : 2.0f;
@@ -8270,7 +8286,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     if (!isfinite(fillLo)) fillLo = 0.08f; if (fillLo < 0.01f) fillLo = 0.01f; if (fillLo > 0.3f) fillLo = 0.3f;
                     if (!isfinite(fillHi)) fillHi = 0.14f; if (fillHi < fillLo + 0.001f) fillHi = fillLo + 0.001f; if (fillHi > 0.6f) fillHi = 0.6f;
                     id<MTLTexture> meshSrc = srcTex;
-                    if (!meshBlack && bgFillOn) {
+                    if (bgFillOn) {
                         // IQ-040: Edge-aware Background Fill ersetzt den Identity-Blit (Passfolge guide_full -> mask -> dilate -> bg_fill)
                         id<MTLTexture> fillDepth = (dpTempOn && _dpTempValid && !_lastCutFlag) ? _dpTempTex : _dpDepthTex;
                         float gfP[4] = { guideOnF, 1.0f, 0.0f, 0.0f };
@@ -8312,12 +8328,11 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         atomic_store(&g_bgFillOn, 1);
                         atomic_fetch_add(&g_fillN, 1);
                     } else {
-                        if (meshBlack && bgFillWanted && !uiBypass) atomic_fetch_add(&g_fillSkipBlackN, 1);
                         id<MTLBlitCommandEncoder> ib = [cb blitCommandEncoder];
                         [ib copyFromTexture:meshSrc sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake((NSUInteger)sw, (NSUInteger)sh, 1) toTexture:_meshOutTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
                         [ib endEncoding];
                     }
-                    if (!meshBlack) {
+                    {
                         uint32_t ugw = (uint32_t)gW; uint32_t ugh = (uint32_t)gH;
                         float mvP[4] = { meshShift, 1.0f, guideOnF, meshRatio };
                         float mGridP[4] = { (float)gW, (float)gH, 0.0f, 0.0f };
