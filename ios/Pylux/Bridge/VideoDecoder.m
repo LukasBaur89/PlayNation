@@ -314,6 +314,7 @@ static _Atomic uint64_t g_mpxN = 0, g_mpxOn = 0; // IQ-043 MPX
 static _Atomic int g_mpxValid = 0;
 static _Atomic int g_tdpFlowSrc = 0; static _Atomic uint64_t g_tdpSkipMask = 0;
 static _Atomic int g_mpxDebug = 0; static float g_mpxNNear = 0, g_mpxNFar = 0, g_mpxMeanDepth = 0, g_mpxQ33 = 0, g_mpxQ67 = 0, g_mpxQGap = 0, g_mpxMeanConf = 0, g_mpxStaticFlow = 0; static float g_mpxGmvX = 0, g_mpxGmvY = 0, g_mpxPanAct = 0;
+static float g_mpxNNearPre = 0, g_mpxNFarPre = 0, g_mpxNNearRaw = 0, g_mpxNFarRaw = 0, g_mpxReason = 0, g_mpxGmvValid = 0;
 static float g_mpxShiftPx = 0.0f, g_mpxPanPx = 0.0f, g_mpxRelPx = 0.0f;
 static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     float inferEma = 0.0f, inferLast = 0.0f, loadMs = -1.0f; int32_t infN = 0, errN = 0, mstate = 0; uint32_t outFmt = 0; int32_t facesN = 0;
@@ -345,6 +346,8 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"mpxDebug": @(atomic_load(&g_mpxDebug)), @"mpxNNear": @((double)g_mpxNNear), @"mpxNFar": @((double)g_mpxNFar), @"mpxMeanDepth": @((double)g_mpxMeanDepth),
              @"mpxQ33": @((double)g_mpxQ33), @"mpxQ67": @((double)g_mpxQ67), @"mpxQGap": @((double)g_mpxQGap), @"mpxMeanConf": @((double)g_mpxMeanConf),
              @"mpxStaticFlow": @((double)g_mpxStaticFlow), @"mpxGmvX": @((double)g_mpxGmvX), @"mpxGmvY": @((double)g_mpxGmvY), @"mpxPanAct": @((double)g_mpxPanAct),
+             @"mpxNNearPre": @((double)g_mpxNNearPre), @"mpxNFarPre": @((double)g_mpxNFarPre), @"mpxNNearRaw": @((double)g_mpxNNearRaw), @"mpxNFarRaw": @((double)g_mpxNFarRaw),
+             @"mpxValidReason": @((double)g_mpxReason), @"mpxGmvValid": @((double)g_mpxGmvValid),
              @"mpxShiftPx": @((double)g_mpxShiftPx), @"mpxPanPx": @((double)g_mpxPanPx), @"mpxRelPx": @((double)g_mpxRelPx),
              @"inferN": @(infN), @"errN": @(errN), @"inferMsEma": @((double)inferEma), @"inferMsLast": @((double)inferLast),
              @"model": @(mstate), @"loadMs": @((double)loadMs), @"fmt": @(outFmt)};
@@ -555,22 +558,26 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                              texture2d<float, access::sample> confTex [[texture(2)]],\n"
     "                              texture2d<float, access::read> cutTex [[texture(3)]],\n"
     "                              texture2d<float, access::read> blackTex [[texture(4)]],\n"
+    "                              texture2d<float, access::sample> rawTex [[texture(5)]],\n"
     "                              device float *outP [[buffer(0)]],\n"
     "                              constant float4 &p [[buffer(1)]],\n"
     "                              constant float4 *hudRects [[buffer(2)]],\n"
     "                              constant float4 &hudMask [[buffer(3)]],\n"
     "                              constant float4 &p2 [[buffer(4)]],\n"
+    "                              constant float4 &p3 [[buffer(5)]],\n"
     "                              uint2 gid [[thread_position_in_grid]]) {\n"
     "    if (gid.x >= 1u || gid.y >= 1u) return;\n"
     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
-    "    float minConf = p.x; float minPan = p.y; float maxPan = p.z; float maxExtra = p.w;\n"
+    "    float minPan = p.y; float maxPan = p.z; float maxExtra = p.w;\n"
     "    float gain = p2.x; float minRel = p2.y; float gmvX = p2.z; float gmvY = p2.w;\n"
+    "    float minRawCf = p3.x;\n"
     "    float cut = cutTex.read(uint2(0u, 0u)).r; float blk = blackTex.read(uint2(0u, 0u)).r;\n"
     "    int hm = int(hudMask.x + 0.5);\n"
     "    float histD[16]; for (int i = 0; i < 16; ++i) histD[i] = 0.0;\n"
     "    float histF[64]; for (int i = 0; i < 64; ++i) histF[i] = 0.0;\n"
     "    float sumD = 0.0; float sumConf = 0.0; float cntAll = 0.0; float cntConf = 0.0;\n"
-    "    if (!(cut > 0.5) && !(blk > 0.5)) {\n"
+    "    bool blocked = (cut > 0.5) || (blk > 0.5);\n"
+    "    if (!blocked) {\n"
     "        for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {\n"
     "            float2 uv = float2((float(x) + 0.5) / 33.0, (float(y) + 0.5) / 25.0);\n"
     "            bool hud = false;\n"
@@ -580,10 +587,11 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "            if (!isfinite(d)) continue;\n"
     "            d = clamp(d, 0.0, 1.0);\n"
     "            float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);\n"
+    "            float rawCf = clamp(rawTex.sample(s, uv).g, 0.0, 1.0);\n"
     "            float fx = flowTex.sample(s, uv).rg.x;\n"
     "            int binD = clamp(int(d * 16.0), 0, 15); histD[binD] += 1.0;\n"
     "            sumD += d; sumConf += cf; cntAll += 1.0;\n"
-    "            if (cf >= minConf) {\n"
+    "            if (isfinite(rawCf) && rawCf >= minRawCf) {\n"
     "                cntConf += 1.0;\n"
     "                int binF = clamp(int((fx + 8.0) * 4.0), 0, 63); histF[binF] += 1.0;\n"
     "            }\n"
@@ -603,35 +611,48 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float meanConf = cntAll > 0.0 ? sumConf / cntAll : 0.0;\n"
     "    float qGap = q67 - q33;\n"
     "    float sumN = 0.0; float sumF = 0.0; int nN = 0; int nF = 0; int nNPre = 0; int nFPre = 0;\n"
-    "    if (!(cut > 0.5) && !(blk > 0.5) && cntAll > 0.0) {\n"
+    "    if (!blocked && cntAll > 0.0) {\n"
     "        for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {\n"
     "            float2 uv = float2((float(x) + 0.5) / 33.0, (float(y) + 0.5) / 25.0);\n"
     "            bool hud = false;\n"
     "            for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { hud = true; break; } } }\n"
     "            if (hud) continue;\n"
     "            float d = depthTex.sample(s, uv).r; if (!isfinite(d)) continue; d = clamp(d, 0.0, 1.0);\n"
-    "            float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);\n"
+    "            float rawCf = clamp(rawTex.sample(s, uv).g, 0.0, 1.0);\n"
     "            float fx = flowTex.sample(s, uv).rg.x;\n"
-    "            if (d <= q33) { nFPre += 1; if (cf >= minConf) { sumF += fx; nF += 1; } }\n"
-    "            if (d >= q67) { nNPre += 1; if (cf >= minConf) { sumN += fx; nN += 1; } }\n"
+    "            if (d <= q33) { nFPre += 1; if (isfinite(rawCf) && rawCf >= minRawCf) { sumF += fx; nF += 1; } }\n"
+    "            if (d >= q67) { nNPre += 1; if (isfinite(rawCf) && rawCf >= minRawCf) { sumN += fx; nN += 1; } }\n"
     "        } }\n"
     "    }\n"
     "    float toSrc = 1920.0 / 259.0;\n"
-    "    float panPx = fabs(staticMedian) * toSrc;\n"
+    "    float gmvValid = ((fabs(gmvX) + fabs(gmvY)) > 1e-4) ? 1.0 : 0.0;\n"
+    "    float staticPx = fabs(staticMedian) * toSrc;\n"
+    "    float gmvPx = sqrt(gmvX * gmvX + gmvY * gmvY);\n"
+    "    float panPx = gmvValid > 0.5 ? gmvPx : staticPx;\n"
     "    float panAct = clamp((panPx - minPan) / max(maxPan - minPan, 1e-3), 0.0, 1.0);\n"
-    "    float valid = 0.0; float shiftPx = 0.0; float relPx = 0.0;\n"
-    "    if (qGap >= 0.05 && nN >= 8 && nF >= 8 && panAct > 0.0) {\n"
+    "    float valid = 0.0; float shiftPx = 0.0; float relPx = 0.0; float reason = 0.0;\n"
+    "    if (blocked) { reason = (cut > 0.5) ? 6.0 : 7.0; }\n"
+    "    else if (cntAll < 1.0) { reason = 8.0; }\n"
+    "    else if (qGap < 0.05) { reason = 3.0; }\n"
+    "    else if (cntConf < 1.0) { reason = 4.0; }\n"
+    "    else if (nN < 8) { reason = 1.0; }\n"
+    "    else if (nF < 8) { reason = 2.0; }\n"
+    "    else if (panAct <= 0.0) { reason = 5.0; }\n"
+    "    else {\n"
     "        float fN = sumN / float(nN); float fF = sumF / float(nF);\n"
     "        float fRel = fN - fF; relPx = fRel * toSrc;\n"
-    "        if (fabs(relPx) >= minRel) {\n"
+    "        if (fabs(relPx) < minRel) { reason = 5.0; }\n"
+    "        else {\n"
     "            float dir = (fRel < 0.0) ? 1.0 : -1.0;\n"
     "            shiftPx = clamp(dir * gain * fabs(relPx) * panAct, -maxExtra, maxExtra);\n"
-    "            valid = 1.0;\n"
+    "            valid = 1.0; reason = 0.0;\n"
     "        }\n"
     "    }\n"
     "    outP[0] = valid; outP[1] = shiftPx; outP[2] = panPx; outP[3] = relPx;\n"
     "    outP[4] = float(nN); outP[5] = float(nF); outP[6] = meanDepth; outP[7] = q33; outP[8] = q67; outP[9] = qGap;\n"
-    "    outP[10] = meanConf; outP[11] = staticMedian; outP[12] = gmvX; outP[13] = gmvY; outP[14] = panAct; outP[15] = float(nNPre + nFPre);\n"
+    "    outP[10] = meanConf; outP[11] = staticMedian; outP[12] = gmvX; outP[13] = gmvY; outP[14] = panAct; outP[15] = float(nNPre);\n"
+    "    outP[16] = float(nFPre); outP[17] = float(nN); outP[18] = float(nF); outP[19] = reason;\n"
+    "    outP[20] = gmvValid; outP[21] = 0.0;\n"
     "}\n"
     "kernel void px_dp_immersion(texture2d<float, access::sample> src [[texture(0)]],\n"
     "                            texture2d<float, access::sample> depth [[texture(1)]],\n"
@@ -3454,6 +3475,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!(f == f)) f = 0.5f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.tdpAlignMinCorr"];
         } else if ([k isEqualToString:@"mpx"] || [k isEqualToString:@"px.mpx"]) { // IQ-043 MPX-01 (in px_dp_immersion integriert)
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.mpx"];
+        } else if ([k isEqualToString:@"mpxMinRawCf"] || [k isEqualToString:@"px.mpxMinRawCf"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.60f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.mpxMinRawCf"];
         } else if ([k isEqualToString:@"mpxDebug"] || [k isEqualToString:@"px.mpxDebug"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.mpxDebug"];
         } else if ([k isEqualToString:@"mpxGain"] || [k isEqualToString:@"px.mpxGain"]) {
@@ -7139,10 +7162,10 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _tdpStatsTex = [_device newTextureWithDescriptor:ts]; _tdpStats2Tex = [_device newTextureWithDescriptor:ts];
             _tdpAlignBuf = [_device newBufferWithLength:16 options:MTLResourceStorageModeShared];
             if (_tdpAlignBuf) { memset(_tdpAlignBuf.contents, 0, 16); g_tdpAlignPtr = (float *)_tdpAlignBuf.contents; }
-            _mpxBufA = [_device newBufferWithLength:64 options:MTLResourceStorageModeShared];
-            _mpxBufB = [_device newBufferWithLength:64 options:MTLResourceStorageModeShared];
-            if (_mpxBufA) memset(_mpxBufA.contents, 0, 64);
-            if (_mpxBufB) memset(_mpxBufB.contents, 0, 64);
+            _mpxBufA = [_device newBufferWithLength:96 options:MTLResourceStorageModeShared];
+            _mpxBufB = [_device newBufferWithLength:96 options:MTLResourceStorageModeShared];
+            if (_mpxBufA) memset(_mpxBufA.contents, 0, 96);
+            if (_mpxBufB) memset(_mpxBufB.contents, 0, 96);
             _mpxFlip = NO; _mpxEmaShift = 0.0f;
         }
         MTLTextureDescriptor *lrg = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:259 height:196 mipmapped:NO];
@@ -8918,14 +8941,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:_confTex atIndex:0]; [enc setTexture:_sadTex atIndex:1]; [enc setTexture:_cutTex atIndex:2];
                         [self dispatch:enc pipe:_cutPipe w:1 h:1]; [enc endEncoding];
-                        enc = [cb computeCommandEncoder];
-                        [enc setTexture:_lumaCurTex atIndex:0]; [enc setTexture:_lumaPartialTex atIndex:1];
-                        [self dispatch:enc pipe:_lumaStatsPipe w:64 h:1]; [enc endEncoding];
-                        enc = [cb computeCommandEncoder];
-                        [enc setTexture:_lumaPartialTex atIndex:0]; [enc setTexture:_meanPrevTex atIndex:1]; [enc setTexture:_meanCurTex atIndex:2]; [enc setTexture:_blackTex atIndex:3];
-                        [self dispatch:enc pipe:_blackPipe w:1 h:1]; [enc endEncoding];
                         id<MTLBlitCommandEncoder> mbm = [cb blitCommandEncoder];
-                        [mbm copyFromTexture:_meanCurTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(1, 1, 1) toTexture:_meanPrevTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
                         [mbm copyFromTexture:_lumaCurTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(259, 196, 1) toTexture:_lumaPrevTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
                         [mbm endEncoding];
                     }
@@ -8960,14 +8976,15 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float target = (rv > 0.5f) ? rs : 0.0f;
                     _mpxEmaShift = mEma * _mpxEmaShift + (1.0f - mEma) * target;
                     if (fabsf(_mpxEmaShift) < 0.005f) _mpxEmaShift = 0.0f;
-                    memset(wBuf.contents, 0, 64);
+                    memset(wBuf.contents, 0, 96);
                     float mp0[4] = { mConf, mMinPan, mMaxPan, mMaxExtra };
                     float mGmvX = _prevGmX; float mGmvY = _prevGmY;
                     float mp2[4] = { mGain, mMinRel, mGmvX, mGmvY };
+                    float mMinRaw = [dpUD objectForKey:@"px.mpxMinRawCf"] ? [dpUD floatForKey:@"px.mpxMinRawCf"] : 0.60f; if (!isfinite(mMinRaw)) mMinRaw = 0.60f; if (mMinRaw < 0.0f) mMinRaw = 0.0f; if (mMinRaw > 1.0f) mMinRaw = 1.0f; float mp3[4] = { mMinRaw, 0.0f, 0.0f, 0.0f };
                     enc = [cb computeCommandEncoder];
-                    [enc setTexture:(tdpRan ? tdpDepthOut : _dpDepthTex) atIndex:0]; [enc setTexture:_flowTex atIndex:1]; [enc setTexture:_confTex atIndex:2]; [enc setTexture:_cutTex atIndex:3]; [enc setTexture:_blackTex atIndex:4];
+                    [enc setTexture:(tdpRan ? tdpDepthOut : _dpDepthTex) atIndex:0]; [enc setTexture:_flowTex atIndex:1]; [enc setTexture:_confTex atIndex:2]; [enc setTexture:_cutTex atIndex:3]; [enc setTexture:(tdpRan ? _blackTex : _blackZeroTex) atIndex:4]; [enc setTexture:_sadTex atIndex:5];
                     [enc setBuffer:wBuf offset:0 atIndex:0];
-                    [enc setBytes:mp0 length:sizeof(mp0) atIndex:1]; [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:3]; [enc setBytes:mp2 length:sizeof(mp2) atIndex:4];
+                    [enc setBytes:mp0 length:sizeof(mp0) atIndex:1]; [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:3]; [enc setBytes:mp2 length:sizeof(mp2) atIndex:4]; [enc setBytes:mp3 length:sizeof(mp3) atIndex:5];
                     [self dispatch:enc pipe:_mpxAnalyzePipe w:1 h:1]; [enc endEncoding];
                     _mpxFlip = !_mpxFlip;
                     float limUV = mMaxExtra / 1920.0f;
@@ -8975,7 +8992,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     if (mpxAmpUV > limUV) mpxAmpUV = limUV; if (mpxAmpUV < -limUV) mpxAmpUV = -limUV;
                     mpxPivot = mPivot; mpxGamma = mGamma; mpxActive = mpxApply;
                     g_mpxShiftPx = _mpxEmaShift; g_mpxPanPx = rptr[2]; g_mpxRelPx = rptr[3];
-                    g_mpxNNear = rptr[4]; g_mpxNFar = rptr[5]; g_mpxMeanDepth = rptr[6]; g_mpxQ33 = rptr[7]; g_mpxQ67 = rptr[8]; g_mpxQGap = rptr[9]; g_mpxMeanConf = rptr[10]; g_mpxStaticFlow = rptr[11]; g_mpxGmvX = rptr[12]; g_mpxGmvY = rptr[13]; g_mpxPanAct = rptr[14]; atomic_store(&g_mpxDebug, mpxDbgOn ? 1 : 0);
+                    g_mpxNNear = rptr[4]; g_mpxNFar = rptr[5]; g_mpxMeanDepth = rptr[6]; g_mpxQ33 = rptr[7]; g_mpxQ67 = rptr[8]; g_mpxQGap = rptr[9]; g_mpxMeanConf = rptr[10]; g_mpxStaticFlow = rptr[11]; g_mpxGmvX = rptr[12]; g_mpxGmvY = rptr[13]; g_mpxPanAct = rptr[14]; atomic_store(&g_mpxDebug, mpxDbgOn ? 1 : 0); g_mpxNNearPre = rptr[15]; g_mpxNFarPre = rptr[16]; g_mpxNNearRaw = rptr[17]; g_mpxNFarRaw = rptr[18]; g_mpxReason = rptr[19]; g_mpxGmvValid = rptr[20];
                     atomic_store(&g_mpxValid, rv > 0.5f ? 1 : 0);
                     atomic_store(&g_mpxOn, 1); atomic_fetch_add(&g_mpxN, 1);
                 }
