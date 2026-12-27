@@ -85,6 +85,16 @@ jobs:
           restore-keys: |
             dd-${{ runner.os }}-${{ runner.arch }}-
 
+      - name: Xcode-Pfad im Cache aktualisieren
+        run: |
+          set -e
+          DEV=$(xcode-select -p)
+          echo "Aktives Developer-Dir: $DEV"
+          if [ -d ios/build-iphoneos ]; then
+            grep -rl "/Applications/Xcode" ios/build-iphoneos 2>/dev/null | while IFS= read -r f; do
+              sed -i '' -E "s#/Applications/Xcode[^/]*\.app/Contents/Developer#${DEV}#g" "$f" || true
+            done
+          fi
       - name: PlayNation bauen
         env:
           BUILD_NUM: ${{ github.event.inputs.build_num }}
