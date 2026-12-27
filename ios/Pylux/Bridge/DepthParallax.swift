@@ -607,6 +607,14 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
 
     // MARK: - Abruf durch den Decoder (Render-Thread)
 
+    func resetDepthRange() {
+        lock.lock()
+        depthEmaOK = false
+        loEma = 0
+        hiEma = 0
+        lock.unlock()
+    }
+
     func copyLatest(dst: UnsafeMutableRawPointer?, w: UnsafeMutablePointer<Int32>?, h: UnsafeMutablePointer<Int32>?,
                     gen: UnsafeMutablePointer<UInt64>?, copied: UnsafeMutablePointer<Int32>?,
                     hx: UnsafeMutablePointer<Float>?, hy: UnsafeMutablePointer<Float>?, trk: UnsafeMutablePointer<Int32>?,
@@ -695,6 +703,11 @@ public func PXDepthParallaxCopyLatestV2(_ dst: UnsafeMutableRawPointer?, _ w: Un
                                       _ trk: UnsafeMutablePointer<Int32>?, _ hz: UnsafeMutablePointer<Float>?,
                                       _ jobID: UnsafeMutablePointer<UInt64>?) -> Int32 {
     return DepthParallaxEngine.shared.copyLatest(dst: dst, w: w, h: h, gen: gen, copied: copied, hx: hx, hy: hy, trk: trk, hz: hz, jobID: jobID)
+}
+
+@_cdecl("PXDepthParallaxResetDepthRange")
+public func PXDepthParallaxResetDepthRange() {
+    DepthParallaxEngine.shared.resetDepthRange()
 }
 
 @_cdecl("PXDepthParallaxStats")

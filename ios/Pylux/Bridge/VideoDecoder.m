@@ -267,6 +267,7 @@ static NSString *PXHcrShaderSource(void) {
 // + Metal-Warp VOR MetalFX Spatial. Flag px.depthParallax Default AUS; Rollback = Flag aus (Bild exakt wie vorher).
 extern void PXDepthParallaxSetActive(int32_t on);
 extern void PXDepthParallaxSetTracking(int32_t on); // IQ-018: ARKit-Tracking getrennt vom Depth-Engine-Toggle
+extern void PXDepthParallaxResetDepthRange(void); // IQ-035: Perzentil-lo/hi-EMA bei bestaetigtem Cut neu initialisieren
 extern int32_t PXDepthParallaxSubmit(CVPixelBufferRef _Nonnull pb);
 extern int32_t PXDepthParallaxCopyLatest(void * _Nullable dst, int32_t * _Nullable w, int32_t * _Nullable h, uint64_t * _Nullable gen, int32_t * _Nullable copied, float * _Nullable headX, float * _Nullable headY, int32_t * _Nullable trk, float * _Nullable headZ); // IQ-017: 9. Arg headZ
 extern int32_t PXDepthParallaxSubmitV2(CVPixelBufferRef _Nonnull pb, uint64_t jobID); // IQ-031: Luma-Job-Zuordnung
@@ -5541,6 +5542,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     double _dpLastDepthT;
     BOOL _blackValid;
     BOOL _tempWasOn;
+    BOOL _lastCutFlag;
     id<MTLComputePipelineState> _telemPipe;
     id<MTLTexture> _telemTex;
     id<MTLBuffer> _telemBuf;
@@ -6031,7 +6033,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _edgeOutTex = nil; _edgeW = 0; _edgeH = 0; // IQ-024: Edge-FX-Zieltextur
     _immOutTex = nil; _immW = 0; _immH = 0; // IQ-025: Immersion-Zieltextur
     _layerOutTex = nil; _layerW = 0; _layerH = 0; _dpHistValid = NO; _dpTempValid = NO; _guideValid = NO; // IQ-030
-    _dpLastDepthT = 0.0; _blackValid = NO; _tempWasOn = NO; for (int ri = 0; ri < 4; ++ri) _lumaRingJob[ri] = 0; // IQ-031
+    _dpLastDepthT = 0.0; _blackValid = NO; _tempWasOn = NO; _lastCutFlag = NO; for (int ri = 0; ri < 4; ++ri) _lumaRingJob[ri] = 0; // IQ-031
 
     if (_frozen) { CVPixelBufferRelease(_frozen); _frozen = NULL; }
     _texClarity = nil;
@@ -7570,6 +7572,13 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         _dpTempValid = YES;
                         atomic_fetch_add(&g_tempN, 1);
                     }
+                }
+                if (dpTempOn && g_telemPtr) {
+                    BOOL cutNow = g_telemPtr[3] > 0.5f;
+                    if (cutNow && !_lastCutFlag) PXDepthParallaxResetDepthRange();
+                    _lastCutFlag = cutNow;
+                } else {
+                    _lastCutFlag = NO;
                 }
                 id<MTLTexture> depthLow = (dpTempOn && _dpTempValid) ? _dpTempTex : _dpDepthTex;
                 if (!dpTempOn) _dpHistValid = NO;
