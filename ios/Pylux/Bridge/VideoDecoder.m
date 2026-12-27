@@ -284,6 +284,7 @@ static _Atomic int g_edgeOn = 0;
 static _Atomic uint64_t g_immN = 0; // IQ-025 Depth-aware Radial Projection (Immersion) Frames
 static _Atomic int g_immOn = 0;
 static _Atomic int g_immMotionM = 0; // Szenenbewegungsmass (MAD Tiefe) * 1000
+static _Atomic int g_dpStdM = 1000; // IQ-030: Tiefen-Standardabweichung * 1000 (flache Tiefe -> Projektion aus)
 static _Atomic uint64_t g_tempN = 0; // IQ-028 Temporal Depth Frames
 static _Atomic int g_tempOn = 0;
 static _Atomic uint64_t g_layerN = 0; // IQ-028 Multi-Layer Projection Frames
@@ -483,12 +484,32 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    rgb *= (1.0 + rim);\n"
     "    dst.write(float4(max(rgb, float3(0.0)), 1.0), gid);\n"
     "}\n"
+    "inline float pxGuideD(texture2d<float, access::sample> dLow, texture2d<float, access::sample> coeff, texture2d<float, access::sample> guide, float2 uv, float pw, float gOn) {\n"
+    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    float d = dLow.sample(s, uv).r;\n"
+    "    if (!isfinite(d)) return -1.0;\n"
+    "    d = clamp(d, 0.0, 1.0);\n"
+    "    if (gOn > 0.5) {\n"
+    "        float2 ab = coeff.sample(s, uv).rg;\n"
+    "        float3 c = guide.sample(s, uv).rgb;\n"
+    "        float Yl = dot(c, float3(0.2126, 0.7152, 0.0722));\n"
+    "        float Yn = clamp(Yl / max(pw, 0.01), 0.0, 16.0);\n"
+    "        if (!isfinite(Yn)) Yn = 0.0;\n"
+    "        float Y8 = log2(1.0 + Yn) / log2(17.0);\n"
+    "        float q = ab.x * Y8 + ab.y;\n"
+    "        if (isfinite(q)) d = clamp(q, 0.0, 1.0);\n"
+    "    }\n"
+    "    return d;\n"
+    "}\n"
     "kernel void px_dp_immersion(texture2d<float, access::sample> src [[texture(0)]],\n"
     "                            texture2d<float, access::sample> depth [[texture(1)]],\n"
     "                            texture2d<float, access::write> dst [[texture(2)]],\n"
+    "                            texture2d<float, access::sample> coeff [[texture(3)]],\n"
+    "                            texture2d<float, access::sample> guide [[texture(4)]],\n"
     "                            constant float4 &p0 [[buffer(0)]],\n"
     "                            constant float4 &p1 [[buffer(1)]],\n"
     "                            constant float4 &p2 [[buffer(2)]],\n"
+    "                            constant float4 &p3 [[buffer(3)]],\n"
     "                            uint2 gid [[thread_position_in_grid]]) {\n"
     "    uint w = dst.get_width(); uint h = dst.get_height();\n"
     "    if (gid.x >= w || gid.y >= h) return;\n"
@@ -496,7 +517,9 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
     "    float4 c0 = src.sample(s, uv);\n"
     "    if (p2.x > 0.5 && uv.x < 0.24 && uv.y > 0.78) { dst.write(c0, gid); return; }\n"
-    "    float d = clamp(depth.sample(s, uv).r, 0.0, 1.0);\n"
+    "    float gOn = p3.x; float pw = max(p3.y, 0.01); float flatK = clamp(p3.z, 0.0, 1.0);\n"
+    "    float d = pxGuideD(depth, coeff, guide, uv, pw, gOn);\n"
+    "    if (d < 0.0) { dst.write(c0, gid); return; }\n"
     "    float pivot = clamp(p0.x, 0.05, 0.90);\n"
     "    float gam = max(p0.y, 0.05);\n"
     "    float maxS = clamp(p0.z, 1.0, 1.25);\n"
@@ -504,23 +527,27 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float q = clamp((d - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);\n"
     "    float z = pow(max(q, 0.0), gam);\n"
     "    float2 tx = float2(1.0 / 518.0, 1.0 / 392.0);\n"
-    "    float dxa = depth.sample(s, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0))).r;\n"
-    "    float dxb = depth.sample(s, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0))).r;\n"
-    "    float dya = depth.sample(s, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0))).r;\n"
-    "    float dyb = depth.sample(s, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0))).r;\n"
+    "    float dxa = pxGuideD(depth, coeff, guide, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0)), pw, gOn);\n"
+    "    float dxb = pxGuideD(depth, coeff, guide, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0)), pw, gOn);\n"
+    "    float dya = pxGuideD(depth, coeff, guide, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0)), pw, gOn);\n"
+    "    float dyb = pxGuideD(depth, coeff, guide, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0)), pw, gOn);\n"
+    "    if (dxa < 0.0) dxa = d; if (dxb < 0.0) dxb = d; if (dya < 0.0) dya = d; if (dyb < 0.0) dyb = d;\n"
     "    float edge = max(fabs(dxa - dxb), fabs(dya - dyb));\n"
     "    float thr = max(p0.w, 0.005);\n"
     "    float edgeConf = 1.0 - smoothstep(thr, thr * 2.0, edge);\n"
     "    float conf = mix(1.0, edgeConf, clamp(p1.x, 0.0, 1.0));\n"
-    "    float mg = clamp(p1.y, 0.0, 1.0);\n"
+    "    float mg = clamp(p1.y, 0.0, 1.0) * flatK;\n"
     "    float scale = clamp(1.0 + K * z * conf * mg, 1.0, maxS);\n"
     "    float2 center = float2(clamp(p1.z, 0.0, 1.0), clamp(p1.w, 0.0, 1.0));\n"
     "    float2 radial = uv - center;\n"
-    "    float2 srcUV = clamp(center + radial / scale, float2(0.0005), float2(0.9995));\n"
-    "    float d2 = clamp(depth.sample(s, srcUV).r, 0.0, 1.0);\n"
+    "    float2 srcUV = center + radial / scale;\n"
+    "    if (srcUV.x < 0.0 || srcUV.x > 1.0 || srcUV.y < 0.0 || srcUV.y > 1.0) { dst.write(c0, gid); return; }\n"
+    "    float d2 = pxGuideD(depth, coeff, guide, srcUV, pw, gOn);\n"
+    "    if (d2 < 0.0) { dst.write(c0, gid); return; }\n"
     "    float q2 = clamp((d2 - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);\n"
     "    float scale2 = clamp(1.0 + K * pow(max(q2, 0.0), gam) * conf * mg, 1.0, maxS);\n"
-    "    srcUV = clamp(center + radial / scale2, float2(0.0), float2(1.0));\n"
+    "    srcUV = center + radial / scale2;\n"
+    "    if (srcUV.x < 0.0 || srcUV.x > 1.0 || srcUV.y < 0.0 || srcUV.y > 1.0) { dst.write(c0, gid); return; }\n"
     "    float4 c = src.sample(s, srcUV);\n"
     "    dst.write(c, gid);\n"
     "}\n"
@@ -541,7 +568,10 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "            float2 u2 = clamp(uv + float2(float(dx), float(dy)) * t, float2(0.0), float2(1.0));\n"
     "            float d = clamp(depth.sample(s, u2).r, 0.0, 1.0);\n"
     "            float3 c = guide.sample(s, u2).rgb;\n"
-    "            float Y = dot(c, float3(0.2627, 0.6780, 0.0593));\n"
+    "            float Yl = dot(c, float3(0.2126, 0.7152, 0.0722));\n"
+    "            float Yn = clamp(Yl / max(p0.z, 0.01), 0.0, 16.0);\n"
+    "            if (!isfinite(Yn)) Yn = 0.0;\n"
+    "            float Y = log2(1.0 + Yn) / log2(17.0);\n"
     "            mY += Y; mD += d; mYY += Y * Y; mYD += Y * d; n += 1;\n"
     "        }\n"
     "    }\n"
@@ -654,27 +684,38 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "kernel void px_dp_layers(texture2d<float, access::sample> src [[texture(0)]],\n"
     "                         texture2d<float, access::sample> depth [[texture(1)]],\n"
     "                         texture2d<float, access::write> dst [[texture(2)]],\n"
+    "                         texture2d<float, access::sample> coeff [[texture(3)]],\n"
+    "                         texture2d<float, access::sample> guide [[texture(4)]],\n"
     "                         constant float4 &p0 [[buffer(0)]],\n"
     "                         constant float4 &p1 [[buffer(1)]],\n"
     "                         constant float4 &p2 [[buffer(2)]],\n"
+    "                         constant float4 &p3 [[buffer(3)]],\n"
     "                         uint2 gid [[thread_position_in_grid]]) {\n"
     "    uint w = dst.get_width(); uint h = dst.get_height();\n"
     "    if (gid.x >= w || gid.y >= h) return;\n"
     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
     "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
-    "    if (p2.x > 0.5 && uv.x < 0.24 && uv.y > 0.78) { dst.write(src.sample(s, uv), gid); return; }\n"
-    "    float d = clamp(depth.sample(s, uv).r, 0.0, 1.0);\n"
-    "    float dg = pow(d, max(p2.y, 0.05));\n"
+    "    float4 c0 = src.sample(s, uv);\n"
+    "    if (p2.x > 0.5 && uv.x < 0.24 && uv.y > 0.78) { dst.write(c0, gid); return; }\n"
+    "    float gOn = p3.x; float pw = max(p3.y, 0.01); float flatK = clamp(p3.z, 0.0, 1.0);\n"
+    "    float d = pxGuideD(depth, coeff, guide, uv, pw, gOn);\n"
+    "    if (d < 0.0) { dst.write(c0, gid); return; }\n"
+    "    float dg = pow(clamp(d, 0.0, 1.0), max(p2.y, 0.05));\n"
     "    float sc = pxDepthScale(dg, p0.x, p0.y, p0.z);\n"
     "    float2 tx = float2(2.0 / float(w), 2.0 / float(h));\n"
-    "    float gx = fabs(depth.sample(s, uv + float2(tx.x, 0.0)).r - depth.sample(s, uv - float2(tx.x, 0.0)).r);\n"
-    "    float gy = fabs(depth.sample(s, uv + float2(0.0, tx.y)).r - depth.sample(s, uv - float2(0.0, tx.y)).r);\n"
+    "    float dxl = pxGuideD(depth, coeff, guide, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0)), pw, gOn);\n"
+    "    float dxr = pxGuideD(depth, coeff, guide, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0)), pw, gOn);\n"
+    "    float dyt = pxGuideD(depth, coeff, guide, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0)), pw, gOn);\n"
+    "    float dyb = pxGuideD(depth, coeff, guide, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0)), pw, gOn);\n"
+    "    if (dxl < 0.0) dxl = d; if (dxr < 0.0) dxr = d; if (dyt < 0.0) dyt = d; if (dyb < 0.0) dyb = d;\n"
+    "    float g = fabs(dxl - dxr) + fabs(dyt - dyb);\n"
     "    float thr = max(p1.z, 0.005);\n"
-    "    float E = smoothstep(thr, thr * 2.0, gx + gy);\n"
+    "    float E = smoothstep(thr, thr * 2.0, g);\n"
     "    float C = 1.0 - clamp(p1.w, 0.0, 1.0) * E;\n"
-    "    float fs = 1.0 + C * (sc - 1.0);\n"
+    "    float fs = 1.0 + C * (sc - 1.0) * flatK;\n"
     "    float2 pivot = float2(clamp(p1.x, 0.0, 1.0), clamp(p1.y, 0.0, 1.0));\n"
-    "    float2 sp = clamp(pivot + (uv - pivot) / max(fs, 0.5), float2(0.0), float2(1.0));\n"
+    "    float2 sp = pivot + (uv - pivot) / max(fs, 0.5);\n"
+    "    if (sp.x < 0.0 || sp.x > 1.0 || sp.y < 0.0 || sp.y > 1.0) { dst.write(c0, gid); return; }\n"
     "    dst.write(src.sample(s, sp), gid);\n"
     "}\n";
 }
@@ -2230,6 +2271,8 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"depthSmooth"] || [k isEqualToString:@"px.depthSmooth"]) { // IQ-020: Tiefen-Temporal-Glaettung 0..0.9 (Default 0.55)
             float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.9f) f = 0.9f;
             [ud2 setFloat:f forKey:@"px.depthSmooth"];
+        } else if ([k isEqualToString:@"uiBypass"] || [k isEqualToString:@"px.uiBypass"]) { // IQ-030: UI-/Menue-Bypass (Projektion aus, Identity) – naechster Frame
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.uiBypass"];
         } else if ([k isEqualToString:@"depthTemporal"] || [k isEqualToString:@"px.depthTemporal"]) { // IQ-028: motion-kompensierte Tiefe (15 Hz), Default aus
             [ud2 setBool:([v intValue] != 0) forKey:@"px.depthTemporal"];
         } else if ([k isEqualToString:@"temporalHistory"] || [k isEqualToString:@"px.temporalHistory"]) { // max History-Gewicht 0..0.9 (Default 0.45)
@@ -2256,7 +2299,7 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.layerHud"];
         } else if ([k isEqualToString:@"depthGuide"] || [k isEqualToString:@"px.depthGuide"]) { // IQ-027: farbgefuehrte Tiefenrekonstruktion (Guided Filter, 518x392 -> 1920x1080), Default aus
             [ud2 setBool:([v intValue] != 0) forKey:@"px.depthGuide"];
-        } else if ([k isEqualToString:@"depthGuideEps"] || [k isEqualToString:@"px.depthGuideEps"]) { // Regularisierung (Default 0.003)
+        } else if ([k isEqualToString:@"depthGuideEps"] || [k isEqualToString:@"px.depthGuideEps"]) { // Regularisierung fuer Y8-Skala (Default 0.001, 0.0005-0.01)
             float f = [v floatValue]; if (f < 0.00005f) f = 0.00005f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.depthGuideEps"];
         } else if ([k isEqualToString:@"depthGuideR"] || [k isEqualToString:@"px.depthGuideR"]) { // Fensterradius in Tiefentexeln 1..3 (Default 1 = 3x3)
             float f = [v floatValue]; if (f < 1.0f) f = 1.0f; if (f > 3.0f) f = 3.0f; [ud2 setFloat:f forKey:@"px.depthGuideR"];
@@ -5387,7 +5430,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLTexture> _layerOutTex;
     NSUInteger _layerW, _layerH;
     MTLPixelFormat _layerFmt;
-    BOOL _dpHistValid, _dpTempValid;
+    BOOL _dpHistValid, _dpTempValid, _guideValid;
     id<MTLComputePipelineState> _immPipe; // IQ-025 Depth-aware Radial Projection
     id<MTLTexture> _immOutTex;
     NSUInteger _immW, _immH;
@@ -5843,7 +5886,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _stereoOutTex = nil; _stereoW = 0; _stereoH = 0; // IQ-022: Stereo-Zieltextur
     _edgeOutTex = nil; _edgeW = 0; _edgeH = 0; // IQ-024: Edge-FX-Zieltextur
     _immOutTex = nil; _immW = 0; _immH = 0; // IQ-025: Immersion-Zieltextur
-    _layerOutTex = nil; _layerW = 0; _layerH = 0; _dpHistValid = NO; _dpTempValid = NO; // IQ-028 (Guide-Texturen bleiben)
+    _layerOutTex = nil; _layerW = 0; _layerH = 0; _dpHistValid = NO; _dpTempValid = NO; _guideValid = NO; // IQ-030
 
     if (_frozen) { CVPixelBufferRelease(_frozen); _frozen = NULL; }
     _texClarity = nil;
@@ -7162,12 +7205,14 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             BOOL edgeCfg = ([dpUD objectForKey:@"px.edgeFx"] ? [dpUD boolForKey:@"px.edgeFx"] : NO)
                          && !magic && tenBit && sw == 1920 && sh == 1080 && _dpExtractPipe && _edgePipe;
             float immMaxS = [dpUD objectForKey:@"px.immersionMaxScale"] ? [dpUD floatForKey:@"px.immersionMaxScale"] : 1.018f;
-            BOOL immCfg = ([dpUD objectForKey:@"px.immersion"] ? [dpUD boolForKey:@"px.immersion"] : NO) && immMaxS > 1.0005f
+            BOOL uiBypass = [dpUD objectForKey:@"px.uiBypass"] ? [dpUD boolForKey:@"px.uiBypass"] : NO;
+            BOOL immCfg = !uiBypass && ([dpUD objectForKey:@"px.immersion"] ? [dpUD boolForKey:@"px.immersion"] : NO) && immMaxS > 1.0005f
                          && !magic && tenBit && sw == 1920 && sh == 1080 && _dpExtractPipe && _immPipe;
             BOOL tempCfg = ([dpUD objectForKey:@"px.depthTemporal"] ? [dpUD boolForKey:@"px.depthTemporal"] : NO) && _lumaPipe && _blockPipe && _tempPipe;
-            BOOL layerCfg = ([dpUD objectForKey:@"px.depthLayers"] ? [dpUD boolForKey:@"px.depthLayers"] : NO)
+            BOOL layerCfg = !uiBypass && ([dpUD objectForKey:@"px.depthLayers"] ? [dpUD boolForKey:@"px.depthLayers"] : NO)
                          && !magic && tenBit && sw == 1920 && sh == 1080 && _dpExtractPipe && _layerPipe;
-            BOOL engOn = warpCfg || cineCfg || shadeCfg || stereoCfg || edgeCfg || immCfg || tempCfg || layerCfg;
+            BOOL guideCfg = ([dpUD objectForKey:@"px.depthGuide"] ? [dpUD boolForKey:@"px.depthGuide"] : NO) && !uiBypass && _guideABPipe;
+            BOOL engOn = warpCfg || cineCfg || shadeCfg || stereoCfg || edgeCfg || immCfg || tempCfg || layerCfg || guideCfg;
             if (engOn != _dpActiveLast) { _dpActiveLast = engOn; PXDepthParallaxSetActive(engOn ? 1 : 0); }
             if (dpCfg != _dpTrackLast) { _dpTrackLast = dpCfg; PXDepthParallaxSetTracking(dpCfg ? 1 : 0); }
             atomic_store(&g_cineOn, cineCfg ? 1 : 0);
@@ -7262,8 +7307,10 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     if (!_immPrev) { _immPrev = (uint16_t *)calloc((size_t)PX_DP_W * (size_t)PX_DP_H, sizeof(uint16_t)); if (_immPrev) memcpy(_immPrev, _dpDepthCopy, (size_t)PX_DP_W * (size_t)PX_DP_H * 2); }
                     else {
                         const _Float16 *a = (const _Float16 *)_dpDepthCopy; const _Float16 *b = (const _Float16 *)_immPrev;
-                        float sum = 0.0f; int n = PX_DP_W * PX_DP_H;
-                        for (int i = 0; i < n; ++i) { float df = (float)a[i] - (float)b[i]; sum += fabsf(df); }
+                        float sum = 0.0f; double sv = 0.0, sv2 = 0.0; int n = PX_DP_W * PX_DP_H;
+                        for (int i = 0; i < n; ++i) { float av = (float)a[i]; float df = av - (float)b[i]; sum += fabsf(df); sv += av; sv2 += (double)av * (double)av; }
+                        double vmean = sv / (double)n; double vvar = sv2 / (double)n - vmean * vmean; if (vvar < 0.0) vvar = 0.0;
+                        atomic_store(&g_dpStdM, (int)lrintf((float)sqrt(vvar) * 1000.0f));
                         float mad = sum / (float)n;
                         float sm = (float)atomic_load(&g_immMotionM) / 1000.0f;
                         sm += (mad - sm) * 0.35f;
@@ -7318,10 +7365,12 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     atomic_fetch_add(&g_tempN, 1);
                 }
                 id<MTLTexture> depthLow = (dpTempOn && _dpTempValid) ? _dpTempTex : _dpDepthTex;
+                if (!dpTempOn) _dpHistValid = NO;
+                if (!dpGuideOn) _guideValid = NO;
                 if (dpGuideOn && dpCopied) {
-                    float gEps = [dpUD objectForKey:@"px.depthGuideEps"] ? [dpUD floatForKey:@"px.depthGuideEps"] : 0.003f;
-                    float gR = [dpUD objectForKey:@"px.depthGuideR"] ? [dpUD floatForKey:@"px.depthGuideR"] : 1.0f;
-                    float gp0[4] = { gEps, gR, 0.0f, 0.0f };
+                    float gEps = [dpUD objectForKey:@"px.depthGuideEps"] ? [dpUD floatForKey:@"px.depthGuideEps"] : 0.001f;
+                    float gR = [dpUD objectForKey:@"px.depthGuideR"] ? [dpUD floatForKey:@"px.depthGuideR"] : 2.0f;
+                    float gp0[4] = { gEps, gR, 1.0f, 0.0f };
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:depthLow atIndex:0];
                     [enc setTexture:srcTex atIndex:1];
@@ -7329,15 +7378,16 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     [enc setBytes:gp0 length:sizeof(gp0) atIndex:0];
                     [self dispatch:enc pipe:_guideABPipe w:PX_DP_W h:PX_DP_H];
                     [enc endEncoding];
-                    enc = [cb computeCommandEncoder];
-                    [enc setTexture:srcTex atIndex:0];
-                    [enc setTexture:_dpGuideCoeff atIndex:1];
-                    [enc setTexture:_dpDepthTexHi atIndex:2];
-                    [enc setBytes:gp0 length:sizeof(gp0) atIndex:0];
-                    [self dispatch:enc pipe:_guideApplyPipe w:960 h:540];
-                    [enc endEncoding];
+                    _guideValid = YES;
                 }
-                id<MTLTexture> depthTex = (dpGuideOn && _dpDepthTexHi) ? _dpDepthTexHi : depthLow;
+                float guideOnF = (dpGuideOn && _guideValid) ? 1.0f : 0.0f;
+                id<MTLTexture> srcOrig = srcTex;
+                float flatK = 1.0f;
+                {
+                    float sdv = (float)atomic_load(&g_dpStdM) / 1000.0f;
+                    flatK = fmaxf(0.0f, fminf(1.0f, (sdv - 0.02f) / 0.03f));
+                }
+                id<MTLTexture> depthTex = depthLow;
                 // 2a0) IQ-025 Depth-aware Radial Projection (Immersion): inverse Abbildung, kantenbewusste Konfidenz, HUD-Schutz, Motion-Cut
                 if (immCfg && depthReady && _immOutTex) {
                     float iPivot = [dpUD objectForKey:@"px.immersionPivot"] ? [dpUD floatForKey:@"px.immersionPivot"] : 0.35f;
@@ -7355,13 +7405,17 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float i0[4] = { iPivot, iGamma, iMaxS, iThr };
                     float i1[4] = { iEdgeP, iMg, iCX, iCY };
                     float i2[4] = { iHud, 0.0f, 0.0f, 0.0f };
+                    float i3[4] = { guideOnF, 1.0f, flatK, 0.0f };
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:srcTex atIndex:0];
                     [enc setTexture:depthTex atIndex:1];
                     [enc setTexture:_immOutTex atIndex:2];
+                    [enc setTexture:_dpGuideCoeff atIndex:3];
+                    [enc setTexture:srcOrig atIndex:4];
                     [enc setBytes:i0 length:sizeof(i0) atIndex:0];
                     [enc setBytes:i1 length:sizeof(i1) atIndex:1];
                     [enc setBytes:i2 length:sizeof(i2) atIndex:2];
+                    [enc setBytes:i3 length:sizeof(i3) atIndex:3];
                     [self dispatch:enc pipe:_immPipe w:sw h:sh];
                     [enc endEncoding];
                     srcTex = _immOutTex;
@@ -7381,13 +7435,17 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float lp0[4] = { lFar, lMid, lNear, 0.0f };
                     float lp1[4] = { lPX, lPY, lThr, lProt };
                     float lp2[4] = { lHud, lGam, 0.0f, 0.0f };
+                    float lp3[4] = { guideOnF, 1.0f, flatK, 0.0f };
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:srcTex atIndex:0];
                     [enc setTexture:depthTex atIndex:1];
                     [enc setTexture:_layerOutTex atIndex:2];
+                    [enc setTexture:_dpGuideCoeff atIndex:3];
+                    [enc setTexture:srcOrig atIndex:4];
                     [enc setBytes:lp0 length:sizeof(lp0) atIndex:0];
                     [enc setBytes:lp1 length:sizeof(lp1) atIndex:1];
                     [enc setBytes:lp2 length:sizeof(lp2) atIndex:2];
+                    [enc setBytes:lp3 length:sizeof(lp3) atIndex:3];
                     [self dispatch:enc pipe:_layerPipe w:sw h:sh];
                     [enc endEncoding];
                     srcTex = _layerOutTex;
