@@ -322,6 +322,7 @@ kernel void px_dp_combined(texture2d<float, access::sample> src [[texture(0)]],
                             constant float4 &p3 [[buffer(3)]],
                             constant float4 *hudRects [[buffer(4)]],
                             constant float4 &p5 [[buffer(5)]],
+                            constant float4 &p4 [[buffer(6)]],
                             uint2 gid [[thread_position_in_grid]]) {
     uint w = dst.get_width(); uint h = dst.get_height();
     if (gid.x >= w || gid.y >= h) return;
@@ -351,11 +352,13 @@ kernel void px_dp_combined(texture2d<float, access::sample> src [[texture(0)]],
     float d = pxGuideD(depth, coeff, guide, uv, pw, gOn);
     if (d < 0.0) d = dC;
     if (eEdge > thr) d = dC;
+    // IQ-046 DepthBand: starre Nah-Schicht (smoothstep pivot..pivot+band), beeinflusst dasselbe Verschiebungsfeld
+    float band = p4.x; float pivB = clamp(p4.y, 0.05, 0.90);
+    if (band > 0.003) { float bu = clamp((d - pivB) / band, 0.0, 1.0); float dd = (1.0 - pivB) * bu * bu * (3.0 - 2.0 * bu); d = clamp(dd / max(1.0 - pivB, 0.05), 0.0, 1.0); }
     // PUMP: ein einziges Verschiebungsfeld aus derselben Tiefe; an Kanten wird Verschiebung ausgeblendet (edgeFade->0)
     float pivot = clamp(p0.x, 0.05, 0.90); float gam = max(p0.y, 0.05); float maxS = clamp(p0.z, 1.0, 1.25); float K = maxS - 1.0;
     float q = clamp((d - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);
     float z = pow(max(q, 0.0), gam);
-    float conf = clamp(p1.x, 0.0, 1.0) > 0.0 ? 1.0 : 1.0;
     float mg = clamp(p1.y, 0.0, 1.0) * flatK * edgeFade;
     float scale = clamp(1.0 + K * z * mg, 1.0, maxS);
     float2 center = float2(clamp(p1.z, 0.0, 1.0), clamp(p1.w, 0.0, 1.0));

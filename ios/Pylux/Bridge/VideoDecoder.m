@@ -677,6 +677,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                            constant float4 &p3 [[buffer(3)]],\n"
     "                            constant float4 *hudRects [[buffer(4)]],\n"
     "                            constant float4 &p5 [[buffer(5)]],\n"
+    "                            constant float4 &p4 [[buffer(6)]],\n"
     "                            uint2 gid [[thread_position_in_grid]]) {\n"
     "    uint w = dst.get_width(); uint h = dst.get_height();\n"
     "    if (gid.x >= w || gid.y >= h) return;\n"
@@ -706,11 +707,13 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float d = pxGuideD(depth, coeff, guide, uv, pw, gOn);\n"
     "    if (d < 0.0) d = dC;\n"
     "    if (eEdge > thr) d = dC;\n"
+    "    // IQ-046 DepthBand: starre Nah-Schicht (smoothstep pivot..pivot+band), beeinflusst dasselbe Verschiebungsfeld\n"
+    "    float band = p4.x; float pivB = clamp(p4.y, 0.05, 0.90);\n"
+    "    if (band > 0.003) { float bu = clamp((d - pivB) / band, 0.0, 1.0); float dd = (1.0 - pivB) * bu * bu * (3.0 - 2.0 * bu); d = clamp(dd / max(1.0 - pivB, 0.05), 0.0, 1.0); }\n"
     "    // PUMP: ein einziges Verschiebungsfeld aus derselben Tiefe; an Kanten wird Verschiebung ausgeblendet (edgeFade->0)\n"
     "    float pivot = clamp(p0.x, 0.05, 0.90); float gam = max(p0.y, 0.05); float maxS = clamp(p0.z, 1.0, 1.25); float K = maxS - 1.0;\n"
     "    float q = clamp((d - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);\n"
     "    float z = pow(max(q, 0.0), gam);\n"
-    "    float conf = clamp(p1.x, 0.0, 1.0) > 0.0 ? 1.0 : 1.0;\n"
     "    float mg = clamp(p1.y, 0.0, 1.0) * flatK * edgeFade;\n"
     "    float scale = clamp(1.0 + K * z * mg, 1.0, maxS);\n"
     "    float2 center = float2(clamp(p1.z, 0.0, 1.0), clamp(p1.w, 0.0, 1.0));\n"
@@ -9362,10 +9365,13 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float cp1[4] = { cEdgeP, cMg, cCX, cCY };
                     float cp2[4] = { cHud, 0.0f, cRatio, (cDispMode == 1) ? 1.0f : 0.0f };
                     float cp3[4] = { guideOnF, 1.0f, flatK, cMeshShift };
+                    float cBand = [dpUD objectForKey:@"px.depthBand"] ? [dpUD floatForKey:@"px.depthBand"] : 0.0f; if (!isfinite(cBand)) cBand = 0.0f; if (cBand < 0.0f) cBand = 0.0f; if (cBand > 0.5f) cBand = 0.5f;
+                    float cPivB = [dpUD objectForKey:@"px.depthPivot"] ? [dpUD floatForKey:@"px.depthPivot"] : 0.45f; if (!isfinite(cPivB)) cPivB = 0.45f; if (cPivB < 0.05f) cPivB = 0.05f; if (cPivB > 0.90f) cPivB = 0.90f;
+                    float cp4[4] = { cBand, cPivB, 0.0f, 0.0f };
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:srcOrig atIndex:0]; [enc setTexture:depthTex atIndex:1]; [enc setTexture:_immOutTex atIndex:2]; [enc setTexture:_dpGuideCoeff atIndex:3]; [enc setTexture:srcOrig atIndex:4]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:5];
                     [enc setBytes:cp0 length:sizeof(cp0) atIndex:0]; [enc setBytes:cp1 length:sizeof(cp1) atIndex:1]; [enc setBytes:cp2 length:sizeof(cp2) atIndex:2]; [enc setBytes:cp3 length:sizeof(cp3) atIndex:3];
-                    [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:4]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:5];
+                    [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:4]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:5]; [enc setBytes:cp4 length:sizeof(cp4) atIndex:6];
                     [self dispatch:enc pipe:_combPipe w:sw h:sh]; [enc endEncoding];
                     srcTex = _immOutTex; combinedOn = YES; atomic_fetch_add(&g_immN, 1);
                 }
