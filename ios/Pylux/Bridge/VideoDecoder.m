@@ -550,6 +550,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                              texture2d<float, access::sample> flowTex [[texture(1)]],\n"
     "                              texture2d<float, access::sample> confTex [[texture(2)]],\n"
     "                              texture2d<float, access::read> cutTex [[texture(3)]],\n"
+    "                              texture2d<float, access::read> blackTex [[texture(4)]],\n"
     "                              device float *outP [[buffer(0)]],\n"
     "                              constant float4 &p [[buffer(1)]],\n"
     "                              constant float4 *hudRects [[buffer(2)]],\n"
@@ -560,10 +561,10 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
     "    float minConf = p.x; float minPan = p.y; float maxPan = p.z; float maxExtra = p.w;\n"
     "    float gain = p2.x; float minRel = p2.y;\n"
-    "    float cut = cutTex.read(uint2(0u, 0u)).r;\n"
+    "    float cut = cutTex.read(uint2(0u, 0u)).r; float blk = blackTex.read(uint2(0u, 0u)).r;\n"
     "    int hm = int(hudMask.x + 0.5);\n"
     "    float sumN = 0.0; float sumF = 0.0; int nN = 0; int nF = 0;\n"
-    "    if (!(cut > 0.5)) {\n"
+    "    if (!(cut > 0.5) && !(blk > 0.5)) {\n"
     "        for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {\n"
     "            float2 uv = float2((float(x) + 0.5) / 33.0, (float(y) + 0.5) / 25.0);\n"
     "            bool hud = false;\n"
@@ -3412,7 +3413,7 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"mpx"] || [k isEqualToString:@"px.mpx"]) { // IQ-043 MPX-01 (in px_dp_immersion integriert)
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.mpx"];
         } else if ([k isEqualToString:@"mpxGain"] || [k isEqualToString:@"px.mpxGain"]) {
-            float f = [v floatValue]; if (!(f == f)) f = 0.12f; if (f < 0.0f) f = 0.0f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.mpxGain"];
+            float f = [v floatValue]; if (!(f == f)) f = 0.15f; if (f < 0.0f) f = 0.0f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.mpxGain"];
         } else if ([k isEqualToString:@"mpxGainMax"] || [k isEqualToString:@"px.mpxGainMax"]) {
             float f = [v floatValue]; if (!(f == f)) f = 0.15f; if (f < 0.0f) f = 0.0f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.mpxGainMax"];
         } else if ([k isEqualToString:@"mpxDepthPivot"] || [k isEqualToString:@"px.mpxDepthPivot"]) {
@@ -8851,7 +8852,37 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 }
 
                 // 2a00m) IQ-043 (6669) MPX-01: Near/Mid/Far-Flow-Analyse (33x25) -> globaler signed Shift (EMA) -> in px_dp_immersion
-                BOOL mpxCfg = ([dpUD objectForKey:@"px.mpx"] ? [dpUD boolForKey:@"px.mpx"] : NO) && tdpRan && ([dpUD objectForKey:@"px.immersion"] ? [dpUD boolForKey:@"px.immersion"] : NO) && _mpxAnalyzePipe && _mpxBufA && _mpxBufB && tdpDepthOut;
+                    BOOL mpxCfg = ([dpUD objectForKey:@"px.mpx"] ? [dpUD boolForKey:@"px.mpx"] : NO) && ([dpUD objectForKey:@"px.immersion"] ? [dpUD boolForKey:@"px.immersion"] : NO) && _mpxAnalyzePipe && _mpxBufA && _mpxBufB && depthReady && (tdpRan ? (tdpDepthOut != nil) : (_dpDepthTex != nil));
+                    if (mpxCfg && !tdpRan && _lumaPipe && _blockStructPipe && _blockPipe && _cutPipe && _lumaStatsPipe && _blackPipe && _lumaCurTex && _lumaPrevTex && _structBlockTex && _flowTex && _confTex && _sadTex && _cutTex && _blackTex && _lumaPartialTex && _meanCurTex && _meanPrevTex) {
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:srcTex atIndex:0]; [enc setTexture:_lumaCurTex atIndex:1];
+                        [self dispatch:enc pipe:_lumaPipe w:259 h:196]; [enc endEncoding];
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:_lumaCurTex atIndex:0]; [enc setTexture:_structBlockTex atIndex:1];
+                        [self dispatch:enc pipe:_blockStructPipe w:33 h:25]; [enc endEncoding];
+                        float mTLo = [dpUD objectForKey:@"px.texTLo"] ? [dpUD floatForKey:@"px.texTLo"] : 0.00008f;
+                        float mTHi = [dpUD objectForKey:@"px.texTHi"] ? [dpUD floatForKey:@"px.texTHi"] : 0.00050f;
+                        float mJLo = [dpUD objectForKey:@"px.texJLo"] ? [dpUD floatForKey:@"px.texJLo"] : 0.00002f;
+                        float mJHi = [dpUD objectForKey:@"px.texJHi"] ? [dpUD floatForKey:@"px.texJHi"] : 0.00014f;
+                        float mTP[4] = { mTLo, mTHi, mJLo, mJHi };
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:_lumaCurTex atIndex:0]; [enc setTexture:_lumaPrevTex atIndex:1]; [enc setTexture:_flowTex atIndex:2]; [enc setTexture:_confTex atIndex:3]; [enc setTexture:_sadTex atIndex:4]; [enc setTexture:_structBlockTex atIndex:5];
+                        [enc setBytes:mTP length:sizeof(mTP) atIndex:0];
+                        [self dispatch:enc pipe:_blockPipe w:33 h:25]; [enc endEncoding];
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:_confTex atIndex:0]; [enc setTexture:_sadTex atIndex:1]; [enc setTexture:_cutTex atIndex:2];
+                        [self dispatch:enc pipe:_cutPipe w:1 h:1]; [enc endEncoding];
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:_lumaCurTex atIndex:0]; [enc setTexture:_lumaPartialTex atIndex:1];
+                        [self dispatch:enc pipe:_lumaStatsPipe w:64 h:1]; [enc endEncoding];
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:_lumaPartialTex atIndex:0]; [enc setTexture:_meanPrevTex atIndex:1]; [enc setTexture:_meanCurTex atIndex:2]; [enc setTexture:_blackTex atIndex:3];
+                        [self dispatch:enc pipe:_blackPipe w:1 h:1]; [enc endEncoding];
+                        id<MTLBlitCommandEncoder> mbm = [cb blitCommandEncoder];
+                        [mbm copyFromTexture:_meanCurTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(1, 1, 1) toTexture:_meanPrevTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                        [mbm copyFromTexture:_lumaCurTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(259, 196, 1) toTexture:_lumaPrevTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                        [mbm endEncoding];
+                    }
                 float mpxAmpUV = 0.0f; float mpxPivot = 0.5f; float mpxGamma = 1.0f; BOOL mpxActive = NO;
                 if (!mpxCfg) { _mpxEmaShift = 0.0f; _mpxFlip = NO; atomic_store(&g_mpxOn, 0); atomic_store(&g_mpxValid, 0); }
                 if (mpxCfg) {
@@ -8887,7 +8918,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float mp0[4] = { mConf, mMinPan, mMaxPan, mMaxExtra };
                     float mp2[4] = { mGain, mMinRel, 0.0f, 0.0f };
                     enc = [cb computeCommandEncoder];
-                    [enc setTexture:tdpDepthOut atIndex:0]; [enc setTexture:_flowTex atIndex:1]; [enc setTexture:_confTex atIndex:2]; [enc setTexture:_cutTex atIndex:3];
+                    [enc setTexture:(tdpRan ? tdpDepthOut : _dpDepthTex) atIndex:0]; [enc setTexture:_flowTex atIndex:1]; [enc setTexture:_confTex atIndex:2]; [enc setTexture:_cutTex atIndex:3]; [enc setTexture:_blackTex atIndex:4];
                     [enc setBuffer:wBuf offset:0 atIndex:0];
                     [enc setBytes:mp0 length:sizeof(mp0) atIndex:1]; [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:3]; [enc setBytes:mp2 length:sizeof(mp2) atIndex:4];
                     [self dispatch:enc pipe:_mpxAnalyzePipe w:1 h:1]; [enc endEncoding];

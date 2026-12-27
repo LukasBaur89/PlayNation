@@ -202,6 +202,7 @@ kernel void px_dp_mpx_analyze(texture2d<float, access::sample> depthTex [[textur
                               texture2d<float, access::sample> flowTex [[texture(1)]],
                               texture2d<float, access::sample> confTex [[texture(2)]],
                               texture2d<float, access::read> cutTex [[texture(3)]],
+                              texture2d<float, access::read> blackTex [[texture(4)]],
                               device float *outP [[buffer(0)]],
                               constant float4 &p [[buffer(1)]],
                               constant float4 *hudRects [[buffer(2)]],
@@ -212,10 +213,10 @@ kernel void px_dp_mpx_analyze(texture2d<float, access::sample> depthTex [[textur
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
     float minConf = p.x; float minPan = p.y; float maxPan = p.z; float maxExtra = p.w;
     float gain = p2.x; float minRel = p2.y;
-    float cut = cutTex.read(uint2(0u, 0u)).r;
+    float cut = cutTex.read(uint2(0u, 0u)).r; float blk = blackTex.read(uint2(0u, 0u)).r;
     int hm = int(hudMask.x + 0.5);
     float sumN = 0.0; float sumF = 0.0; int nN = 0; int nF = 0;
-    if (!(cut > 0.5)) {
+    if (!(cut > 0.5) && !(blk > 0.5)) {
         for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {
             float2 uv = float2((float(x) + 0.5) / 33.0, (float(y) + 0.5) / 25.0);
             bool hud = false;
