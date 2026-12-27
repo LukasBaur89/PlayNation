@@ -678,6 +678,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                            constant float4 *hudRects [[buffer(4)]],\n"
     "                            constant float4 &p5 [[buffer(5)]],\n"
     "                            constant float4 &p4 [[buffer(6)]],\n"
+    "                            constant float4 &p5 [[buffer(7)]],\n"
     "                            uint2 gid [[thread_position_in_grid]]) {\n"
     "    uint w = dst.get_width(); uint h = dst.get_height();\n"
     "    if (gid.x >= w || gid.y >= h) return;\n"
@@ -729,6 +730,17 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    finalUV.x = srcUV.x + (meshShift * disparity) / 1920.0;\n"
     "    finalUV = clamp(finalUV, float2(0.0), float2(1.0));\n"
     "    float4 c = src.sample(s, finalUV);\n"
+    "    // IQ-046b Directional Depth Relighting: einseitige Konturschattierung/Kontaktschatten an FG/BG-Kanten (linear, max 6%)\n"
+    "    if (p5.x > 0.5) {\n"
+    "        float eConf = smoothstep(thr * 0.8, thr * 2.0, eEdge);\n"
+    "        float bgSide = (dC < dMax - thr) ? 1.0 : 0.0;\n"
+    "        float2 g = float2(dR - dL, dD - dU);\n"
+    "        float gl = length(g) + 1e-6;\n"
+    "        float2 ld = normalize(float2(-0.6, -0.8));\n"
+    "        float dirW = clamp(0.5 + 0.5 * dot(g / gl, ld), 0.0, 1.0);\n"
+    "        float darken = clamp((p5.y * dirW + p5.z) * bgSide * eConf, 0.0, p5.w);\n"
+    "        c.rgb *= (1.0 - darken);\n"
+    "    }\n"
     "    dst.write(c, gid);\n"
     "}\n"
     "kernel void px_dp_immersion(texture2d<float, access::sample> src [[texture(0)]],\n"
@@ -3377,6 +3389,14 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.2f) f = 0.2f; [ud2 setFloat:f forKey:@"px.headDead"];
         } else if ([k isEqualToString:@"headOut"] || [k isEqualToString:@"px.headOut"]) { // IQ-022: Ausgangs-Rampe in s (Default 0.16)
             float f = [v floatValue]; if (f < 0.02f) f = 0.02f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.headOut"];
+        } else if ([k isEqualToString:@"relight"] || [k isEqualToString:@"px.relight"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.relight"];
+        } else if ([k isEqualToString:@"relightInt"] || [k isEqualToString:@"px.relightInt"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.08f; if (f < 0.0f) f = 0.0f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.relightInt"];
+        } else if ([k isEqualToString:@"relightContact"] || [k isEqualToString:@"px.relightContact"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.05f; if (f < 0.0f) f = 0.0f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.relightContact"];
+        } else if ([k isEqualToString:@"relightMax"] || [k isEqualToString:@"px.relightMax"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.06f; if (f < 0.0f) f = 0.0f; if (f > 0.3f) f = 0.3f; [ud2 setFloat:f forKey:@"px.relightMax"];
         } else if ([k isEqualToString:@"combined"] || [k isEqualToString:@"px.combined"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.combined"];
         } else if ([k isEqualToString:@"immersion"] || [k isEqualToString:@"px.immersion"]) { // IQ-025: Depth-aware Radial Projection (Immersion), Default aus
@@ -9367,11 +9387,16 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float cp3[4] = { guideOnF, 1.0f, flatK, cMeshShift };
                     float cBand = [dpUD objectForKey:@"px.depthBand"] ? [dpUD floatForKey:@"px.depthBand"] : 0.0f; if (!isfinite(cBand)) cBand = 0.0f; if (cBand < 0.0f) cBand = 0.0f; if (cBand > 0.5f) cBand = 0.5f;
                     float cPivB = [dpUD objectForKey:@"px.depthPivot"] ? [dpUD floatForKey:@"px.depthPivot"] : 0.45f; if (!isfinite(cPivB)) cPivB = 0.45f; if (cPivB < 0.05f) cPivB = 0.05f; if (cPivB > 0.90f) cPivB = 0.90f;
-                    float cp4[4] = { cBand, cPivB, 0.0f, 0.0f };
+                    float cp4[4] = { cBand, cPivB, 0.75f, 0.0f };
+                    BOOL cRelOn = [dpUD objectForKey:@"px.relight"] ? [dpUD boolForKey:@"px.relight"] : NO;
+                    float cRelInt = [dpUD objectForKey:@"px.relightInt"] ? [dpUD floatForKey:@"px.relightInt"] : 0.08f; if (!isfinite(cRelInt)) cRelInt = 0.08f; if (cRelInt < 0.0f) cRelInt = 0.0f; if (cRelInt > 0.5f) cRelInt = 0.5f;
+                    float cRelCon = [dpUD objectForKey:@"px.relightContact"] ? [dpUD floatForKey:@"px.relightContact"] : 0.05f; if (!isfinite(cRelCon)) cRelCon = 0.05f; if (cRelCon < 0.0f) cRelCon = 0.0f; if (cRelCon > 0.5f) cRelCon = 0.5f;
+                    float cRelMax = [dpUD objectForKey:@"px.relightMax"] ? [dpUD floatForKey:@"px.relightMax"] : 0.06f; if (!isfinite(cRelMax)) cRelMax = 0.06f; if (cRelMax < 0.0f) cRelMax = 0.0f; if (cRelMax > 0.3f) cRelMax = 0.3f;
+                    float cp5[4] = { cRelOn ? 1.0f : 0.0f, cRelInt, cRelCon, cRelMax };
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:srcOrig atIndex:0]; [enc setTexture:depthTex atIndex:1]; [enc setTexture:_immOutTex atIndex:2]; [enc setTexture:_dpGuideCoeff atIndex:3]; [enc setTexture:srcOrig atIndex:4]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:5];
                     [enc setBytes:cp0 length:sizeof(cp0) atIndex:0]; [enc setBytes:cp1 length:sizeof(cp1) atIndex:1]; [enc setBytes:cp2 length:sizeof(cp2) atIndex:2]; [enc setBytes:cp3 length:sizeof(cp3) atIndex:3];
-                    [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:4]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:5]; [enc setBytes:cp4 length:sizeof(cp4) atIndex:6];
+                    [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:4]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:5]; [enc setBytes:cp4 length:sizeof(cp4) atIndex:6]; [enc setBytes:cp5 length:sizeof(cp5) atIndex:7];
                     [self dispatch:enc pipe:_combPipe w:sw h:sh]; [enc endEncoding];
                     srcTex = _immOutTex; combinedOn = YES; atomic_fetch_add(&g_immN, 1);
                 }

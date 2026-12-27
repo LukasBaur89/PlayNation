@@ -323,6 +323,7 @@ kernel void px_dp_combined(texture2d<float, access::sample> src [[texture(0)]],
                             constant float4 *hudRects [[buffer(4)]],
                             constant float4 &p5 [[buffer(5)]],
                             constant float4 &p4 [[buffer(6)]],
+                            constant float4 &p5 [[buffer(7)]],
                             uint2 gid [[thread_position_in_grid]]) {
     uint w = dst.get_width(); uint h = dst.get_height();
     if (gid.x >= w || gid.y >= h) return;
@@ -374,6 +375,17 @@ kernel void px_dp_combined(texture2d<float, access::sample> src [[texture(0)]],
     finalUV.x = srcUV.x + (meshShift * disparity) / 1920.0;
     finalUV = clamp(finalUV, float2(0.0), float2(1.0));
     float4 c = src.sample(s, finalUV);
+    // IQ-046b Directional Depth Relighting: einseitige Konturschattierung/Kontaktschatten an FG/BG-Kanten (linear, max 6%)
+    if (p5.x > 0.5) {
+        float eConf = smoothstep(thr * 0.8, thr * 2.0, eEdge);
+        float bgSide = (dC < dMax - thr) ? 1.0 : 0.0;
+        float2 g = float2(dR - dL, dD - dU);
+        float gl = length(g) + 1e-6;
+        float2 ld = normalize(float2(-0.6, -0.8));
+        float dirW = clamp(0.5 + 0.5 * dot(g / gl, ld), 0.0, 1.0);
+        float darken = clamp((p5.y * dirW + p5.z) * bgSide * eConf, 0.0, p5.w);
+        c.rgb *= (1.0 - darken);
+    }
     dst.write(c, gid);
 }
 kernel void px_dp_immersion(texture2d<float, access::sample> src [[texture(0)]],
