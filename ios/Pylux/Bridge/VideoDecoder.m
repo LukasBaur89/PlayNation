@@ -302,14 +302,32 @@ static float *g_structFlowPtr = NULL; // IQ-040: Struktur-Telemetrie FLOW (meanT
 static _Atomic uint64_t g_meshN = 0; // IQ-039/040 Mesh Reprojection Frames
 static _Atomic int g_meshOn = 0, g_bgFillOn = 0, g_meshActualW = 0, g_meshActualH = 0;
 static _Atomic uint64_t g_fillN = 0, g_fillSkipBlackN = 0, g_fillSkipUIN = 0;
+static _Atomic uint64_t g_oldrN = 0; // IQ-041 OLDR-Frames
+static _Atomic int g_oldrOn = 0, g_oldrFallbackN = 0;
+static float *g_oldrThreshPtr = NULL; // [fgT, rawQ70, validRatio, span, enabled, reason, init, 0]
+static uint32_t *g_oldrCtrPtr = NULL; // [valid, fg, bg, eg, -, baseWins, filled, unfilled, conflict, -, invalid, projWins, ...]
 static _Atomic int g_cineOn = 0;
 static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     float inferEma = 0.0f, inferLast = 0.0f, loadMs = -1.0f; int32_t infN = 0, errN = 0, mstate = 0; uint32_t outFmt = 0; int32_t facesN = 0;
     PXDepthParallaxStats(&inferEma, &inferLast, &infN, &errN, &mstate, &loadMs, &outFmt, &facesN);
+    float oT = 0.0f, oRaw = 0.0f, oValid = 0.0f, oSpan = 0.0f, oEn = 0.0f, oReason = 0.0f;
+    if (g_oldrThreshPtr) { oT = g_oldrThreshPtr[0]; oRaw = g_oldrThreshPtr[1]; oValid = g_oldrThreshPtr[2]; oSpan = g_oldrThreshPtr[3]; oEn = g_oldrThreshPtr[4]; oReason = g_oldrThreshPtr[5]; }
+    float oFg = 0.0f, oBg = 0.0f, oBase = 0.0f, oEg = 0.0f, oProj = 0.0f, oBaseWin = 0.0f, oFilled = 0.0f, oUnfilled = 0.0f, oConf = 0.0f;
+    if (g_oldrCtrPtr) {
+        float v = (float)g_oldrCtrPtr[0];
+        if (v > 0.0f) { oFg = 100.0f * (float)g_oldrCtrPtr[1] / v; oBg = 100.0f * (float)g_oldrCtrPtr[2] / v; oBase = 100.0f * (v - (float)g_oldrCtrPtr[1] - (float)g_oldrCtrPtr[2]) / v; oEg = 100.0f * (float)g_oldrCtrPtr[3] / v; }
+        float npx = 960.0f * 540.0f;
+        oProj = 100.0f * (float)g_oldrCtrPtr[11] / npx; oBaseWin = 100.0f * (float)g_oldrCtrPtr[5] / npx;
+        oFilled = 100.0f * (float)g_oldrCtrPtr[6] / npx; oUnfilled = 100.0f * (float)g_oldrCtrPtr[7] / npx; oConf = 100.0f * (float)g_oldrCtrPtr[8] / npx;
+    }
     return @{@"warp": @(atomic_load(&g_dpWarpN)), @"skip": @(atomic_load(&g_dpSkipN)), @"sub": @(atomic_load(&g_dpSubN)),
              @"have": @(atomic_load(&g_dpHave)), @"trk": @(atomic_load(&g_dpTrk)),
              @"hx": @((double)atomic_load(&g_dpHeadXm) / 1000.0), @"hy": @((double)atomic_load(&g_dpHeadYm) / 1000.0),
-             @"shiftPx": @((double)atomic_load(&g_dpShiftPxMilli) / 1000.0), @"cine": @(atomic_load(&g_cineN)), @"cineOn": @(atomic_load(&g_cineOn)), @"shade": @(atomic_load(&g_shadeN)), @"shadeOn": @(atomic_load(&g_shadeOn)), @"stereo": @(atomic_load(&g_stereoN)), @"stereoOn": @(atomic_load(&g_stereoOn)), @"edge": @(atomic_load(&g_edgeN)), @"edgeOn": @(atomic_load(&g_edgeOn)), @"imm": @(atomic_load(&g_immN)), @"immOn": @(atomic_load(&g_immOn)), @"immM": @((double)atomic_load(&g_immMotionM) / 1000.0), @"temp": @(atomic_load(&g_tempN)), @"tempOn": @(atomic_load(&g_tempOn)), @"layers": @(atomic_load(&g_layerN)), @"layersOn": @(atomic_load(&g_layerOn)), @"anchorOn": @(atomic_load(&g_anchorOn)), @"anchorValid": @(g_anchorPtr ? g_anchorPtr[0] : 0.0), @"anchorSpread": @(g_anchorPtr ? g_anchorPtr[1] : 0.0), @"avgCf": @(g_telemPtr ? g_telemPtr[0] : 0.0), @"validFlow": @(g_telemPtr ? g_telemPtr[1] : 0.0), @"meanSad": @(g_telemPtr ? g_telemPtr[2] : 0.0), @"cutFlag": @(g_telemPtr ? g_telemPtr[3] : 0.0), @"avgT": @(g_structPtr ? g_structPtr[0] : 0.0), @"avgLmin": @(g_structPtr ? g_structPtr[1] : 0.0), @"avgCT": @(g_structPtr ? g_structPtr[2] : 0.0), @"avgCJ": @(g_structPtr ? g_structPtr[3] : 0.0), @"avgTFlow": @(g_structFlowPtr ? g_structFlowPtr[0] : 0.0), @"avgLminFlow": @(g_structFlowPtr ? g_structFlowPtr[1] : 0.0), @"meshFrames": @(atomic_load(&g_meshN)), @"meshOn": @(atomic_load(&g_meshOn)), @"bgFillOn": @(atomic_load(&g_bgFillOn)), @"meshW": @(atomic_load(&g_meshActualW)), @"meshH": @(atomic_load(&g_meshActualH)), @"fillFrames": @(atomic_load(&g_fillN)), @"fillSkipBlack": @(atomic_load(&g_fillSkipBlackN)), @"fillSkipUI": @(atomic_load(&g_fillSkipUIN)), @"faces": @(facesN),
+             @"shiftPx": @((double)atomic_load(&g_dpShiftPxMilli) / 1000.0), @"cine": @(atomic_load(&g_cineN)), @"cineOn": @(atomic_load(&g_cineOn)), @"shade": @(atomic_load(&g_shadeN)), @"shadeOn": @(atomic_load(&g_shadeOn)), @"stereo": @(atomic_load(&g_stereoN)), @"stereoOn": @(atomic_load(&g_stereoOn)), @"edge": @(atomic_load(&g_edgeN)), @"edgeOn": @(atomic_load(&g_edgeOn)), @"imm": @(atomic_load(&g_immN)), @"immOn": @(atomic_load(&g_immOn)), @"immM": @((double)atomic_load(&g_immMotionM) / 1000.0), @"temp": @(atomic_load(&g_tempN)), @"tempOn": @(atomic_load(&g_tempOn)), @"layers": @(atomic_load(&g_layerN)), @"layersOn": @(atomic_load(&g_layerOn)), @"anchorOn": @(atomic_load(&g_anchorOn)), @"anchorValid": @(g_anchorPtr ? g_anchorPtr[0] : 0.0), @"anchorSpread": @(g_anchorPtr ? g_anchorPtr[1] : 0.0), @"avgCf": @(g_telemPtr ? g_telemPtr[0] : 0.0), @"validFlow": @(g_telemPtr ? g_telemPtr[1] : 0.0), @"meanSad": @(g_telemPtr ? g_telemPtr[2] : 0.0), @"cutFlag": @(g_telemPtr ? g_telemPtr[3] : 0.0), @"avgT": @(g_structPtr ? g_structPtr[0] : 0.0), @"avgLmin": @(g_structPtr ? g_structPtr[1] : 0.0), @"avgCT": @(g_structPtr ? g_structPtr[2] : 0.0), @"avgCJ": @(g_structPtr ? g_structPtr[3] : 0.0), @"avgTFlow": @(g_structFlowPtr ? g_structFlowPtr[0] : 0.0), @"avgLminFlow": @(g_structFlowPtr ? g_structFlowPtr[1] : 0.0), @"meshFrames": @(atomic_load(&g_meshN)), @"meshOn": @(atomic_load(&g_meshOn)), @"bgFillOn": @(atomic_load(&g_bgFillOn)), @"meshW": @(atomic_load(&g_meshActualW)), @"meshH": @(atomic_load(&g_meshActualH)), @"fillFrames": @(atomic_load(&g_fillN)), @"fillSkipBlack": @(atomic_load(&g_fillSkipBlackN)), @"fillSkipUI": @(atomic_load(&g_fillSkipUIN)),
+             @"oldrOn": @(atomic_load(&g_oldrOn)), @"oldrFrames": @(atomic_load(&g_oldrN)), @"oldrFallback": @(atomic_load(&g_oldrFallbackN)),
+             @"oldrThreshold": @((double)oT), @"oldrThresholdRaw": @((double)oRaw), @"oldrValidRatio": @((double)oValid), @"oldrSpan": @((double)oSpan), @"oldrEnabled": @((double)oEn), @"oldrReason": @((double)oReason),
+             @"oldrFgPct": @((double)oFg), @"oldrBgPct": @((double)oBg), @"oldrBasePct": @((double)oBase), @"oldrEdgePct": @((double)oEg), @"oldrProjPct": @((double)oProj), @"oldrBaseWinPct": @((double)oBaseWin),
+             @"oldrFilledPct": @((double)oFilled), @"oldrUnfilledPct": @((double)oUnfilled), @"oldrConflictPct": @((double)oConf), @"faces": @(facesN),
              @"inferN": @(infN), @"errN": @(errN), @"inferMsEma": @((double)inferEma), @"inferMsLast": @((double)inferLast),
              @"model": @(mstate), @"loadMs": @((double)loadMs), @"fmt": @(outFmt)};
 }
@@ -1140,6 +1158,308 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    } else {\n"
     "        outT.write(orig, gid);\n"
     "    }\n"
+    "}\n"
+    "inline bool oldrDepthValid(float d) { return isfinite(d) && d >= 0.0 && d <= 1.0; }\n"
+    "inline float oldrEAWDepth(texture2d<float, access::read> depthFull, texture2d<uint, access::read> layerID, float x, uint y, uint L, bool &ok) {\n"
+    "    ok = false;\n"
+    "    int x0 = int(floor(x)); float fx = x - float(x0); int x1 = x0 + 1;\n"
+    "    float sum = 0.0; float wsum = 0.0;\n"
+    "    if (x0 >= 0 && x0 <= 959) {\n"
+    "        float d = depthFull.read(uint2(uint(x0), y)).r;\n"
+    "        if (oldrDepthValid(d) && layerID.read(uint2(uint(x0), y)).r == L) { float w = 1.0 - fx; sum += w * d; wsum += w; }\n"
+    "    }\n"
+    "    if (x1 >= 0 && x1 <= 959) {\n"
+    "        float d = depthFull.read(uint2(uint(x1), y)).r;\n"
+    "        if (oldrDepthValid(d) && layerID.read(uint2(uint(x1), y)).r == L) { float w = fx; sum += w * d; wsum += w; }\n"
+    "    }\n"
+    "    if (wsum >= 0.25) { ok = true; return sum / wsum; }\n"
+    "    int xn = clamp(int(floor(x + 0.5)), 0, 959);\n"
+    "    float dn = depthFull.read(uint2(uint(xn), y)).r;\n"
+    "    if (oldrDepthValid(dn) && layerID.read(uint2(uint(xn), y)).r == L) { ok = true; return dn; }\n"
+    "    return 0.0;\n"
+    "}\n"
+    "struct OLDRCand { bool valid; bool isBase; uint layer; float d; float x; float res; };\n"
+    "kernel void px_dp_oldr_hist_clear(device atomic_uint *hist [[buffer(0)]], uint tid [[thread_position_in_grid]]) {\n"
+    "    if (tid < 64u) atomic_store_explicit(&hist[tid], 0u, memory_order_relaxed);\n"
+    "}\n"
+    "kernel void px_dp_oldr_hist(texture2d<float, access::read> depthLow [[texture(0)]],\n"
+    "                            device atomic_uint *hist [[buffer(0)]],\n"
+    "                            constant float4 *hudRects [[buffer(1)]],\n"
+    "                            constant float4 &hudMask [[buffer(2)]],\n"
+    "                            uint2 gid [[thread_position_in_grid]],\n"
+    "                            uint tid [[thread_index_in_threadgroup]]) {\n"
+    "    threadgroup atomic_uint lh[64];\n"
+    "    if (tid < 64u) atomic_store_explicit(&lh[tid], 0u, memory_order_relaxed);\n"
+    "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
+    "    if (gid.x < 518u && gid.y < 392u) {\n"
+    "        float d = depthLow.read(gid).r;\n"
+    "        bool ok = isfinite(d) && d >= 0.0 && d <= 1.0;\n"
+    "        if (ok) {\n"
+    "            float2 uv = (float2(gid) + 0.5) / float2(518.0, 392.0);\n"
+    "            int hm = int(hudMask.x + 0.5);\n"
+    "            for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { ok = false; break; } } }\n"
+    "        }\n"
+    "        if (ok) {\n"
+    "            uint bin = min(uint(d * 64.0), 63u);\n"
+    "            atomic_fetch_add_explicit(&lh[bin], 1u, memory_order_relaxed);\n"
+    "        }\n"
+    "    }\n"
+    "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
+    "    if (tid < 64u) {\n"
+    "        uint c = atomic_load_explicit(&lh[tid], memory_order_relaxed);\n"
+    "        if (c > 0u) atomic_fetch_add_explicit(&hist[tid], c, memory_order_relaxed);\n"
+    "    }\n"
+    "}\n"
+    "kernel void px_dp_oldr_thresh(device atomic_uint *histIn [[buffer(0)]],\n"
+    "                              device float *th [[buffer(1)]],\n"
+    "                              constant float4 &p0 [[buffer(2)]],\n"
+    "                              constant float4 &p1 [[buffer(3)]],\n"
+    "                              uint tid [[thread_position_in_grid]]) {\n"
+    "    if (tid >= 1u) return;\n"
+    "    float hist[64]; float N = 0.0;\n"
+    "    for (int i = 0; i < 64; ++i) { hist[i] = float(atomic_load_explicit(&histIn[i], memory_order_relaxed)); N += hist[i]; }\n"
+    "    float totalPix = float(518 * 392);\n"
+    "    float validRatio = N / totalPix;\n"
+    "    float prevT = th[0]; float prevInit = th[6];\n"
+    "    float q = 0.0; float q10 = 0.0; float q90 = 0.0;\n"
+    "    if (N >= 1.0) {\n"
+    "        for (int ti = 0; ti < 3; ++ti) {\n"
+    "            float tq = (ti == 0) ? p0.x : ((ti == 1) ? 0.10 : 0.90);\n"
+    "            float target = clamp(tq, 0.0, 1.0) * (N - 1.0);\n"
+    "            float cum = 0.0; float res = 1.0; bool found = false;\n"
+    "            for (int b = 0; b < 64; ++b) {\n"
+    "                float hb = hist[b];\n"
+    "                if (hb <= 0.0) continue;\n"
+    "                if (cum + hb > target) { float alpha = (target - cum) / hb; res = (float(b) + clamp(alpha, 0.0, 1.0)) / 64.0; found = true; break; }\n"
+    "                cum += hb;\n"
+    "            }\n"
+    "            if (ti == 0) q = res; else if (ti == 1) q10 = res; else q90 = res;\n"
+    "        }\n"
+    "    }\n"
+    "    float span = q90 - q10;\n"
+    "    uint enabled = 1u; uint reason = 0u;\n"
+    "    if (N < 1.0) { enabled = 0u; reason = 1u; }\n"
+    "    else if (validRatio < p0.w) { enabled = 0u; reason = 3u; }\n"
+    "    else if (span < p1.x) { enabled = 0u; reason = 2u; }\n"
+    "    else if (!(q > 0.0 && q < 1.0)) { enabled = 0u; reason = 12u; }\n"
+    "    bool cut = p1.y > 0.5;\n"
+    "    float newT = prevT;\n"
+    "    if (N >= 1.0) prevInit = 1.0;\n"
+    "    if (cut && N >= 1.0) { newT = q; enabled = 0u; reason = 6u; }\n"
+    "    else if (N >= 1.0) {\n"
+    "        if (prevInit < 0.5 || prevT <= 0.0) newT = q;\n"
+    "        else {\n"
+    "            float a = clamp(p0.y, 0.0, 0.99);\n"
+    "            float ema = a * prevT + (1.0 - a) * q;\n"
+    "            if (fabs(ema - prevT) >= p0.z) newT = ema;\n"
+    "        }\n"
+    "    }\n"
+    "    th[0] = newT; th[1] = q; th[2] = validRatio; th[3] = span; th[4] = (float)enabled; th[5] = (float)reason; th[6] = prevInit; th[7] = 0.0;\n"
+    "}\n"
+    "kernel void px_dp_oldr_tele_clear(device atomic_uint *c [[buffer(0)]], uint tid [[thread_position_in_grid]]) {\n"
+    "    if (tid < 16u) atomic_store_explicit(&c[tid], 0u, memory_order_relaxed);\n"
+    "}\n"
+    "kernel void px_dp_oldr_classify(texture2d<float, access::read> depthFull [[texture(0)]],\n"
+    "                                texture2d<uint, access::write> layerID [[texture(1)]],\n"
+    "                                texture2d<float, access::write> confidence [[texture(2)]],\n"
+    "                                texture2d<uint, access::write> edgeGuard [[texture(3)]],\n"
+    "                                device atomic_uint *ctr [[buffer(0)]],\n"
+    "                                device const float *th [[buffer(1)]],\n"
+    "                                constant float4 *hudRects [[buffer(2)]],\n"
+    "                                constant float4 &hudMask [[buffer(3)]],\n"
+    "                                constant float4 &p [[buffer(4)]],\n"
+    "                                uint2 gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= 960u || gid.y >= 540u) return;\n"
+    "    float edge = 0.0; uint id = 2u; uint eg = 0u;\n"
+    "    float enabled = th[4]; float t = th[0];\n"
+    "    float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);\n"
+    "    bool hud = false;\n"
+    "    int hm = int(hudMask.x + 0.5);\n"
+    "    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { hud = true; break; } } }\n"
+    "    float d = depthFull.read(gid).r;\n"
+    "    bool valid = isfinite(d) && d >= 0.0 && d <= 1.0 && !hud;\n"
+    "    if (valid && enabled > 0.5) {\n"
+    "        uint xm = gid.x > 0u ? gid.x - 1u : 0u; uint xp = gid.x < 959u ? gid.x + 1u : 959u;\n"
+    "        uint ym = gid.y > 0u ? gid.y - 1u : 0u; uint yp = gid.y < 539u ? gid.y + 1u : 539u;\n"
+    "        float dl = depthFull.read(uint2(xm, gid.y)).r; float dr = depthFull.read(uint2(xp, gid.y)).r;\n"
+    "        float du = depthFull.read(uint2(gid.x, ym)).r; float dd = depthFull.read(uint2(gid.x, yp)).r;\n"
+    "        if (!isfinite(dl) || dl < 0.0) dl = d; if (!isfinite(dr) || dr < 0.0) dr = d; if (!isfinite(du) || du < 0.0) du = d; if (!isfinite(dd) || dd < 0.0) dd = d;\n"
+    "        float g = max(max(fabs(d - dl), fabs(d - dr)), max(fabs(d - du), fabs(d - dd)));\n"
+    "        edge = 1.0 - smoothstep(p.y, p.z, g);\n"
+    "        eg = g >= p.w ? 1u : 0u;\n"
+    "        if (fabs(d - t) <= p.x) id = 2u; else if (eg == 1u) id = 2u; else if (d > t + p.x) id = 1u; else id = 0u;\n"
+    "    }\n"
+    "    layerID.write(uint4(id, 0u, 0u, 1u), gid);\n"
+    "    confidence.write(float4(valid ? edge : 0.0, 0.0, 0.0, 1.0), gid);\n"
+    "    edgeGuard.write(uint4(eg, 0u, 0u, 1u), gid);\n"
+    "    if (valid) {\n"
+    "        atomic_fetch_add_explicit(&ctr[0], 1u, memory_order_relaxed);\n"
+    "        if (id == 1u) atomic_fetch_add_explicit(&ctr[1], 1u, memory_order_relaxed);\n"
+    "        else if (id == 0u) atomic_fetch_add_explicit(&ctr[2], 1u, memory_order_relaxed);\n"
+    "        if (eg == 1u) atomic_fetch_add_explicit(&ctr[3], 1u, memory_order_relaxed);\n"
+    "    }\n"
+    "}\n"
+    "kernel void px_dp_oldr_reproj(texture2d<float, access::read> depthFull [[texture(0)]],\n"
+    "                              texture2d<uint, access::read> layerID [[texture(1)]],\n"
+    "                              texture2d<float, access::read> conf [[texture(2)]],\n"
+    "                              texture2d<uint, access::write> sourceUV [[texture(3)]],\n"
+    "                              texture2d<uint, access::write> statusT [[texture(4)]],\n"
+    "                              texture2d<uint, access::write> conflictT [[texture(5)]],\n"
+    "                              device atomic_uint *ctr [[buffer(0)]],\n"
+    "                              constant float4 &fp [[buffer(1)]],\n"
+    "                              constant float4 &fq [[buffer(2)]],\n"
+    "                              uint2 gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= 960u || gid.y >= 540u) return;\n"
+    "    uint px = gid.x; uint py = gid.y; float pf = float(px);\n"
+    "    float S = fp.x; float sBg = fp.y; float sFg = fp.z; float tauZ = fp.w;\n"
+    "    float fgMax = sFg * S * 0.5; float bgMax = sBg * S * 0.5;\n"
+    "    OLDRCand cands[3]; int nc = 0;\n"
+    "    // FG: diskrete Root-Suche k=0..5, Schritt 0.5 Texel\n"
+    "    int fgBestK = -1; float fgBestRes = 1e9; float fgBestD = 0.0; float fgBestX = pf;\n"
+    "    for (int k = 0; k <= 5; ++k) {\n"
+    "        float x = pf + 0.5 * float(k);\n"
+    "        if (x > 959.0) break;\n"
+    "        int xi = int(floor(x + 0.5)); if (xi > 959) xi = 959;\n"
+    "        if (layerID.read(uint2(uint(xi), py)).r != 1u) continue;\n"
+    "        if (conf.read(uint2(uint(xi), py)).r < 0.65) continue;\n"
+    "        bool ok = false; float d = oldrEAWDepth(depthFull, layerID, x, py, 1u, ok);\n"
+    "        if (!ok) continue;\n"
+    "        float D = fgMax * smoothstep(0.20, 0.90, d);\n"
+    "        float res = fabs(0.5 * float(k) - D);\n"
+    "        if (res > 0.25) continue;\n"
+    "        if (res < fgBestRes - 1e-6 || (fabs(res - fgBestRes) <= 1e-6 && (fgBestK < 0 || k < fgBestK))) { fgBestRes = res; fgBestK = k; fgBestD = d; fgBestX = x; }\n"
+    "    }\n"
+    "    if (fgBestK >= 0) { OLDRCand c; c.valid = true; c.isBase = false; c.layer = 1u; c.d = fgBestD; c.x = fgBestX; c.res = fgBestRes; cands[nc++] = c; }\n"
+    "    // BG: zwei Punkte k=0..1, Schritt 0.25 Texel\n"
+    "    int bgBestK = -1; float bgBestRes = 1e9; float bgBestD = 0.0; float bgBestX = pf;\n"
+    "    for (int k = 0; k <= 1; ++k) {\n"
+    "        float x = pf + 0.25 * float(k);\n"
+    "        if (x > 959.0) break;\n"
+    "        int xi = int(floor(x + 0.5)); if (xi > 959) xi = 959;\n"
+    "        if (layerID.read(uint2(uint(xi), py)).r != 0u) continue;\n"
+    "        if (conf.read(uint2(uint(xi), py)).r < 0.65) continue;\n"
+    "        bool ok = false; float d = oldrEAWDepth(depthFull, layerID, x, py, 0u, ok);\n"
+    "        if (!ok) continue;\n"
+    "        float D = bgMax * smoothstep(0.20, 0.90, d);\n"
+    "        float res = fabs(0.25 * float(k) - D);\n"
+    "        if (res > 0.125) continue;\n"
+    "        if (res < bgBestRes - 1e-6 || (fabs(res - bgBestRes) <= 1e-6 && (bgBestK < 0 || k < bgBestK))) { bgBestRes = res; bgBestK = k; bgBestD = d; bgBestX = x; }\n"
+    "    }\n"
+    "    if (bgBestK >= 0) { OLDRCand c; c.valid = true; c.isBase = false; c.layer = 0u; c.d = bgBestD; c.x = bgBestX; c.res = bgBestRes; cands[nc++] = c; }\n"
+    "    // BASE: nur echte BASE-Pixel\n"
+    "    float dP = depthFull.read(gid).r; uint idP = layerID.read(gid).r;\n"
+    "    if (idP == 2u && oldrDepthValid(dP)) { OLDRCand c; c.valid = true; c.isBase = true; c.layer = 2u; c.d = dP; c.x = pf; c.res = 0.0; cands[nc++] = c; }\n"
+    "    // Konflikt\n"
+    "    bool hasFg = (fgBestK >= 0); bool hasBg = (bgBestK >= 0);\n"
+    "    uint conflict = (hasFg && hasBg && fabs(fgBestD - bgBestD) > tauZ) ? 1u : 0u;\n"
+    "    // Gewinner: groesstes d; Gleichstand innerhalb tauZ: BASE gewinnt; sonst kleineres Residuum; dann BG vor FG\n"
+    "    int bi = -1;\n"
+    "    for (int i = 0; i < nc; ++i) {\n"
+    "        if (bi < 0) { bi = i; continue; }\n"
+    "        OLDRCand cn = cands[i]; OLDRCand co = cands[bi];\n"
+    "        bool better = false;\n"
+    "        if (cn.d > co.d + tauZ) better = true;\n"
+    "        else if (fabs(cn.d - co.d) <= tauZ) {\n"
+    "            if (cn.isBase && !co.isBase) better = true;\n"
+    "            else if (cn.isBase == co.isBase) {\n"
+    "                if (!cn.isBase) {\n"
+    "                    if (cn.res < co.res - 1e-6) better = true;\n"
+    "                    else if (fabs(cn.res - co.res) <= 1e-6 && cn.layer < co.layer) better = true;\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "        if (better) bi = i;\n"
+    "    }\n"
+    "    uint st = 0u; float outX = pf;\n"
+    "    if (bi >= 0) {\n"
+    "        OLDRCand w = cands[bi]; outX = w.x;\n"
+    "        st = w.isBase ? 3u : (w.layer == 1u ? 1u : 2u);\n"
+    "        if (w.isBase) atomic_fetch_add_explicit(&ctr[5], 1u, memory_order_relaxed);\n"
+    "        else atomic_fetch_add_explicit(&ctr[11], 1u, memory_order_relaxed);\n"
+    "    } else {\n"
+    "        st = oldrDepthValid(dP) ? 4u : 0u;\n"
+    "        if (st == 4u) atomic_fetch_add_explicit(&ctr[7], 1u, memory_order_relaxed);\n"
+    "        else atomic_fetch_add_explicit(&ctr[10], 1u, memory_order_relaxed);\n"
+    "        if (fq.x > 0.5f && st == 4u) {\n"
+    "            int q1x = int(px) + 1; int q2x = int(px) + 2;\n"
+    "            if (q2x <= 959) {\n"
+    "                uint id1 = layerID.read(uint2(uint(q1x), py)).r; uint id2 = layerID.read(uint2(uint(q2x), py)).r;\n"
+    "                if (id1 == 0u && id2 == 0u) {\n"
+    "                    float c1 = conf.read(uint2(uint(q1x), py)).r; float c2 = conf.read(uint2(uint(q2x), py)).r;\n"
+    "                    float d1 = depthFull.read(uint2(uint(q1x), py)).r; float d2 = depthFull.read(uint2(uint(q2x), py)).r;\n"
+    "                    if (c1 >= fq.z && c2 >= fq.z && oldrDepthValid(d1) && oldrDepthValid(d2) && fabs(d1 - d2) <= fq.w) {\n"
+    "                        outX = float(q1x); st = 5u;\n"
+    "                        atomic_fetch_add_explicit(&ctr[6], 1u, memory_order_relaxed);\n"
+    "                    }\n"
+    "                }\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
+    "    if (conflict == 1u) atomic_fetch_add_explicit(&ctr[8], 1u, memory_order_relaxed);\n"
+    "    conflictT.write(uint4(conflict, 0u, 0u, 1u), gid);\n"
+    "    statusT.write(uint4(st, 0u, 0u, 1u), gid);\n"
+    "    float xHD = 2.0 * outX + 0.5; float yHD = 2.0 * float(py) + 0.5;\n"
+    "    uint Ux = uint(round(clamp(xHD / 1919.0, 0.0, 1.0) * 65535.0));\n"
+    "    uint Uy = uint(round(clamp(yHD / 1079.0, 0.0, 1.0) * 65535.0));\n"
+    "    sourceUV.write(uint4(Ux, Uy, 0u, 0u), gid);\n"
+    "}\n"
+    "kernel void px_dp_oldr_composite(texture2d<float, access::sample> srcOrig [[texture(0)]],\n"
+    "                                 texture2d<uint, access::read> sourceUV [[texture(1)]],\n"
+    "                                 texture2d<uint, access::read> statusT [[texture(2)]],\n"
+    "                                 texture2d<uint, access::read> layerID [[texture(3)]],\n"
+    "                                 texture2d<float, access::read> conf [[texture(4)]],\n"
+    "                                 texture2d<uint, access::read> conflictT [[texture(5)]],\n"
+    "                                 texture2d<float, access::write> outT [[texture(6)]],\n"
+    "                                 constant float4 *hudRects [[buffer(0)]],\n"
+    "                                 constant float4 &hudMask [[buffer(1)]],\n"
+    "                                 constant float4 &cp [[buffer(2)]],\n"
+    "                                 uint2 gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= 1920u || gid.y >= 1080u) return;\n"
+    "    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    float2 uv = (float2(gid) + 0.5) / float2(1920.0, 1080.0);\n"
+    "    float4 orig = srcOrig.sample(lin, uv, level(0.0));\n"
+    "    int hm = int(hudMask.x + 0.5);\n"
+    "    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { outT.write(orig, gid); return; } } }\n"
+    "    float lx = (float(gid.x) + 0.5) * 0.5 - 0.5;\n"
+    "    float ly = (float(gid.y) + 0.5) * 0.5 - 0.5;\n"
+    "    int cx = clamp(int(floor(lx + 0.5)), 0, 959); int cy = clamp(int(floor(ly + 0.5)), 0, 539);\n"
+    "    uint stC = statusT.read(uint2(uint(cx), uint(cy))).r;\n"
+    "    uint idC = layerID.read(uint2(uint(cx), uint(cy))).r;\n"
+    "    uint cfC = conflictT.read(uint2(uint(cx), uint(cy))).r;\n"
+    "    float confC = conf.read(uint2(uint(cx), uint(cy))).r;\n"
+    "    int dbg = int(cp.x + 0.5);\n"
+    "    if (dbg > 0) {\n"
+    "        float4 dcol = float4(0.0, 0.0, 0.0, 1.0);\n"
+    "        if (dbg == 1) { dcol = (idC == 0u) ? float4(0.0, 0.2, 1.0, 1.0) : ((idC == 1u) ? float4(1.0, 0.1, 0.1, 1.0) : float4(0.5, 0.5, 0.5, 1.0)); }\n"
+    "        else if (dbg == 2) { dcol = float4(confC, confC, confC, 1.0); }\n"
+    "        else if (dbg == 3) { if (stC == 5u) dcol = float4(0.0, 1.0, 0.0, 1.0); else if (stC == 4u) dcol = float4(1.0, 0.0, 0.0, 1.0); else if (stC == 0u || stC == 6u) dcol = float4(0.0, 0.3, 1.0, 1.0); else if (stC == 3u) dcol = float4(0.2, 0.2, 0.2, 1.0); else dcol = float4(0.0, 0.0, 0.0, 1.0); }\n"
+    "        else if (dbg == 4) { if (cfC == 1u) dcol = float4(1.0, 0.0, 0.0, 1.0); else if (stC == 0u || stC == 6u) dcol = float4(1.0, 1.0, 1.0, 1.0); else dcol = float4(0.0, 0.0, 0.0, 1.0); }\n"
+    "        outT.write(dcol, gid); return;\n"
+    "    }\n"
+    "    bool stOK = (stC == 1u || stC == 2u || stC == 3u || stC == 5u);\n"
+    "    if (!stOK) { outT.write(orig, gid); return; }\n"
+    "    int x0 = int(floor(lx)); int y0 = int(floor(ly));\n"
+    "    float fx = lx - float(x0); float fy = ly - float(y0);\n"
+    "    int xs[2] = { x0, x0 + 1 }; int ys[2] = { y0, y0 + 1 };\n"
+    "    float ws[2] = { 1.0 - fx, fx }; float wy[2] = { 1.0 - fy, fy };\n"
+    "    float sumW = 0.0; float sumUx = 0.0; float sumUy = 0.0;\n"
+    "    for (int j = 0; j < 2; ++j) { for (int i = 0; i < 2; ++i) {\n"
+    "        int xi = xs[i]; int yi = ys[j];\n"
+    "        if (xi < 0 || xi > 959 || yi < 0 || yi > 539) continue;\n"
+    "        uint stN = statusT.read(uint2(uint(xi), uint(yi))).r;\n"
+    "        uint idN = layerID.read(uint2(uint(xi), uint(yi))).r;\n"
+    "        bool okN = (stN == 1u || stN == 2u || stN == 3u || stN == 5u);\n"
+    "        if (!okN || idN != idC) continue;\n"
+    "        uint4 uvn = sourceUV.read(uint2(uint(xi), uint(yi)));\n"
+    "        float w = ws[i] * wy[j];\n"
+    "        sumW += w; sumUx += w * float(uvn.x); sumUy += w * float(uvn.y);\n"
+    "    } }\n"
+    "    float Ux; float Uy;\n"
+    "    if (sumW >= 0.25) { Ux = sumUx / sumW; Uy = sumUy / sumW; }\n"
+    "    else { uint4 uvn = sourceUV.read(uint2(uint(cx), uint(cy))); Ux = float(uvn.x); Uy = float(uvn.y); }\n"
+    "    float x1920 = Ux * (1919.0 / 65535.0); float y1080 = Uy * (1079.0 / 65535.0);\n"
+    "    float2 suv = float2((x1920 + 0.5) / 1920.0, (y1080 + 0.5) / 1080.0);\n"
+    "    outT.write(srcOrig.sample(lin, suv, level(0.0)), gid);\n"
     "}\n";
 }
 static NSString *PXA64ShaderSource(void) {
@@ -2756,6 +3076,44 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!(f == f)) f = 0.00002f; if (f < 0.0f) f = 0.0f; if (f > 0.01f) f = 0.01f; [ud2 setFloat:f forKey:@"px.texJLo"];
         } else if ([k isEqualToString:@"texJHi"] || [k isEqualToString:@"px.texJHi"]) { // Default 0.00014
             float f = [v floatValue]; if (!(f == f)) f = 0.00014f; if (f < 0.0f) f = 0.0f; if (f > 0.05f) f = 0.05f; [ud2 setFloat:f forKey:@"px.texJHi"];
+        } else if ([k isEqualToString:@"oldr"] || [k isEqualToString:@"px.oldr"]) { // IQ-041: OLDR-001 (Default aus)
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.oldr"];
+        } else if ([k isEqualToString:@"oldrDebug"] || [k isEqualToString:@"px.oldrDebug"]) { // 0 aus, 1 Layer-ID, 2 Confidence, 3 Disocclusion, 4 Z-Konflikt
+            int gi = [v intValue]; if (gi < 0) gi = 0; if (gi > 4) gi = 4; [ud2 setInteger:gi forKey:@"px.oldrDebug"];
+        } else if ([k isEqualToString:@"oldrFill"] || [k isEqualToString:@"px.oldrFill"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.oldrFill"];
+        } else if ([k isEqualToString:@"oldrQuant"] || [k isEqualToString:@"px.oldrQuant"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.70f; if (f < 0.30f) f = 0.30f; if (f > 0.95f) f = 0.95f; [ud2 setFloat:f forKey:@"px.oldrQuant"];
+        } else if ([k isEqualToString:@"oldrEma"] || [k isEqualToString:@"px.oldrEma"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.85f; if (f < 0.0f) f = 0.0f; if (f > 0.99f) f = 0.99f; [ud2 setFloat:f forKey:@"px.oldrEma"];
+        } else if ([k isEqualToString:@"oldrHyst"] || [k isEqualToString:@"px.oldrHyst"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.025f; if (f < 0.0f) f = 0.0f; if (f > 0.2f) f = 0.2f; [ud2 setFloat:f forKey:@"px.oldrHyst"];
+        } else if ([k isEqualToString:@"oldrMinValid"] || [k isEqualToString:@"px.oldrMinValid"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.30f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.oldrMinValid"];
+        } else if ([k isEqualToString:@"oldrMinSpan"] || [k isEqualToString:@"px.oldrMinSpan"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.08f; if (f < 0.0f) f = 0.0f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.oldrMinSpan"];
+        } else if ([k isEqualToString:@"oldrBoundary"] || [k isEqualToString:@"px.oldrBoundary"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.025f; if (f < 0.0f) f = 0.0f; if (f > 0.2f) f = 0.2f; [ud2 setFloat:f forKey:@"px.oldrBoundary"];
+        } else if ([k isEqualToString:@"oldrEdgeLo"] || [k isEqualToString:@"px.oldrEdgeLo"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.025f; if (f < 0.0f) f = 0.0f; if (f > 0.3f) f = 0.3f; [ud2 setFloat:f forKey:@"px.oldrEdgeLo"];
+        } else if ([k isEqualToString:@"oldrEdgeHi"] || [k isEqualToString:@"px.oldrEdgeHi"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.10f; if (f < 0.01f) f = 0.01f; if (f > 0.6f) f = 0.6f; [ud2 setFloat:f forKey:@"px.oldrEdgeHi"];
+        } else if ([k isEqualToString:@"oldrEdgeGuard"] || [k isEqualToString:@"px.oldrEdgeGuard"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.08f; if (f < 0.0f) f = 0.0f; if (f > 0.6f) f = 0.6f; [ud2 setFloat:f forKey:@"px.oldrEdgeGuard"];
+        } else if ([k isEqualToString:@"oldrShift"] || [k isEqualToString:@"px.oldrShift"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 5.0f; if (f < 0.0f) f = 0.0f; if (f > 16.0f) f = 16.0f; [ud2 setFloat:f forKey:@"px.oldrShift"];
+        } else if ([k isEqualToString:@"oldrShiftBg"] || [k isEqualToString:@"px.oldrShiftBg"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.10f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.oldrShiftBg"];
+        } else if ([k isEqualToString:@"oldrShiftFg"] || [k isEqualToString:@"px.oldrShiftFg"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 1.0f; if (f < 0.1f) f = 0.1f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.oldrShiftFg"];
+        } else if ([k isEqualToString:@"oldrTauZ"] || [k isEqualToString:@"px.oldrTauZ"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.02f; if (f < 0.001f) f = 0.001f; if (f > 0.2f) f = 0.2f; [ud2 setFloat:f forKey:@"px.oldrTauZ"];
+        } else if ([k isEqualToString:@"oldrFillConf"] || [k isEqualToString:@"px.oldrFillConf"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.65f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.oldrFillConf"];
+        } else if ([k isEqualToString:@"oldrFillTol"] || [k isEqualToString:@"px.oldrFillTol"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.06f; if (f < 0.0f) f = 0.0f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.oldrFillTol"];
+        } else if ([k isEqualToString:@"oldrFillRadius"] || [k isEqualToString:@"px.oldrFillRadius"]) {
+            int gi = [v intValue]; if (gi < 1) gi = 1; if (gi > 8) gi = 8; [ud2 setInteger:gi forKey:@"px.oldrFillRadius"];
         } else if ([k isEqualToString:@"layerGamma"] || [k isEqualToString:@"px.layerGamma"]) { // Default 0.65
             float f = [v floatValue]; if (f < 0.05f) f = 0.05f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.layerGamma"];
         } else if ([k isEqualToString:@"layerPivotX"] || [k isEqualToString:@"px.layerPivotX"]) { // Default 0.5
@@ -5932,6 +6290,11 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _blockStructPipe, _fillGuidePipe, _fillMaskPipe, _fillDilatePipe, _bgFillPipe; // IQ-040
     id<MTLTexture> _depthFullTex, _validFullTex, _fillMaskRawTex, _fillMaskDilTex, _structTelemFlowTex;
     id<MTLBuffer> _structTelemFlowBuf;
+    id<MTLComputePipelineState> _oldrHistClearPipe, _oldrHistPipe, _oldrThreshPipe, _oldrTeleClearPipe, _oldrClassPipe, _oldrReprojPipe, _oldrCompPipe; // IQ-041 OLDR
+    id<MTLTexture> _oldrLayerTex, _oldrConfTex, _oldrEgTex, _oldrUvTex, _oldrStatusTex, _oldrConflictTex, _oldrOutTex;
+    NSUInteger _oldrW, _oldrH;
+    MTLPixelFormat _oldrFmt;
+    id<MTLBuffer> _oldrHistBuf, _oldrThreshBuf, _oldrCtrBuf, _oldrThreshReadBuf, _oldrCtrReadBuf;
     id<MTLComputePipelineState> _immPipe; // IQ-025 Depth-aware Radial Projection
     id<MTLTexture> _immOutTex;
     NSUInteger _immW, _immH;
@@ -6316,6 +6679,13 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _fillMaskPipe = [self pipeline:dpLib name:@"px_dp_fill_mask"];
             _fillDilatePipe = [self pipeline:dpLib name:@"px_dp_fill_dilate"];
             _bgFillPipe = [self pipeline:dpLib name:@"px_dp_bg_fill"];
+            _oldrHistClearPipe = [self pipeline:dpLib name:@"px_dp_oldr_hist_clear"]; // IQ-041 OLDR-001
+            _oldrHistPipe = [self pipeline:dpLib name:@"px_dp_oldr_hist"];
+            _oldrThreshPipe = [self pipeline:dpLib name:@"px_dp_oldr_thresh"];
+            _oldrTeleClearPipe = [self pipeline:dpLib name:@"px_dp_oldr_tele_clear"];
+            _oldrClassPipe = [self pipeline:dpLib name:@"px_dp_oldr_classify"];
+            _oldrReprojPipe = [self pipeline:dpLib name:@"px_dp_oldr_reproj"];
+            _oldrCompPipe = [self pipeline:dpLib name:@"px_dp_oldr_composite"];
             id<MTLFunction> mvs = [dpLib newFunctionWithName:@"px_dp_mesh_vertex"];
             id<MTLFunction> mfs = [dpLib newFunctionWithName:@"px_dp_mesh_fragment"];
             if (mvs && mfs) {
@@ -6426,6 +6796,27 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         _meshVerts = [_device newBufferWithLength:(NSUInteger)(480 * 270 * 32) options:MTLResourceStorageModePrivate];
         _meshIndices = [_device newBufferWithLength:(NSUInteger)(479 * 269 * 6 * 4) options:MTLResourceStorageModePrivate];
         _meshOutTex = nil; _meshDepthTex = nil; _meshW = 0; _meshH = 0;
+        // IQ-041 OLDR-001: Arbeits-Texturen 960x540 + Buffer
+        MTLTextureDescriptor *or8u = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Uint width:960 height:540 mipmapped:NO];
+        or8u.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; or8u.storageMode = MTLStorageModePrivate;
+        _oldrLayerTex = [_device newTextureWithDescriptor:or8u];
+        _oldrStatusTex = [_device newTextureWithDescriptor:or8u];
+        _oldrConflictTex = [_device newTextureWithDescriptor:or8u];
+        _oldrEgTex = [_device newTextureWithDescriptor:or8u];
+        MTLTextureDescriptor *or8n = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:960 height:540 mipmapped:NO];
+        or8n.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; or8n.storageMode = MTLStorageModePrivate;
+        _oldrConfTex = [_device newTextureWithDescriptor:or8n];
+        MTLTextureDescriptor *org16 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Uint width:960 height:540 mipmapped:NO];
+        org16.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; org16.storageMode = MTLStorageModePrivate;
+        _oldrUvTex = [_device newTextureWithDescriptor:org16];
+        _oldrOutTex = nil; _oldrW = 0; _oldrH = 0;
+        _oldrHistBuf = [_device newBufferWithLength:64 * 4 options:MTLResourceStorageModePrivate];
+        _oldrThreshBuf = [_device newBufferWithLength:32 options:MTLResourceStorageModePrivate];
+        _oldrThreshReadBuf = [_device newBufferWithLength:32 options:MTLResourceStorageModeShared];
+        if (_oldrThreshReadBuf) { memset(_oldrThreshReadBuf.contents, 0, 32); g_oldrThreshPtr = (float *)_oldrThreshReadBuf.contents; }
+        _oldrCtrBuf = [_device newBufferWithLength:16 * 4 options:MTLResourceStorageModePrivate];
+        _oldrCtrReadBuf = [_device newBufferWithLength:16 * 4 options:MTLResourceStorageModeShared];
+        if (_oldrCtrReadBuf) { memset(_oldrCtrReadBuf.contents, 0, 16 * 4); g_oldrCtrPtr = (uint32_t *)_oldrCtrReadBuf.contents; }
         _dpJobCounter = 0; _dpLastDepthT = 0.0; _blackValid = NO;
         _dpHistValid = NO; _dpTempValid = NO;
         os_log(g_vdec_log, "[DPar] init extract=%d warp=%d cine=%d shade=%d depthTex=%d", _dpExtractPipe != nil, _dpWarpPipe != nil, _cinePipe != nil, _shadePipe != nil, _dpDepthTex != nil);
@@ -7814,7 +8205,12 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                          && !magic && tenBit && sw == 1920 && sh == 1080 && _dpExtractPipe
                          && srcTex.pixelFormat == MTLPixelFormatRGBA16Float
                          && _meshVertPipe && _meshIdxPipe && _meshRenderPSO && _meshDepthState && _meshVerts && _meshIndices;
-            BOOL engOn = warpCfg || cineCfg || shadeCfg || stereoCfg || edgeCfg || immCfg || tempCfg || layerCfg || guideCfg || meshCfg;
+            BOOL oldrCfg = !uiBypass && ([dpUD objectForKey:@"px.oldr"] ? [dpUD boolForKey:@"px.oldr"] : NO)
+                         && !magic && tenBit && sw == 1920 && sh == 1080 && srcTex.pixelFormat == MTLPixelFormatRGBA16Float
+                         && _oldrClassPipe && _oldrReprojPipe && _oldrCompPipe && _oldrHistPipe && _oldrThreshPipe && _oldrHistClearPipe && _oldrTeleClearPipe
+                         && _oldrLayerTex && _oldrConfTex && _oldrUvTex && _oldrStatusTex && _oldrConflictTex && _oldrEgTex
+                         && _fillGuidePipe && _depthFullTex && _validFullTex && _oldrHistBuf && _oldrThreshBuf && _oldrCtrBuf;
+            BOOL engOn = warpCfg || cineCfg || shadeCfg || stereoCfg || edgeCfg || immCfg || tempCfg || layerCfg || guideCfg || meshCfg || oldrCfg;
             if (engOn != _dpActiveLast) { _dpActiveLast = engOn; PXDepthParallaxSetActive(engOn ? 1 : 0); }
             if (dpCfg != _dpTrackLast) { _dpTrackLast = dpCfg; PXDepthParallaxSetTracking(dpCfg ? 1 : 0); }
             atomic_store(&g_cineOn, cineCfg ? 1 : 0);
@@ -7824,7 +8220,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             atomic_store(&g_immOn, immCfg ? 1 : 0);
             atomic_store(&g_tempOn, tempCfg ? 1 : 0);
             atomic_store(&g_layerOn, layerCfg ? 1 : 0);
-            atomic_store(&g_meshOn, 0); atomic_store(&g_bgFillOn, 0);
+            atomic_store(&g_meshOn, 0); atomic_store(&g_bgFillOn, 0); atomic_store(&g_oldrOn, 0);
             if (engOn) {
                 CFAbsoluteTime dpNow = CACurrentMediaTime();
                 if (!_dpDepthCopy) _dpDepthCopy = (uint16_t *)calloc((size_t)PX_DP_W * (size_t)PX_DP_H, sizeof(uint16_t));
@@ -7854,6 +8250,12 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     mdd.usage = MTLTextureUsageRenderTarget; mdd.storageMode = MTLStorageModePrivate;
                     _meshDepthTex = [_device newTextureWithDescriptor:mdd];
                     _meshW = (NSUInteger)sw; _meshH = (NSUInteger)sh;
+                }
+                if (oldrCfg && (!_oldrOutTex || _oldrW != (NSUInteger)sw || _oldrH != (NSUInteger)sh || _oldrFmt != srcTex.pixelFormat)) {
+                    MTLTextureDescriptor *ood = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:srcTex.pixelFormat width:(NSUInteger)sw height:(NSUInteger)sh mipmapped:NO];
+                    ood.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; ood.storageMode = MTLStorageModePrivate;
+                    _oldrOutTex = [_device newTextureWithDescriptor:ood];
+                    _oldrW = (NSUInteger)sw; _oldrH = (NSUInteger)sh; _oldrFmt = srcTex.pixelFormat;
                 }
                 if (immCfg && (!_immOutTex || _immW != (NSUInteger)sw || _immH != (NSUInteger)sh || _immFmt != srcTex.pixelFormat)) {
                     MTLTextureDescriptor *imd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:srcTex.pixelFormat width:(NSUInteger)sw height:(NSUInteger)sh mipmapped:NO];
@@ -7940,7 +8342,23 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         memcpy(_immPrev, _dpDepthCopy, (size_t)n * 2);
                     }
                 }
+                // IQ-041: HUD-Rects frueh parsen (wird von P1-Histogramm, OLDR-Klassifikation, Layern, Mesh und Composite genutzt)
+                float hudRectArr[16] = {0.0f, 0.78f, 0.24f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+                int hudBits = ([dpUD objectForKey:@"px.depthHudMask"] ? [dpUD boolForKey:@"px.depthHudMask"] : YES) ? 1 : 0;
+                for (int hz = 0; hz < 3; ++hz) {
+                    NSString *hs = [dpUD stringForKey:[NSString stringWithFormat:@"px.hudRect%d", hz + 1]];
+                    if (hs && hs.length > 0) {
+                        float ha = 0.0f, hb = 0.0f, hc = 0.0f, hd = 0.0f;
+                        if (sscanf(hs.UTF8String, "%f,%f,%f,%f", &ha, &hb, &hc, &hd) == 4 && ha >= 0.0f && hb >= 0.0f && hc <= 1.0f && hd <= 1.0f && ha < hc && hb < hd) {
+                            hudRectArr[(hz + 1) * 4 + 0] = ha; hudRectArr[(hz + 1) * 4 + 1] = hb; hudRectArr[(hz + 1) * 4 + 2] = hc; hudRectArr[(hz + 1) * 4 + 3] = hd;
+                            hudBits |= (1 << (hz + 1));
+                        }
+                    }
+                }
+                float hudMaskF[4] = { (float)hudBits, 0.0f, 0.0f, 0.0f };
                 // 2a00) IQ-028 Temporal Depth (motion-kompensiert, 15 Hz) + IQ-027 Guided Upsampling (farbgefuehrte Tiefenrekonstruktion)
+                BOOL oldrBlackActive = (_blackValid && g_blackPtr) ? (g_blackPtr[0] > 0.5f) : NO;
+                if (oldrCfg && oldrBlackActive) atomic_fetch_add(&g_oldrFallbackN, 1);
                 BOOL dpGuideOn = ([dpUD objectForKey:@"px.depthGuide"] ? [dpUD boolForKey:@"px.depthGuide"] : NO) && depthReady && _guideABPipe && _guideApplyPipe && _dpGuideCoeff && _dpDepthTexHi;
                 BOOL dpTempOn = ([dpUD objectForKey:@"px.depthTemporal"] ? [dpUD boolForKey:@"px.depthTemporal"] : NO) && depthReady && _lumaPipe && _blockPipe && _tempPipe && _lumaCurTex && _lumaPrevTex && _flowTex && _confTex && _dpTempTex && _dpHistTex;
                 if (!dpTempOn) { _dpHistValid = NO; _dpTempValid = NO; _blackValid = NO; }
@@ -8111,6 +8529,45 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 id<MTLTexture> depthLow = (dpTempOn && _dpTempValid) ? _dpTempTex : _dpDepthTex;
                 if (!dpTempOn) _dpHistValid = NO;
                 if (!dpGuideOn) _guideValid = NO;
+                // 2a0p) IQ-041 OLDR-001 P1: 64-Bin-Histogramm (518x392, HUD-maskiert) + adaptives Schwellen-Update (15 Hz Job)
+                if (oldrCfg && dpCopied && depthReady) {
+                    float oQuant = [dpUD objectForKey:@"px.oldrQuant"] ? [dpUD floatForKey:@"px.oldrQuant"] : 0.70f;
+                    float oEma = [dpUD objectForKey:@"px.oldrEma"] ? [dpUD floatForKey:@"px.oldrEma"] : 0.85f;
+                    float oHyst = [dpUD objectForKey:@"px.oldrHyst"] ? [dpUD floatForKey:@"px.oldrHyst"] : 0.025f;
+                    float oMinValid = [dpUD objectForKey:@"px.oldrMinValid"] ? [dpUD floatForKey:@"px.oldrMinValid"] : 0.30f;
+                    float oMinSpan = [dpUD objectForKey:@"px.oldrMinSpan"] ? [dpUD floatForKey:@"px.oldrMinSpan"] : 0.08f;
+                    if (!isfinite(oQuant)) oQuant = 0.70f; if (oQuant < 0.30f) oQuant = 0.30f; if (oQuant > 0.95f) oQuant = 0.95f;
+                    if (!isfinite(oEma)) oEma = 0.85f; if (oEma < 0.0f) oEma = 0.0f; if (oEma > 0.99f) oEma = 0.99f;
+                    if (!isfinite(oHyst)) oHyst = 0.025f; if (oHyst < 0.0f) oHyst = 0.0f; if (oHyst > 0.2f) oHyst = 0.2f;
+                    if (!isfinite(oMinValid)) oMinValid = 0.30f; if (oMinValid < 0.0f) oMinValid = 0.0f; if (oMinValid > 1.0f) oMinValid = 1.0f;
+                    if (!isfinite(oMinSpan)) oMinSpan = 0.08f; if (oMinSpan < 0.0f) oMinSpan = 0.0f; if (oMinSpan > 0.5f) oMinSpan = 0.5f;
+                    enc = [cb computeCommandEncoder];
+                    [enc setBuffer:_oldrHistBuf offset:0 atIndex:0];
+                    [self dispatch:enc pipe:_oldrHistClearPipe w:64 h:1];
+                    [enc endEncoding];
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:_dpDepthTex atIndex:0];
+                    [enc setBuffer:_oldrHistBuf offset:0 atIndex:0];
+                    [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:1];
+                    [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:2];
+                    [enc setComputePipelineState:_oldrHistPipe];
+                    [enc dispatchThreadgroups:MTLSizeMake(33, 25, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+                    [enc endEncoding];
+                    float op0[4] = { oQuant, oEma, oHyst, oMinValid };
+                    float op1[4] = { oMinSpan, _lastCutFlag ? 1.0f : 0.0f, 0.0f, 0.0f };
+                    enc = [cb computeCommandEncoder];
+                    [enc setBuffer:_oldrHistBuf offset:0 atIndex:0];
+                    [enc setBuffer:_oldrThreshBuf offset:0 atIndex:1];
+                    [enc setBytes:op0 length:sizeof(op0) atIndex:2];
+                    [enc setBytes:op1 length:sizeof(op1) atIndex:3];
+                    [self dispatch:enc pipe:_oldrThreshPipe w:1 h:1];
+                    [enc endEncoding];
+                    if (_oldrThreshReadBuf) {
+                        id<MTLBlitCommandEncoder> ob = [cb blitCommandEncoder];
+                        [ob copyFromBuffer:_oldrThreshBuf sourceOffset:0 toBuffer:_oldrThreshReadBuf destinationOffset:0 size:32];
+                        [ob endEncoding];
+                    }
+                }
                 if (dpGuideOn && dpCopied) {
                     float gEps = [dpUD objectForKey:@"px.depthGuideEps"] ? [dpUD floatForKey:@"px.depthGuideEps"] : 0.001f;
                     float gR = [dpUD objectForKey:@"px.depthGuideR"] ? [dpUD floatForKey:@"px.depthGuideR"] : 1.0f;
@@ -8165,19 +8622,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     flatK = fmaxf(0.0f, fminf(1.0f, (sdv - 0.02f) / 0.03f));
                 }
                 id<MTLTexture> depthTex = depthLow;
-                float hudRectArr[16] = {0.0f, 0.78f, 0.24f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-                int hudBits = ([dpUD objectForKey:@"px.depthHudMask"] ? [dpUD boolForKey:@"px.depthHudMask"] : YES) ? 1 : 0;
-                for (int hz = 0; hz < 3; ++hz) {
-                    NSString *hs = [dpUD stringForKey:[NSString stringWithFormat:@"px.hudRect%d", hz + 1]];
-                    if (hs && hs.length > 0) {
-                        float ha = 0.0f, hb = 0.0f, hc = 0.0f, hd = 0.0f;
-                        if (sscanf(hs.UTF8String, "%f,%f,%f,%f", &ha, &hb, &hc, &hd) == 4 && ha >= 0.0f && hb >= 0.0f && hc <= 1.0f && hd <= 1.0f && ha < hc && hb < hd) {
-                            hudRectArr[(hz + 1) * 4 + 0] = ha; hudRectArr[(hz + 1) * 4 + 1] = hb; hudRectArr[(hz + 1) * 4 + 2] = hc; hudRectArr[(hz + 1) * 4 + 3] = hd;
-                            hudBits |= (1 << (hz + 1));
-                        }
-                    }
-                }
-                float hudMaskF[4] = { (float)hudBits, 0.0f, 0.0f, 0.0f };
+                // (IQ-041: HUD-Rects werden oben beim Depth-Block geparst)
                 // 2a0) IQ-025 Depth-aware Radial Projection (Immersion): inverse Abbildung, kantenbewusste Konfidenz, HUD-Schutz, Motion-Cut
                 if (immCfg && depthReady && _immOutTex) {
                     float iPivot = [dpUD objectForKey:@"px.immersionPivot"] ? [dpUD floatForKey:@"px.immersionPivot"] : 0.35f;
@@ -8262,11 +8707,103 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     srcTex = _layerOutTex;
                     atomic_fetch_add(&g_layerN, 1);
                 }
+                // 2a2o) IQ-041 OLDR-001: P2 Klassifikation (960x540) -> P3 inverse Reprojektion -> P4 Composite (ersetzt das Mesh wenn px.oldr=1)
+                BOOL oldrRan = NO;
+                if (oldrCfg && depthReady && _oldrOutTex && !oldrBlackActive) {
+                    float oBoundary = [dpUD objectForKey:@"px.oldrBoundary"] ? [dpUD floatForKey:@"px.oldrBoundary"] : 0.025f;
+                    float oEdgeLo = [dpUD objectForKey:@"px.oldrEdgeLo"] ? [dpUD floatForKey:@"px.oldrEdgeLo"] : 0.025f;
+                    float oEdgeHi = [dpUD objectForKey:@"px.oldrEdgeHi"] ? [dpUD floatForKey:@"px.oldrEdgeHi"] : 0.10f;
+                    float oEdgeGuard = [dpUD objectForKey:@"px.oldrEdgeGuard"] ? [dpUD floatForKey:@"px.oldrEdgeGuard"] : 0.08f;
+                    float oShift = [dpUD objectForKey:@"px.oldrShift"] ? [dpUD floatForKey:@"px.oldrShift"] : 5.0f;
+                    float oShiftBg = [dpUD objectForKey:@"px.oldrShiftBg"] ? [dpUD floatForKey:@"px.oldrShiftBg"] : 0.10f;
+                    float oShiftFg = [dpUD objectForKey:@"px.oldrShiftFg"] ? [dpUD floatForKey:@"px.oldrShiftFg"] : 1.0f;
+                    float oTauZ = [dpUD objectForKey:@"px.oldrTauZ"] ? [dpUD floatForKey:@"px.oldrTauZ"] : 0.02f;
+                    int oDebug = [dpUD objectForKey:@"px.oldrDebug"] ? (int)[dpUD integerForKey:@"px.oldrDebug"] : 0; if (oDebug < 0) oDebug = 0; if (oDebug > 4) oDebug = 4;
+                    BOOL oFill = [dpUD objectForKey:@"px.oldrFill"] ? [dpUD boolForKey:@"px.oldrFill"] : NO;
+                    float oFillConf = [dpUD objectForKey:@"px.oldrFillConf"] ? [dpUD floatForKey:@"px.oldrFillConf"] : 0.65f;
+                    float oFillTol = [dpUD objectForKey:@"px.oldrFillTol"] ? [dpUD floatForKey:@"px.oldrFillTol"] : 0.06f;
+                    if (!isfinite(oBoundary)) oBoundary = 0.025f; if (oBoundary < 0.0f) oBoundary = 0.0f; if (oBoundary > 0.2f) oBoundary = 0.2f;
+                    if (!isfinite(oEdgeLo)) oEdgeLo = 0.025f; if (oEdgeLo < 0.0f) oEdgeLo = 0.0f; if (oEdgeLo > 0.3f) oEdgeLo = 0.3f;
+                    if (!isfinite(oEdgeHi)) oEdgeHi = 0.10f; if (oEdgeHi < oEdgeLo + 0.001f) oEdgeHi = oEdgeLo + 0.001f; if (oEdgeHi > 0.6f) oEdgeHi = 0.6f;
+                    if (!isfinite(oEdgeGuard)) oEdgeGuard = 0.08f; if (oEdgeGuard < 0.0f) oEdgeGuard = 0.0f; if (oEdgeGuard > 0.6f) oEdgeGuard = 0.6f;
+                    if (!isfinite(oShift)) oShift = 5.0f; if (oShift < 0.0f) oShift = 0.0f; if (oShift > 16.0f) oShift = 16.0f;
+                    if (!isfinite(oShiftBg)) oShiftBg = 0.10f; if (oShiftBg < 0.0f) oShiftBg = 0.0f; if (oShiftBg > 1.0f) oShiftBg = 1.0f;
+                    if (!isfinite(oShiftFg)) oShiftFg = 1.0f; if (oShiftFg < 0.1f) oShiftFg = 0.1f; if (oShiftFg > 2.0f) oShiftFg = 2.0f;
+                    if (!isfinite(oTauZ)) oTauZ = 0.02f; if (oTauZ < 0.001f) oTauZ = 0.001f; if (oTauZ > 0.2f) oTauZ = 0.2f;
+                    // px_dp_guide_full (960x540): depthFull + validFull, wiederverwendet aus IQ-040
+                    float gfP[4] = { guideOnF, 1.0f, 0.0f, 0.0f };
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:depthLow atIndex:0];
+                    [enc setTexture:_dpGuideCoeff atIndex:1];
+                    [enc setTexture:srcOrig atIndex:2];
+                    [enc setTexture:_depthFullTex atIndex:3];
+                    [enc setTexture:_validFullTex atIndex:4];
+                    [enc setBytes:gfP length:sizeof(gfP) atIndex:0];
+                    [self dispatch:enc pipe:_fillGuidePipe w:960 h:540];
+                    [enc endEncoding];
+                    enc = [cb computeCommandEncoder];
+                    [enc setBuffer:_oldrCtrBuf offset:0 atIndex:0];
+                    [self dispatch:enc pipe:_oldrTeleClearPipe w:16 h:1];
+                    [enc endEncoding];
+                    // P2 Klassifikation
+                    float cp0[4] = { oBoundary, oEdgeLo, oEdgeHi, oEdgeGuard };
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:_depthFullTex atIndex:0];
+                    [enc setTexture:_oldrLayerTex atIndex:1];
+                    [enc setTexture:_oldrConfTex atIndex:2];
+                    [enc setTexture:_oldrEgTex atIndex:3];
+                    [enc setBuffer:_oldrCtrBuf offset:0 atIndex:0];
+                    [enc setBuffer:_oldrThreshBuf offset:0 atIndex:1];
+                    [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2];
+                    [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:3];
+                    [enc setBytes:cp0 length:sizeof(cp0) atIndex:4];
+                    [self dispatch:enc pipe:_oldrClassPipe w:960 h:540];
+                    [enc endEncoding];
+                    // P3 inverse Reprojektion
+                    float rp0[4] = { oShift, oShiftBg, oShiftFg, oTauZ };
+                    float rq0[4] = { oFill ? 1.0f : 0.0f, 2.0f, oFillConf, oFillTol };
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:_depthFullTex atIndex:0];
+                    [enc setTexture:_oldrLayerTex atIndex:1];
+                    [enc setTexture:_oldrConfTex atIndex:2];
+                    [enc setTexture:_oldrUvTex atIndex:3];
+                    [enc setTexture:_oldrStatusTex atIndex:4];
+                    [enc setTexture:_oldrConflictTex atIndex:5];
+                    [enc setBuffer:_oldrCtrBuf offset:0 atIndex:0];
+                    [enc setBytes:rp0 length:sizeof(rp0) atIndex:1];
+                    [enc setBytes:rq0 length:sizeof(rq0) atIndex:2];
+                    [self dispatch:enc pipe:_oldrReprojPipe w:960 h:540];
+                    [enc endEncoding];
+                    if (_oldrCtrReadBuf) {
+                        id<MTLBlitCommandEncoder> ob2 = [cb blitCommandEncoder];
+                        [ob2 copyFromBuffer:_oldrCtrBuf sourceOffset:0 toBuffer:_oldrCtrReadBuf destinationOffset:0 size:64];
+                        [ob2 endEncoding];
+                    }
+                    // P4 Composite (kantenbewusstes UV-Upsampling, Direct Source Sampling, HUD-Schutz, Debug)
+                    float pp0[4] = { (float)oDebug, 0.0f, 0.0f, 0.0f };
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:srcOrig atIndex:0];
+                    [enc setTexture:_oldrUvTex atIndex:1];
+                    [enc setTexture:_oldrStatusTex atIndex:2];
+                    [enc setTexture:_oldrLayerTex atIndex:3];
+                    [enc setTexture:_oldrConfTex atIndex:4];
+                    [enc setTexture:_oldrConflictTex atIndex:5];
+                    [enc setTexture:_oldrOutTex atIndex:6];
+                    [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0];
+                    [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1];
+                    [enc setBytes:pp0 length:sizeof(pp0) atIndex:2];
+                    [self dispatch:enc pipe:_oldrCompPipe w:1920 h:1080];
+                    [enc endEncoding];
+                    srcTex = _oldrOutTex;
+                    oldrRan = YES;
+                    atomic_store(&g_oldrOn, 1);
+                    atomic_fetch_add(&g_oldrN, 1);
+                }
                 // 2a2) IQ-040 Depth-aware Mesh Reprojection (dynamisches Grid, UInt32-Indizes) + optional Edge-aware Background Fill
                 BOOL bgFillWanted = ([dpUD objectForKey:@"px.bgFill"] ? [dpUD boolForKey:@"px.bgFill"] : NO);
                 if (bgFillWanted && uiBypass) atomic_fetch_add(&g_fillSkipUIN, 1);
                 BOOL bgFillOn = bgFillWanted && meshCfg && !uiBypass && depthReady && _fillGuidePipe && _fillMaskPipe && _fillDilatePipe && _bgFillPipe && _depthFullTex && _validFullTex && _fillMaskRawTex && _fillMaskDilTex && _dpGuideCoeff && _meshOutTex;
-                if (meshCfg && depthReady && _meshOutTex && _meshDepthTex && sw == 1920 && sh == 1080 && !uiBypass) {
+                if (!oldrCfg && meshCfg && depthReady && _meshOutTex && _meshDepthTex && sw == 1920 && sh == 1080 && !uiBypass) {
                     float meshShift = [dpUD objectForKey:@"px.meshMaxShift"] ? [dpUD floatForKey:@"px.meshMaxShift"] : 5.0f;
                     float meshCut = [dpUD objectForKey:@"px.meshCut"] ? [dpUD floatForKey:@"px.meshCut"] : 0.08f;
                     float meshRatio = [dpUD objectForKey:@"px.meshRatio"] ? [dpUD floatForKey:@"px.meshRatio"] : 2.0f;
