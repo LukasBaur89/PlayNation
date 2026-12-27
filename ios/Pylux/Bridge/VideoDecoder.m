@@ -341,10 +341,14 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "        mask = 1.0 - mx * my;\n"
     "    }\n"
     "    float dd = max(d - p1.z, 0.0);\n"
+    "    float dband = max(p2.w, 0.0);\n"
+    "    if (dband > 0.003) { float bu = clamp((d - p1.z) / dband, 0.0, 1.0); dd = (1.0 - p1.z) * bu * bu * (3.0 - 2.0 * bu); }\n"
     "    float2 spx = float2(p0.x * p0.z, -p0.y * p0.w) * dd * mask;\n"
     "    float zf = clamp(1.0 + (p2.x * p2.y + p2.z) * dd, 0.55, 1.9);\n"
     "    float2 uv2 = float2(0.5) + (uv - float2(0.5) - spx / float2(1920.0, 1080.0)) / zf;\n"
     "    uv2 = clamp(uv2, float2(0.0), float2(1.0));\n"
+    "    float bleedTol = p1.w;\n"
+    "    if (bleedTol > 0.0005) { float d2 = clamp(depth.sample(s, uv2).r, 0.0, 1.0); if (fabs(d2 - d) > bleedTol) { uv2 = uv; } }\n"
     "    float4 c = src.sample(s, uv2);\n"
     "    dst.write(c, gid);\n"
     "}\n"
@@ -2069,6 +2073,10 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"depthSmooth"] || [k isEqualToString:@"px.depthSmooth"]) { // IQ-020: Tiefen-Temporal-Glaettung 0..0.9 (Default 0.55)
             float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.9f) f = 0.9f;
             [ud2 setFloat:f forKey:@"px.depthSmooth"];
+        } else if ([k isEqualToString:@"depthBand"] || [k isEqualToString:@"px.depthBand"]) { // IQ-026: starre Nah-Schicht: dd saturiert per smoothstep(pivot, pivot+band, d) -> Objekte verschieben sich starr statt Textur-Shear (0=alt linear, 0..0.5)
+            float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.depthBand"];
+        } else if ([k isEqualToString:@"depthBleed"] || [k isEqualToString:@"px.depthBleed"]) { // IQ-026: Bleed-Guard: Quellpixel mit Tiefensprung > Tol wird verworfen (kein Schlieren an Silhouetten), 0=aus, 0..0.25
+            float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.25f) f = 0.25f; [ud2 setFloat:f forKey:@"px.depthBleed"];
         } else if ([k isEqualToString:@"depthEdge"] || [k isEqualToString:@"px.depthEdge"]) { // IQ-019: Tiefenkanten-Schaerfung fuer knackige Objekt-Silhouetten (Default an)
             [ud2 setBool:([v intValue] != 0) forKey:@"px.depthEdge"];
         } else if ([k isEqualToString:@"depthCine"] || [k isEqualToString:@"px.depthCine"]) { // IQ-018: Depth-Cinematic (DOF + Haze, Default aus)
@@ -7119,9 +7127,12 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     if (_dpOutTex && depthReady && (dpMove || dpPop > 0.005f)) {
                         float dpP0[4] = { dpHXc, dpHYc, dpStr, dpStr };
                         float dpEdge = ([dpUD objectForKey:@"px.depthEdge"] ? [dpUD boolForKey:@"px.depthEdge"] : NO) ? 1.0f : 0.0f; // IQ-022: Default AUS (verursachte Flimmern)
-                    float dpP1[4] = { dpGamma, dpHud, dpPivot, dpEdge };
+                    float dpBleed = [dpUD objectForKey:@"px.depthBleed"] ? [dpUD floatForKey:@"px.depthBleed"] : 0.0f;
+                    if (dpBleed < 0.0f) dpBleed = 0.0f; if (dpBleed > 0.25f) dpBleed = 0.25f;
+                    float dpP1[4] = { dpGamma, dpHud, dpPivot, dpBleed };
                     float dpDolly = [dpUD objectForKey:@"px.depthDolly"] ? [dpUD floatForKey:@"px.depthDolly"] : 0.0f;
-                    float dpP2[4] = { dpDolly, (dpCfg ? fmaxf(-1.0f, fminf(1.0f, dpHZ)) : 0.0f), dpPop, 0.0f };
+                    float dpBand = [dpUD objectForKey:@"px.depthBand"] ? [dpUD floatForKey:@"px.depthBand"] : 0.0f;
+                    float dpP2[4] = { dpDolly, (dpCfg ? fmaxf(-1.0f, fminf(1.0f, dpHZ)) : 0.0f), dpPop, fmaxf(0.0f, fminf(0.5f, dpBand)) };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcTex atIndex:0];
                         [enc setTexture:_dpDepthTex atIndex:1];
