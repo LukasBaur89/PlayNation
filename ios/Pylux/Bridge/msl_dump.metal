@@ -351,6 +351,158 @@ kernel void px_depth_jbu(texture2d<float, access::sample> depthLow [[texture(0)]
     dJ = clamp(dJ, clamp(dMin - cl, 0.0, 1.0), clamp(dMax + cl, 0.0, 1.0));
     outD.write(float4(clamp(dJ, 0.0, 1.0), 0.0, 0.0, 1.0), gid);
 }
+kernel void px_layer_hist_clear(device atomic_uint *hist [[buffer(0)]], uint tid [[thread_position_in_grid]]) {
+    if (tid < 64u) atomic_store_explicit(&hist[tid], 0u, memory_order_relaxed);
+}
+kernel void px_layer_hist(texture2d<float, access::read> depthRef [[texture(0)]],
+                          device atomic_uint *hist [[buffer(0)]],
+                          uint2 gid [[thread_position_in_grid]],
+                          uint tid [[thread_index_in_threadgroup]]) {
+    threadgroup atomic_uint lh[64];
+    if (tid < 64u) atomic_store_explicit(&lh[tid], 0u, memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (gid.x < 960u && gid.y < 540u) {
+        float d = depthRef.read(gid).r;
+        if (isfinite(d)) {
+            uint bin = min(uint(clamp(d, 0.0, 1.0) * 64.0), 63u);
+            atomic_fetch_add_explicit(&lh[bin], 1u, memory_order_relaxed);
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid < 64u) {
+        uint c = atomic_load_explicit(&lh[tid], memory_order_relaxed);
+        if (c > 0u) atomic_fetch_add_explicit(&hist[tid], c, memory_order_relaxed);
+    }
+}
+kernel void px_layer_stats(device atomic_uint *histIn [[buffer(0)]],
+                           device float *st [[buffer(1)]],
+                           device atomic_uint *ctr [[buffer(2)]],
+                           uint tid [[thread_position_in_grid]]) {
+    if (tid >= 1u) return;
+    float h[64]; float N = 0.0;
+    for (int i = 0; i < 64; ++i) { h[i] = float(atomic_load_explicit(&histIn[i], memory_order_relaxed)); N += h[i]; }
+    float q33 = 0.0; float q67 = 1.0;
+    if (N >= 1.0) {
+        for (int ti = 0; ti < 2; ++ti) {
+            float tq = (ti == 0) ? 0.33 : 0.67;
+            float target = tq * (N - 1.0);
+            float cum = 0.0; float res = 1.0;
+            for (int b = 0; b < 64; ++b) {
+                float hb = h[b]; if (hb <= 0.0) continue;
+                if (cum + hb > target) { float al = (target - cum) / hb; res = (float(b) + clamp(al, 0.0, 1.0)) / 64.0; break; }
+                cum += hb;
+            }
+            if (ti == 0) q33 = res; else q67 = res;
+        }
+    }
+    float gap = q67 - q33;
+    float fgFrac = 0.0;
+    if (N >= 1.0) {
+        float cumL = 0.0; int b67 = clamp(int(q67 * 64.0), 0, 63);
+        for (int b = 0; b < b67; ++b) cumL += h[b];
+        fgFrac = clamp((N - cumL) / N, 0.0, 1.0);
+    }
+    bool valid = (N >= 1000.0) && (gap >= 0.08) && (fgFrac >= 0.05) && (fgFrac <= 0.65);
+    st[0] = q33; st[1] = q67; st[2] = gap; st[3] = fgFrac; st[4] = valid ? 1.0 : 0.0;
+    atomic_store_explicit(&ctr[0], valid ? 1u : 0u, memory_order_relaxed);
+    atomic_store_explicit(&ctr[1], 0u, memory_order_relaxed);
+    atomic_store_explicit(&ctr[2], 0u, memory_order_relaxed);
+    atomic_store_explicit(&ctr[3], 0u, memory_order_relaxed);
+}
+kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
+                          texture2d<float, access::sample> depth [[texture(1)]],
+                          texture2d<float, access::write> dst [[texture(2)]],
+                          texture2d<float, access::sample> black [[texture(3)]],
+                          constant float4 *hudRects [[buffer(0)]],
+                          constant float4 &hudMask [[buffer(1)]],
+                          constant float4 &p1 [[buffer(2)]],
+                          constant float4 &p2 [[buffer(3)]],
+                          device float *stats [[buffer(4)]],
+                          device atomic_uint *ctr [[buffer(5)]],
+                          uint2 gid [[thread_position_in_grid]],
+                          uint tid [[thread_index_in_threadgroup]]) {
+    threadgroup atomic_uint tgHole; threadgroup atomic_uint tgFill;
+    if (tid == 0u) { atomic_store_explicit(&tgHole, 0u, memory_order_relaxed); atomic_store_explicit(&tgFill, 0u, memory_order_relaxed); }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint w = dst.get_width(); uint h = dst.get_height();
+    if (gid.x < w && gid.y < h) {
+        constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+        float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
+        float4 c0 = src.sample(s, uv);
+        float4 outc = c0;
+        bool bypass = false;
+        int hm = int(hudMask.x + 0.5);
+        for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { bypass = true; break; } } }
+        if (black.sample(s, float2(0.5, 0.5)).r > 0.5) bypass = true;
+        bool hole = false; bool filled = false;
+        if (!bypass) {
+            uint layerValid = atomic_load_explicit(&ctr[0], memory_order_relaxed);
+            float q67 = stats[1];
+            if (layerValid != 0u && isfinite(q67) && q67 > 0.02 && q67 < 0.98) {
+                float soft = max(p1.w, 0.01);
+                float t0 = q67 - 0.5 * soft; float t1 = q67 + 0.5 * soft;
+                float dC = clamp(depth.sample(s, uv).r, 0.0, 1.0);
+                float gain = clamp(p2.x * 20.0, 0.0, 4.0);
+                float n = clamp((dC - q67) / max(1.0 - q67, 0.05), 0.0, 1.0);
+                float f = clamp((q67 - dC) / max(q67, 0.05), 0.0, 1.0);
+                float shFG = min(p1.x, p1.x * gain * n);
+                float shBG = min(p1.y, p1.y * gain * f);
+                float rel = shFG + shBG; float relMax = max(p1.z, 0.0);
+                if (rel > relMax && rel > 1e-6) { float sc = relMax / rel; shFG *= sc; shBG *= sc; }
+                float2 uvFG = clamp(uv + float2(shFG / 1920.0, 0.0), float2(0.0), float2(1.0));
+                float2 uvBG = clamp(uv - float2(shBG / 1920.0, 0.0), float2(0.0), float2(1.0));
+                float dAtFG = clamp(depth.sample(s, uvFG).r, 0.0, 1.0);
+                float aFG = smoothstep(t0, t1, dAtFG);
+                float dAtBG = clamp(depth.sample(s, uvBG).r, 0.0, 1.0);
+                float aBG = smoothstep(t0, t1, dAtBG);
+                float4 cFG = src.sample(s, uvFG);
+                float4 cBG = c0;
+                bool needHole = (aBG >= 0.5);
+                bool fillOk = true;
+                if (!needHole) {
+                    cBG = src.sample(s, uvBG);
+                } else {
+                    hole = true; fillOk = false;
+                    int R = int(p2.z + 0.5); if (R < 1) R = 1; if (R > 24) R = 24;
+                    for (int k = 1; k <= R; ++k) {
+                        float qx = uvBG.x + float(k) / 1920.0;
+                        if (qx > 1.0) break;
+                        float2 q = float2(qx, uvBG.y);
+                        float dq = clamp(depth.sample(s, q).r, 0.0, 1.0);
+                        if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; break; }
+                    }
+                    if (!fillOk) {
+                        for (int k = 1; k <= R; ++k) {
+                            float qx = uvBG.x - float(k) / 1920.0;
+                            if (qx < 0.0) break;
+                            float2 q = float2(qx, uvBG.y);
+                            float dq = clamp(depth.sample(s, q).r, 0.0, 1.0);
+                            if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; break; }
+                        }
+                    }
+                }
+                if (needHole && !fillOk) {
+                    outc = c0;
+                } else {
+                    outc = cFG * aFG + cBG * (1.0 - aFG);
+                    outc.a = 1.0;
+                }
+                filled = hole && fillOk;
+            }
+        }
+        dst.write(outc, gid);
+        if (hole) { atomic_fetch_add_explicit(&tgHole, 1u, memory_order_relaxed); if (filled) atomic_fetch_add_explicit(&tgFill, 1u, memory_order_relaxed); }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0u) {
+        uint hh = atomic_load_explicit(&tgHole, memory_order_relaxed);
+        if (hh > 0u) {
+            atomic_fetch_add_explicit(&ctr[1], hh, memory_order_relaxed);
+            uint ff = atomic_load_explicit(&tgFill, memory_order_relaxed);
+            if (ff > 0u) atomic_fetch_add_explicit(&ctr[2], ff, memory_order_relaxed);
+        }
+    }
+}
 kernel void px_dp_combined(texture2d<float, access::sample> src [[texture(0)]],
                             texture2d<float, access::sample> depth [[texture(1)]],
                             texture2d<float, access::write> dst [[texture(2)]],
