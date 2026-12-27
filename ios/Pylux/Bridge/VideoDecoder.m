@@ -310,6 +310,9 @@ static _Atomic int g_cineOn = 0;
 static _Atomic uint64_t g_tdpN = 0, g_tdpNewAI = 0; // IQ-042 Temporal Depth Propagation
 static _Atomic int g_tdpOn = 0;
 static float *g_tdpAlignPtr = NULL; // [a, b, valid, count]
+static _Atomic uint64_t g_mpxN = 0, g_mpxOn = 0; // IQ-043 MPX
+static _Atomic int g_mpxValid = 0;
+static float g_mpxShiftPx = 0.0f, g_mpxPanPx = 0.0f, g_mpxRelPx = 0.0f;
 static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     float inferEma = 0.0f, inferLast = 0.0f, loadMs = -1.0f; int32_t infN = 0, errN = 0, mstate = 0; uint32_t outFmt = 0; int32_t facesN = 0;
     PXDepthParallaxStats(&inferEma, &inferLast, &infN, &errN, &mstate, &loadMs, &outFmt, &facesN);
@@ -335,6 +338,8 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"oldrFilledPct": @((double)oFilled), @"oldrUnfilledPct": @((double)oUnfilled), @"oldrConflictPct": @((double)oConf), @"faces": @(facesN),
              @"tdpOn": @(atomic_load(&g_tdpOn)), @"tdpFrames": @(atomic_load(&g_tdpN)), @"tdpNewAI": @(atomic_load(&g_tdpNewAI)),
              @"tdpAlignA": @((double)tA), @"tdpAlignB": @((double)tB), @"tdpAlignValid": @((double)tV), @"tdpAlignCount": @((double)tN),
+             @"mpxOn": @(atomic_load(&g_mpxOn)), @"mpxFrames": @(atomic_load(&g_mpxN)), @"mpxValid": @(atomic_load(&g_mpxValid)),
+             @"mpxShiftPx": @((double)g_mpxShiftPx), @"mpxPanPx": @((double)g_mpxPanPx), @"mpxRelPx": @((double)g_mpxRelPx),
              @"inferN": @(infN), @"errN": @(errN), @"inferMsEma": @((double)inferEma), @"inferMsLast": @((double)inferLast),
              @"model": @(mstate), @"loadMs": @((double)loadMs), @"fmt": @(outFmt)};
 }
@@ -539,6 +544,52 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    }\n"
     "    return d;\n"
     "}\n"
+    "kernel void px_dp_mpx_analyze(texture2d<float, access::sample> depthTex [[texture(0)]],\n"
+    "                              texture2d<float, access::sample> flowTex [[texture(1)]],\n"
+    "                              texture2d<float, access::sample> confTex [[texture(2)]],\n"
+    "                              texture2d<float, access::read> cutTex [[texture(3)]],\n"
+    "                              device float *outP [[buffer(0)]],\n"
+    "                              constant float4 &p [[buffer(1)]],\n"
+    "                              constant float4 *hudRects [[buffer(2)]],\n"
+    "                              constant float4 &hudMask [[buffer(3)]],\n"
+    "                              constant float4 &p2 [[buffer(4)]],\n"
+    "                              uint2 gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= 1u || gid.y >= 1u) return;\n"
+    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    float minConf = p.x; float minPan = p.y; float maxPan = p.z; float maxExtra = p.w;\n"
+    "    float gain = p2.x; float minRel = p2.y;\n"
+    "    float cut = cutTex.read(uint2(0u, 0u)).r;\n"
+    "    int hm = int(hudMask.x + 0.5);\n"
+    "    float sumN = 0.0; float sumF = 0.0; int nN = 0; int nF = 0;\n"
+    "    if (!(cut > 0.5)) {\n"
+    "        for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {\n"
+    "            float2 uv = float2((float(x) + 0.5) / 33.0, (float(y) + 0.5) / 25.0);\n"
+    "            bool hud = false;\n"
+    "            for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { hud = true; break; } } }\n"
+    "            if (hud) continue;\n"
+    "            float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);\n"
+    "            if (cf < minConf) continue;\n"
+    "            float d = clamp(depthTex.sample(s, uv).r, 0.0, 1.0);\n"
+    "            float2 f = flowTex.sample(s, uv).rg;\n"
+    "            if (d >= 0.65) { sumN += f.x; nN += 1; }\n"
+    "            else if (d <= 0.35) { sumF += f.x; nF += 1; }\n"
+    "        } }\n"
+    "    }\n"
+    "    float valid = 0.0; float shiftPx = 0.0; float panPx = 0.0; float relPx = 0.0;\n"
+    "    if (nN >= 8 && nF >= 8) {\n"
+    "        float fN = sumN / float(nN); float fF = sumF / float(nF);\n"
+    "        float fRel = fN - fF;\n"
+    "        float toSrc = 1920.0 / 259.0;\n"
+    "        panPx = fabs(fF) * toSrc; relPx = fRel * toSrc;\n"
+    "        float panAct = clamp((panPx - minPan) / max(maxPan - minPan, 1e-3), 0.0, 1.0);\n"
+    "        if (panAct > 0.0 && fabs(relPx) >= minRel) {\n"
+    "            float dir = (fRel < 0.0) ? 1.0 : -1.0;\n"
+    "            shiftPx = clamp(dir * gain * fabs(relPx) * panAct, -maxExtra, maxExtra);\n"
+    "            valid = 1.0;\n"
+    "        }\n"
+    "    }\n"
+    "    outP[0] = valid; outP[1] = shiftPx; outP[2] = panPx; outP[3] = relPx;\n"
+    "}\n"
     "kernel void px_dp_immersion(texture2d<float, access::sample> src [[texture(0)]],\n"
     "                            texture2d<float, access::sample> depth [[texture(1)]],\n"
     "                            texture2d<float, access::write> dst [[texture(2)]],\n"
@@ -551,6 +602,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                            constant float4 &p3 [[buffer(3)]],\n"
     "                            constant float4 *hudRects [[buffer(4)]],\n"
     "                            constant float4 &p5 [[buffer(5)]],\n"
+    "                            constant float4 &p6 [[buffer(6)]],\n"
     "                            uint2 gid [[thread_position_in_grid]]) {\n"
     "    uint w = dst.get_width(); uint h = dst.get_height();\n"
     "    if (gid.x >= w || gid.y >= h) return;\n"
@@ -582,13 +634,16 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float scale = clamp(1.0 + K * z * conf * mg, 1.0, maxS);\n"
     "    float2 center = float2(clamp(p1.z, 0.0, 1.0), clamp(p1.w, 0.0, 1.0));\n"
     "    float2 radial = uv - center;\n"
+    "    float mpxOn = clamp(p6.x, 0.0, 1.0); float mpxAmp = p6.y; float mpxPiv = clamp(p6.z, 0.05, 0.95); float mpxGam = max(p6.w, 0.05);\n"
     "    float2 srcUV = center + radial / scale;\n"
+    "    { float qm = clamp((d - mpxPiv) / max(1.0 - mpxPiv, 0.05), -1.0, 1.0); srcUV.x += mpxAmp * mpxOn * conf * pow(abs(qm), mpxGam) * ((qm >= 0.0) ? 1.0 : -1.0); }\n"
     "    if (srcUV.x < 0.0 || srcUV.x > 1.0 || srcUV.y < 0.0 || srcUV.y > 1.0) { dst.write(c0, gid); return; }\n"
     "    float d2 = pxGuideD(depth, coeff, guide, srcUV, pw, gOn);\n"
     "    if (d2 < 0.0) { dst.write(c0, gid); return; }\n"
     "    float q2 = clamp((d2 - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);\n"
     "    float scale2 = clamp(1.0 + K * pow(max(q2, 0.0), gam) * conf * mg, 1.0, maxS);\n"
     "    srcUV = center + radial / scale2;\n"
+    "    { float qm2 = clamp((d2 - mpxPiv) / max(1.0 - mpxPiv, 0.05), -1.0, 1.0); srcUV.x += mpxAmp * mpxOn * conf * pow(abs(qm2), mpxGam) * ((qm2 >= 0.0) ? 1.0 : -1.0); }\n"
     "    if (srcUV.x < 0.0 || srcUV.x > 1.0 || srcUV.y < 0.0 || srcUV.y > 1.0) { dst.write(c0, gid); return; }\n"
     "    float4 c = src.sample(s, srcUV);\n"
     "    dst.write(c, gid);\n"
@@ -752,77 +807,70 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float res = mix(ai, h, wHist);\n"
     "    dst.write(float4(clamp(res, 0.0, 1.0), 0.0, 0.0, 1.0), gid);\n"
     "}\n"
-    "kernel void px_dp_tdp_prop(texture2d<float, access::sample> depthPrev [[texture(0)]],\n"
-    "                           texture2d<float, access::sample> flowTex [[texture(1)]],\n"
-    "                           texture2d<float, access::sample> confTex [[texture(2)]],\n"
-    "                           texture2d<float, access::sample> lumaCur [[texture(3)]],\n"
-    "                           texture2d<float, access::sample> lumaPrev [[texture(4)]],\n"
-    "                           texture2d<float, access::sample> aiDepth [[texture(5)]],\n"
-    "                           texture2d<float, access::read> cutTex [[texture(6)]],\n"
-    "                           texture2d<float, access::read> blackTex [[texture(7)]],\n"
-    "                           texture2d<float, access::write> outInfo [[texture(8)]],\n"
-    "                           constant float4 &p0 [[buffer(0)]],\n"
-    "                           constant float4 &p1 [[buffer(1)]],\n"
-    "                           constant float4 &p2 [[buffer(2)]],\n"
-    "                           constant float4 *hudRects [[buffer(3)]],\n"
-    "                           constant float4 &hudMask [[buffer(4)]],\n"
-    "                           uint2 gid [[thread_position_in_grid]]) {\n"
-    "    if (gid.x >= 518u || gid.y >= 392u) return;\n"
+    "inline float pxTdpEdgeAt(texture2d<float, access::sample> depthPrev, float2 uv2, float prop) {\n"
     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
-    "    float2 uv = (float2(gid) + 0.5) / float2(518.0, 392.0);\n"
-    "    float ai = clamp(aiDepth.sample(s, uv).r, 0.0, 1.0);\n"
-    "    float minConf = p0.z; float photoCut = p0.w;\n"
-    "    float edgeProt = p1.x; float maxFlow = p1.y; float haveAI = p1.z; float forceReset = p1.w;\n"
-    "    float edgeTh = p2.w;\n"
-    "    float cut = cutTex.read(uint2(0u, 0u)).r;\n"
-    "    float blk = blackTex.read(uint2(0u, 0u)).r;\n"
-    "    float2 f259 = flowTex.sample(s, uv).rg;\n"
-    "    float2 fD = f259 * 2.0;\n"
-    "    float2 pf = float2(gid) + fD;\n"
-    "    bool inb = (pf.x >= 0.0 && pf.y >= 0.0 && pf.x <= 517.0 && pf.y <= 391.0);\n"
-    "    float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);\n"
-    "    float prop = clamp(depthPrev.sample(s, uv).r, 0.0, 1.0);\n"
-    "    float conf = 0.0;\n"
-    "    float fit = 0.0;\n"
-    "    bool baseOK = inb && !(cut > 0.5) && !(blk > 0.5) && !(forceReset > 0.5);\n"
-    "    if (baseOK) {\n"
-    "        float2 uv2 = uv + fD / float2(518.0, 392.0);\n"
-    "        prop = clamp(depthPrev.sample(s, uv2).r, 0.0, 1.0);\n"
-    "        float mag = length(f259);\n"
-    "        float yc = clamp(lumaCur.sample(s, uv).r, 0.0, 1.0);\n"
-    "        float2 luvPrev = clamp(uv + f259 / float2(259.0, 196.0), float2(0.0), float2(1.0));\n"
-    "        float yp = clamp(lumaPrev.sample(s, luvPrev).r, 0.0, 1.0);\n"
-    "        float photo = exp(-fabs(yc - yp) / 0.06);\n"
-    "        float dL = depthPrev.sample(s, uv2 + float2(-1.0 / 518.0, 0.0)).r;\n"
-    "        float dR = depthPrev.sample(s, uv2 + float2( 1.0 / 518.0, 0.0)).r;\n"
-    "        float dU = depthPrev.sample(s, uv2 + float2(0.0, -1.0 / 392.0)).r;\n"
-    "        float dD = depthPrev.sample(s, uv2 + float2(0.0,  1.0 / 392.0)).r;\n"
-    "        float ed = max(max(fabs(dR - dL), fabs(dD - dU)), max(fabs(prop - dL), max(fabs(prop - dR), max(fabs(prop - dU), fabs(prop - dD)))));\n"
-    "        bool edgeStrong = ed > edgeTh;\n"
-    "        bool gates = (cf >= minConf) && (photo >= photoCut) && (mag <= maxFlow);\n"
-    "        conf = gates ? (edgeStrong ? (1.0 - clamp(edgeProt, 0.0, 1.0)) : 1.0) : 0.0;\n"
-    "        int hm = int(hudMask.x + 0.5);\n"
-    "        bool hud = false;\n"
-    "        for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { hud = true; break; } } }\n"
-    "        if (haveAI > 0.5 && !hud && !edgeStrong && conf > 0.5) fit = 1.0;\n"
-    "    }\n"
-    "    outInfo.write(float4(prop, conf, ai, fit), gid);\n"
+    "    float dL = depthPrev.sample(s, uv2 + float2(-1.0 / 518.0, 0.0)).r;\n"
+    "    float dR = depthPrev.sample(s, uv2 + float2( 1.0 / 518.0, 0.0)).r;\n"
+    "    float dU = depthPrev.sample(s, uv2 + float2(0.0, -1.0 / 392.0)).r;\n"
+    "    float dD = depthPrev.sample(s, uv2 + float2(0.0,  1.0 / 392.0)).r;\n"
+    "    return max(max(fabs(dR - dL), fabs(dD - dU)), max(fabs(prop - dL), max(fabs(prop - dR), max(fabs(prop - dU), fabs(prop - dD)))));\n"
     "}\n"
-    "kernel void px_dp_tdp_stats(texture2d<float, access::read> info [[texture(0)]],\n"
-    "                            texture2d<float, access::write> s0 [[texture(1)]],\n"
-    "                            texture2d<float, access::write> s1 [[texture(2)]],\n"
+    "inline bool pxTdpHudAt(float2 uv, constant float4 *hudRects, float hudMaskX) {\n"
+    "    int hm = int(hudMaskX + 0.5);\n"
+    "    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) return true; } }\n"
+    "    return false;\n"
+    "}\n"
+    "kernel void px_dp_tdp_stats(texture2d<float, access::sample> depthPrev [[texture(0)]],\n"
+    "                            texture2d<float, access::sample> flowTex [[texture(1)]],\n"
+    "                            texture2d<float, access::sample> rawConfTex [[texture(2)]],\n"
+    "                            texture2d<float, access::sample> lumaCur [[texture(3)]],\n"
+    "                            texture2d<float, access::sample> lumaPrev [[texture(4)]],\n"
+    "                            texture2d<float, access::sample> aiDepth [[texture(5)]],\n"
+    "                            texture2d<float, access::read> cutTex [[texture(6)]],\n"
+    "                            texture2d<float, access::read> blackTex [[texture(7)]],\n"
+    "                            texture2d<float, access::write> s0 [[texture(8)]],\n"
+    "                            texture2d<float, access::write> s1 [[texture(9)]],\n"
+    "                            constant float4 &p0 [[buffer(0)]],\n"
+    "                            constant float4 &p1 [[buffer(1)]],\n"
+    "                            constant float4 *hudRects [[buffer(2)]],\n"
+    "                            constant float4 &hudMask [[buffer(3)]],\n"
     "                            uint2 gid [[thread_position_in_grid]]) {\n"
     "    if (gid.x >= 33u || gid.y >= 25u) return;\n"
+    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    float minRaw = p0.x; float photoCut = p0.y; float edgeTh = p0.z;\n"
     "    float sumAI = 0.0; float sumP = 0.0; float sumAI2 = 0.0; float sumAIP = 0.0; float sumP2 = 0.0; float cnt = 0.0;\n"
-    "    uint x0 = gid.x * 16u; uint y0 = gid.y * 16u;\n"
-    "    for (int dy = 0; dy < 16; ++dy) { for (int dx = 0; dx < 16; ++dx) {\n"
-    "        uint ix = x0 + uint(dx); uint iy = y0 + uint(dy);\n"
-    "        if (ix >= 518u || iy >= 392u) continue;\n"
-    "        float4 v = info.read(uint2(ix, iy));\n"
-    "        if (v.a > 0.5 && v.g > 0.05) { float a = v.b; float p = v.r; sumAI += a; sumP += p; sumAI2 += a * a; sumAIP += a * p; sumP2 += p * p; cnt += 1.0; }\n"
-    "    } }\n"
+    "    float mnAI = 1.0; float mxAI = 0.0;\n"
+    "    float cut = cutTex.read(uint2(0u, 0u)).r; float blk = blackTex.read(uint2(0u, 0u)).r;\n"
+    "    if (!(cut > 0.5) && !(blk > 0.5)) {\n"
+    "        uint x0 = gid.x * 16u; uint y0 = gid.y * 16u;\n"
+    "        for (int dy = 0; dy < 16; dy += 2) { for (int dx = 0; dx < 16; dx += 2) {\n"
+    "            uint ix = x0 + uint(dx); uint iy = y0 + uint(dy);\n"
+    "            if (ix >= 518u || iy >= 392u) continue;\n"
+    "            float2 uv = (float2(ix, iy) + 0.5) / float2(518.0, 392.0);\n"
+    "            if (pxTdpHudAt(uv, hudRects, hudMask.x)) continue;\n"
+    "            float rawCf = clamp(rawConfTex.sample(s, uv).g, 0.0, 1.0);\n"
+    "            if (rawCf < minRaw) continue;\n"
+    "            float2 f259 = flowTex.sample(s, uv).rg;\n"
+    "            float2 fD = f259 * 2.0;\n"
+    "            float2 pf = float2(ix, iy) + fD;\n"
+    "            if (pf.x < 0.0 || pf.y < 0.0 || pf.x > 517.0 || pf.y > 391.0) continue;\n"
+    "            float2 uv2 = uv + fD / float2(518.0, 392.0);\n"
+    "            float prop = clamp(depthPrev.sample(s, uv2).r, 0.0, 1.0);\n"
+    "            float yc = clamp(lumaCur.sample(s, uv).r, 0.0, 1.0);\n"
+    "            float2 luvPrev = clamp(uv + f259 / float2(259.0, 196.0), float2(0.0), float2(1.0));\n"
+    "            float yp = clamp(lumaPrev.sample(s, luvPrev).r, 0.0, 1.0);\n"
+    "            float photo = exp(-fabs(yc - yp) / 0.06);\n"
+    "            if (photo < photoCut) continue;\n"
+    "            float ed = pxTdpEdgeAt(depthPrev, uv2, prop);\n"
+    "            if (ed > edgeTh) continue;\n"
+    "            float ai = clamp(aiDepth.sample(s, uv).r, 0.0, 1.0);\n"
+    "            if (ai < mnAI) mnAI = ai; if (ai > mxAI) mxAI = ai;\n"
+    "            sumAI += ai; sumP += prop; sumAI2 += ai * ai; sumAIP += ai * prop; sumP2 += prop * prop; cnt += 1.0;\n"
+    "        } }\n"
+    "    }\n"
+    "    if (cnt < 0.5) { mnAI = 0.0; mxAI = 0.0; }\n"
     "    s0.write(float4(sumAI, sumP, sumAI2, sumAIP), gid);\n"
-    "    s1.write(float4(sumP2, cnt, 0.0, 0.0), gid);\n"
+    "    s1.write(float4(sumP2, cnt, mnAI, mxAI), gid);\n"
     "}\n"
     "kernel void px_dp_tdp_align(texture2d<float, access::read> s0 [[texture(0)]],\n"
     "                            texture2d<float, access::read> s1 [[texture(1)]],\n"
@@ -833,23 +881,29 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                            uint2 gid [[thread_position_in_grid]]) {\n"
     "    if (gid.x >= 1u || gid.y >= 1u) return;\n"
     "    float sumAI = 0.0; float sumP = 0.0; float sumAI2 = 0.0; float sumAIP = 0.0; float sumP2 = 0.0; float n = 0.0;\n"
+    "    float mnAI = 1.0; float mxAI = 0.0; uint tileMask = 0u;\n"
     "    for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {\n"
     "        float4 a = s0.read(uint2(uint(x), uint(y)));\n"
-    "        float2 b = s1.read(uint2(uint(x), uint(y))).rg;\n"
+    "        float4 b = s1.read(uint2(uint(x), uint(y)));\n"
     "        sumAI += a.x; sumP += a.y; sumAI2 += a.z; sumAIP += a.w; sumP2 += b.x; n += b.y;\n"
+    "        if (b.y > 0.5) {\n"
+    "            uint tx = uint((x * 4) / 33); uint ty = uint((y * 4) / 25);\n"
+    "            tileMask |= (1u << (ty * 4u + tx));\n"
+    "            if (b.z < mnAI) mnAI = b.z; if (b.w > mxAI) mxAI = b.w;\n"
+    "        }\n"
     "    } }\n"
-    "    float alignOn = p.x; float minCorr = p.y; float minN = p.z;\n"
-    "    float cut = cutTex.read(uint2(0u, 0u)).r;\n"
-    "    float blk = blackTex.read(uint2(0u, 0u)).r;\n"
+    "    float alignOn = p.x; float minCorr = p.y; float minN = p.z; float minRange = p.w;\n"
+    "    float cut = cutTex.read(uint2(0u, 0u)).r; float blk = blackTex.read(uint2(0u, 0u)).r;\n"
+    "    int tiles = 0; uint tm = tileMask; for (int i = 0; i < 16; ++i) { if ((tm & 1u) != 0u) tiles += 1; tm >>= 1; }\n"
+    "    float rangeAI = mxAI - mnAI;\n"
     "    float a = 1.0; float b = 0.0; float valid = 0.0;\n"
-    "    if (alignOn > 0.5 && n >= minN && !(cut > 0.5) && !(blk > 0.5)) {\n"
+    "    if (alignOn > 0.5 && n >= minN && tiles >= 8 && rangeAI >= minRange && !(cut > 0.5) && !(blk > 0.5)) {\n"
     "        float mA = sumAI / n; float mP = sumP / n;\n"
     "        float vA = sumAI2 / n - mA * mA; float vP = sumP2 / n - mP * mP; float cov = sumAIP / n - mA * mP;\n"
     "        if (vA > 1e-5 && vP > 1e-5) {\n"
     "            float corr = cov / sqrt(vA * vP);\n"
     "            a = cov / vA; b = mP - a * mA;\n"
-    "            if (!isfinite(a)) a = 1.0;\n"
-    "            if (!isfinite(b)) b = 0.0;\n"
+    "            if (!isfinite(a)) a = 1.0; if (!isfinite(b)) b = 0.0;\n"
     "            a = clamp(a, 0.75, 1.25); b = clamp(b, -0.2, 0.2);\n"
     "            if (corr >= minCorr) valid = 1.0;\n"
     "        }\n"
@@ -857,39 +911,63 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    if (valid < 0.5) { a = 1.0; b = 0.0; }\n"
     "    outAB[0] = a; outAB[1] = b; outAB[2] = valid; outAB[3] = n;\n"
     "}\n"
-    "kernel void px_dp_tdp_fuse(texture2d<float, access::read> info [[texture(0)]],\n"
-    "                           texture2d<float, access::sample> aiDepth [[texture(1)]],\n"
-    "                           texture2d<float, access::write> dstDepth [[texture(2)]],\n"
-    "                           texture2d<float, access::write> dstConf [[texture(3)]],\n"
-    "                           texture2d<float, access::read> cutTex [[texture(4)]],\n"
-    "                           texture2d<float, access::read> blackTex [[texture(5)]],\n"
+    "kernel void px_dp_tdp_prop(texture2d<float, access::sample> depthPrev [[texture(0)]],\n"
+    "                           texture2d<float, access::sample> flowTex [[texture(1)]],\n"
+    "                           texture2d<float, access::sample> rawConfTex [[texture(2)]],\n"
+    "                           texture2d<float, access::sample> confTex [[texture(3)]],\n"
+    "                           texture2d<float, access::sample> lumaCur [[texture(4)]],\n"
+    "                           texture2d<float, access::sample> lumaPrev [[texture(5)]],\n"
+    "                           texture2d<float, access::sample> aiDepth [[texture(6)]],\n"
+    "                           texture2d<float, access::read> cutTex [[texture(7)]],\n"
+    "                           texture2d<float, access::read> blackTex [[texture(8)]],\n"
+    "                           texture2d<float, access::write> dstDepth [[texture(9)]],\n"
+    "                           texture2d<float, access::write> dstConf [[texture(10)]],\n"
     "                           device const float *alignAB [[buffer(0)]],\n"
     "                           constant float4 &p0 [[buffer(1)]],\n"
     "                           constant float4 &p1 [[buffer(2)]],\n"
+    "                           constant float4 &p2 [[buffer(3)]],\n"
     "                           uint2 gid [[thread_position_in_grid]]) {\n"
     "    if (gid.x >= 518u || gid.y >= 392u) return;\n"
     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
     "    float2 uv = (float2(gid) + 0.5) / float2(518.0, 392.0);\n"
-    "    float4 inf = info.read(gid);\n"
-    "    float prop = clamp(inf.r, 0.0, 1.0); float pconf = clamp(inf.g, 0.0, 1.0);\n"
     "    float ai = clamp(aiDepth.sample(s, uv).r, 0.0, 1.0);\n"
-    "    float propW = clamp(p0.x, 0.0, 1.0); float aiW = clamp(p0.y, 0.0, 1.0);\n"
-    "    float haveAI = p1.z; float forceReset = p1.w;\n"
-    "    float cut = cutTex.read(uint2(0u, 0u)).r;\n"
-    "    float blk = blackTex.read(uint2(0u, 0u)).r;\n"
+    "    float propW = clamp(p0.x, 0.0, 1.0); float minRaw = p0.z; float photoCut = p0.w;\n"
+    "    float edgeProt = p1.x; float maxFlow = p1.y; float haveAI = p1.z; float forceReset = p1.w;\n"
+    "    float edgeTh = p2.w;\n"
+    "    float cut = cutTex.read(uint2(0u, 0u)).r; float blk = blackTex.read(uint2(0u, 0u)).r;\n"
     "    float a = alignAB[0]; float b = alignAB[1]; float av = alignAB[2];\n"
     "    float aiAl = clamp(a * ai + b, 0.0, 1.0);\n"
+    "    float prop = clamp(depthPrev.sample(s, uv).r, 0.0, 1.0);\n"
+    "    float pconf = 0.0;\n"
+    "    if (!(cut > 0.5) && !(blk > 0.5) && !(forceReset > 0.5)) {\n"
+    "        float2 f259 = flowTex.sample(s, uv).rg;\n"
+    "        float2 fD = f259 * 2.0;\n"
+    "        float2 pf = float2(gid) + fD;\n"
+    "        if (pf.x >= 0.0 && pf.y >= 0.0 && pf.x <= 517.0 && pf.y <= 391.0) {\n"
+    "            float2 uv2 = uv + fD / float2(518.0, 392.0);\n"
+    "            prop = clamp(depthPrev.sample(s, uv2).r, 0.0, 1.0);\n"
+    "            float rawCf = clamp(rawConfTex.sample(s, uv).g, 0.0, 1.0);\n"
+    "            float cfProd = clamp(confTex.sample(s, uv).r, 0.0, 1.0);\n"
+    "            float mag = length(f259);\n"
+    "            float yc = clamp(lumaCur.sample(s, uv).r, 0.0, 1.0);\n"
+    "            float2 luvPrev = clamp(uv + f259 / float2(259.0, 196.0), float2(0.0), float2(1.0));\n"
+    "            float yp = clamp(lumaPrev.sample(s, luvPrev).r, 0.0, 1.0);\n"
+    "            float photo = exp(-fabs(yc - yp) / 0.06);\n"
+    "            float ed = pxTdpEdgeAt(depthPrev, uv2, prop);\n"
+    "            if (rawCf >= minRaw && photo >= photoCut && mag <= maxFlow) {\n"
+    "                pconf = cfProd * photo;\n"
+    "                if (ed > edgeTh) pconf *= (1.0 - clamp(edgeProt, 0.0, 1.0));\n"
+    "                pconf = clamp(pconf, 0.0, 1.0);\n"
+    "            }\n"
+    "        }\n"
+    "    }\n"
     "    float outD = prop; float outC = pconf;\n"
-    "    if (forceReset > 0.5 || cut > 0.5 || blk > 0.5) {\n"
-    "        outD = ai; outC = 0.5;\n"
-    "    } else if (haveAI > 0.5) {\n"
+    "    if (forceReset > 0.5 || cut > 0.5 || blk > 0.5) { outD = ai; outC = 0.5; }\n"
+    "    else if (haveAI > 0.5) {\n"
     "        if (av > 0.5) {\n"
     "            if (pconf > 0.01) { float wP = propW * pconf; outD = wP * prop + (1.0 - wP) * aiAl; outC = max(pconf, 0.5); }\n"
     "            else { outD = aiAl; outC = 0.45; }\n"
-    "        } else {\n"
-    "            if (pconf > 0.3) { outD = prop; outC = pconf * 0.7; }\n"
-    "            else { outD = ai; outC = 0.25; }\n"
-    "        }\n"
+    "        } else { outD = ai; outC = 0.35; }\n"
     "    } else {\n"
     "        if (pconf > 0.3) { outD = prop; outC = pconf; }\n"
     "        else { outD = ai; outC = 0.25; }\n"
@@ -3316,17 +3394,43 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"tdpEdgeProtect"] || [k isEqualToString:@"px.tdpEdgeProtect"]) {
             float f = [v floatValue]; if (!(f == f)) f = 0.90f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.tdpEdgeProtect"];
         } else if ([k isEqualToString:@"tdpPhotoCut"] || [k isEqualToString:@"px.tdpPhotoCut"]) {
-            float f = [v floatValue]; if (!(f == f)) f = 0.55f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.tdpPhotoCut"];
+            float f = [v floatValue]; if (!(f == f)) f = 0.50f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.tdpPhotoCut"];
         } else if ([k isEqualToString:@"tdpMaxFlow"] || [k isEqualToString:@"px.tdpMaxFlow"]) {
             float f = [v floatValue]; if (!(f == f)) f = 8.0f; if (f < 0.0f) f = 0.0f; if (f > 32.0f) f = 32.0f; [ud2 setFloat:f forKey:@"px.tdpMaxFlow"];
         } else if ([k isEqualToString:@"tdpEdgeThresh"] || [k isEqualToString:@"px.tdpEdgeThresh"]) {
-            float f = [v floatValue]; if (!(f == f)) f = 0.10f; if (f < 0.0f) f = 0.0f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.tdpEdgeThresh"];
+            float f = [v floatValue]; if (!(f == f)) f = 0.25f; if (f < 0.0f) f = 0.0f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.tdpEdgeThresh"];
         } else if ([k isEqualToString:@"tdpAlign"] || [k isEqualToString:@"px.tdpAlign"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.tdpAlign"];
         } else if ([k isEqualToString:@"tdpAlignMinPix"] || [k isEqualToString:@"px.tdpAlignMinPix"]) {
             int gi = [v intValue]; if (gi < 0) gi = 0; if (gi > 200000) gi = 200000; [ud2 setInteger:gi forKey:@"px.tdpAlignMinPix"];
         } else if ([k isEqualToString:@"tdpAlignMinCorr"] || [k isEqualToString:@"px.tdpAlignMinCorr"]) {
             float f = [v floatValue]; if (!(f == f)) f = 0.5f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.tdpAlignMinCorr"];
+        } else if ([k isEqualToString:@"mpx"] || [k isEqualToString:@"px.mpx"]) { // IQ-043 MPX-01 (in px_dp_immersion integriert)
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.mpx"];
+        } else if ([k isEqualToString:@"mpxGain"] || [k isEqualToString:@"px.mpxGain"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.12f; if (f < 0.0f) f = 0.0f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.mpxGain"];
+        } else if ([k isEqualToString:@"mpxGainMax"] || [k isEqualToString:@"px.mpxGainMax"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.15f; if (f < 0.0f) f = 0.0f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.mpxGainMax"];
+        } else if ([k isEqualToString:@"mpxDepthPivot"] || [k isEqualToString:@"px.mpxDepthPivot"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.50f; if (f < 0.1f) f = 0.1f; if (f > 0.9f) f = 0.9f; [ud2 setFloat:f forKey:@"px.mpxDepthPivot"];
+        } else if ([k isEqualToString:@"mpxDepthGamma"] || [k isEqualToString:@"px.mpxDepthGamma"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 1.0f; if (f < 0.05f) f = 0.05f; if (f > 4.0f) f = 4.0f; [ud2 setFloat:f forKey:@"px.mpxDepthGamma"];
+        } else if ([k isEqualToString:@"mpxMinPan"] || [k isEqualToString:@"px.mpxMinPan"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.35f; if (f < 0.0f) f = 0.0f; if (f > 20.0f) f = 20.0f; [ud2 setFloat:f forKey:@"px.mpxMinPan"];
+        } else if ([k isEqualToString:@"mpxMaxPan"] || [k isEqualToString:@"px.mpxMaxPan"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 4.0f; if (f < 0.1f) f = 0.1f; if (f > 40.0f) f = 40.0f; [ud2 setFloat:f forKey:@"px.mpxMaxPan"];
+        } else if ([k isEqualToString:@"mpxMaxExtraShift"] || [k isEqualToString:@"px.mpxMaxExtraShift"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.75f; if (f < 0.0f) f = 0.0f; if (f > 4.0f) f = 4.0f; [ud2 setFloat:f forKey:@"px.mpxMaxExtraShift"];
+        } else if ([k isEqualToString:@"mpxTemporalEMA"] || [k isEqualToString:@"px.mpxTemporalEMA"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.65f; if (f < 0.0f) f = 0.0f; if (f > 0.95f) f = 0.95f; [ud2 setFloat:f forKey:@"px.mpxTemporalEMA"];
+        } else if ([k isEqualToString:@"mpxConfidenceMin"] || [k isEqualToString:@"px.mpxConfidenceMin"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.60f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.mpxConfidenceMin"];
+        } else if ([k isEqualToString:@"mpxMinRel"] || [k isEqualToString:@"px.mpxMinRel"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.35f; if (f < 0.0f) f = 0.0f; if (f > 10.0f) f = 10.0f; [ud2 setFloat:f forKey:@"px.mpxMinRel"];
+        } else if ([k isEqualToString:@"tdpMinRawCf"] || [k isEqualToString:@"px.tdpMinRawCf"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.60f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.tdpMinRawCf"];
+        } else if ([k isEqualToString:@"tdpAlignMinRange"] || [k isEqualToString:@"px.tdpAlignMinRange"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.15f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.tdpAlignMinRange"];
         } else if ([k isEqualToString:@"layerGamma"] || [k isEqualToString:@"px.layerGamma"]) { // Default 0.65
             float f = [v floatValue]; if (f < 0.05f) f = 0.05f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.layerGamma"];
         } else if ([k isEqualToString:@"layerPivotX"] || [k isEqualToString:@"px.layerPivotX"]) { // Default 0.5
@@ -6473,6 +6577,10 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLBuffer> _tdpAlignBuf;
     BOOL _tdpPrimed, _tdpResetPending, _tdpFlip, _tdpWasOn;
     uint64_t _tdpLastAIJob;
+    id<MTLComputePipelineState> _mpxAnalyzePipe; // IQ-043 MPX-01
+    id<MTLBuffer> _mpxBufA, _mpxBufB;
+    BOOL _mpxFlip;
+    float _mpxEmaShift;
     id<MTLTexture> _lumaCurTex, _lumaPrevTex, _flowTex, _confTex, _dpTempTex, _dpHistTex;
     id<MTLTexture> _layerOutTex;
     NSUInteger _layerW, _layerH;
@@ -6888,7 +6996,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _tdpPropPipe = [self pipeline:dpLib name:@"px_dp_tdp_prop"];
             _tdpStatsPipe = [self pipeline:dpLib name:@"px_dp_tdp_stats"];
             _tdpAlignPipe = [self pipeline:dpLib name:@"px_dp_tdp_align"];
-            _tdpFusePipe = [self pipeline:dpLib name:@"px_dp_tdp_fuse"];
+            _mpxAnalyzePipe = [self pipeline:dpLib name:@"px_dp_mpx_analyze"];
             _layerPipe = [self pipeline:dpLib name:@"px_dp_layers"];
             _lumaStatsPipe = [self pipeline:dpLib name:@"px_dp_luma_stats"];
             _blackPipe = [self pipeline:dpLib name:@"px_dp_black_update"];
@@ -6976,6 +7084,11 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _tdpStatsTex = [_device newTextureWithDescriptor:ts]; _tdpStats2Tex = [_device newTextureWithDescriptor:ts];
             _tdpAlignBuf = [_device newBufferWithLength:16 options:MTLResourceStorageModeShared];
             if (_tdpAlignBuf) { memset(_tdpAlignBuf.contents, 0, 16); g_tdpAlignPtr = (float *)_tdpAlignBuf.contents; }
+            _mpxBufA = [_device newBufferWithLength:16 options:MTLResourceStorageModeShared];
+            _mpxBufB = [_device newBufferWithLength:16 options:MTLResourceStorageModeShared];
+            if (_mpxBufA) memset(_mpxBufA.contents, 0, 16);
+            if (_mpxBufB) memset(_mpxBufB.contents, 0, 16);
+            _mpxFlip = NO; _mpxEmaShift = 0.0f;
         }
         MTLTextureDescriptor *lrg = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:259 height:196 mipmapped:NO];
         lrg.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; lrg.storageMode = MTLStorageModePrivate;
@@ -8603,8 +8716,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     }
                 }
                 float hudMaskF[4] = { (float)hudBits, 0.0f, 0.0f, 0.0f };
-                // 2a00a) IQ-042 (6668) Temporal Depth Propagation: 30-Hz-Propagation der 15-Hz-DA-V2-Tiefe (vor depthFull/Guide/Mesh/Immersion)
-                BOOL tdpCfg = ([dpUD objectForKey:@"px.tdp"] ? [dpUD boolForKey:@"px.tdp"] : NO) && depthReady && _tdpPropPipe && _tdpStatsPipe && _tdpAlignPipe && _tdpFusePipe && _lumaPipe && _blockPipe && _blockStructPipe && _cutPipe && _lumaStatsPipe && _blackPipe && _lumaPartialTex && _meanCurTex && _meanPrevTex && _blackTex && _tdpDepthA && _tdpDepthB && _tdpConfA && _tdpConfB && _tdpLumaA && _tdpLumaB && _tdpPropInfoTex && _tdpStatsTex && _tdpStats2Tex && _tdpAlignBuf && _flowTex && _confTex && _sadTex && _structBlockTex && _cutTex && sw >= 1 && sh >= 1;
+                // 2a00a) IQ-042b (6668b) Temporal Depth Propagation: 1 Pass pro Source-Frame (Propagation + optionale AI-Fusion); Stats/Align nur bei neuem AI-Depth
+                BOOL tdpCfg = ([dpUD objectForKey:@"px.tdp"] ? [dpUD boolForKey:@"px.tdp"] : NO) && depthReady && _tdpPropPipe && _tdpStatsPipe && _tdpAlignPipe && _lumaPipe && _blockPipe && _blockStructPipe && _cutPipe && _lumaStatsPipe && _blackPipe && _lumaPartialTex && _meanCurTex && _meanPrevTex && _blackTex && _tdpDepthA && _tdpDepthB && _tdpConfA && _tdpConfB && _tdpLumaA && _tdpLumaB && _tdpStatsTex && _tdpStats2Tex && _tdpAlignBuf && _flowTex && _confTex && _sadTex && _structBlockTex && _cutTex && sw >= 1 && sh >= 1;
                 BOOL tdpRan = NO; id<MTLTexture> tdpDepthOut = nil;
                 if (tdpCfg && !_tdpWasOn) { _tdpPrimed = NO; _tdpFlip = NO; _tdpResetPending = YES; _tdpLastAIJob = 0; _guideValid = NO; _anchorValid = NO; }
                 _tdpWasOn = tdpCfg;
@@ -8612,29 +8725,31 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 if (tdpCfg) {
                     float tPropW = [dpUD objectForKey:@"px.tdpPropW"] ? [dpUD floatForKey:@"px.tdpPropW"] : 0.65f;
                     float tAIW = [dpUD objectForKey:@"px.tdpAIW"] ? [dpUD floatForKey:@"px.tdpAIW"] : 0.35f;
-                    float tMinConf = [dpUD objectForKey:@"px.tdpMinConf"] ? [dpUD floatForKey:@"px.tdpMinConf"] : 0.60f;
+                    float tMinRaw = [dpUD objectForKey:@"px.tdpMinRawCf"] ? [dpUD floatForKey:@"px.tdpMinRawCf"] : 0.60f;
                     float tEdgeProt = [dpUD objectForKey:@"px.tdpEdgeProtect"] ? [dpUD floatForKey:@"px.tdpEdgeProtect"] : 0.90f;
-                    float tPhotoCut = [dpUD objectForKey:@"px.tdpPhotoCut"] ? [dpUD floatForKey:@"px.tdpPhotoCut"] : 0.55f;
+                    float tPhotoCut = [dpUD objectForKey:@"px.tdpPhotoCut"] ? [dpUD floatForKey:@"px.tdpPhotoCut"] : 0.50f;
                     float tMaxFlow = [dpUD objectForKey:@"px.tdpMaxFlow"] ? [dpUD floatForKey:@"px.tdpMaxFlow"] : 8.0f;
-                    float tEdgeTh = [dpUD objectForKey:@"px.tdpEdgeThresh"] ? [dpUD floatForKey:@"px.tdpEdgeThresh"] : 0.10f;
+                    float tEdgeTh = [dpUD objectForKey:@"px.tdpEdgeThresh"] ? [dpUD floatForKey:@"px.tdpEdgeThresh"] : 0.25f;
                     BOOL tAlignOn = [dpUD objectForKey:@"px.tdpAlign"] ? [dpUD boolForKey:@"px.tdpAlign"] : YES;
-                    int tAlignMinPix = [dpUD objectForKey:@"px.tdpAlignMinPix"] ? (int)[dpUD integerForKey:@"px.tdpAlignMinPix"] : 2000;
-                    float tAlignMinCorr = [dpUD objectForKey:@"px.tdpAlignMinCorr"] ? [dpUD floatForKey:@"px.tdpAlignMinCorr"] : 0.5f;
+                    int tAlignMinPix = [dpUD objectForKey:@"px.tdpAlignMinPix"] ? (int)[dpUD integerForKey:@"px.tdpAlignMinPix"] : 500;
+                    float tAlignMinCorr = [dpUD objectForKey:@"px.tdpAlignMinCorr"] ? [dpUD floatForKey:@"px.tdpAlignMinCorr"] : 0.50f;
+                    float tAlignMinRange = [dpUD objectForKey:@"px.tdpAlignMinRange"] ? [dpUD floatForKey:@"px.tdpAlignMinRange"] : 0.15f;
                     if (!isfinite(tPropW)) tPropW = 0.65f; if (tPropW < 0.0f) tPropW = 0.0f; if (tPropW > 0.95f) tPropW = 0.95f;
                     if (!isfinite(tAIW)) tAIW = 0.35f; if (tAIW < 0.0f) tAIW = 0.0f; if (tAIW > 1.0f) tAIW = 1.0f;
-                    if (!isfinite(tMinConf)) tMinConf = 0.60f; if (tMinConf < 0.0f) tMinConf = 0.0f; if (tMinConf > 1.0f) tMinConf = 1.0f;
+                    if (!isfinite(tMinRaw)) tMinRaw = 0.60f; if (tMinRaw < 0.0f) tMinRaw = 0.0f; if (tMinRaw > 1.0f) tMinRaw = 1.0f;
                     if (!isfinite(tEdgeProt)) tEdgeProt = 0.90f; if (tEdgeProt < 0.0f) tEdgeProt = 0.0f; if (tEdgeProt > 1.0f) tEdgeProt = 1.0f;
-                    if (!isfinite(tPhotoCut)) tPhotoCut = 0.55f; if (tPhotoCut < 0.0f) tPhotoCut = 0.0f; if (tPhotoCut > 1.0f) tPhotoCut = 1.0f;
+                    if (!isfinite(tPhotoCut)) tPhotoCut = 0.50f; if (tPhotoCut < 0.0f) tPhotoCut = 0.0f; if (tPhotoCut > 1.0f) tPhotoCut = 1.0f;
                     if (!isfinite(tMaxFlow)) tMaxFlow = 8.0f; if (tMaxFlow < 0.0f) tMaxFlow = 0.0f; if (tMaxFlow > 32.0f) tMaxFlow = 32.0f;
-                    if (!isfinite(tEdgeTh)) tEdgeTh = 0.10f; if (tEdgeTh < 0.0f) tEdgeTh = 0.0f; if (tEdgeTh > 0.5f) tEdgeTh = 0.5f;
+                    if (!isfinite(tEdgeTh)) tEdgeTh = 0.25f; if (tEdgeTh < 0.0f) tEdgeTh = 0.0f; if (tEdgeTh > 0.5f) tEdgeTh = 0.5f;
                     if (tAlignMinPix < 0) tAlignMinPix = 0; if (tAlignMinPix > 200000) tAlignMinPix = 200000;
-                    if (!isfinite(tAlignMinCorr)) tAlignMinCorr = 0.5f; if (tAlignMinCorr < 0.0f) tAlignMinCorr = 0.0f; if (tAlignMinCorr > 1.0f) tAlignMinCorr = 1.0f;
+                    if (!isfinite(tAlignMinCorr)) tAlignMinCorr = 0.50f; if (tAlignMinCorr < 0.0f) tAlignMinCorr = 0.0f; if (tAlignMinCorr > 1.0f) tAlignMinCorr = 1.0f;
+                    if (!isfinite(tAlignMinRange)) tAlignMinRange = 0.15f; if (tAlignMinRange < 0.0f) tAlignMinRange = 0.0f; if (tAlignMinRange > 1.0f) tAlignMinRange = 1.0f;
                     id<MTLTexture> lCur = _tdpFlip ? _tdpLumaB : _tdpLumaA; id<MTLTexture> lPrev = _tdpFlip ? _tdpLumaA : _tdpLumaB;
                     id<MTLTexture> dPrev = _tdpFlip ? _tdpDepthB : _tdpDepthA; id<MTLTexture> dCurr = _tdpFlip ? _tdpDepthA : _tdpDepthB;
                     id<MTLTexture> cCurr = _tdpFlip ? _tdpConfA : _tdpConfB;
                     BOOL tdpNewAI = dpCopied && dpJobID != 0 && dpJobID != _tdpLastAIJob && (_dpJobCounter - dpJobID) <= 3;
                     if (tdpNewAI) _tdpLastAIJob = dpJobID;
-                    // Luma + Struktur + Blockmatch-Flow + Cut + Black (jeder unique 30-Hz-Source-Frame)
+                    // 30 Hz: Luma + Struktur + Blockmatch-Flow + Cut + Black
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:srcTex atIndex:0]; [enc setTexture:lCur atIndex:1];
                     [self dispatch:enc pipe:_lumaPipe w:259 h:196]; [enc endEncoding];
@@ -8665,30 +8780,82 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [tbm copyFromTexture:_meanCurTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(1, 1, 1) toTexture:_meanPrevTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
                         [tbm endEncoding];
                     }
-                    float tp0[4] = { tPropW, tAIW, tMinConf, tPhotoCut };
+                    float tp0[4] = { tPropW, tAIW, tMinRaw, tPhotoCut };
                     float tp1[4] = { tEdgeProt, tMaxFlow, tdpNewAI ? 1.0f : 0.0f, (_tdpResetPending && !_tdpPrimed) ? 1.0f : 0.0f };
                     float tp2[4] = { tAlignOn ? 1.0f : 0.0f, tAlignMinCorr, (float)tAlignMinPix, tEdgeTh };
-                    enc = [cb computeCommandEncoder];
-                    [enc setTexture:dPrev atIndex:0]; [enc setTexture:_flowTex atIndex:1]; [enc setTexture:_confTex atIndex:2]; [enc setTexture:lCur atIndex:3]; [enc setTexture:lPrev atIndex:4]; [enc setTexture:_dpDepthTex atIndex:5]; [enc setTexture:_cutTex atIndex:6]; [enc setTexture:_blackTex atIndex:7]; [enc setTexture:_tdpPropInfoTex atIndex:8];
-                    [enc setBytes:tp0 length:sizeof(tp0) atIndex:0]; [enc setBytes:tp1 length:sizeof(tp1) atIndex:1]; [enc setBytes:tp2 length:sizeof(tp2) atIndex:2];
-                    [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:3]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:4];
-                    [self dispatch:enc pipe:_tdpPropPipe w:PX_DP_W h:PX_DP_H]; [enc endEncoding];
+                    float tp3[4] = { tAlignOn ? 1.0f : 0.0f, tAlignMinCorr, (float)tAlignMinPix, tAlignMinRange };
+                    float ts0[4] = { tMinRaw, tPhotoCut, tEdgeTh, 0.0f };
+                    float ts1[4] = { tEdgeProt, tMaxFlow, 0.0f, 0.0f };
                     if (tdpNewAI) {
+                        // 15 Hz: Fit-Statistik (33x25, jedes 2. Pixel) + Alignment (1 Thread) -> _tdpAlignBuf
                         enc = [cb computeCommandEncoder];
-                        [enc setTexture:_tdpPropInfoTex atIndex:0]; [enc setTexture:_tdpStatsTex atIndex:1]; [enc setTexture:_tdpStats2Tex atIndex:2];
+                        [enc setTexture:dPrev atIndex:0]; [enc setTexture:_flowTex atIndex:1]; [enc setTexture:_sadTex atIndex:2]; [enc setTexture:lCur atIndex:3]; [enc setTexture:lPrev atIndex:4]; [enc setTexture:_dpDepthTex atIndex:5]; [enc setTexture:_cutTex atIndex:6]; [enc setTexture:_blackTex atIndex:7]; [enc setTexture:_tdpStatsTex atIndex:8]; [enc setTexture:_tdpStats2Tex atIndex:9];
+                        [enc setBytes:ts0 length:sizeof(ts0) atIndex:0]; [enc setBytes:ts1 length:sizeof(ts1) atIndex:1]; [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:3];
                         [self dispatch:enc pipe:_tdpStatsPipe w:33 h:25]; [enc endEncoding];
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:_tdpStatsTex atIndex:0]; [enc setTexture:_tdpStats2Tex atIndex:1]; [enc setTexture:_cutTex atIndex:2]; [enc setTexture:_blackTex atIndex:3];
-                        [enc setBuffer:_tdpAlignBuf offset:0 atIndex:0]; [enc setBytes:tp2 length:sizeof(tp2) atIndex:1];
+                        [enc setBuffer:_tdpAlignBuf offset:0 atIndex:0]; [enc setBytes:tp3 length:sizeof(tp3) atIndex:1];
                         [self dispatch:enc pipe:_tdpAlignPipe w:1 h:1]; [enc endEncoding];
                     }
+                    // 30 Hz: EIN 518x392-Pass (Propagation + optionale Fusion, schreibt depth/conf direkt)
                     enc = [cb computeCommandEncoder];
-                    [enc setTexture:_tdpPropInfoTex atIndex:0]; [enc setTexture:_dpDepthTex atIndex:1]; [enc setTexture:dCurr atIndex:2]; [enc setTexture:cCurr atIndex:3]; [enc setTexture:_cutTex atIndex:4]; [enc setTexture:_blackTex atIndex:5];
-                    [enc setBuffer:_tdpAlignBuf offset:0 atIndex:0]; [enc setBytes:tp0 length:sizeof(tp0) atIndex:1]; [enc setBytes:tp1 length:sizeof(tp1) atIndex:2];
-                    [self dispatch:enc pipe:_tdpFusePipe w:PX_DP_W h:PX_DP_H]; [enc endEncoding];
+                    [enc setTexture:dPrev atIndex:0]; [enc setTexture:_flowTex atIndex:1]; [enc setTexture:_sadTex atIndex:2]; [enc setTexture:_confTex atIndex:3]; [enc setTexture:lCur atIndex:4]; [enc setTexture:lPrev atIndex:5]; [enc setTexture:_dpDepthTex atIndex:6]; [enc setTexture:_cutTex atIndex:7]; [enc setTexture:_blackTex atIndex:8]; [enc setTexture:dCurr atIndex:9]; [enc setTexture:cCurr atIndex:10];
+                    [enc setBuffer:_tdpAlignBuf offset:0 atIndex:0]; [enc setBytes:tp0 length:sizeof(tp0) atIndex:1]; [enc setBytes:tp1 length:sizeof(tp1) atIndex:2]; [enc setBytes:tp2 length:sizeof(tp2) atIndex:3];
+                    [self dispatch:enc pipe:_tdpPropPipe w:PX_DP_W h:PX_DP_H]; [enc endEncoding];
                     _tdpFlip = !_tdpFlip; _tdpPrimed = YES; _tdpResetPending = NO;
                     tdpDepthOut = dCurr; tdpRan = YES;
                     atomic_store(&g_tdpOn, 1); atomic_fetch_add(&g_tdpN, 1); if (tdpNewAI) atomic_fetch_add(&g_tdpNewAI, 1);
+                }
+
+                // 2a00m) IQ-043 (6669) MPX-01: Near/Mid/Far-Flow-Analyse (33x25) -> globaler signed Shift (EMA) -> in px_dp_immersion
+                BOOL mpxCfg = ([dpUD objectForKey:@"px.mpx"] ? [dpUD boolForKey:@"px.mpx"] : NO) && tdpRan && ([dpUD objectForKey:@"px.immersion"] ? [dpUD boolForKey:@"px.immersion"] : NO) && _mpxAnalyzePipe && _mpxBufA && _mpxBufB && tdpDepthOut;
+                float mpxAmpUV = 0.0f; float mpxPivot = 0.5f; float mpxGamma = 1.0f; BOOL mpxActive = NO;
+                if (!mpxCfg) { _mpxEmaShift = 0.0f; _mpxFlip = NO; atomic_store(&g_mpxOn, 0); atomic_store(&g_mpxValid, 0); }
+                if (mpxCfg) {
+                    float mGain = [dpUD objectForKey:@"px.mpxGain"] ? [dpUD floatForKey:@"px.mpxGain"] : 0.12f;
+                    float mGainMax = [dpUD objectForKey:@"px.mpxGainMax"] ? [dpUD floatForKey:@"px.mpxGainMax"] : 0.15f;
+                    float mPivot = [dpUD objectForKey:@"px.mpxDepthPivot"] ? [dpUD floatForKey:@"px.mpxDepthPivot"] : 0.50f;
+                    float mGamma = [dpUD objectForKey:@"px.mpxDepthGamma"] ? [dpUD floatForKey:@"px.mpxDepthGamma"] : 1.0f;
+                    float mMinPan = [dpUD objectForKey:@"px.mpxMinPan"] ? [dpUD floatForKey:@"px.mpxMinPan"] : 0.35f;
+                    float mMaxPan = [dpUD objectForKey:@"px.mpxMaxPan"] ? [dpUD floatForKey:@"px.mpxMaxPan"] : 4.0f;
+                    float mMaxExtra = [dpUD objectForKey:@"px.mpxMaxExtraShift"] ? [dpUD floatForKey:@"px.mpxMaxExtraShift"] : 0.75f;
+                    float mEma = [dpUD objectForKey:@"px.mpxTemporalEMA"] ? [dpUD floatForKey:@"px.mpxTemporalEMA"] : 0.65f;
+                    float mConf = [dpUD objectForKey:@"px.mpxConfidenceMin"] ? [dpUD floatForKey:@"px.mpxConfidenceMin"] : 0.60f;
+                    float mMinRel = [dpUD objectForKey:@"px.mpxMinRel"] ? [dpUD floatForKey:@"px.mpxMinRel"] : 0.35f;
+                    if (!isfinite(mGain)) mGain = 0.12f; if (mGain < 0.0f) mGain = 0.0f; if (mGain > 0.5f) mGain = 0.5f;
+                    if (!isfinite(mGainMax)) mGainMax = 0.15f; if (mGainMax < 0.0f) mGainMax = 0.0f; if (mGainMax > 0.5f) mGainMax = 0.5f;
+                    if (mGain > mGainMax) mGain = mGainMax;
+                    if (!isfinite(mPivot)) mPivot = 0.50f; if (mPivot < 0.1f) mPivot = 0.1f; if (mPivot > 0.9f) mPivot = 0.9f;
+                    if (!isfinite(mGamma)) mGamma = 1.0f; if (mGamma < 0.05f) mGamma = 0.05f; if (mGamma > 4.0f) mGamma = 4.0f;
+                    if (!isfinite(mMinPan)) mMinPan = 0.35f; if (mMinPan < 0.0f) mMinPan = 0.0f;
+                    if (!isfinite(mMaxPan)) mMaxPan = 4.0f; if (mMaxPan <= mMinPan) mMaxPan = mMinPan + 0.1f;
+                    if (!isfinite(mMaxExtra)) mMaxExtra = 0.75f; if (mMaxExtra < 0.0f) mMaxExtra = 0.0f; if (mMaxExtra > 4.0f) mMaxExtra = 4.0f;
+                    if (!isfinite(mEma)) mEma = 0.65f; if (mEma < 0.0f) mEma = 0.0f; if (mEma > 0.95f) mEma = 0.95f;
+                    if (!isfinite(mConf)) mConf = 0.60f; if (mConf < 0.0f) mConf = 0.0f; if (mConf > 1.0f) mConf = 1.0f;
+                    if (!isfinite(mMinRel)) mMinRel = 0.35f; if (mMinRel < 0.0f) mMinRel = 0.0f; if (mMinRel > 10.0f) mMinRel = 10.0f;
+                    id<MTLBuffer> wBuf = _mpxFlip ? _mpxBufA : _mpxBufB;
+                    id<MTLBuffer> rBuf = _mpxFlip ? _mpxBufB : _mpxBufA;
+                    float *rptr = (float *)rBuf.contents;
+                    float rv = rptr[0]; float rs = rptr[1];
+                    float target = (rv > 0.5f) ? rs : 0.0f;
+                    _mpxEmaShift = mEma * _mpxEmaShift + (1.0f - mEma) * target;
+                    if (fabsf(_mpxEmaShift) < 0.005f) _mpxEmaShift = 0.0f;
+                    memset(wBuf.contents, 0, 16);
+                    float mp0[4] = { mConf, mMinPan, mMaxPan, mMaxExtra };
+                    float mp2[4] = { mGain, mMinRel, 0.0f, 0.0f };
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:tdpDepthOut atIndex:0]; [enc setTexture:_flowTex atIndex:1]; [enc setTexture:_confTex atIndex:2]; [enc setTexture:_cutTex atIndex:3];
+                    [enc setBuffer:wBuf offset:0 atIndex:0];
+                    [enc setBytes:mp0 length:sizeof(mp0) atIndex:1]; [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:3]; [enc setBytes:mp2 length:sizeof(mp2) atIndex:4];
+                    [self dispatch:enc pipe:_mpxAnalyzePipe w:1 h:1]; [enc endEncoding];
+                    _mpxFlip = !_mpxFlip;
+                    float limUV = mMaxExtra / 1920.0f;
+                    mpxAmpUV = _mpxEmaShift / 1920.0f;
+                    if (mpxAmpUV > limUV) mpxAmpUV = limUV; if (mpxAmpUV < -limUV) mpxAmpUV = -limUV;
+                    mpxPivot = mPivot; mpxGamma = mGamma; mpxActive = YES;
+                    g_mpxShiftPx = _mpxEmaShift; g_mpxPanPx = rptr[2]; g_mpxRelPx = rptr[3];
+                    atomic_store(&g_mpxValid, rv > 0.5f ? 1 : 0);
+                    atomic_store(&g_mpxOn, 1); atomic_fetch_add(&g_mpxN, 1);
                 }
                 // 2a00) IQ-028 Temporal Depth (motion-kompensiert, 15 Hz) + IQ-027 Guided Upsampling (farbgefuehrte Tiefenrekonstruktion)
                 BOOL oldrBlackActive = (_blackValid && g_blackPtr) ? (g_blackPtr[0] > 0.5f) : NO;
@@ -8976,6 +9143,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float i1[4] = { iEdgeP, iMg, iCX, iCY };
                     float i2[4] = { iHud, 0.0f, 0.0f, 0.0f };
                     float i3[4] = { guideOnF, 1.0f, flatK, 0.0f };
+                    float i4m[4] = { mpxActive ? 1.0f : 0.0f, mpxAmpUV, mpxPivot, mpxGamma };
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:srcTex atIndex:0];
                     [enc setTexture:depthTex atIndex:1];
@@ -8989,6 +9157,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     [enc setBytes:i1 length:sizeof(i1) atIndex:1];
                     [enc setBytes:i2 length:sizeof(i2) atIndex:2];
                     [enc setBytes:i3 length:sizeof(i3) atIndex:3];
+                    [enc setBytes:i4m length:sizeof(i4m) atIndex:6];
                     [self dispatch:enc pipe:_immPipe w:sw h:sh];
                     [enc endEncoding];
                     srcTex = _immOutTex;
