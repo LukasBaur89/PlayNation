@@ -89,10 +89,12 @@ jobs:
         run: |
           set -e
           DEV=$(xcode-select -p)
-          echo "Aktives Developer-Dir: $DEV"
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "Developer: $DEV  SDK: $SDK"
           if [ -d ios/build-iphoneos ]; then
             grep -rl "/Applications/Xcode" ios/build-iphoneos 2>/dev/null | while IFS= read -r f; do
-              sed -i '' -E "s#/Applications/Xcode[^/]*\.app/Contents/Developer#${DEV}#g" "$f" || true
+              sed -i '' -E "s|/Applications/Xcode[^/]*\.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS[^/\"]*\.sdk|${SDK}|g" "$f" || true
+              sed -i '' -E "s|/Applications/Xcode[^/]*\.app/Contents/Developer|${DEV}|g" "$f" || true
             done
           fi
       - name: PlayNation bauen
