@@ -314,7 +314,7 @@ static _Atomic uint64_t g_mpxN = 0, g_mpxOn = 0; // IQ-043 MPX
 static _Atomic int g_mpxValid = 0;
 static _Atomic int g_tdpFlowSrc = 0; static _Atomic uint64_t g_tdpSkipMask = 0;
 static _Atomic int g_mpxDebug = 0; static float g_mpxNNear = 0, g_mpxNFar = 0, g_mpxMeanDepth = 0, g_mpxQ33 = 0, g_mpxQ67 = 0, g_mpxQGap = 0, g_mpxMeanConf = 0, g_mpxStaticFlow = 0; static float g_mpxGmvX = 0, g_mpxGmvY = 0, g_mpxPanAct = 0;
-static float g_mpxNNearPre = 0, g_mpxNFarPre = 0, g_mpxNNearRaw = 0, g_mpxNFarRaw = 0, g_mpxReason = 0, g_mpxGmvValid = 0;
+static float g_mpxNNearPre = 0, g_mpxNFarPre = 0, g_mpxNNearRaw = 0, g_mpxNFarRaw = 0, g_mpxReason = 0, g_mpxGmvValid = 0; static float g_mpxStaticMedianY = 0, g_mpxStaticCount = 0, g_mpxRelAct = 0;
 static float g_mpxShiftPx = 0.0f, g_mpxPanPx = 0.0f, g_mpxRelPx = 0.0f;
 static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     float inferEma = 0.0f, inferLast = 0.0f, loadMs = -1.0f; int32_t infN = 0, errN = 0, mstate = 0; uint32_t outFmt = 0; int32_t facesN = 0;
@@ -347,7 +347,7 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"mpxQ33": @((double)g_mpxQ33), @"mpxQ67": @((double)g_mpxQ67), @"mpxQGap": @((double)g_mpxQGap), @"mpxMeanConf": @((double)g_mpxMeanConf),
              @"mpxStaticFlow": @((double)g_mpxStaticFlow), @"mpxGmvX": @((double)g_mpxGmvX), @"mpxGmvY": @((double)g_mpxGmvY), @"mpxPanAct": @((double)g_mpxPanAct),
              @"mpxNNearPre": @((double)g_mpxNNearPre), @"mpxNFarPre": @((double)g_mpxNFarPre), @"mpxNNearRaw": @((double)g_mpxNNearRaw), @"mpxNFarRaw": @((double)g_mpxNFarRaw),
-             @"mpxValidReason": @((double)g_mpxReason), @"mpxGmvValid": @((double)g_mpxGmvValid),
+             @"mpxValidReason": @((double)g_mpxReason), @"mpxGmvValid": @((double)g_mpxGmvValid), @"mpxStaticMedianY": @((double)g_mpxStaticMedianY), @"mpxStaticCount": @((double)g_mpxStaticCount), @"mpxRelAct": @((double)g_mpxRelAct),
              @"mpxShiftPx": @((double)g_mpxShiftPx), @"mpxPanPx": @((double)g_mpxPanPx), @"mpxRelPx": @((double)g_mpxRelPx),
              @"inferN": @(infN), @"errN": @(errN), @"inferMsEma": @((double)inferEma), @"inferMsLast": @((double)inferLast),
              @"model": @(mstate), @"loadMs": @((double)loadMs), @"fmt": @(outFmt)};
@@ -574,8 +574,9 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float cut = cutTex.read(uint2(0u, 0u)).r; float blk = blackTex.read(uint2(0u, 0u)).r;\n"
     "    int hm = int(hudMask.x + 0.5);\n"
     "    float histD[16]; for (int i = 0; i < 16; ++i) histD[i] = 0.0;\n"
-    "    float histF[64]; for (int i = 0; i < 64; ++i) histF[i] = 0.0;\n"
-    "    float sumD = 0.0; float sumConf = 0.0; float cntAll = 0.0; float cntConf = 0.0;\n"
+    "    float histFx[64]; for (int i = 0; i < 64; ++i) histFx[i] = 0.0;\n"
+    "    float histFy[64]; for (int i = 0; i < 64; ++i) histFy[i] = 0.0;\n"
+    "    float sumD = 0.0; float sumConf = 0.0; float cntAll = 0.0; float cntRaw = 0.0;\n"
     "    bool blocked = (cut > 0.5) || (blk > 0.5);\n"
     "    if (!blocked) {\n"
     "        for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {\n"
@@ -583,17 +584,16 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "            bool hud = false;\n"
     "            for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { hud = true; break; } } }\n"
     "            if (hud) continue;\n"
-    "            float d = depthTex.sample(s, uv).r;\n"
-    "            if (!isfinite(d)) continue;\n"
-    "            d = clamp(d, 0.0, 1.0);\n"
+    "            float d = depthTex.sample(s, uv).r; if (!isfinite(d)) continue; d = clamp(d, 0.0, 1.0);\n"
     "            float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);\n"
     "            float rawCf = clamp(rawTex.sample(s, uv).g, 0.0, 1.0);\n"
-    "            float fx = flowTex.sample(s, uv).rg.x;\n"
+    "            float2 f = flowTex.sample(s, uv).rg;\n"
     "            int binD = clamp(int(d * 16.0), 0, 15); histD[binD] += 1.0;\n"
     "            sumD += d; sumConf += cf; cntAll += 1.0;\n"
     "            if (isfinite(rawCf) && rawCf >= minRawCf) {\n"
-    "                cntConf += 1.0;\n"
-    "                int binF = clamp(int((fx + 8.0) * 4.0), 0, 63); histF[binF] += 1.0;\n"
+    "                cntRaw += 1.0;\n"
+    "                int bx = clamp(int((f.x + 8.0) * 4.0), 0, 63); histFx[bx] += 1.0;\n"
+    "                int by = clamp(int((f.y + 8.0) * 4.0), 0, 63); histFy[by] += 1.0;\n"
     "            }\n"
     "        } }\n"
     "    }\n"
@@ -602,10 +602,15 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "        float t33 = cntAll * 0.33; float t67 = cntAll * 0.67; float acc = 0.0; bool g33 = false; bool g67 = false;\n"
     "        for (int i = 0; i < 16; ++i) { acc += histD[i]; float center = (float(i) + 0.5) / 16.0; if (!g33 && acc >= t33) { q33 = center; g33 = true; } if (!g67 && acc >= t67) { q67 = center; g67 = true; } }\n"
     "    }\n"
-    "    float staticMedian = 0.0;\n"
-    "    if (cntConf > 0.0) {\n"
-    "        float t50 = cntConf * 0.5; float acc = 0.0;\n"
-    "        for (int i = 0; i < 64; ++i) { acc += histF[i]; if (acc >= t50) { staticMedian = (float(i) + 0.5) / 4.0 - 8.0; break; } }\n"
+    "    float smX = 0.0; float smY = 0.0;\n"
+    "    if (cntRaw > 0.0) {\n"
+    "        float t50 = cntRaw * 0.5; float acc = 0.0; bool gx = false; bool gy = false;\n"
+    "        for (int i = 0; i < 64; ++i) {\n"
+    "            if (!gx) { acc += histFx[i]; if (acc >= t50) { smX = (float(i) + 0.5) / 4.0 - 8.0; gx = true; } }\n"
+    "            float accY = 0.0;\n"
+    "        }\n"
+    "        acc = 0.0;\n"
+    "        for (int i = 0; i < 64; ++i) { acc += histFy[i]; if (acc >= t50) { smY = (float(i) + 0.5) / 4.0 - 8.0; gy = true; break; } }\n"
     "    }\n"
     "    float meanDepth = cntAll > 0.0 ? sumD / cntAll : 0.0;\n"
     "    float meanConf = cntAll > 0.0 ? sumConf / cntAll : 0.0;\n"
@@ -619,40 +624,46 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "            if (hud) continue;\n"
     "            float d = depthTex.sample(s, uv).r; if (!isfinite(d)) continue; d = clamp(d, 0.0, 1.0);\n"
     "            float rawCf = clamp(rawTex.sample(s, uv).g, 0.0, 1.0);\n"
-    "            float fx = flowTex.sample(s, uv).rg.x;\n"
-    "            if (d <= q33) { nFPre += 1; if (isfinite(rawCf) && rawCf >= minRawCf) { sumF += fx; nF += 1; } }\n"
-    "            if (d >= q67) { nNPre += 1; if (isfinite(rawCf) && rawCf >= minRawCf) { sumN += fx; nN += 1; } }\n"
+    "            float2 f = flowTex.sample(s, uv).rg;\n"
+    "            if (d <= q33) { nFPre += 1; if (isfinite(rawCf) && rawCf >= minRawCf) { sumF += f.x; nF += 1; } }\n"
+    "            if (d >= q67) { nNPre += 1; if (isfinite(rawCf) && rawCf >= minRawCf) { sumN += f.x; nN += 1; } }\n"
     "        } }\n"
     "    }\n"
     "    float toSrc = 1920.0 / 259.0;\n"
+    "    float smSrcX = smX * toSrc; float smSrcY = smY * toSrc;\n"
     "    float gmvValid = ((fabs(gmvX) + fabs(gmvY)) > 1e-4) ? 1.0 : 0.0;\n"
-    "    float staticPx = fabs(staticMedian) * toSrc;\n"
-    "    float gmvPx = sqrt(gmvX * gmvX + gmvY * gmvY);\n"
-    "    float panPx = gmvValid > 0.5 ? gmvPx : staticPx;\n"
-    "    float panAct = clamp((panPx - minPan) / max(maxPan - minPan, 1e-3), 0.0, 1.0);\n"
-    "    float valid = 0.0; float shiftPx = 0.0; float relPx = 0.0; float reason = 0.0;\n"
+    "    float vecErr = sqrt((gmvX - smSrcX) * (gmvX - smSrcX) + (gmvY - smSrcY) * (gmvY - smSrcY));\n"
+    "    bool useGmv = (gmvValid > 0.5) && (cntRaw >= 12.0) && (cntRaw >= 0.25 * cntAll) && (vecErr <= 0.75);\n"
+    "    float camX = useGmv ? gmvX : smSrcX; float camY = useGmv ? gmvY : smSrcY;\n"
+    "    float panPx = sqrt(camX * camX + camY * camY);\n"
+    "    float tPan = clamp((panPx - minPan) / max(maxPan - minPan, 1e-3), 0.0, 1.0);\n"
+    "    float panAct = tPan * tPan * (3.0 - 2.0 * tPan);\n"
+    "    float valid = 0.0; float shiftPx = 0.0; float relPx = 0.0; float reason = 0.0; float relAct = 0.0;\n"
     "    if (blocked) { reason = (cut > 0.5) ? 6.0 : 7.0; }\n"
     "    else if (cntAll < 1.0) { reason = 8.0; }\n"
     "    else if (qGap < 0.05) { reason = 3.0; }\n"
-    "    else if (cntConf < 1.0) { reason = 4.0; }\n"
+    "    else if (cntRaw < 1.0) { reason = 4.0; }\n"
     "    else if (nN < 8) { reason = 1.0; }\n"
     "    else if (nF < 8) { reason = 2.0; }\n"
+    "    else if (panPx > 8.0) { reason = 9.0; }\n"
     "    else if (panAct <= 0.0) { reason = 5.0; }\n"
     "    else {\n"
     "        float fN = sumN / float(nN); float fF = sumF / float(nF);\n"
     "        float fRel = fN - fF; relPx = fRel * toSrc;\n"
+    "        float tRel = clamp((fabs(relPx) - minRel) / max(1.0 - minRel, 1e-3), 0.0, 1.0);\n"
+    "        relAct = tRel * tRel * (3.0 - 2.0 * tRel);\n"
     "        if (fabs(relPx) < minRel) { reason = 5.0; }\n"
     "        else {\n"
     "            float dir = (fRel < 0.0) ? 1.0 : -1.0;\n"
-    "            shiftPx = clamp(dir * gain * fabs(relPx) * panAct, -maxExtra, maxExtra);\n"
+    "            shiftPx = clamp(dir * gain * fabs(relPx) * panAct * relAct, -maxExtra, maxExtra);\n"
     "            valid = 1.0; reason = 0.0;\n"
     "        }\n"
     "    }\n"
     "    outP[0] = valid; outP[1] = shiftPx; outP[2] = panPx; outP[3] = relPx;\n"
     "    outP[4] = float(nN); outP[5] = float(nF); outP[6] = meanDepth; outP[7] = q33; outP[8] = q67; outP[9] = qGap;\n"
-    "    outP[10] = meanConf; outP[11] = staticMedian; outP[12] = gmvX; outP[13] = gmvY; outP[14] = panAct; outP[15] = float(nNPre);\n"
+    "    outP[10] = meanConf; outP[11] = smX; outP[12] = gmvX; outP[13] = gmvY; outP[14] = panAct; outP[15] = float(nNPre);\n"
     "    outP[16] = float(nFPre); outP[17] = float(nN); outP[18] = float(nF); outP[19] = reason;\n"
-    "    outP[20] = gmvValid; outP[21] = 0.0;\n"
+    "    outP[20] = gmvValid; outP[21] = relAct; outP[22] = smY; outP[23] = cntRaw;\n"
     "}\n"
     "kernel void px_dp_immersion(texture2d<float, access::sample> src [[texture(0)]],\n"
     "                            texture2d<float, access::sample> depth [[texture(1)]],\n"
@@ -3488,7 +3499,7 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"mpxDepthGamma"] || [k isEqualToString:@"px.mpxDepthGamma"]) {
             float f = [v floatValue]; if (!(f == f)) f = 1.0f; if (f < 0.05f) f = 0.05f; if (f > 4.0f) f = 4.0f; [ud2 setFloat:f forKey:@"px.mpxDepthGamma"];
         } else if ([k isEqualToString:@"mpxMinPan"] || [k isEqualToString:@"px.mpxMinPan"]) {
-            float f = [v floatValue]; if (!(f == f)) f = 0.35f; if (f < 0.0f) f = 0.0f; if (f > 20.0f) f = 20.0f; [ud2 setFloat:f forKey:@"px.mpxMinPan"];
+            float f = [v floatValue]; if (!(f == f)) f = 0.15f; if (f < 0.0f) f = 0.0f; if (f > 20.0f) f = 20.0f; [ud2 setFloat:f forKey:@"px.mpxMinPan"];
         } else if ([k isEqualToString:@"mpxMaxPan"] || [k isEqualToString:@"px.mpxMaxPan"]) {
             float f = [v floatValue]; if (!(f == f)) f = 4.0f; if (f < 0.1f) f = 0.1f; if (f > 40.0f) f = 40.0f; [ud2 setFloat:f forKey:@"px.mpxMaxPan"];
         } else if ([k isEqualToString:@"mpxMaxExtraShift"] || [k isEqualToString:@"px.mpxMaxExtraShift"]) {
@@ -3498,7 +3509,7 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"mpxConfidenceMin"] || [k isEqualToString:@"px.mpxConfidenceMin"]) {
             float f = [v floatValue]; if (!(f == f)) f = 0.60f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.mpxConfidenceMin"];
         } else if ([k isEqualToString:@"mpxMinRel"] || [k isEqualToString:@"px.mpxMinRel"]) {
-            float f = [v floatValue]; if (!(f == f)) f = 0.35f; if (f < 0.0f) f = 0.0f; if (f > 10.0f) f = 10.0f; [ud2 setFloat:f forKey:@"px.mpxMinRel"];
+            float f = [v floatValue]; if (!(f == f)) f = 0.15f; if (f < 0.0f) f = 0.0f; if (f > 10.0f) f = 10.0f; [ud2 setFloat:f forKey:@"px.mpxMinRel"];
         } else if ([k isEqualToString:@"tdpMinRawCf"] || [k isEqualToString:@"px.tdpMinRawCf"]) {
             float f = [v floatValue]; if (!(f == f)) f = 0.60f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.tdpMinRawCf"];
         } else if ([k isEqualToString:@"tdpAlignMinRange"] || [k isEqualToString:@"px.tdpAlignMinRange"]) {
@@ -8952,23 +8963,23 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float mGainMax = [dpUD objectForKey:@"px.mpxGainMax"] ? [dpUD floatForKey:@"px.mpxGainMax"] : 0.15f;
                     float mPivot = [dpUD objectForKey:@"px.mpxDepthPivot"] ? [dpUD floatForKey:@"px.mpxDepthPivot"] : 0.50f;
                     float mGamma = [dpUD objectForKey:@"px.mpxDepthGamma"] ? [dpUD floatForKey:@"px.mpxDepthGamma"] : 1.0f;
-                    float mMinPan = [dpUD objectForKey:@"px.mpxMinPan"] ? [dpUD floatForKey:@"px.mpxMinPan"] : 0.35f;
+                    float mMinPan = [dpUD objectForKey:@"px.mpxMinPan"] ? [dpUD floatForKey:@"px.mpxMinPan"] : 0.15f;
                     float mMaxPan = [dpUD objectForKey:@"px.mpxMaxPan"] ? [dpUD floatForKey:@"px.mpxMaxPan"] : 4.0f;
                     float mMaxExtra = [dpUD objectForKey:@"px.mpxMaxExtraShift"] ? [dpUD floatForKey:@"px.mpxMaxExtraShift"] : 0.75f;
                     float mEma = [dpUD objectForKey:@"px.mpxTemporalEMA"] ? [dpUD floatForKey:@"px.mpxTemporalEMA"] : 0.65f;
                     float mConf = [dpUD objectForKey:@"px.mpxConfidenceMin"] ? [dpUD floatForKey:@"px.mpxConfidenceMin"] : 0.60f;
-                    float mMinRel = [dpUD objectForKey:@"px.mpxMinRel"] ? [dpUD floatForKey:@"px.mpxMinRel"] : 0.35f;
+                    float mMinRel = [dpUD objectForKey:@"px.mpxMinRel"] ? [dpUD floatForKey:@"px.mpxMinRel"] : 0.15f;
                     if (!isfinite(mGain)) mGain = 0.12f; if (mGain < 0.0f) mGain = 0.0f; if (mGain > 0.5f) mGain = 0.5f;
                     if (!isfinite(mGainMax)) mGainMax = 0.15f; if (mGainMax < 0.0f) mGainMax = 0.0f; if (mGainMax > 0.5f) mGainMax = 0.5f;
                     if (mGain > mGainMax) mGain = mGainMax;
                     if (!isfinite(mPivot)) mPivot = 0.50f; if (mPivot < 0.1f) mPivot = 0.1f; if (mPivot > 0.9f) mPivot = 0.9f;
                     if (!isfinite(mGamma)) mGamma = 1.0f; if (mGamma < 0.05f) mGamma = 0.05f; if (mGamma > 4.0f) mGamma = 4.0f;
-                    if (!isfinite(mMinPan)) mMinPan = 0.35f; if (mMinPan < 0.0f) mMinPan = 0.0f;
+                    if (!isfinite(mMinPan)) mMinPan = 0.15f; if (mMinPan < 0.0f) mMinPan = 0.0f;
                     if (!isfinite(mMaxPan)) mMaxPan = 4.0f; if (mMaxPan <= mMinPan) mMaxPan = mMinPan + 0.1f;
                     if (!isfinite(mMaxExtra)) mMaxExtra = 0.75f; if (mMaxExtra < 0.0f) mMaxExtra = 0.0f; if (mMaxExtra > 4.0f) mMaxExtra = 4.0f;
                     if (!isfinite(mEma)) mEma = 0.65f; if (mEma < 0.0f) mEma = 0.0f; if (mEma > 0.95f) mEma = 0.95f;
                     if (!isfinite(mConf)) mConf = 0.60f; if (mConf < 0.0f) mConf = 0.0f; if (mConf > 1.0f) mConf = 1.0f;
-                    if (!isfinite(mMinRel)) mMinRel = 0.35f; if (mMinRel < 0.0f) mMinRel = 0.0f; if (mMinRel > 10.0f) mMinRel = 10.0f;
+                    if (!isfinite(mMinRel)) mMinRel = 0.15f; if (mMinRel < 0.0f) mMinRel = 0.0f; if (mMinRel > 10.0f) mMinRel = 10.0f;
                     id<MTLBuffer> wBuf = _mpxFlip ? _mpxBufA : _mpxBufB;
                     id<MTLBuffer> rBuf = _mpxFlip ? _mpxBufB : _mpxBufA;
                     float *rptr = (float *)rBuf.contents;
@@ -8992,7 +9003,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     if (mpxAmpUV > limUV) mpxAmpUV = limUV; if (mpxAmpUV < -limUV) mpxAmpUV = -limUV;
                     mpxPivot = mPivot; mpxGamma = mGamma; mpxActive = mpxApply;
                     g_mpxShiftPx = _mpxEmaShift; g_mpxPanPx = rptr[2]; g_mpxRelPx = rptr[3];
-                    g_mpxNNear = rptr[4]; g_mpxNFar = rptr[5]; g_mpxMeanDepth = rptr[6]; g_mpxQ33 = rptr[7]; g_mpxQ67 = rptr[8]; g_mpxQGap = rptr[9]; g_mpxMeanConf = rptr[10]; g_mpxStaticFlow = rptr[11]; g_mpxGmvX = rptr[12]; g_mpxGmvY = rptr[13]; g_mpxPanAct = rptr[14]; atomic_store(&g_mpxDebug, mpxDbgOn ? 1 : 0); g_mpxNNearPre = rptr[15]; g_mpxNFarPre = rptr[16]; g_mpxNNearRaw = rptr[17]; g_mpxNFarRaw = rptr[18]; g_mpxReason = rptr[19]; g_mpxGmvValid = rptr[20];
+                    g_mpxNNear = rptr[4]; g_mpxNFar = rptr[5]; g_mpxMeanDepth = rptr[6]; g_mpxQ33 = rptr[7]; g_mpxQ67 = rptr[8]; g_mpxQGap = rptr[9]; g_mpxMeanConf = rptr[10]; g_mpxStaticFlow = rptr[11]; g_mpxGmvX = rptr[12]; g_mpxGmvY = rptr[13]; g_mpxPanAct = rptr[14]; atomic_store(&g_mpxDebug, mpxDbgOn ? 1 : 0); g_mpxNNearPre = rptr[15]; g_mpxNFarPre = rptr[16]; g_mpxNNearRaw = rptr[17]; g_mpxNFarRaw = rptr[18]; g_mpxReason = rptr[19]; g_mpxGmvValid = rptr[20]; g_mpxStaticMedianY = rptr[22]; g_mpxStaticCount = rptr[23]; g_mpxRelAct = rptr[21];
                     atomic_store(&g_mpxValid, rv > 0.5f ? 1 : 0);
                     atomic_store(&g_mpxOn, 1); atomic_fetch_add(&g_mpxN, 1);
                 }

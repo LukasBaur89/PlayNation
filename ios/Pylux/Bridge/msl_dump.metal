@@ -219,8 +219,9 @@ kernel void px_dp_mpx_analyze(texture2d<float, access::sample> depthTex [[textur
     float cut = cutTex.read(uint2(0u, 0u)).r; float blk = blackTex.read(uint2(0u, 0u)).r;
     int hm = int(hudMask.x + 0.5);
     float histD[16]; for (int i = 0; i < 16; ++i) histD[i] = 0.0;
-    float histF[64]; for (int i = 0; i < 64; ++i) histF[i] = 0.0;
-    float sumD = 0.0; float sumConf = 0.0; float cntAll = 0.0; float cntConf = 0.0;
+    float histFx[64]; for (int i = 0; i < 64; ++i) histFx[i] = 0.0;
+    float histFy[64]; for (int i = 0; i < 64; ++i) histFy[i] = 0.0;
+    float sumD = 0.0; float sumConf = 0.0; float cntAll = 0.0; float cntRaw = 0.0;
     bool blocked = (cut > 0.5) || (blk > 0.5);
     if (!blocked) {
         for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {
@@ -228,17 +229,16 @@ kernel void px_dp_mpx_analyze(texture2d<float, access::sample> depthTex [[textur
             bool hud = false;
             for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { hud = true; break; } } }
             if (hud) continue;
-            float d = depthTex.sample(s, uv).r;
-            if (!isfinite(d)) continue;
-            d = clamp(d, 0.0, 1.0);
+            float d = depthTex.sample(s, uv).r; if (!isfinite(d)) continue; d = clamp(d, 0.0, 1.0);
             float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);
             float rawCf = clamp(rawTex.sample(s, uv).g, 0.0, 1.0);
-            float fx = flowTex.sample(s, uv).rg.x;
+            float2 f = flowTex.sample(s, uv).rg;
             int binD = clamp(int(d * 16.0), 0, 15); histD[binD] += 1.0;
             sumD += d; sumConf += cf; cntAll += 1.0;
             if (isfinite(rawCf) && rawCf >= minRawCf) {
-                cntConf += 1.0;
-                int binF = clamp(int((fx + 8.0) * 4.0), 0, 63); histF[binF] += 1.0;
+                cntRaw += 1.0;
+                int bx = clamp(int((f.x + 8.0) * 4.0), 0, 63); histFx[bx] += 1.0;
+                int by = clamp(int((f.y + 8.0) * 4.0), 0, 63); histFy[by] += 1.0;
             }
         } }
     }
@@ -247,10 +247,15 @@ kernel void px_dp_mpx_analyze(texture2d<float, access::sample> depthTex [[textur
         float t33 = cntAll * 0.33; float t67 = cntAll * 0.67; float acc = 0.0; bool g33 = false; bool g67 = false;
         for (int i = 0; i < 16; ++i) { acc += histD[i]; float center = (float(i) + 0.5) / 16.0; if (!g33 && acc >= t33) { q33 = center; g33 = true; } if (!g67 && acc >= t67) { q67 = center; g67 = true; } }
     }
-    float staticMedian = 0.0;
-    if (cntConf > 0.0) {
-        float t50 = cntConf * 0.5; float acc = 0.0;
-        for (int i = 0; i < 64; ++i) { acc += histF[i]; if (acc >= t50) { staticMedian = (float(i) + 0.5) / 4.0 - 8.0; break; } }
+    float smX = 0.0; float smY = 0.0;
+    if (cntRaw > 0.0) {
+        float t50 = cntRaw * 0.5; float acc = 0.0; bool gx = false; bool gy = false;
+        for (int i = 0; i < 64; ++i) {
+            if (!gx) { acc += histFx[i]; if (acc >= t50) { smX = (float(i) + 0.5) / 4.0 - 8.0; gx = true; } }
+            float accY = 0.0;
+        }
+        acc = 0.0;
+        for (int i = 0; i < 64; ++i) { acc += histFy[i]; if (acc >= t50) { smY = (float(i) + 0.5) / 4.0 - 8.0; gy = true; break; } }
     }
     float meanDepth = cntAll > 0.0 ? sumD / cntAll : 0.0;
     float meanConf = cntAll > 0.0 ? sumConf / cntAll : 0.0;
@@ -264,40 +269,46 @@ kernel void px_dp_mpx_analyze(texture2d<float, access::sample> depthTex [[textur
             if (hud) continue;
             float d = depthTex.sample(s, uv).r; if (!isfinite(d)) continue; d = clamp(d, 0.0, 1.0);
             float rawCf = clamp(rawTex.sample(s, uv).g, 0.0, 1.0);
-            float fx = flowTex.sample(s, uv).rg.x;
-            if (d <= q33) { nFPre += 1; if (isfinite(rawCf) && rawCf >= minRawCf) { sumF += fx; nF += 1; } }
-            if (d >= q67) { nNPre += 1; if (isfinite(rawCf) && rawCf >= minRawCf) { sumN += fx; nN += 1; } }
+            float2 f = flowTex.sample(s, uv).rg;
+            if (d <= q33) { nFPre += 1; if (isfinite(rawCf) && rawCf >= minRawCf) { sumF += f.x; nF += 1; } }
+            if (d >= q67) { nNPre += 1; if (isfinite(rawCf) && rawCf >= minRawCf) { sumN += f.x; nN += 1; } }
         } }
     }
     float toSrc = 1920.0 / 259.0;
+    float smSrcX = smX * toSrc; float smSrcY = smY * toSrc;
     float gmvValid = ((fabs(gmvX) + fabs(gmvY)) > 1e-4) ? 1.0 : 0.0;
-    float staticPx = fabs(staticMedian) * toSrc;
-    float gmvPx = sqrt(gmvX * gmvX + gmvY * gmvY);
-    float panPx = gmvValid > 0.5 ? gmvPx : staticPx;
-    float panAct = clamp((panPx - minPan) / max(maxPan - minPan, 1e-3), 0.0, 1.0);
-    float valid = 0.0; float shiftPx = 0.0; float relPx = 0.0; float reason = 0.0;
+    float vecErr = sqrt((gmvX - smSrcX) * (gmvX - smSrcX) + (gmvY - smSrcY) * (gmvY - smSrcY));
+    bool useGmv = (gmvValid > 0.5) && (cntRaw >= 12.0) && (cntRaw >= 0.25 * cntAll) && (vecErr <= 0.75);
+    float camX = useGmv ? gmvX : smSrcX; float camY = useGmv ? gmvY : smSrcY;
+    float panPx = sqrt(camX * camX + camY * camY);
+    float tPan = clamp((panPx - minPan) / max(maxPan - minPan, 1e-3), 0.0, 1.0);
+    float panAct = tPan * tPan * (3.0 - 2.0 * tPan);
+    float valid = 0.0; float shiftPx = 0.0; float relPx = 0.0; float reason = 0.0; float relAct = 0.0;
     if (blocked) { reason = (cut > 0.5) ? 6.0 : 7.0; }
     else if (cntAll < 1.0) { reason = 8.0; }
     else if (qGap < 0.05) { reason = 3.0; }
-    else if (cntConf < 1.0) { reason = 4.0; }
+    else if (cntRaw < 1.0) { reason = 4.0; }
     else if (nN < 8) { reason = 1.0; }
     else if (nF < 8) { reason = 2.0; }
+    else if (panPx > 8.0) { reason = 9.0; }
     else if (panAct <= 0.0) { reason = 5.0; }
     else {
         float fN = sumN / float(nN); float fF = sumF / float(nF);
         float fRel = fN - fF; relPx = fRel * toSrc;
+        float tRel = clamp((fabs(relPx) - minRel) / max(1.0 - minRel, 1e-3), 0.0, 1.0);
+        relAct = tRel * tRel * (3.0 - 2.0 * tRel);
         if (fabs(relPx) < minRel) { reason = 5.0; }
         else {
             float dir = (fRel < 0.0) ? 1.0 : -1.0;
-            shiftPx = clamp(dir * gain * fabs(relPx) * panAct, -maxExtra, maxExtra);
+            shiftPx = clamp(dir * gain * fabs(relPx) * panAct * relAct, -maxExtra, maxExtra);
             valid = 1.0; reason = 0.0;
         }
     }
     outP[0] = valid; outP[1] = shiftPx; outP[2] = panPx; outP[3] = relPx;
     outP[4] = float(nN); outP[5] = float(nF); outP[6] = meanDepth; outP[7] = q33; outP[8] = q67; outP[9] = qGap;
-    outP[10] = meanConf; outP[11] = staticMedian; outP[12] = gmvX; outP[13] = gmvY; outP[14] = panAct; outP[15] = float(nNPre);
+    outP[10] = meanConf; outP[11] = smX; outP[12] = gmvX; outP[13] = gmvY; outP[14] = panAct; outP[15] = float(nNPre);
     outP[16] = float(nFPre); outP[17] = float(nN); outP[18] = float(nF); outP[19] = reason;
-    outP[20] = gmvValid; outP[21] = 0.0;
+    outP[20] = gmvValid; outP[21] = relAct; outP[22] = smY; outP[23] = cntRaw;
 }
 kernel void px_dp_immersion(texture2d<float, access::sample> src [[texture(0)]],
                             texture2d<float, access::sample> depth [[texture(1)]],
