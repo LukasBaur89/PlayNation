@@ -1,0 +1,23 @@
+name: MSL Check
+
+on:
+  workflow_dispatch:
+
+jobs:
+  msl:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            ios/Pylux/Bridge/msl_dump.metal
+      - name: Compile MSL
+        run: |
+          set +e
+          echo "xcode: $(xcode-select -p)"
+          xcrun --sdk iphoneos metal -c ios/Pylux/Bridge/msl_dump.metal -o /tmp/msl.air > msl_out.txt 2>&1
+          rc=$?
+          echo "MSL_RC=$rc"
+          head -c 6000 msl_out.txt
+          exit $rc

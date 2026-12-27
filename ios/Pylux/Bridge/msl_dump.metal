@@ -1,0 +1,567 @@
+#include <metal_stdlib>
+using namespace metal;
+kernel void px_dp_extract(texture2d<float, access::sample> src [[texture(0)]],
+                          texture2d<float, access::write> dst [[texture(1)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    uint w = dst.get_width(); uint h = dst.get_height();
+    if (gid.x >= w || gid.y >= h) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
+    float3 c = clamp(src.sample(s, uv).rgb, 0.0, 1.0);
+    float3 g = pow(c, float3(1.0 / 2.2));
+    dst.write(float4(g, 1.0), gid);
+}
+kernel void px_dp_warp(texture2d<float, access::sample> src [[texture(0)]],
+                       texture2d<float, access::sample> depth [[texture(1)]],
+                       texture2d<float, access::write> dst [[texture(2)]],
+                       constant float4 &p0 [[buffer(0)]],
+                       constant float4 &p1 [[buffer(1)]],
+                       constant float4 &p2 [[buffer(2)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    uint w = dst.get_width(); uint h = dst.get_height();
+    if (gid.x >= w || gid.y >= h) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
+    float d = clamp(depth.sample(s, uv).r, 0.0, 1.0);
+    if (p1.w > 0.5) {
+        float2 tx = float2(1.0 / 518.0, 1.0 / 392.0) * 2.5;
+        float da = depth.sample(s, clamp(uv + float2(-tx.x, -tx.y), float2(0.0), float2(1.0))).r;
+        float db = depth.sample(s, clamp(uv + float2(tx.x, -tx.y), float2(0.0), float2(1.0))).r;
+        float dc = depth.sample(s, clamp(uv + float2(-tx.x, tx.y), float2(0.0), float2(1.0))).r;
+        float dd = depth.sample(s, clamp(uv + float2(tx.x, tx.y), float2(0.0), float2(1.0))).r;
+        float lo = min(min(da, db), min(dc, dd));
+        float hi = max(max(da, db), max(dc, dd));
+        float rng = hi - lo;
+        if (rng > 0.04) { d = clamp((d - lo) / rng, 0.0, 1.0); }
+    }
+    d = pow(d, max(p1.x, 0.05));
+    float mask = 1.0;
+    if (p1.y > 0.5) {
+        float2 q = float2(uv.x, 1.0 - uv.y);
+        float mx = 1.0 - smoothstep(0.17, 0.25, q.x);
+        float my = 1.0 - smoothstep(0.20, 0.30, q.y);
+        mask = 1.0 - mx * my;
+    }
+    float dd = max(d - p1.z, 0.0);
+    float dband = max(p2.w, 0.0);
+    if (dband > 0.003) { float bu = clamp((d - p1.z) / dband, 0.0, 1.0); dd = (1.0 - p1.z) * bu * bu * (3.0 - 2.0 * bu); }
+    float2 spx = float2(p0.x * p0.z, -p0.y * p0.w) * dd * mask;
+    float zf = clamp(1.0 + (p2.x * p2.y + p2.z) * dd, 0.55, 1.9);
+    float2 uv2 = float2(0.5) + (uv - float2(0.5) - spx / float2(1920.0, 1080.0)) / zf;
+    uv2 = clamp(uv2, float2(0.0), float2(1.0));
+    float bleedTol = p1.w;
+    if (bleedTol > 0.0005) { float d2 = clamp(depth.sample(s, uv2).r, 0.0, 1.0); if (fabs(d2 - d) > bleedTol) { uv2 = uv; } }
+    float4 c = src.sample(s, uv2);
+    dst.write(c, gid);
+}
+kernel void px_dp_cine(texture2d<float, access::sample> src [[texture(0)]],
+                       texture2d<float, access::sample> depth [[texture(1)]],
+                       texture2d<float, access::write> dst [[texture(2)]],
+                       constant float4 &p0 [[buffer(0)]],
+                       constant float4 &p1 [[buffer(1)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    uint w = dst.get_width(); uint h = dst.get_height();
+    if (gid.x >= w || gid.y >= h) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
+    float4 c0 = src.sample(s, uv);
+    float d0 = clamp(depth.sample(s, uv).r, 0.0, 1.0);
+    float focusNear = p0.x; float focusRange = max(p0.y, 0.01); float maxBlur = p0.z; float hazeStr = p0.w;
+    float b = 1.0 - smoothstep(focusNear - focusRange, focusNear, d0);
+    float3 rgb;
+    if (b > 0.003 && maxBlur > 0.05) {
+        float radius = b * maxBlur;
+        float3 acc = c0.rgb; float wsum = 1.0;
+        const int NT = 16;
+        for (int i = 0; i < NT; ++i) {
+            float fi = (float(i) + 0.5) / float(NT);
+            float rr = sqrt(fi) * radius;
+            float ang = float(i) * 2.39996323;
+            float2 off = float2(cos(ang), sin(ang)) * rr / float2(1920.0, 1080.0);
+            float2 uv2 = clamp(uv + off, float2(0.0), float2(1.0));
+            float dn = clamp(depth.sample(s, uv2).r, 0.0, 1.0);
+            float wn = clamp(1.0 - max(d0 - dn, 0.0) * 8.0, 0.05, 1.0);
+            float3 cn = src.sample(s, uv2).rgb;
+            acc += cn * wn; wsum += wn;
+        }
+        rgb = acc / wsum;
+    } else { rgb = c0.rgb; }
+    if (hazeStr > 0.0005) {
+        float hz = hazeStr * (1.0 - smoothstep(0.08, 0.45, d0));
+        float Y = dot(rgb, float3(0.2627, 0.6780, 0.0593));
+        rgb = mix(rgb, float3(Y) * p1.xyz, hz);
+    }
+    dst.write(float4(max(rgb, float3(0.0)), 1.0), gid);
+}
+kernel void px_dp_shade(texture2d<float, access::sample> src [[texture(0)]],
+                        texture2d<float, access::sample> depth [[texture(1)]],
+                        texture2d<float, access::write> dst [[texture(2)]],
+                        constant float4 &p0 [[buffer(0)]],
+                        constant float4 &p1 [[buffer(1)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    uint w = dst.get_width(); uint h = dst.get_height();
+    if (gid.x >= w || gid.y >= h) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
+    float4 c = src.sample(s, uv);
+    float d = clamp(depth.sample(s, uv).r, 0.0, 1.0);
+    float2 e = float2(1.6 / 518.0, 1.6 / 392.0);
+    float dx = depth.sample(s, clamp(uv + float2(e.x, 0.0), float2(0.0), float2(1.0))).r - depth.sample(s, clamp(uv - float2(e.x, 0.0), float2(0.0), float2(1.0))).r;
+    float dy = depth.sample(s, clamp(uv + float2(0.0, e.y), float2(0.0), float2(1.0))).r - depth.sample(s, clamp(uv - float2(0.0, e.y), float2(0.0), float2(1.0))).r;
+    float3 n = normalize(float3(-dx * p0.w, -dy * p0.w, 1.0));
+    float3 Ld = normalize(float3(p1.x, p1.y, p1.z));
+    float rel = clamp((dot(n, Ld) - Ld.z) / max(Ld.z, 1e-3), -1.0, 1.0);
+    float amt = clamp(p0.x, 0.0, 0.2);
+    float m = clamp(1.0 + amt * rel, 1.0 - amt, 1.0 + amt);
+    float3 rgb = c.rgb * m;
+    float bg = 1.0 - smoothstep(0.12, 0.55, d);
+    if (p0.y > 0.0001) { float Y = dot(rgb, float3(0.2627, 0.6780, 0.0593)); rgb = mix(rgb, float3(Y), clamp(p0.y, 0.0, 0.3) * bg); }
+    if (p0.z > 0.0001) { float k = clamp(p0.z, 0.0, 3.0); rgb *= mix(float3(1.0), float3(1.0 - 0.02 * k, 1.0 - 0.005 * k, 1.0 + 0.02 * k), bg); }
+    dst.write(float4(max(rgb, float3(0.0)), 1.0), gid);
+}
+kernel void px_dp_stereo(texture2d<float, access::sample> src [[texture(0)]],
+                         texture2d<float, access::sample> depth [[texture(1)]],
+                         texture2d<float, access::write> dst [[texture(2)]],
+                         constant float4 &p0 [[buffer(0)]],
+                         constant float4 &p1 [[buffer(1)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+    uint w = dst.get_width(); uint h = dst.get_height();
+    if (gid.x >= w || gid.y >= h) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
+    float d = clamp(depth.sample(s, uv).r, 0.0, 1.0);
+    float mask = 1.0;
+    if (p1.x > 0.5) {
+        float2 q = float2(uv.x, 1.0 - uv.y);
+        float mx = 1.0 - smoothstep(0.17, 0.25, q.x);
+        float my = 1.0 - smoothstep(0.20, 0.30, q.y);
+        mask = 1.0 - mx * my;
+    }
+    float dd = max(d - p0.y, 0.0) * mask;
+    float disp = p0.x * dd / float(w);
+    float4 Lc = src.sample(s, clamp(uv - float2(disp, 0.0), float2(0.0), float2(1.0)));
+    float4 Rc = src.sample(s, clamp(uv + float2(disp, 0.0), float2(0.0), float2(1.0)));
+    dst.write(float4(Lc.r, Rc.g, Rc.b, 1.0), gid);
+}
+kernel void px_dp_edgefx(texture2d<float, access::sample> src [[texture(0)]],
+                         texture2d<float, access::sample> depth [[texture(1)]],
+                         texture2d<float, access::write> dst [[texture(2)]],
+                         constant float4 &p0 [[buffer(0)]],
+                         constant float4 &p1 [[buffer(1)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+    uint w = dst.get_width(); uint h = dst.get_height();
+    if (gid.x >= w || gid.y >= h) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
+    float4 c = src.sample(s, uv);
+    float d = clamp(depth.sample(s, uv).r, 0.0, 1.0);
+    float2 rp = float2(p0.w / float(w), p0.w / float(h));
+    float halo = 0.0;
+    float2 dirs[8] = { float2(1.0, 0.0), float2(-1.0, 0.0), float2(0.0, 1.0), float2(0.0, -1.0), float2(0.7071, 0.7071), float2(-0.7071, 0.7071), float2(0.7071, -0.7071), float2(-0.7071, -0.7071) };
+    for (int i = 0; i < 8; ++i) {
+        float dn = clamp(depth.sample(s, clamp(uv + dirs[i] * rp, float2(0.0), float2(1.0))).r, 0.0, 1.0);
+        halo = max(halo, dn - d);
+    }
+    float thr = max(p0.z, 0.02);
+    float shadow = smoothstep(thr, thr * 2.2, halo) * p0.x;
+    float rim = 0.0;
+    float2 Ld = float2(p1.x, p1.y); float ll = length(Ld);
+    if (ll > 0.001) {
+        float dnL = clamp(depth.sample(s, clamp(uv + (Ld / ll) * rp, float2(0.0), float2(1.0))).r, 0.0, 1.0);
+        rim = smoothstep(thr, thr * 2.0, d - dnL) * p0.y;
+    }
+    if (p1.z > 0.5) {
+        float2 q = float2(uv.x, 1.0 - uv.y);
+        float mx = 1.0 - smoothstep(0.17, 0.25, q.x);
+        float my = 1.0 - smoothstep(0.20, 0.30, q.y);
+        float mm = mx * my; shadow *= (1.0 - mm); rim *= (1.0 - mm);
+    }
+    float3 rgb = c.rgb;
+    rgb *= (1.0 - shadow);
+    rgb *= (1.0 + rim);
+    dst.write(float4(max(rgb, float3(0.0)), 1.0), gid);
+}
+inline float pxGuideD(texture2d<float, access::sample> dLow, texture2d<float, access::sample> coeff, texture2d<float, access::sample> guide, float2 uv, float pw, float gOn) {
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float d = dLow.sample(s, uv).r;
+    if (!isfinite(d)) return -1.0;
+    d = clamp(d, 0.0, 1.0);
+    if (gOn > 0.5) {
+        float2 ab = coeff.sample(s, uv).rg;
+        float3 c = guide.sample(s, uv).rgb;
+        float Yl = dot(c, float3(0.2126, 0.7152, 0.0722));
+        float Yn = clamp(Yl / max(pw, 0.01), 0.0, 16.0);
+        if (!isfinite(Yn)) Yn = 0.0;
+        float Y8 = log2(1.0 + Yn) / log2(17.0);
+        float q = ab.x * Y8 + ab.y;
+        if (isfinite(q)) d = clamp(q, 0.0, 1.0);
+    }
+    return d;
+}
+kernel void px_dp_immersion(texture2d<float, access::sample> src [[texture(0)]],
+                            texture2d<float, access::sample> depth [[texture(1)]],
+                            texture2d<float, access::write> dst [[texture(2)]],
+                            texture2d<float, access::sample> coeff [[texture(3)]],
+                            texture2d<float, access::sample> guide [[texture(4)]],
+                            texture2d<float, access::sample> black [[texture(5)]],
+                            constant float4 &p0 [[buffer(0)]],
+                            constant float4 &p1 [[buffer(1)]],
+                            constant float4 &p2 [[buffer(2)]],
+                            constant float4 &p3 [[buffer(3)]],
+                            constant float4 *hudRects [[buffer(4)]],
+                            constant float4 &p5 [[buffer(5)]],
+                            uint2 gid [[thread_position_in_grid]]) {
+    uint w = dst.get_width(); uint h = dst.get_height();
+    if (gid.x >= w || gid.y >= h) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
+    float4 c0 = src.sample(s, uv);
+    int hm = int(p5.x + 0.5);
+    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(c0, gid); return; } } }
+    if (black.sample(s, float2(0.5, 0.5)).r > 0.5) { dst.write(c0, gid); return; }
+    float gOn = p3.x; float pw = max(p3.y, 0.01); float flatK = clamp(p3.z, 0.0, 1.0);
+    float d = pxGuideD(depth, coeff, guide, uv, pw, gOn);
+    if (d < 0.0) { dst.write(c0, gid); return; }
+    float pivot = clamp(p0.x, 0.05, 0.90);
+    float gam = max(p0.y, 0.05);
+    float maxS = clamp(p0.z, 1.0, 1.25);
+    float K = maxS - 1.0;
+    float q = clamp((d - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);
+    float z = pow(max(q, 0.0), gam);
+    float2 tx = float2(1.0 / 518.0, 1.0 / 392.0);
+    float dxa = clamp(depth.sample(s, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+    float dxb = clamp(depth.sample(s, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+    float dya = clamp(depth.sample(s, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+    float dyb = clamp(depth.sample(s, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+    float edge = max(fabs(dxa - dxb), fabs(dya - dyb));
+    float thr = max(p0.w, 0.005);
+    float edgeConf = 1.0 - smoothstep(thr, thr * 2.0, edge);
+    float conf = mix(1.0, edgeConf, clamp(p1.x, 0.0, 1.0));
+    float mg = clamp(p1.y, 0.0, 1.0) * flatK;
+    float scale = clamp(1.0 + K * z * conf * mg, 1.0, maxS);
+    float2 center = float2(clamp(p1.z, 0.0, 1.0), clamp(p1.w, 0.0, 1.0));
+    float2 radial = uv - center;
+    float2 srcUV = center + radial / scale;
+    if (srcUV.x < 0.0 || srcUV.x > 1.0 || srcUV.y < 0.0 || srcUV.y > 1.0) { dst.write(c0, gid); return; }
+    float d2 = pxGuideD(depth, coeff, guide, srcUV, pw, gOn);
+    if (d2 < 0.0) { dst.write(c0, gid); return; }
+    float q2 = clamp((d2 - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);
+    float scale2 = clamp(1.0 + K * pow(max(q2, 0.0), gam) * conf * mg, 1.0, maxS);
+    srcUV = center + radial / scale2;
+    if (srcUV.x < 0.0 || srcUV.x > 1.0 || srcUV.y < 0.0 || srcUV.y > 1.0) { dst.write(c0, gid); return; }
+    float4 c = src.sample(s, srcUV);
+    dst.write(c, gid);
+}
+kernel void px_dp_guide_ab(texture2d<float, access::sample> depth [[texture(0)]],
+                           texture2d<float, access::sample> guide [[texture(1)]],
+                           texture2d<float, access::write> coeff [[texture(2)]],
+                           constant float4 &p0 [[buffer(0)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 259 || gid.y >= 196) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(259.0, 196.0);
+    int R = int(clamp(p0.y, 1.0, 3.0));
+    float eps = max(p0.x, 0.00001);
+    float mY = 0.0; float mD = 0.0; float mYY = 0.0; float mYD = 0.0; int n = 0;
+    float2 t = float2(1.0 / 259.0, 1.0 / 196.0);
+    for (int dy = -R; dy <= R; ++dy) {
+        for (int dx = -R; dx <= R; ++dx) {
+            float2 u2 = clamp(uv + float2(float(dx), float(dy)) * t, float2(0.0), float2(1.0));
+            float d = clamp(depth.sample(s, u2).r, 0.0, 1.0);
+            float3 c = guide.sample(s, u2).rgb;
+            float Yl = dot(c, float3(0.2126, 0.7152, 0.0722));
+            float Yn = clamp(Yl / max(p0.z, 0.01), 0.0, 16.0);
+            if (!isfinite(Yn)) Yn = 0.0;
+            float Y = log2(1.0 + Yn) / log2(17.0);
+            mY += Y; mD += d; mYY += Y * Y; mYD += Y * d; n += 1;
+        }
+    }
+    float inv = 1.0 / float(n);
+    float meanY = mY * inv; float meanD = mD * inv;
+    float varY = max(mYY * inv - meanY * meanY, 0.0);
+    float covYD = mYD * inv - meanY * meanD;
+    float a = covYD / (varY + eps);
+    float b = meanD - a * meanY;
+    coeff.write(float4(a, b, 0.0, 0.0), gid);
+}
+kernel void px_dp_guide_apply(texture2d<float, access::sample> guide [[texture(0)]],
+                              texture2d<float, access::sample> coeff [[texture(1)]],
+                              texture2d<float, access::write> dst [[texture(2)]],
+                              constant float4 &p0 [[buffer(0)]],
+                              uint2 gid [[thread_position_in_grid]]) {
+    uint w = dst.get_width(); uint h = dst.get_height();
+    if (gid.x >= w || gid.y >= h) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
+    float2 ab = coeff.sample(s, uv).rg;
+    float3 c = guide.sample(s, uv).rgb;
+    float Y = dot(c, float3(0.2627, 0.6780, 0.0593));
+    float q = clamp(ab.x * Y + ab.y, 0.0, 1.0);
+    dst.write(float4(q, 0.0, 0.0, 1.0), gid);
+}
+inline float pxBlockSAD(texture2d<float, access::read> cur, texture2d<float, access::read> prev, int2 origin, int2 off) {
+    float sum = 0.0; int cnt = 0;
+    for (int y = 0; y < 8; y += 2) { for (int x = 0; x < 8; x += 2) {
+        int2 p = origin + int2(x, y); int2 q = p + off;
+        if (p.x < 0 || p.y < 0 || p.x >= 259 || p.y >= 196) continue;
+        if (q.x < 0 || q.y < 0 || q.x >= 259 || q.y >= 196) continue;
+        sum += fabs(cur.read(uint2(p)).r - prev.read(uint2(q)).r); cnt += 1;
+    } }
+    if (cnt < 8) return 10.0;
+    return sum / float(cnt);
+}
+kernel void px_dp_luma(texture2d<float, access::sample> src [[texture(0)]],
+                       texture2d<float, access::write> dst [[texture(1)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 259 || gid.y >= 196) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(259.0, 196.0);
+    float3 c = src.sample(s, uv).rgb;
+    float Yl = dot(c, float3(0.2126, 0.7152, 0.0722));
+    float Yn = clamp(Yl, 0.0, 16.0);
+    if (!isfinite(Yn)) Yn = 0.0;
+    float Y8 = log2(1.0 + Yn) / log2(17.0);
+    dst.write(float4(Y8, 0.0, 0.0, 1.0), gid);
+}
+kernel void px_dp_blockmatch(texture2d<float, access::read> cur [[texture(0)]],
+                             texture2d<float, access::read> prev [[texture(1)]],
+                             texture2d<float, access::write> flow [[texture(2)]],
+                             texture2d<float, access::write> conf [[texture(3)]],
+                             texture2d<float, access::write> sadT [[texture(4)]],
+                             uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 33 || gid.y >= 25) return;
+    int2 origin = int2(gid) * 8;
+    float sads[33]; int2 offs[33]; int n = 0;
+    for (int oy = -4; oy <= 4; oy += 2) { for (int ox = -4; ox <= 4; ox += 2) {
+        int2 off = int2(ox, oy); offs[n] = off; sads[n] = pxBlockSAD(cur, prev, origin, off); n += 1;
+    } }
+    int bi = 0; for (int i = 1; i < n; ++i) { if (sads[i] < sads[bi]) bi = i; }
+    int2 coarseBest = offs[bi];
+    for (int oy = -1; oy <= 1; ++oy) { for (int ox = -1; ox <= 1; ++ox) {
+        if (ox == 0 && oy == 0) continue;
+        int2 off = coarseBest + int2(ox, oy); offs[n] = off; sads[n] = pxBlockSAD(cur, prev, origin, off); n += 1;
+    } }
+    bi = 0; for (int i = 1; i < n; ++i) { if (sads[i] < sads[bi]) bi = i; }
+    int2 bOff = offs[bi]; float s1 = sads[bi]; float s2 = 10.0;
+    for (int i = 0; i < n; ++i) { int2 dd = offs[i] - bOff; if (max(abs(dd.x), abs(dd.y)) > 1 && sads[i] < s2) s2 = sads[i]; }
+    flow.write(float4(float(bOff.x), float(bOff.y), 0.0, 0.0), gid);
+    float cf = clamp((s2 - s1) / max(s2, 0.001), 0.0, 1.0) * exp(-s1 / 0.06);
+    conf.write(float4(cf, 0.0, 0.0, 0.0), gid);
+    sadT.write(float4(s1, 0.0, 0.0, 0.0), gid);
+}
+kernel void px_dp_temporal(texture2d<float, access::sample> aiDepth [[texture(0)]],
+                           texture2d<float, access::sample> histDepth [[texture(1)]],
+                           texture2d<float, access::sample> flowTex [[texture(2)]],
+                           texture2d<float, access::sample> confTex [[texture(3)]],
+                           texture2d<float, access::sample> lumaCur [[texture(4)]],
+                           texture2d<float, access::sample> lumaPrev [[texture(5)]],
+                           texture2d<float, access::sample> cutTex [[texture(6)]],
+                           texture2d<float, access::write> dst [[texture(7)]],
+                           constant float4 &p0 [[buffer(0)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 518 || gid.y >= 392) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(518.0, 392.0);
+    float ai = clamp(aiDepth.sample(s, uv).r, 0.0, 1.0);
+    float2 f259 = flowTex.sample(s, uv).rg;
+    float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);
+    float cut = cutTex.sample(s, float2(0.5, 0.5)).r;
+    float2 uv2 = uv + (f259 * 2.0) / float2(518.0, 392.0);
+    float h = ai; float wHist = 0.0;
+    if (uv2.x >= 0.0 && uv2.x <= 1.0 && uv2.y >= 0.0 && uv2.y <= 1.0) {
+        h = clamp(histDepth.sample(s, uv2).r, 0.0, 1.0);
+        float2 luv2 = clamp(uv + f259 / float2(259.0, 196.0), float2(0.0), float2(1.0));
+        float yc = lumaCur.sample(s, uv).r;
+        float yp = lumaPrev.sample(s, luv2).r;
+        float photo = exp(-fabs(yc - yp) / 0.06);
+        wHist = clamp(p0.x, 0.0, 0.9) * cf * photo * clamp(p0.y, 0.0, 1.0);
+        if (cut > 0.5) wHist = 0.0;
+    }
+    float res = mix(ai, h, wHist);
+    dst.write(float4(clamp(res, 0.0, 1.0), 0.0, 0.0, 1.0), gid);
+}
+inline float pxSmoothLayer(float d, float a, float b, float m) {
+    float rise = smoothstep(a, a + m, d);
+    float fall = 1.0 - smoothstep(b - m, b, d);
+    return rise * fall;
+}
+inline float pxDepthScale(float d, float farS, float midS, float nearS) {
+    float r0 = pxSmoothLayer(d, 0.00, 0.45, 0.12);
+    float r1 = pxSmoothLayer(d, 0.25, 0.75, 0.12);
+    float r2 = pxSmoothLayer(d, 0.55, 1.00, 0.12);
+    float sum = max(r0 + r1 + r2, 1e-5);
+    return (r0 * farS + r1 * midS + r2 * nearS) / sum;
+}
+kernel void px_dp_layers(texture2d<float, access::sample> src [[texture(0)]],
+                         texture2d<float, access::sample> depth [[texture(1)]],
+                         texture2d<float, access::write> dst [[texture(2)]],
+                         texture2d<float, access::sample> coeff [[texture(3)]],
+                         texture2d<float, access::sample> guide [[texture(4)]],
+                         texture2d<float, access::sample> black [[texture(5)]],
+                         texture2d<float, access::read> anchor [[texture(6)]],
+                         constant float4 &p0 [[buffer(0)]],
+                         constant float4 &p1 [[buffer(1)]],
+                         constant float4 &p2 [[buffer(2)]],
+                         constant float4 &p3 [[buffer(3)]],
+                         constant float4 *hudRects [[buffer(4)]],
+                         constant float4 &p5 [[buffer(5)]],
+                         constant float4 &p6 [[buffer(6)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+    uint w = dst.get_width(); uint h = dst.get_height();
+    if (gid.x >= w || gid.y >= h) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
+    float4 c0 = src.sample(s, uv);
+    int hm = int(p5.x + 0.5);
+    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(c0, gid); return; } } }
+    if (black.sample(s, float2(0.5, 0.5)).r > 0.5) { dst.write(c0, gid); return; }
+    float gOn = p3.x; float pw = max(p3.y, 0.01); float flatK = clamp(p3.z, 0.0, 1.0);
+    float d = pxGuideD(depth, coeff, guide, uv, pw, gOn);
+    if (d < 0.0) { dst.write(c0, gid); return; }
+    float dg = pow(clamp(d, 0.0, 1.0), max(p2.y, 0.05));
+    float sc = pxDepthScale(dg, p0.x, p0.y, p0.z);
+    float2 tx = float2(2.0 / float(w), 2.0 / float(h));
+    float dxl = clamp(depth.sample(s, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+    float dxr = clamp(depth.sample(s, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+    float dyt = clamp(depth.sample(s, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+    float dyb = clamp(depth.sample(s, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+    float g = fabs(dxl - dxr) + fabs(dyt - dyb);
+    float thr = max(p1.z, 0.005);
+    float E = smoothstep(thr, thr * 2.0, g);
+    if (p6.x > 0.5) {
+        float2 ag = uv * float2(120.0, 68.0) - float2(0.5, 0.5);
+        int2 i0 = int2(floor(ag)); float2 fr = ag - float2(i0);
+        float sig = max(p6.y, 0.005); float sLo = p6.z; float sHi = max(p6.w, sLo + 0.001);
+        float wsum = 0.0; float sw = 0.0; float swr = 0.0;
+        for (int ay = 0; ay < 2; ++ay) { for (int ax = 0; ax < 2; ++ax) {
+            int2 idx = clamp(i0 + int2(ax, ay), int2(0), int2(119, 67));
+            float bw = (ax == 0 ? (1.0 - fr.x) : fr.x) * (ay == 0 ? (1.0 - fr.y) : fr.y);
+            float4 an = anchor.read(uint2(idx));
+            if (!isfinite(an.r) || !isfinite(an.g) || an.r < 0.0) continue;
+            float cA = 1.0 - smoothstep(sLo, sHi, an.g);
+            float ddf = an.r - d;
+            float compat = exp(-(ddf * ddf) / (2.0 * sig * sig));
+            float ww = bw * compat * cA;
+            float adg = pow(clamp(an.r, 0.0, 1.0), max(p2.y, 0.05));
+            float aScale = pxDepthScale(adg, p0.x, p0.y, p0.z);
+            sw += ww * aScale; swr += ww * an.g; wsum += ww;
+        } }
+        if (isfinite(wsum) && wsum > 0.02) {
+            float anchorScale = sw / wsum; float rA = swr / wsum;
+            float cAt = 1.0 - smoothstep(sLo, sHi, rA);
+            float trust = clamp((1.0 - E) * cAt, 0.0, 1.0);
+            sc = mix(sc, anchorScale, trust);
+        }
+    }
+    float C = 1.0 - clamp(p1.w, 0.0, 1.0) * E;
+    float fs = 1.0 + C * (sc - 1.0) * flatK;
+    float2 pivot = float2(clamp(p1.x, 0.0, 1.0), clamp(p1.y, 0.0, 1.0));
+    float2 sp = pivot + (uv - pivot) / max(fs, 0.5);
+    if (sp.x < 0.0 || sp.x > 1.0 || sp.y < 0.0 || sp.y > 1.0) { dst.write(c0, gid); return; }
+    float4 outc = src.sample(s, sp);
+    float amtC = clamp(p3.w, 0.0, 0.08);
+    if (amtC > 0.0005) {
+        float2 ct = float2(1.0 / 518.0, 1.0 / 392.0);
+        float dL = clamp(depth.sample(s, clamp(uv - float2(ct.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+        float dR = clamp(depth.sample(s, clamp(uv + float2(ct.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+        float dU = clamp(depth.sample(s, clamp(uv - float2(0.0, ct.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+        float dD = clamp(depth.sample(s, clamp(uv + float2(0.0, ct.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+        float dUL = clamp(depth.sample(s, clamp(uv - ct, float2(0.0), float2(1.0))).r, 0.0, 1.0);
+        float dUR = clamp(depth.sample(s, clamp(uv + float2(ct.x, -ct.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+        float dDL = clamp(depth.sample(s, clamp(uv + float2(-ct.x, ct.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+        float dDR = clamp(depth.sample(s, clamp(uv + ct, float2(0.0), float2(1.0))).r, 0.0, 1.0);
+        float dMaxN = max(max(max(dL, dR), max(dU, dD)), max(max(dUL, dUR), max(dDL, dDR)));
+        float halo = max(0.0, dMaxN - d);
+        float edgeS = smoothstep(0.08, 0.16, g);
+        float haloGate = smoothstep(0.04, 0.12, halo);
+        float shadow = min(0.08, amtC * haloGate * (1.0 - 0.5 * edgeS));
+        outc.rgb *= (1.0 - shadow);
+    }
+    dst.write(outc, gid);
+}
+kernel void px_dp_cut(texture2d<float, access::read> conf [[texture(0)]],
+                      texture2d<float, access::read> sadT [[texture(1)]],
+                      texture2d<float, access::write> cut [[texture(2)]],
+                      uint gid [[thread_position_in_grid]]) {
+    if (gid.x >= 1 || gid.y >= 1) return;
+    int valid = 0; float sumSad = 0.0; int n = 33 * 25;
+    for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {
+        float c = conf.read(uint2(x, y)).r; float s = sadT.read(uint2(x, y)).r;
+        if (c > 0.5 && s < 1.0) valid += 1;
+        sumSad += s;
+    } }
+    float frac = float(valid) / float(n); float meanSad = sumSad / float(n);
+    float isCut = (frac < 0.20 && meanSad > 0.12) ? 1.0 : 0.0;
+    cut.write(float4(isCut, 0.0, 0.0, 1.0), uint2(0, 0));
+}
+kernel void px_dp_luma_stats(texture2d<float, access::read> luma [[texture(0)]],
+                             texture2d<float, access::write> partial [[texture(1)]],
+                             uint gid [[thread_position_in_grid]]) {
+    if (gid.x >= 64) return;
+    int total = 259 * 196; int per = (total + 63) / 64;
+    int start = int(gid.x) * per; int endIdx = min(start + per, total);
+    float sum = 0.0;
+    for (int i = start; i < endIdx; ++i) { int x = i % 259; int y = i / 259; sum += luma.read(uint2(x, y)).r; }
+    partial.write(float4(sum, 0.0, 0.0, 0.0), uint2(gid.x, 0));
+}
+kernel void px_dp_black_update(texture2d<float, access::read> partial [[texture(0)]],
+                               texture2d<float, access::read> meanPrev [[texture(1)]],
+                               texture2d<float, access::write> meanCur [[texture(2)]],
+                               texture2d<float, access::write> blackOut [[texture(3)]],
+                               uint gid [[thread_position_in_grid]]) {
+    if (gid.x >= 1 || gid.y >= 1) return;
+    float sum = 0.0;
+    for (int i = 0; i < 64; ++i) sum += partial.read(uint2(i, 0)).r;
+    float mean = sum / float(259 * 196);
+    meanCur.write(float4(mean, 0.0, 0.0, 1.0), uint2(0, 0));
+    float prev = meanPrev.read(uint2(0, 0)).r;
+    float isBlack = (mean < 0.015 && prev < 0.015) ? 1.0 : 0.0;
+    blackOut.write(float4(isBlack, 0.0, 0.0, 1.0), uint2(0, 0));
+}
+kernel void px_dp_telemetry(texture2d<float, access::read> conf [[texture(0)]],
+                            texture2d<float, access::read> sadT [[texture(1)]],
+                            texture2d<float, access::sample> cutTex [[texture(2)]],
+                            texture2d<float, access::write> telem [[texture(3)]],
+                            uint gid [[thread_position_in_grid]]) {
+    if (gid.x >= 1 || gid.y >= 1) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float sumCf = 0.0; float sumSad = 0.0; int valid = 0; int n = 33 * 25;
+    for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {
+        float c = conf.read(uint2(x, y)).r; float sd = sadT.read(uint2(x, y)).r;
+        sumCf += c; sumSad += sd; if (c > 0.5 && sd < 1.0) valid += 1;
+    } }
+    float cut = cutTex.sample(s, float2(0.5, 0.5)).r;
+    telem.write(float4(sumCf / float(n), float(valid) / float(n), sumSad / float(n), cut > 0.5 ? 1.0 : 0.0), uint2(0, 0));
+}
+kernel void px_dp_build_anchors(texture2d<float, access::read> depthLow [[texture(0)]],
+                                texture2d<float, access::write> anchorT [[texture(1)]],
+                                uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 120 || gid.y >= 68) return;
+    float2 centerLow = (float2(gid) + 0.5) * float2(518.0 / 120.0, 392.0 / 68.0) - 0.5;
+    int2 center = int2(round(centerLow));
+    float values[25]; int cnt = 0;
+    for (int y = -2; y <= 2; ++y) { for (int x = -2; x <= 2; ++x) {
+        int2 p = center + int2(x, y);
+        if (p.x < 0 || p.y < 0 || p.x >= 518 || p.y >= 392) continue;
+        float dv = depthLow.read(uint2(p)).r;
+        if (isfinite(dv) && dv >= 0.0 && dv <= 1.0) { if (cnt < 25) { values[cnt] = dv; cnt += 1; } }
+    } }
+    if (cnt < 13) { anchorT.write(float4(-1.0, 1.0, 0.0, 1.0), gid); return; }
+    for (int i = 1; i < cnt; ++i) { float vv = values[i]; int j = i - 1; while (j >= 0 && values[j] > vv) { values[j + 1] = values[j]; j -= 1; } values[j + 1] = vv; }
+    float med = values[cnt / 2];
+    float p10 = values[int(floor(float(cnt - 1) * 0.10))];
+    float p90 = values[int(floor(float(cnt - 1) * 0.90))];
+    anchorT.write(float4(med, p90 - p10, 0.0, 1.0), gid);
+}
+kernel void px_dp_anchor_stats(texture2d<float, access::read> anchorT [[texture(0)]],
+                               texture2d<float, access::write> outT [[texture(1)]],
+                               uint gid [[thread_position_in_grid]]) {
+    if (gid.x >= 1 || gid.y >= 1) return;
+    float valid = 0.0; float sumSpread = 0.0;
+    for (int y = 0; y < 68; ++y) { for (int x = 0; x < 120; ++x) {
+        float4 an = anchorT.read(uint2(x, y));
+        if (isfinite(an.r) && an.r >= 0.0) { valid += 1.0; sumSpread += an.g; }
+    } }
+    float nA = float(120 * 68);
+    outT.write(float4(valid / nA, valid > 0.5 ? sumSpread / valid : 0.0, 0.0, 1.0), uint2(0, 0));
+}
