@@ -519,6 +519,50 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    srcUV = clamp(center + radial / scale2, float2(0.0), float2(1.0));\n"
     "    float4 c = src.sample(s, srcUV);\n"
     "    dst.write(c, gid);\n"
+    "}\n"
+    "kernel void px_dp_guide_ab(texture2d<float, access::sample> depth [[texture(0)]],\n"
+    "                           texture2d<float, access::sample> guide [[texture(1)]],\n"
+    "                           texture2d<float, access::write> coeff [[texture(2)]],\n"
+    "                           constant float4 &p0 [[buffer(0)]],\n"
+    "                           uint2 gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= 518 || gid.y >= 392) return;\n"
+    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    float2 uv = (float2(gid) + 0.5) / float2(518.0, 392.0);\n"
+    "    int R = int(clamp(p0.y, 1.0, 3.0));\n"
+    "    float eps = max(p0.x, 0.00001);\n"
+    "    float mY = 0.0; float mD = 0.0; float mYY = 0.0; float mYD = 0.0; int n = 0;\n"
+    "    float2 t = float2(1.0 / 518.0, 1.0 / 392.0);\n"
+    "    for (int dy = -R; dy <= R; ++dy) {\n"
+    "        for (int dx = -R; dx <= R; ++dx) {\n"
+    "            float2 u2 = clamp(uv + float2(float(dx), float(dy)) * t, float2(0.0), float2(1.0));\n"
+    "            float d = clamp(depth.sample(s, u2).r, 0.0, 1.0);\n"
+    "            float3 c = guide.sample(s, u2).rgb;\n"
+    "            float Y = dot(c, float3(0.2627, 0.6780, 0.0593));\n"
+    "            mY += Y; mD += d; mYY += Y * Y; mYD += Y * d; n += 1;\n"
+    "        }\n"
+    "    }\n"
+    "    float inv = 1.0 / float(n);\n"
+    "    float meanY = mY * inv; float meanD = mD * inv;\n"
+    "    float varY = max(mYY * inv - meanY * meanY, 0.0);\n"
+    "    float covYD = mYD * inv - meanY * meanD;\n"
+    "    float a = covYD / (varY + eps);\n"
+    "    float b = meanD - a * meanY;\n"
+    "    coeff.write(float4(a, b, 0.0, 0.0), gid);\n"
+    "}\n"
+    "kernel void px_dp_guide_apply(texture2d<float, access::sample> guide [[texture(0)]],\n"
+    "                              texture2d<float, access::sample> coeff [[texture(1)]],\n"
+    "                              texture2d<float, access::write> dst [[texture(2)]],\n"
+    "                              constant float4 &p0 [[buffer(0)]],\n"
+    "                              uint2 gid [[thread_position_in_grid]]) {\n"
+    "    uint w = dst.get_width(); uint h = dst.get_height();\n"
+    "    if (gid.x >= w || gid.y >= h) return;\n"
+    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
+    "    float2 ab = coeff.sample(s, uv).rg;\n"
+    "    float3 c = guide.sample(s, uv).rgb;\n"
+    "    float Y = dot(c, float3(0.2627, 0.6780, 0.0593));\n"
+    "    float q = clamp(ab.x * Y + ab.y, 0.0, 1.0);\n"
+    "    dst.write(float4(q, 0.0, 0.0, 1.0), gid);\n"
     "}\n";
 }
 static NSString *PXA64ShaderSource(void) {
@@ -2073,6 +2117,12 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"depthSmooth"] || [k isEqualToString:@"px.depthSmooth"]) { // IQ-020: Tiefen-Temporal-Glaettung 0..0.9 (Default 0.55)
             float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.9f) f = 0.9f;
             [ud2 setFloat:f forKey:@"px.depthSmooth"];
+        } else if ([k isEqualToString:@"depthGuide"] || [k isEqualToString:@"px.depthGuide"]) { // IQ-027: farbgefuehrte Tiefenrekonstruktion (Guided Filter, 518x392 -> 1920x1080), Default aus
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.depthGuide"];
+        } else if ([k isEqualToString:@"depthGuideEps"] || [k isEqualToString:@"px.depthGuideEps"]) { // Regularisierung (Default 0.003)
+            float f = [v floatValue]; if (f < 0.00005f) f = 0.00005f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.depthGuideEps"];
+        } else if ([k isEqualToString:@"depthGuideR"] || [k isEqualToString:@"px.depthGuideR"]) { // Fensterradius in Tiefentexeln 1..3 (Default 2)
+            float f = [v floatValue]; if (f < 1.0f) f = 1.0f; if (f > 3.0f) f = 3.0f; [ud2 setFloat:f forKey:@"px.depthGuideR"];
         } else if ([k isEqualToString:@"depthBand"] || [k isEqualToString:@"px.depthBand"]) { // IQ-026: starre Nah-Schicht: dd saturiert per smoothstep(pivot, pivot+band, d) -> Objekte verschieben sich starr statt Textur-Shear (0=alt linear, 0..0.5)
             float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.depthBand"];
         } else if ([k isEqualToString:@"depthBleed"] || [k isEqualToString:@"px.depthBleed"]) { // IQ-026: Bleed-Guard: Quellpixel mit Tiefensprung > Tol wird verworfen (kein Schlieren an Silhouetten), 0=aus, 0..0.25
@@ -5191,6 +5241,10 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _shadePipe; // IQ-021 Depth-Shade
     id<MTLComputePipelineState> _stereoPipe; // IQ-022 Stereo Anaglyph
     id<MTLComputePipelineState> _edgePipe; // IQ-024 Contact-Shadow + Rim-Light
+    id<MTLComputePipelineState> _guideABPipe; // IQ-027 Farbgefuehrte Tiefenrekonstruktion (Guided Filter)
+    id<MTLComputePipelineState> _guideApplyPipe;
+    id<MTLTexture> _dpGuideCoeff;
+    id<MTLTexture> _dpDepthTexHi;
     id<MTLComputePipelineState> _immPipe; // IQ-025 Depth-aware Radial Projection
     id<MTLTexture> _immOutTex;
     NSUInteger _immW, _immH;
@@ -5555,6 +5609,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _stereoPipe = [self pipeline:dpLib name:@"px_dp_stereo"];
             _edgePipe = [self pipeline:dpLib name:@"px_dp_edgefx"];
             _immPipe = [self pipeline:dpLib name:@"px_dp_immersion"];
+            _guideABPipe = [self pipeline:dpLib name:@"px_dp_guide_ab"];
+            _guideApplyPipe = [self pipeline:dpLib name:@"px_dp_guide_apply"];
         }
         if (!_dpExtractPipe || !_dpWarpPipe) {
             os_log_with_type(g_vdec_log, OS_LOG_TYPE_ERROR, "[DPar] Shader/Pipeline-Fehler: %{public}@", dpErr.localizedDescription ?: @"?");
@@ -5567,6 +5623,12 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         MTLTextureDescriptor *dpd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:PX_DP_W height:PX_DP_H mipmapped:NO];
         dpd.usage = MTLTextureUsageShaderRead; dpd.storageMode = MTLStorageModeShared;
         _dpDepthTex = [_device newTextureWithDescriptor:dpd];
+        MTLTextureDescriptor *gcd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:PX_DP_W height:PX_DP_H mipmapped:NO];
+        gcd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; gcd.storageMode = MTLStorageModePrivate;
+        _dpGuideCoeff = [_device newTextureWithDescriptor:gcd];
+        MTLTextureDescriptor *ghd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:1920 height:1080 mipmapped:NO];
+        ghd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; ghd.storageMode = MTLStorageModePrivate;
+        _dpDepthTexHi = [_device newTextureWithDescriptor:ghd];
         os_log(g_vdec_log, "[DPar] init extract=%d warp=%d cine=%d shade=%d depthTex=%d", _dpExtractPipe != nil, _dpWarpPipe != nil, _cinePipe != nil, _shadePipe != nil, _dpDepthTex != nil);
     }
     _ready = YES;
@@ -5621,6 +5683,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     _stereoOutTex = nil; _stereoW = 0; _stereoH = 0; // IQ-022: Stereo-Zieltextur
     _edgeOutTex = nil; _edgeW = 0; _edgeH = 0; // IQ-024: Edge-FX-Zieltextur
     _immOutTex = nil; _immW = 0; _immH = 0; // IQ-025: Immersion-Zieltextur
+    _dpDepthTexHi = nil; // IQ-027: gefuehrte Tiefe bei Reset neu erzeugen
     if (_frozen) { CVPixelBufferRelease(_frozen); _frozen = NULL; }
     _texClarity = nil;
     _texSmaaPreEdges = nil;
@@ -7036,6 +7099,28 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         memcpy(_immPrev, _dpDepthCopy, (size_t)n * 2);
                     }
                 }
+                // 2a00) IQ-027 Farbgefuehrte Tiefenrekonstruktion: Guided Filter (low-res Koeffizienten a,b -> hochaufloesende Tiefe 1920x1080), nur bei neuer Tiefe (15 Hz)
+                BOOL dpGuideOn = ([dpUD objectForKey:@"px.depthGuide"] ? [dpUD boolForKey:@"px.depthGuide"] : NO) && depthReady && _guideABPipe && _guideApplyPipe && _dpGuideCoeff && _dpDepthTexHi;
+                if (dpGuideOn && dpCopied) {
+                    float gEps = [dpUD objectForKey:@"px.depthGuideEps"] ? [dpUD floatForKey:@"px.depthGuideEps"] : 0.003f;
+                    float gR = [dpUD objectForKey:@"px.depthGuideR"] ? [dpUD floatForKey:@"px.depthGuideR"] : 2.0f;
+                    float gp0[4] = { gEps, gR, 0.0f, 0.0f };
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:_dpDepthTex atIndex:0];
+                    [enc setTexture:srcTex atIndex:1];
+                    [enc setTexture:_dpGuideCoeff atIndex:2];
+                    [enc setBytes:gp0 length:sizeof(gp0) atIndex:0];
+                    [self dispatch:enc pipe:_guideABPipe w:PX_DP_W h:PX_DP_H];
+                    [enc endEncoding];
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:srcTex atIndex:0];
+                    [enc setTexture:_dpGuideCoeff atIndex:1];
+                    [enc setTexture:_dpDepthTexHi atIndex:2];
+                    [enc setBytes:gp0 length:sizeof(gp0) atIndex:0];
+                    [self dispatch:enc pipe:_guideApplyPipe w:sw h:sh];
+                    [enc endEncoding];
+                }
+                id<MTLTexture> depthTex = (dpGuideOn && _dpDepthTexHi) ? _dpDepthTexHi : _dpDepthTex;
                 // 2a0) IQ-025 Depth-aware Radial Projection (Immersion): inverse Abbildung, kantenbewusste Konfidenz, HUD-Schutz, Motion-Cut
                 if (immCfg && depthReady && _immOutTex) {
                     float iPivot = [dpUD objectForKey:@"px.immersionPivot"] ? [dpUD floatForKey:@"px.immersionPivot"] : 0.35f;
@@ -7055,7 +7140,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float i2[4] = { iHud, 0.0f, 0.0f, 0.0f };
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:srcTex atIndex:0];
-                    [enc setTexture:_dpDepthTex atIndex:1];
+                    [enc setTexture:depthTex atIndex:1];
                     [enc setTexture:_immOutTex atIndex:2];
                     [enc setBytes:i0 length:sizeof(i0) atIndex:0];
                     [enc setBytes:i1 length:sizeof(i1) atIndex:1];
@@ -7076,7 +7161,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float sp1[4] = { -0.45f, -0.55f, 0.70f, 0.0f };
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:srcTex atIndex:0];
-                    [enc setTexture:_dpDepthTex atIndex:1];
+                    [enc setTexture:depthTex atIndex:1];
                     [enc setTexture:_shadeOutTex atIndex:2];
                     [enc setBytes:sp0 length:sizeof(sp0) atIndex:0];
                     [enc setBytes:sp1 length:sizeof(sp1) atIndex:1];
@@ -7095,7 +7180,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float cp1[4] = { 0.90f, 0.97f, 1.06f, 0.0f };
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:srcTex atIndex:0];
-                    [enc setTexture:_dpDepthTex atIndex:1];
+                    [enc setTexture:depthTex atIndex:1];
                     [enc setTexture:_cineOutTex atIndex:2];
                     [enc setBytes:cp0 length:sizeof(cp0) atIndex:0];
                     [enc setBytes:cp1 length:sizeof(cp1) atIndex:1];
@@ -7135,7 +7220,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float dpP2[4] = { dpDolly, (dpCfg ? fmaxf(-1.0f, fminf(1.0f, dpHZ)) : 0.0f), dpPop, fmaxf(0.0f, fminf(0.5f, dpBand)) };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcTex atIndex:0];
-                        [enc setTexture:_dpDepthTex atIndex:1];
+                        [enc setTexture:depthTex atIndex:1];
                         [enc setTexture:_dpOutTex atIndex:2];
                         [enc setBytes:dpP0 length:sizeof(dpP0) atIndex:0];
                         [enc setBytes:dpP1 length:sizeof(dpP1) atIndex:1];
@@ -7161,7 +7246,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float eP1[4] = { eLX, eLY, eHud, 0.0f };
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:srcTex atIndex:0];
-                    [enc setTexture:_dpDepthTex atIndex:1];
+                    [enc setTexture:depthTex atIndex:1];
                     [enc setTexture:_edgeOutTex atIndex:2];
                     [enc setBytes:eP0 length:sizeof(eP0) atIndex:0];
                     [enc setBytes:eP1 length:sizeof(eP1) atIndex:1];
@@ -7179,7 +7264,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float stP1[4] = { stHud, 0.0f, 0.0f, 0.0f };
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:srcTex atIndex:0];
-                    [enc setTexture:_dpDepthTex atIndex:1];
+                    [enc setTexture:depthTex atIndex:1];
                     [enc setTexture:_stereoOutTex atIndex:2];
                     [enc setBytes:stP0 length:sizeof(stP0) atIndex:0];
                     [enc setBytes:stP1 length:sizeof(stP1) atIndex:1];
