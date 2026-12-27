@@ -826,8 +826,7 @@ kernel void px_dp_bg_fill(texture2d<float, access::sample> srcOrig [[texture(0)]
     }
 }
 inline bool oldrDepthValid(float d) { return isfinite(d) && d >= 0.0 && d <= 1.0; }
-inline float oldrEAWDepth(texture2d<float, access::read> depthFull, texture2d<uint, access::read> layerID, float x, uint y, uint L, bool &ok) {
-    ok = false;
+inline float oldrEAWDepth(texture2d<float, access::read> depthFull, texture2d<uint, access::read> layerID, float x, uint y, uint L) {
     int x0 = int(floor(x)); float fx = x - float(x0); int x1 = x0 + 1;
     float sum = 0.0; float wsum = 0.0;
     if (x0 >= 0 && x0 <= 959) {
@@ -838,11 +837,11 @@ inline float oldrEAWDepth(texture2d<float, access::read> depthFull, texture2d<ui
         float d = depthFull.read(uint2(uint(x1), y)).r;
         if (oldrDepthValid(d) && layerID.read(uint2(uint(x1), y)).r == L) { float w = fx; sum += w * d; wsum += w; }
     }
-    if (wsum >= 0.25) { ok = true; return sum / wsum; }
+    if (wsum >= 0.25) return sum / wsum;
     int xn = clamp(int(floor(x + 0.5)), 0, 959);
     float dn = depthFull.read(uint2(uint(xn), y)).r;
-    if (oldrDepthValid(dn) && layerID.read(uint2(uint(xn), y)).r == L) { ok = true; return dn; }
-    return 0.0;
+    if (oldrDepthValid(dn) && layerID.read(uint2(uint(xn), y)).r == L) return dn;
+    return -1.0;
 }
 struct OLDRCand { bool valid; bool isBase; uint layer; float d; float x; float res; };
 kernel void px_dp_oldr_hist_clear(device atomic_uint *hist [[buffer(0)]], uint tid [[thread_position_in_grid]]) {
@@ -988,8 +987,8 @@ kernel void px_dp_oldr_reproj(texture2d<float, access::read> depthFull [[texture
         int xi = int(floor(x + 0.5)); if (xi > 959) xi = 959;
         if (layerID.read(uint2(uint(xi), py)).r != 1u) continue;
         if (conf.read(uint2(uint(xi), py)).r < 0.65) continue;
-        bool ok = false; float d = oldrEAWDepth(depthFull, layerID, x, py, 1u, ok);
-        if (!ok) continue;
+        float d = oldrEAWDepth(depthFull, layerID, x, py, 1u);
+        if (d < 0.0) continue;
         float D = fgMax * smoothstep(0.20, 0.90, d);
         float res = fabs(0.5 * float(k) - D);
         if (res > 0.25) continue;
@@ -1004,8 +1003,8 @@ kernel void px_dp_oldr_reproj(texture2d<float, access::read> depthFull [[texture
         int xi = int(floor(x + 0.5)); if (xi > 959) xi = 959;
         if (layerID.read(uint2(uint(xi), py)).r != 0u) continue;
         if (conf.read(uint2(uint(xi), py)).r < 0.65) continue;
-        bool ok = false; float d = oldrEAWDepth(depthFull, layerID, x, py, 0u, ok);
-        if (!ok) continue;
+        float d = oldrEAWDepth(depthFull, layerID, x, py, 0u);
+        if (d < 0.0) continue;
         float D = bgMax * smoothstep(0.20, 0.90, d);
         float res = fabs(0.25 * float(k) - D);
         if (res > 0.125) continue;
