@@ -1110,59 +1110,53 @@ kernel void px_dp_oldr_composite(texture2d<float, access::sample> srcOrig [[text
                                  constant float4 &hudMask [[buffer(1)]],
                                  constant float4 &cp [[buffer(2)]],
                                  uint2 gid [[thread_position_in_grid]]) {
-    if (gid.x >= 960u || gid.y >= 540u) return;
+    if (gid.x >= 1920u || gid.y >= 1080u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
-    int i = int(gid.x); int j = int(gid.y);
-    // 2x2-Ausgabe-Tiling: 3x3 gepackte Records decken alle 4 Ausgabepixel ab (Pixelzentren lx=i+-0.25, ly=j+-0.25)
-    ushort4 pv[3][3]; bool okv[3][3];
-    for (int dy = 0; dy < 3; ++dy) { for (int dx = 0; dx < 3; ++dx) {
-        int xi = i + dx - 1; int yi = j + dy - 1;
-        bool inb = (xi >= 0 && xi <= 959 && yi >= 0 && yi <= 539);
-        okv[dy][dx] = inb;
-        pv[dy][dx] = inb ? packed.read(uint2(uint(xi), uint(yi))) : ushort4(0, 0, 0, 0);
-    } }
-    ushort4 cRec = pv[1][1];
-    uint cMeta = uint(cRec.z); uint cStatus = cMeta & 7u; uint cLayer = (cMeta >> 3) & 3u; uint cConflict = (cMeta >> 5) & 1u;
-    bool stOK = (cStatus == 1u || cStatus == 2u || cStatus == 3u || cStatus == 5u);
-    int dbg = int(cp.x + 0.5);
+    float2 uv = (float2(gid) + 0.5) / float2(1920.0, 1080.0);
     int hm = int(hudMask.x + 0.5);
-    for (int oy = 0; oy < 2; ++oy) { for (int ox = 0; ox < 2; ++ox) {
-        uint2 og = uint2(uint(2 * i + ox), uint(2 * j + oy));
-        float2 uv = (float2(og) + 0.5) / float2(1920.0, 1080.0);
-        bool hudHit = false;
-        for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { hudHit = true; break; } } }
-        if (hudHit) { outT.write(srcOrig.sample(lin, uv, level(0.0)), og); continue; }
-        if (dbg > 0) {
-            float4 dcol = float4(0.0, 0.0, 0.0, 1.0);
-            if (dbg == 1) { dcol = (cLayer == 0u) ? float4(0.0, 0.2, 1.0, 1.0) : ((cLayer == 1u) ? float4(1.0, 0.1, 0.1, 1.0) : float4(0.5, 0.5, 0.5, 1.0)); }
-            else if (dbg == 2) { float c = conf.read(uint2(uint(i), uint(j))).r; dcol = float4(c, c, c, 1.0); }
-            else if (dbg == 3) { if (cStatus == 5u) dcol = float4(0.0, 1.0, 0.0, 1.0); else if (cStatus == 4u) dcol = float4(1.0, 0.0, 0.0, 1.0); else if (cStatus == 0u || cStatus == 6u) dcol = float4(0.0, 0.3, 1.0, 1.0); else if (cStatus == 3u) dcol = float4(0.2, 0.2, 0.2, 1.0); else dcol = float4(0.0, 0.0, 0.0, 1.0); }
-            else if (dbg == 4) { if (cConflict == 1u) dcol = float4(1.0, 0.0, 0.0, 1.0); else if (cStatus == 0u || cStatus == 6u) dcol = float4(1.0, 1.0, 1.0, 1.0); else dcol = float4(0.0, 0.0, 0.0, 1.0); }
-            outT.write(dcol, og); continue;
-        }
-        if (!stOK) { outT.write(srcOrig.sample(lin, uv, level(0.0)), og); continue; }
-        float lx = (float(og.x) + 0.5) * 0.5 - 0.5;
-        float ly = (float(og.y) + 0.5) * 0.5 - 0.5;
-        int x0 = int(floor(lx)); int y0 = int(floor(ly));
-        float fx = lx - float(x0); float fy = ly - float(y0);
-        // Nachbarn (x0+nx, y0+ny) liegen im 3x3-Fenster bei Index (nx+ox, ny+oy)
-        float sumW = 0.0; float sumUx = 0.0; float sumUy = 0.0;
-        for (int ny = 0; ny < 2; ++ny) { for (int nx = 0; nx < 2; ++nx) {
-            float w = (nx == 0 ? (1.0 - fx) : fx) * (ny == 0 ? (1.0 - fy) : fy);
-            if (w < 0.001) continue;
-            int idxY = ny + oy; int idxX = nx + ox;
-            if (!okv[idxY][idxX]) continue;
-            ushort4 rec = pv[idxY][idxX];
-            uint meta = uint(rec.z); uint stN = meta & 7u; uint layN = (meta >> 3) & 3u;
-            bool okN = (stN == 1u || stN == 2u || stN == 3u || stN == 5u);
-            if (!okN || layN != cLayer) continue;
-            sumW += w; sumUx += w * float(rec.x); sumUy += w * float(rec.y);
-        } }
-        float Ux; float Uy;
-        if (sumW >= 0.25) { Ux = sumUx / sumW; Uy = sumUy / sumW; }
-        else { Ux = float(cRec.x); Uy = float(cRec.y); }
-        float x1920 = Ux * (1919.0 / 65535.0); float y1080 = Uy * (1079.0 / 65535.0);
-        float2 suv = float2((x1920 + 0.5) / 1920.0, (y1080 + 0.5) / 1080.0);
-        outT.write(srcOrig.sample(lin, suv, level(0.0)), og);
+    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { outT.write(srcOrig.sample(lin, uv, level(0.0)), gid); return; } } }
+    float lx = (float(gid.x) + 0.5) * 0.5 - 0.5;
+    float ly = (float(gid.y) + 0.5) * 0.5 - 0.5;
+    int x0 = int(floor(lx)); int y0 = int(floor(ly));
+    float fx = lx - float(x0); float fy = ly - float(y0);
+    int cx = clamp(int(floor(lx + 0.5)), 0, 959); int cy = clamp(int(floor(ly + 0.5)), 0, 539);
+    ushort4 pv[4]; bool okv[4];
+    for (int j = 0; j < 2; ++j) { for (int i = 0; i < 2; ++i) {
+        int xi = x0 + i; int yi = y0 + j;
+        bool inb = (xi >= 0 && xi <= 959 && yi >= 0 && yi <= 539);
+        okv[j * 2 + i] = inb;
+        pv[j * 2 + i] = inb ? packed.read(uint2(uint(xi), uint(yi))) : ushort4(0, 0, 0, 0);
     } }
+    int ci = cx - x0; int cj = cy - y0;
+    if (ci < 0) ci = 0; if (ci > 1) ci = 1; if (cj < 0) cj = 0; if (cj > 1) cj = 1;
+    ushort4 cRec = pv[cj * 2 + ci];
+    uint cMeta = uint(cRec.z); uint cStatus = cMeta & 7u; uint cLayer = (cMeta >> 3) & 3u; uint cConflict = (cMeta >> 5) & 1u;
+    int dbg = int(cp.x + 0.5);
+    if (dbg > 0) {
+        float4 dcol = float4(0.0, 0.0, 0.0, 1.0);
+        if (dbg == 1) { dcol = (cLayer == 0u) ? float4(0.0, 0.2, 1.0, 1.0) : ((cLayer == 1u) ? float4(1.0, 0.1, 0.1, 1.0) : float4(0.5, 0.5, 0.5, 1.0)); }
+        else if (dbg == 2) { float c = conf.read(uint2(uint(cx), uint(cy))).r; dcol = float4(c, c, c, 1.0); }
+        else if (dbg == 3) { if (cStatus == 5u) dcol = float4(0.0, 1.0, 0.0, 1.0); else if (cStatus == 4u) dcol = float4(1.0, 0.0, 0.0, 1.0); else if (cStatus == 0u || cStatus == 6u) dcol = float4(0.0, 0.3, 1.0, 1.0); else if (cStatus == 3u) dcol = float4(0.2, 0.2, 0.2, 1.0); else dcol = float4(0.0, 0.0, 0.0, 1.0); }
+        else if (dbg == 4) { if (cConflict == 1u) dcol = float4(1.0, 0.0, 0.0, 1.0); else if (cStatus == 0u || cStatus == 6u) dcol = float4(1.0, 1.0, 1.0, 1.0); else dcol = float4(0.0, 0.0, 0.0, 1.0); }
+        outT.write(dcol, gid); return;
+    }
+    bool stOK = (cStatus == 1u || cStatus == 2u || cStatus == 3u || cStatus == 5u);
+    if (!stOK) { outT.write(srcOrig.sample(lin, uv, level(0.0)), gid); return; }
+    float sumW = 0.0; float sumUx = 0.0; float sumUy = 0.0;
+    for (int j = 0; j < 2; ++j) { for (int i = 0; i < 2; ++i) {
+        float w = (i == 0 ? (1.0 - fx) : fx) * (j == 0 ? (1.0 - fy) : fy);
+        if (w < 0.001) continue;
+        int idx = j * 2 + i;
+        if (!okv[idx]) continue;
+        uint meta = uint(pv[idx].z); uint stN = meta & 7u; uint layN = (meta >> 3) & 3u;
+        bool okN = (stN == 1u || stN == 2u || stN == 3u || stN == 5u);
+        if (!okN || layN != cLayer) continue;
+        sumW += w; sumUx += w * float(pv[idx].x); sumUy += w * float(pv[idx].y);
+    } }
+    float Ux; float Uy;
+    if (sumW >= 0.25) { Ux = sumUx / sumW; Uy = sumUy / sumW; }
+    else { Ux = float(cRec.x); Uy = float(cRec.y); }
+    float x1920 = Ux * (1919.0 / 65535.0); float y1080 = Uy * (1079.0 / 65535.0);
+    float2 suv = float2((x1920 + 0.5) / 1920.0, (y1080 + 0.5) / 1080.0);
+    outT.write(srcOrig.sample(lin, suv, level(0.0)), gid);
 }
