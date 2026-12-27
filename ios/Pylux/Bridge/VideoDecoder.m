@@ -593,6 +593,70 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    }\n"
     "    outP[0] = valid; outP[1] = shiftPx; outP[2] = panPx; outP[3] = relPx;\n"
     "}\n"
+    "kernel void px_dp_combined(texture2d<float, access::sample> src [[texture(0)]],\n"
+    "                            texture2d<float, access::sample> depth [[texture(1)]],\n"
+    "                            texture2d<float, access::write> dst [[texture(2)]],\n"
+    "                            texture2d<float, access::sample> coeff [[texture(3)]],\n"
+    "                            texture2d<float, access::sample> guide [[texture(4)]],\n"
+    "                            texture2d<float, access::sample> black [[texture(5)]],\n"
+    "                            constant float4 &p0 [[buffer(0)]],\n"
+    "                            constant float4 &p1 [[buffer(1)]],\n"
+    "                            constant float4 &p2 [[buffer(2)]],\n"
+    "                            constant float4 &p3 [[buffer(3)]],\n"
+    "                            constant float4 *hudRects [[buffer(4)]],\n"
+    "                            constant float4 &p5 [[buffer(5)]],\n"
+    "                            uint2 gid [[thread_position_in_grid]]) {\n"
+    "    uint w = dst.get_width(); uint h = dst.get_height();\n"
+    "    if (gid.x >= w || gid.y >= h) return;\n"
+    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
+    "    float4 c0 = src.sample(s, uv);\n"
+    "    int hm = int(p5.x + 0.5);\n"
+    "    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(c0, gid); return; } } }\n"
+    "    if (black.sample(s, float2(0.5, 0.5)).r > 0.5) { dst.write(c0, gid); return; }\n"
+    "    float gOn = p3.x; float pw = max(p3.y, 0.01); float flatK = clamp(p3.z, 0.0, 1.0); float meshShift = p3.w;\n"
+    "    float d = pxGuideD(depth, coeff, guide, uv, pw, gOn);\n"
+    "    if (d < 0.0) { dst.write(c0, gid); return; }\n"
+    "    // Immersion radial (wie px_dp_immersion)\n"
+    "    float pivot = clamp(p0.x, 0.05, 0.90); float gam = max(p0.y, 0.05); float maxS = clamp(p0.z, 1.0, 1.25); float K = maxS - 1.0;\n"
+    "    float q = clamp((d - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);\n"
+    "    float z = pow(max(q, 0.0), gam);\n"
+    "    float2 tx = float2(1.0 / 518.0, 1.0 / 392.0);\n"
+    "    float dxa = clamp(depth.sample(s, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float dxb = clamp(depth.sample(s, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float dya = clamp(depth.sample(s, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float dyb = clamp(depth.sample(s, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float edge = max(fabs(dxa - dxb), fabs(dya - dyb));\n"
+    "    float thr = max(p0.w, 0.005);\n"
+    "    float edgeConf = 1.0 - smoothstep(thr, thr * 2.0, edge);\n"
+    "    float conf = mix(1.0, edgeConf, clamp(p1.x, 0.0, 1.0));\n"
+    "    float mg = clamp(p1.y, 0.0, 1.0) * flatK;\n"
+    "    float scale = clamp(1.0 + K * z * conf * mg, 1.0, maxS);\n"
+    "    float2 center = float2(clamp(p1.z, 0.0, 1.0), clamp(p1.w, 0.0, 1.0));\n"
+    "    float2 radial = uv - center;\n"
+    "    float2 srcUV = center + radial / scale;\n"
+    "    if (srcUV.x < 0.0 || srcUV.x > 1.0 || srcUV.y < 0.0 || srcUV.y > 1.0) { dst.write(c0, gid); return; }\n"
+    "    float d2 = pxGuideD(depth, coeff, guide, srcUV, pw, gOn);\n"
+    "    if (d2 < 0.0) { dst.write(c0, gid); return; }\n"
+    "    float q2 = clamp((d2 - pivot) / max(1.0 - pivot, 0.05), 0.0, 1.0);\n"
+    "    float scale2 = clamp(1.0 + K * pow(max(q2, 0.0), gam) * conf * mg, 1.0, maxS);\n"
+    "    float2 immUV = center + radial / scale2;\n"
+    "    // Mesh-Horizontal-Disparity (inverse) + Depth-Edge-Guard an derselben Quelle (EIN Sample)\n"
+    "    float e2 = max(fabs(clamp(depth.sample(s, clamp(srcUV + float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0) - clamp(depth.sample(s, clamp(srcUV - float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0)),\n"
+    "                   fabs(clamp(depth.sample(s, clamp(srcUV + float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0) - clamp(depth.sample(s, clamp(srcUV - float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0)));\n"
+    "    float guard = 1.0 - smoothstep(thr, thr * 2.0, e2);\n"
+    "    float kR = max(p2.z, 1.01);\n"
+    "    float dcl = clamp(d2, 0.0, 1.0);\n"
+    "    float Z = 1.0 / (1.0 + dcl * (kR - 1.0));\n"
+    "    float disparity = clamp((1.0 / Z - 1.0) / (kR - 1.0), 0.0, 1.0);\n"
+    "    if (p2.w > 0.5) disparity = smoothstep(0.25, 0.90, dcl);\n"
+    "    disparity *= guard;\n"
+    "    float2 finalUV = immUV;\n"
+    "    finalUV.x = immUV.x + (meshShift * disparity) / 1920.0;\n"
+    "    finalUV = clamp(finalUV, float2(0.0), float2(1.0));\n"
+    "    float4 c = src.sample(s, finalUV);\n"
+    "    dst.write(c, gid);\n"
+    "}\n"
     "kernel void px_dp_immersion(texture2d<float, access::sample> src [[texture(0)]],\n"
     "                            texture2d<float, access::sample> depth [[texture(1)]],\n"
     "                            texture2d<float, access::write> dst [[texture(2)]],\n"
@@ -3239,6 +3303,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.2f) f = 0.2f; [ud2 setFloat:f forKey:@"px.headDead"];
         } else if ([k isEqualToString:@"headOut"] || [k isEqualToString:@"px.headOut"]) { // IQ-022: Ausgangs-Rampe in s (Default 0.16)
             float f = [v floatValue]; if (f < 0.02f) f = 0.02f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.headOut"];
+        } else if ([k isEqualToString:@"combined"] || [k isEqualToString:@"px.combined"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.combined"];
         } else if ([k isEqualToString:@"immersion"] || [k isEqualToString:@"px.immersion"]) { // IQ-025: Depth-aware Radial Projection (Immersion), Default aus
             [ud2 setBool:([v intValue] != 0) forKey:@"px.immersion"];
         } else if ([k isEqualToString:@"immersionPivot"] || [k isEqualToString:@"px.immersionPivot"]) { // 0.05..0.90 (Default 0.35)
@@ -6634,6 +6700,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     uint64_t _oldrTick;
     BOOL _oldrPrimed;
     id<MTLComputePipelineState> _immPipe; // IQ-025 Depth-aware Radial Projection
+    id<MTLComputePipelineState> _combPipe; // IQ-044 Shared Inverse Mapping
     id<MTLTexture> _immOutTex;
     NSUInteger _immW, _immH;
     MTLPixelFormat _immFmt;
@@ -6997,6 +7064,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _stereoPipe = [self pipeline:dpLib name:@"px_dp_stereo"];
             _edgePipe = [self pipeline:dpLib name:@"px_dp_edgefx"];
             _immPipe = [self pipeline:dpLib name:@"px_dp_immersion"];
+            _combPipe = [self pipeline:dpLib name:@"px_dp_combined"];
             _guideABPipe = [self pipeline:dpLib name:@"px_dp_guide_ab"];
             _guideApplyPipe = [self pipeline:dpLib name:@"px_dp_guide_apply"];
             _lumaPipe = [self pipeline:dpLib name:@"px_dp_luma"];
@@ -9200,7 +9268,37 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 id<MTLTexture> depthTex = depthLow;
                 // (IQ-041: HUD-Rects werden oben beim Depth-Block geparst)
                 // 2a0) IQ-025 Depth-aware Radial Projection (Immersion): inverse Abbildung, kantenbewusste Konfidenz, HUD-Schutz, Motion-Cut
-                if (immCfg && depthReady && _immOutTex) {
+                BOOL combinedOn = NO;
+                if (([dpUD objectForKey:@"px.combined"] ? [dpUD boolForKey:@"px.combined"] : NO) && depthReady && _combPipe && _immOutTex && _immPipe) {
+                    float cPivot = [dpUD objectForKey:@"px.immersionPivot"] ? [dpUD floatForKey:@"px.immersionPivot"] : 0.35f;
+                    float cGamma = [dpUD objectForKey:@"px.immersionGamma"] ? [dpUD floatForKey:@"px.immersionGamma"] : 0.65f;
+                    float cMaxS = [dpUD objectForKey:@"px.immersionMaxScale"] ? [dpUD floatForKey:@"px.immersionMaxScale"] : 1.018f;
+                    float cThr = [dpUD objectForKey:@"px.immersionEdgeThresh"] ? [dpUD floatForKey:@"px.immersionEdgeThresh"] : 0.08f;
+                    float cEdgeP = [dpUD objectForKey:@"px.immersionEdgeProtect"] ? [dpUD floatForKey:@"px.immersionEdgeProtect"] : 0.85f;
+                    float cCut = [dpUD objectForKey:@"px.immersionMotionCut"] ? [dpUD floatForKey:@"px.immersionMotionCut"] : 0.7f;
+                    float cCX = [dpUD objectForKey:@"px.immersionCX"] ? [dpUD floatForKey:@"px.immersionCX"] : 0.5f;
+                    float cCY = [dpUD objectForKey:@"px.immersionCY"] ? [dpUD floatForKey:@"px.immersionCY"] : 0.5f;
+                    float cHud = (([dpUD objectForKey:@"px.depthHudMask"] ? [dpUD boolForKey:@"px.depthHudMask"] : YES) && ([dpUD objectForKey:@"px.immersionHud"] ? [dpUD boolForKey:@"px.immersionHud"] : YES)) ? 1.0f : 0.0f;
+                    float cMad = (float)atomic_load(&g_immMotionM) / 1000.0f;
+                    float cCutN = fmaxf(0.0f, fminf(1.0f, (cMad - 0.03f) / 0.15f));
+                    float cMg = 1.0f - fmaxf(0.0f, fminf(1.0f, cCut)) * cCutN;
+                    float cMeshShift = [dpUD objectForKey:@"px.meshMaxShift"] ? [dpUD floatForKey:@"px.meshMaxShift"] : 5.0f;
+                    float cRatio = [dpUD objectForKey:@"px.meshRatio"] ? [dpUD floatForKey:@"px.meshRatio"] : 2.0f;
+                    int cDispMode = [dpUD objectForKey:@"px.meshDispMode"] ? (int)[dpUD integerForKey:@"px.meshDispMode"] : 0;
+                    if (!isfinite(cMeshShift)) cMeshShift = 5.0f; if (cMeshShift < 0.0f) cMeshShift = 0.0f; if (cMeshShift > 16.0f) cMeshShift = 16.0f;
+                    if (!isfinite(cRatio)) cRatio = 2.0f; if (cRatio < 1.1f) cRatio = 1.1f; if (cRatio > 4.0f) cRatio = 4.0f;
+                    float cp0[4] = { cPivot, cGamma, cMaxS, cThr };
+                    float cp1[4] = { cEdgeP, cMg, cCX, cCY };
+                    float cp2[4] = { cHud, 0.0f, cRatio, (cDispMode == 1) ? 1.0f : 0.0f };
+                    float cp3[4] = { guideOnF, 1.0f, flatK, cMeshShift };
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:srcOrig atIndex:0]; [enc setTexture:depthTex atIndex:1]; [enc setTexture:_immOutTex atIndex:2]; [enc setTexture:_dpGuideCoeff atIndex:3]; [enc setTexture:srcOrig atIndex:4]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:5];
+                    [enc setBytes:cp0 length:sizeof(cp0) atIndex:0]; [enc setBytes:cp1 length:sizeof(cp1) atIndex:1]; [enc setBytes:cp2 length:sizeof(cp2) atIndex:2]; [enc setBytes:cp3 length:sizeof(cp3) atIndex:3];
+                    [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:4]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:5];
+                    [self dispatch:enc pipe:_combPipe w:sw h:sh]; [enc endEncoding];
+                    srcTex = _immOutTex; combinedOn = YES; atomic_fetch_add(&g_immN, 1);
+                }
+                if (immCfg && depthReady && _immOutTex && !combinedOn) {
                     float iPivot = [dpUD objectForKey:@"px.immersionPivot"] ? [dpUD floatForKey:@"px.immersionPivot"] : 0.35f;
                     float iGamma = [dpUD objectForKey:@"px.immersionGamma"] ? [dpUD floatForKey:@"px.immersionGamma"] : 0.65f;
                     float iMaxS = [dpUD objectForKey:@"px.immersionMaxScale"] ? [dpUD floatForKey:@"px.immersionMaxScale"] : 1.018f;
@@ -9396,7 +9494,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 BOOL bgFillWanted = ([dpUD objectForKey:@"px.bgFill"] ? [dpUD boolForKey:@"px.bgFill"] : NO);
                 if (bgFillWanted && uiBypass) atomic_fetch_add(&g_fillSkipUIN, 1);
                 BOOL bgFillOn = bgFillWanted && meshCfg && !uiBypass && depthReady && _fillGuidePipe && _fillMaskPipe && _fillDilatePipe && _bgFillPipe && _depthFullTex && _validFullTex && _fillMaskRawTex && _fillMaskDilTex && _dpGuideCoeff && _meshOutTex;
-                if (!oldrCfg && meshCfg && depthReady && _meshOutTex && _meshDepthTex && sw == 1920 && sh == 1080 && !uiBypass) {
+                if (!combinedOn && !oldrCfg && meshCfg && depthReady && _meshOutTex && _meshDepthTex && sw == 1920 && sh == 1080 && !uiBypass) {
                     float meshShift = [dpUD objectForKey:@"px.meshMaxShift"] ? [dpUD floatForKey:@"px.meshMaxShift"] : 5.0f;
                     float meshCut = [dpUD objectForKey:@"px.meshCut"] ? [dpUD floatForKey:@"px.meshCut"] : 0.08f;
                     float meshRatio = [dpUD objectForKey:@"px.meshRatio"] ? [dpUD floatForKey:@"px.meshRatio"] : 2.0f;
