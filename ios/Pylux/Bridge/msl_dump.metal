@@ -827,7 +827,15 @@ kernel void px_dp_bg_fill(texture2d<float, access::sample> srcOrig [[texture(0)]
 }
 inline bool oldrDepthValid(float d) { return isfinite(d) && d >= 0.0 && d <= 1.0; }
 inline float oldrEAWDepth(texture2d<float, access::read> depthFull, texture2d<uint, access::read> layerID, float x, uint y, uint L) {
-    int x0 = int(floor(x)); float fx = x - float(x0); int x1 = x0 + 1;
+    float fl = floor(x); int x0 = int(fl); float fx = x - fl; int x1 = x0 + 1;
+    if (fx < 0.001 || fx > 0.999) {
+        int xn = (fx < 0.001) ? x0 : x1;
+        if (xn >= 0 && xn <= 959) {
+            float d = depthFull.read(uint2(uint(xn), y)).r;
+            if (oldrDepthValid(d) && layerID.read(uint2(uint(xn), y)).r == L) return d;
+        }
+        return -1.0;
+    }
     float sum = 0.0; float wsum = 0.0;
     if (x0 >= 0 && x0 <= 959) {
         float d = depthFull.read(uint2(uint(x0), y)).r;
@@ -921,8 +929,11 @@ kernel void px_dp_oldr_thresh(device atomic_uint *histIn [[buffer(0)]],
     }
     th[0] = newT; th[1] = q; th[2] = validRatio; th[3] = span; th[4] = (float)enabled; th[5] = (float)reason; th[6] = prevInit; th[7] = 0.0;
 }
-kernel void px_dp_oldr_tele_clear(device atomic_uint *c [[buffer(0)]], uint tid [[thread_position_in_grid]]) {
-    if (tid < 16u) atomic_store_explicit(&c[tid], 0u, memory_order_relaxed);
+kernel void px_dp_oldr_tele_clear(device atomic_uint *c [[buffer(0)]],
+                                   constant uint &mask [[buffer(1)]],
+                                   uint tid [[thread_position_in_grid]]) {
+    if (tid < 4u) { if ((mask & 1u) != 0u) atomic_store_explicit(&c[tid], 0u, memory_order_relaxed); }
+    else if (tid < 16u) { if ((mask & 2u) != 0u) atomic_store_explicit(&c[tid], 0u, memory_order_relaxed); }
 }
 kernel void px_dp_oldr_classify(texture2d<float, access::read> depthFull [[texture(0)]],
                                 texture2d<uint, access::write> layerID [[texture(1)]],
@@ -933,35 +944,45 @@ kernel void px_dp_oldr_classify(texture2d<float, access::read> depthFull [[textu
                                 constant float4 *hudRects [[buffer(2)]],
                                 constant float4 &hudMask [[buffer(3)]],
                                 constant float4 &p [[buffer(4)]],
-                                uint2 gid [[thread_position_in_grid]]) {
-    if (gid.x >= 960u || gid.y >= 540u) return;
-    float edge = 0.0; uint id = 2u; uint eg = 0u;
-    float enabled = th[4]; float t = th[0];
-    float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);
-    bool hud = false;
-    int hm = int(hudMask.x + 0.5);
-    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { hud = true; break; } } }
-    float d = depthFull.read(gid).r;
-    bool valid = isfinite(d) && d >= 0.0 && d <= 1.0 && !hud;
-    if (valid && enabled > 0.5) {
-        uint xm = gid.x > 0u ? gid.x - 1u : 0u; uint xp = gid.x < 959u ? gid.x + 1u : 959u;
-        uint ym = gid.y > 0u ? gid.y - 1u : 0u; uint yp = gid.y < 539u ? gid.y + 1u : 539u;
-        float dl = depthFull.read(uint2(xm, gid.y)).r; float dr = depthFull.read(uint2(xp, gid.y)).r;
-        float du = depthFull.read(uint2(gid.x, ym)).r; float dd = depthFull.read(uint2(gid.x, yp)).r;
-        if (!isfinite(dl) || dl < 0.0) dl = d; if (!isfinite(dr) || dr < 0.0) dr = d; if (!isfinite(du) || du < 0.0) du = d; if (!isfinite(dd) || dd < 0.0) dd = d;
-        float g = max(max(fabs(d - dl), fabs(d - dr)), max(fabs(d - du), fabs(d - dd)));
-        edge = 1.0 - smoothstep(p.y, p.z, g);
-        eg = g >= p.w ? 1u : 0u;
-        if (fabs(d - t) <= p.x) id = 2u; else if (eg == 1u) id = 2u; else if (d > t + p.x) id = 1u; else id = 0u;
+                                uint2 gid [[thread_position_in_grid]],
+                                uint ltid [[thread_index_in_threadgroup]]) {
+    threadgroup atomic_uint lc[4];
+    if (ltid < 4u) atomic_store_explicit(&lc[ltid], 0u, memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (gid.x < 960u && gid.y < 540u) {
+        float edge = 0.0; uint id = 2u; uint eg = 0u;
+        float enabled = th[4]; float t = th[0];
+        float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);
+        bool hud = false;
+        int hm = int(hudMask.x + 0.5);
+        for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { hud = true; break; } } }
+        float d = depthFull.read(gid).r;
+        bool valid = isfinite(d) && d >= 0.0 && d <= 1.0 && !hud;
+        if (valid && enabled > 0.5) {
+            uint xm = gid.x > 0u ? gid.x - 1u : 0u; uint xp = gid.x < 959u ? gid.x + 1u : 959u;
+            uint ym = gid.y > 0u ? gid.y - 1u : 0u; uint yp = gid.y < 539u ? gid.y + 1u : 539u;
+            float dl = depthFull.read(uint2(xm, gid.y)).r; float dr = depthFull.read(uint2(xp, gid.y)).r;
+            float du = depthFull.read(uint2(gid.x, ym)).r; float dd = depthFull.read(uint2(gid.x, yp)).r;
+            if (!isfinite(dl) || dl < 0.0) dl = d; if (!isfinite(dr) || dr < 0.0) dr = d; if (!isfinite(du) || du < 0.0) du = d; if (!isfinite(dd) || dd < 0.0) dd = d;
+            float g = max(max(fabs(d - dl), fabs(d - dr)), max(fabs(d - du), fabs(d - dd)));
+            edge = 1.0 - smoothstep(p.y, p.z, g);
+            eg = g >= p.w ? 1u : 0u;
+            if (fabs(d - t) <= p.x) id = 2u; else if (eg == 1u) id = 2u; else if (d > t + p.x) id = 1u; else id = 0u;
+        }
+        layerID.write(uint4(id, 0u, 0u, 1u), gid);
+        confidence.write(float4(valid ? edge : 0.0, 0.0, 0.0, 1.0), gid);
+        edgeGuard.write(uint4(eg, 0u, 0u, 1u), gid);
+        if (valid) {
+            atomic_fetch_add_explicit(&lc[0], 1u, memory_order_relaxed);
+            if (id == 1u) atomic_fetch_add_explicit(&lc[1], 1u, memory_order_relaxed);
+            else if (id == 0u) atomic_fetch_add_explicit(&lc[2], 1u, memory_order_relaxed);
+            if (eg == 1u) atomic_fetch_add_explicit(&lc[3], 1u, memory_order_relaxed);
+        }
     }
-    layerID.write(uint4(id, 0u, 0u, 1u), gid);
-    confidence.write(float4(valid ? edge : 0.0, 0.0, 0.0, 1.0), gid);
-    edgeGuard.write(uint4(eg, 0u, 0u, 1u), gid);
-    if (valid) {
-        atomic_fetch_add_explicit(&ctr[0], 1u, memory_order_relaxed);
-        if (id == 1u) atomic_fetch_add_explicit(&ctr[1], 1u, memory_order_relaxed);
-        else if (id == 0u) atomic_fetch_add_explicit(&ctr[2], 1u, memory_order_relaxed);
-        if (eg == 1u) atomic_fetch_add_explicit(&ctr[3], 1u, memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (ltid < 4u) {
+        uint v = atomic_load_explicit(&lc[ltid], memory_order_relaxed);
+        if (v > 0u) atomic_fetch_add_explicit(&ctr[ltid], v, memory_order_relaxed);
     }
 }
 kernel void px_dp_oldr_reproj(texture2d<float, access::read> depthFull [[texture(0)]],
@@ -979,7 +1000,7 @@ kernel void px_dp_oldr_reproj(texture2d<float, access::read> depthFull [[texture
     float S = fp.x; float sBg = fp.y; float sFg = fp.z; float tauZ = fp.w;
     float fgMax = sFg * S * 0.5; float bgMax = sBg * S * 0.5;
     OLDRCand cands[3]; int nc = 0;
-    // FG: diskrete Root-Suche k=0..5, Schritt 0.5 Texel
+    // FG: Screening mit Nearest-Depth, eaw nur fuer Gewinner-Kandidaten
     int fgBestK = -1; float fgBestRes = 1e9; float fgBestD = 0.0; float fgBestX = pf;
     for (int k = 0; k <= 5; ++k) {
         float x = pf + 0.5 * float(k);
@@ -987,15 +1008,20 @@ kernel void px_dp_oldr_reproj(texture2d<float, access::read> depthFull [[texture
         int xi = int(floor(x + 0.5)); if (xi > 959) xi = 959;
         if (layerID.read(uint2(uint(xi), py)).r != 1u) continue;
         if (conf.read(uint2(uint(xi), py)).r < 0.65) continue;
-        float d = oldrEAWDepth(depthFull, layerID, x, py, 1u);
-        if (d < 0.0) continue;
-        float D = fgMax * smoothstep(0.20, 0.90, d);
+        float dn = depthFull.read(uint2(uint(xi), py)).r;
+        if (!oldrDepthValid(dn)) continue;
+        float D = fgMax * smoothstep(0.20, 0.90, dn);
         float res = fabs(0.5 * float(k) - D);
         if (res > 0.25) continue;
-        if (res < fgBestRes - 1e-6 || (fabs(res - fgBestRes) <= 1e-6 && (fgBestK < 0 || k < fgBestK))) { fgBestRes = res; fgBestK = k; fgBestD = d; fgBestX = x; }
+        if (res < fgBestRes - 1e-6 || (fabs(res - fgBestRes) <= 1e-6 && (fgBestK < 0 || k < fgBestK))) { fgBestRes = res; fgBestK = k; fgBestD = dn; fgBestX = x; }
+    }
+    if (fgBestK >= 0) {
+        float de = oldrEAWDepth(depthFull, layerID, fgBestX, py, 1u);
+        if (de >= 0.0) { float D = fgMax * smoothstep(0.20, 0.90, de); if (fabs(fgBestX - pf - D) <= 0.25 + 1e-4) fgBestD = de; else fgBestK = -1; }
+        else fgBestK = -1;
     }
     if (fgBestK >= 0) { OLDRCand c; c.valid = true; c.isBase = false; c.layer = 1u; c.d = fgBestD; c.x = fgBestX; c.res = fgBestRes; cands[nc++] = c; }
-    // BG: zwei Punkte k=0..1, Schritt 0.25 Texel
+    // BG: zwei Punkte k=0..1 (0.25 Texel)
     int bgBestK = -1; float bgBestRes = 1e9; float bgBestD = 0.0; float bgBestX = pf;
     for (int k = 0; k <= 1; ++k) {
         float x = pf + 0.25 * float(k);
@@ -1003,12 +1029,17 @@ kernel void px_dp_oldr_reproj(texture2d<float, access::read> depthFull [[texture
         int xi = int(floor(x + 0.5)); if (xi > 959) xi = 959;
         if (layerID.read(uint2(uint(xi), py)).r != 0u) continue;
         if (conf.read(uint2(uint(xi), py)).r < 0.65) continue;
-        float d = oldrEAWDepth(depthFull, layerID, x, py, 0u);
-        if (d < 0.0) continue;
-        float D = bgMax * smoothstep(0.20, 0.90, d);
+        float dn = depthFull.read(uint2(uint(xi), py)).r;
+        if (!oldrDepthValid(dn)) continue;
+        float D = bgMax * smoothstep(0.20, 0.90, dn);
         float res = fabs(0.25 * float(k) - D);
         if (res > 0.125) continue;
-        if (res < bgBestRes - 1e-6 || (fabs(res - bgBestRes) <= 1e-6 && (bgBestK < 0 || k < bgBestK))) { bgBestRes = res; bgBestK = k; bgBestD = d; bgBestX = x; }
+        if (res < bgBestRes - 1e-6 || (fabs(res - bgBestRes) <= 1e-6 && (bgBestK < 0 || k < bgBestK))) { bgBestRes = res; bgBestK = k; bgBestD = dn; bgBestX = x; }
+    }
+    if (bgBestK >= 0) {
+        float de = oldrEAWDepth(depthFull, layerID, bgBestX, py, 0u);
+        if (de >= 0.0) { float D = bgMax * smoothstep(0.20, 0.90, de); if (fabs(bgBestX - pf - D) <= 0.125 + 1e-4) bgBestD = de; else bgBestK = -1; }
+        else bgBestK = -1;
     }
     if (bgBestK >= 0) { OLDRCand c; c.valid = true; c.isBase = false; c.layer = 0u; c.d = bgBestD; c.x = bgBestX; c.res = bgBestRes; cands[nc++] = c; }
     // BASE: nur echte BASE-Pixel
@@ -1017,7 +1048,6 @@ kernel void px_dp_oldr_reproj(texture2d<float, access::read> depthFull [[texture
     // Konflikt
     bool hasFg = (fgBestK >= 0); bool hasBg = (bgBestK >= 0);
     uint conflict = (hasFg && hasBg && fabs(fgBestD - bgBestD) > tauZ) ? 1u : 0u;
-    // Gewinner: groesstes d; Gleichstand innerhalb tauZ: BASE gewinnt; sonst kleineres Residuum; dann BG vor FG
     int bi = -1;
     for (int i = 0; i < nc; ++i) {
         if (bi < 0) { bi = i; continue; }
@@ -1082,41 +1112,37 @@ kernel void px_dp_oldr_composite(texture2d<float, access::sample> srcOrig [[text
     if (gid.x >= 1920u || gid.y >= 1080u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5) / float2(1920.0, 1080.0);
-    float4 orig = srcOrig.sample(lin, uv, level(0.0));
     int hm = int(hudMask.x + 0.5);
-    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { outT.write(orig, gid); return; } } }
+    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { outT.write(srcOrig.sample(lin, uv, level(0.0)), gid); return; } } }
     float lx = (float(gid.x) + 0.5) * 0.5 - 0.5;
     float ly = (float(gid.y) + 0.5) * 0.5 - 0.5;
     int cx = clamp(int(floor(lx + 0.5)), 0, 959); int cy = clamp(int(floor(ly + 0.5)), 0, 539);
     uint stC = statusT.read(uint2(uint(cx), uint(cy))).r;
     uint idC = layerID.read(uint2(uint(cx), uint(cy))).r;
-    uint cfC = conflictT.read(uint2(uint(cx), uint(cy))).r;
-    float confC = conf.read(uint2(uint(cx), uint(cy))).r;
     int dbg = int(cp.x + 0.5);
     if (dbg > 0) {
         float4 dcol = float4(0.0, 0.0, 0.0, 1.0);
         if (dbg == 1) { dcol = (idC == 0u) ? float4(0.0, 0.2, 1.0, 1.0) : ((idC == 1u) ? float4(1.0, 0.1, 0.1, 1.0) : float4(0.5, 0.5, 0.5, 1.0)); }
-        else if (dbg == 2) { dcol = float4(confC, confC, confC, 1.0); }
+        else if (dbg == 2) { float c = conf.read(uint2(uint(cx), uint(cy))).r; dcol = float4(c, c, c, 1.0); }
         else if (dbg == 3) { if (stC == 5u) dcol = float4(0.0, 1.0, 0.0, 1.0); else if (stC == 4u) dcol = float4(1.0, 0.0, 0.0, 1.0); else if (stC == 0u || stC == 6u) dcol = float4(0.0, 0.3, 1.0, 1.0); else if (stC == 3u) dcol = float4(0.2, 0.2, 0.2, 1.0); else dcol = float4(0.0, 0.0, 0.0, 1.0); }
-        else if (dbg == 4) { if (cfC == 1u) dcol = float4(1.0, 0.0, 0.0, 1.0); else if (stC == 0u || stC == 6u) dcol = float4(1.0, 1.0, 1.0, 1.0); else dcol = float4(0.0, 0.0, 0.0, 1.0); }
+        else if (dbg == 4) { uint cfc = conflictT.read(uint2(uint(cx), uint(cy))).r; if (cfc == 1u) dcol = float4(1.0, 0.0, 0.0, 1.0); else if (stC == 0u || stC == 6u) dcol = float4(1.0, 1.0, 1.0, 1.0); else dcol = float4(0.0, 0.0, 0.0, 1.0); }
         outT.write(dcol, gid); return;
     }
     bool stOK = (stC == 1u || stC == 2u || stC == 3u || stC == 5u);
-    if (!stOK) { outT.write(orig, gid); return; }
+    if (!stOK) { outT.write(srcOrig.sample(lin, uv, level(0.0)), gid); return; }
     int x0 = int(floor(lx)); int y0 = int(floor(ly));
     float fx = lx - float(x0); float fy = ly - float(y0);
-    int xs[2] = { x0, x0 + 1 }; int ys[2] = { y0, y0 + 1 };
-    float ws[2] = { 1.0 - fx, fx }; float wy[2] = { 1.0 - fy, fy };
+    float wx0 = 1.0 - fx; float wy0 = 1.0 - fy;
     float sumW = 0.0; float sumUx = 0.0; float sumUy = 0.0;
     for (int j = 0; j < 2; ++j) { for (int i = 0; i < 2; ++i) {
-        int xi = xs[i]; int yi = ys[j];
+        float w = (i == 0 ? wx0 : fx) * (j == 0 ? wy0 : fy);
+        if (w < 0.001) continue;
+        int xi = x0 + i; int yi = y0 + j;
         if (xi < 0 || xi > 959 || yi < 0 || yi > 539) continue;
         uint stN = statusT.read(uint2(uint(xi), uint(yi))).r;
-        uint idN = layerID.read(uint2(uint(xi), uint(yi))).r;
-        bool okN = (stN == 1u || stN == 2u || stN == 3u || stN == 5u);
-        if (!okN || idN != idC) continue;
+        if (!(stN == 1u || stN == 2u || stN == 3u || stN == 5u)) continue;
+        if (layerID.read(uint2(uint(xi), uint(yi))).r != idC) continue;
         uint4 uvn = sourceUV.read(uint2(uint(xi), uint(yi)));
-        float w = ws[i] * wy[j];
         sumW += w; sumUx += w * float(uvn.x); sumUy += w * float(uvn.y);
     } }
     float Ux; float Uy;
