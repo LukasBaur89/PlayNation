@@ -453,9 +453,11 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                 float2 uvBG = clamp(uv - float2(shBG / 1920.0, 0.0), float2(0.0), float2(1.0));
                 float dAtFG = clamp(depth.sample(s, uvFG).r, 0.0, 1.0);
                 float aFG = smoothstep(t0, t1, dAtFG);
+                if (aFG >= 0.9995) {
+                    outc = src.sample(s, uvFG); outc.a = 1.0;
+                } else {
                 float dAtBG = clamp(depth.sample(s, uvBG).r, 0.0, 1.0);
                 float aBG = smoothstep(t0, t1, dAtBG);
-                float4 cFG = src.sample(s, uvFG);
                 float4 cBG = c0;
                 bool needHole = (aBG >= 0.5);
                 bool fillOk = true;
@@ -483,11 +485,15 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                 }
                 if (needHole && !fillOk) {
                     outc = c0;
+                } else if (aFG <= 0.0005) {
+                    outc = cBG; outc.a = 1.0;
                 } else {
+                    float4 cFG = src.sample(s, uvFG);
                     outc = cFG * aFG + cBG * (1.0 - aFG);
                     outc.a = 1.0;
                 }
                 filled = hole && fillOk;
+                }
             }
         }
         dst.write(outc, gid);
