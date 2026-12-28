@@ -9761,9 +9761,11 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     }
                 }
                 // 2) Neueste Tiefe + Kopf-Offset holen; Tiefe nur bei neuer Generation hochladen
-                int32_t dpW = 0, dpH = 0, dpCopied = 0, dpTrk = 0; uint64_t dpGen = 0; float dpHX = 0.0f, dpHY = 0.0f;
+                static uint64_t sDpGenLast = 0; uint64_t dpGen = sDpGenLast;
+                int32_t dpW = 0, dpH = 0, dpCopied = 0, dpTrk = 0; float dpHX = 0.0f, dpHY = 0.0f;
                 float dpHZ = 0.0f; uint64_t dpJobID = 0;
                 int32_t dpHave = PXDepthParallaxCopyLatestV2(_dpDepthCopy, &dpW, &dpH, &dpGen, &dpCopied, &dpHX, &dpHY, &dpTrk, &dpHZ, &dpJobID); // IQ-031: jobID fuer Luma-Zuordnung
+                sDpGenLast = dpGen; // IQ-059 (6715): Generationswert persistieren, sonst ist dpCopied immer 1 (15Hz-Gating unwirksam)
                 BOOL depthReady = (_dpDepthTex && dpHave && dpW == PX_DP_W && dpH == PX_DP_H);
                 if (depthReady && dpCopied) {
                     [_dpDepthTex replaceRegion:MTLRegionMake2D(0, 0, PX_DP_W, PX_DP_H) mipmapLevel:0 withBytes:_dpDepthCopy bytesPerRow:PX_DP_W * 2];

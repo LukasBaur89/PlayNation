@@ -977,7 +977,7 @@ final class PXHeadTracker: NSObject, ARSessionDelegate {
         let fps = Float(fpsEma)
         let lost = Float(lostCount)
         let rec = Float(recenterCount)
-        let st: Float = validRef ? 2 : (runningL ? 1 : 0)
+        let st: Float = valid > 0.5 ? 2 : (runningL ? 1 : 0)
         lock.unlock()
         out[0] = x; out[1] = y; out[2] = z; out[3] = Float(ageMS); out[4] = fps; out[5] = lost; out[6] = rec; out[7] = valid; out[8] = st
     }
