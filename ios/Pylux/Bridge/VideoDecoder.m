@@ -946,6 +946,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    }\n"
     "}\n"
     "kernel void px_layer_stats(texture2d<float, access::read> depthRef [[texture(0)]],\n"
+    "                           device atomic_uint *histIn [[buffer(0)]],\n"
     "                           device float *st [[buffer(1)]],\n"
     "                           device atomic_uint *ctr [[buffer(2)]],\n"
     "                           uint tid [[thread_position_in_grid]]) {\n"

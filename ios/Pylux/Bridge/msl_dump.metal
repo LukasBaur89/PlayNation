@@ -533,6 +533,7 @@ kernel void px_layer_hist(texture2d<float, access::read> depthRef [[texture(0)]]
     }
 }
 kernel void px_layer_stats(texture2d<float, access::read> depthRef [[texture(0)]],
+                           device atomic_uint *histIn [[buffer(0)]],
                            device float *st [[buffer(1)]],
                            device atomic_uint *ctr [[buffer(2)]],
                            uint tid [[thread_position_in_grid]]) {
