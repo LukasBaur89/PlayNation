@@ -7570,6 +7570,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _meshVertPipe, _meshIdxPipe; // IQ-039 Depth-aware Mesh Reprojection (Prototyp)
     id<MTLComputePipelineState> _headVertPipe, _headIdxPipe; // IQ-056 Head3D
     id<MTLComputePipelineState> _ff3dSurfacePipe, _ff3dCompPipe; // IQ-057 FullFrame3D
+    BOOL _ff3dNormalValid; // IQ-057b
     id<MTLTexture> _ff3dNormalTex, _ff3dEdgeTex;
     id<MTLRenderPipelineState> _meshRenderPSO;
     id<MTLDepthStencilState> _meshDepthState;
@@ -10272,7 +10273,10 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         drd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; drd.storageMode = MTLStorageModePrivate;
                         _depthRefinedTex = [_device newTextureWithDescriptor:drd];
                     }
-                    if (_depthRefinedTex && _depthJbuPipe) {
+                    BOOL ff3dEarly = ([dpUD objectForKey:@"px.fullframe3d"] ? [dpUD boolForKey:@"px.fullframe3d"] : NO);
+                    if (!ff3dEarly) _ff3dNormalValid = NO;
+                    BOOL ffRunJbu = !(ff3dEarly && _ff3dNormalValid && !dpCopied);
+                    if (_depthRefinedTex && _depthJbuPipe && ffRunJbu) {
                         float jb[4] = { 0.06f, 0.12f, 1e-4f, 0.02f };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:depthTex atIndex:0]; [enc setTexture:srcOrig atIndex:1]; [enc setTexture:_depthRefinedTex atIndex:2];
@@ -10319,6 +10323,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             fed.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; fed.storageMode = MTLStorageModePrivate;
                             _ff3dEdgeTex = [_device newTextureWithDescriptor:fed];
                         }
+                        BOOL ffNewDepth = (dpCopied != 0) || !_ff3dNormalValid;
+                        if (ffNewDepth) {
                         enc = [cb computeCommandEncoder];
                         [enc setBuffer:_layerHistBuf offset:0 atIndex:0];
                         [self dispatch:enc pipe:_layerHistClearPipe w:64 h:1]; [enc endEncoding];
@@ -10335,8 +10341,13 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [enc setTexture:_ff3dNormalTex atIndex:2]; [enc setTexture:_ff3dEdgeTex atIndex:3];
                         [enc setBytes:fsp length:sizeof(fsp) atIndex:1];
                         [self dispatch:enc pipe:_ff3dSurfacePipe w:960 h:540]; [enc endEncoding];
+                        _ff3dNormalValid = YES;
+                        }
                         float lx = -0.35f, ly = 0.45f, lz = 0.82f; float ln = sqrtf(lx * lx + ly * ly + lz * lz); lx /= ln; ly /= ln; lz /= ln;
-                        float fcp[4] = { 0.24f, lx, ly, lz };
+                        static uint64_t sFf3dFrame = 0; static uint64_t sFf3dDepthFrame = 0;
+                        sFf3dFrame++; if (ffNewDepth) sFf3dDepthFrame = sFf3dFrame;
+                        float ffStrength = ((sFf3dFrame - sFf3dDepthFrame) > 2) ? 0.0f : 0.24f;
+                        float fcp[4] = { ffStrength, lx, ly, lz };
                         float fcq[4] = { 0.88f, 1.12f, 0.0f, 0.0f };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_ff3dNormalTex atIndex:1]; [enc setTexture:_ff3dEdgeTex atIndex:2]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:3]; [enc setTexture:_immOutTex atIndex:4];
