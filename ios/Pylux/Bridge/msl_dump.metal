@@ -577,6 +577,7 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                           constant float4 &p2 [[buffer(3)]],
                           device float *stats [[buffer(4)]],
                           device atomic_uint *ctr [[buffer(5)]],
+                          constant float4 &p3 [[buffer(6)]],
                           uint2 gid [[thread_position_in_grid]],
                           uint tid [[thread_index_in_threadgroup]]) {
     threadgroup atomic_uint tgHole; threadgroup atomic_uint tgFill;
@@ -607,7 +608,11 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                 float shBG = min(p1.y, p1.y * gain * f);
                 float rel = shFG + shBG; float relMax = max(p1.z, 0.0);
                 if (rel > relMax && rel > 1e-6) { float sc = relMax / rel; shFG *= sc; shBG *= sc; }
-                float2 uvFG = clamp(uv + float2(shFG / 1920.0, 0.0), float2(0.0), float2(1.0));
+                float2 ctrUV = float2(clamp(p3.y, 0.0, 1.0), clamp(p3.z, 0.0, 1.0));
+                float zGain = clamp(p3.x, 0.0, 0.15);
+                float zNear = smoothstep(0.25, 0.95, n);
+                float sFG = 1.0 + zGain * gain * zNear;
+                float2 uvFG = clamp(ctrUV + (uv - ctrUV) / max(sFG, 1.0) + float2(shFG / 1920.0, 0.0), float2(0.0), float2(1.0));
                 float2 uvBG = clamp(uv - float2(shBG / 1920.0, 0.0), float2(0.0), float2(1.0));
                 float dAtFG = clamp(depth.sample(s, uvFG).r, 0.0, 1.0);
                 float aFG = smoothstep(t0, t1, dAtFG);
@@ -655,6 +660,17 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                     float4 cFG = src.sample(s, uvFG);
                     outc = cFG * aFG + cBG * (1.0 - aFG);
                     outc.a = 1.0;
+                }
+                if (!(needHole && !fillOk) && p3.w > 0.0005) {
+                    float2 stx = float2(1.25 / 960.0, 1.25 / 540.0);
+                    float dL = clamp(depth.sample(s, clamp(uv - float2(stx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+                    float dR = clamp(depth.sample(s, clamp(uv + float2(stx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+                    float dU = clamp(depth.sample(s, clamp(uv - float2(0.0, stx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+                    float dD = clamp(depth.sample(s, clamp(uv + float2(0.0, stx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+                    float dMaxN = max(max(dL, dR), max(dU, dD));
+                    float halo = max(0.0, dMaxN - dC);
+                    float sh = clamp(p3.w * smoothstep(0.025, 0.11, halo) * (0.35 + 0.65 * (1.0 - aFG)), 0.0, 0.4);
+                    outc.rgb *= (1.0 - sh);
                 }
                 filled = hole && fillOk;
                 }

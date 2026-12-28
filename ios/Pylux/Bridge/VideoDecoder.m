@@ -989,6 +989,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                          constant float4 &p2 [[buffer(3)]],\n"
     "                          device float *stats [[buffer(4)]],\n"
     "                          device atomic_uint *ctr [[buffer(5)]],\n"
+    "                          constant float4 &p3 [[buffer(6)]],\n"
     "                          uint2 gid [[thread_position_in_grid]],\n"
     "                          uint tid [[thread_index_in_threadgroup]]) {\n"
     "    threadgroup atomic_uint tgHole; threadgroup atomic_uint tgFill;\n"
@@ -1019,7 +1020,11 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                float shBG = min(p1.y, p1.y * gain * f);\n"
     "                float rel = shFG + shBG; float relMax = max(p1.z, 0.0);\n"
     "                if (rel > relMax && rel > 1e-6) { float sc = relMax / rel; shFG *= sc; shBG *= sc; }\n"
-    "                float2 uvFG = clamp(uv + float2(shFG / 1920.0, 0.0), float2(0.0), float2(1.0));\n"
+    "                float2 ctrUV = float2(clamp(p3.y, 0.0, 1.0), clamp(p3.z, 0.0, 1.0));\n"
+    "                float zGain = clamp(p3.x, 0.0, 0.15);\n"
+    "                float zNear = smoothstep(0.25, 0.95, n);\n"
+    "                float sFG = 1.0 + zGain * gain * zNear;\n"
+    "                float2 uvFG = clamp(ctrUV + (uv - ctrUV) / max(sFG, 1.0) + float2(shFG / 1920.0, 0.0), float2(0.0), float2(1.0));\n"
     "                float2 uvBG = clamp(uv - float2(shBG / 1920.0, 0.0), float2(0.0), float2(1.0));\n"
     "                float dAtFG = clamp(depth.sample(s, uvFG).r, 0.0, 1.0);\n"
     "                float aFG = smoothstep(t0, t1, dAtFG);\n"
@@ -1067,6 +1072,17 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                    float4 cFG = src.sample(s, uvFG);\n"
     "                    outc = cFG * aFG + cBG * (1.0 - aFG);\n"
     "                    outc.a = 1.0;\n"
+    "                }\n"
+    "                if (!(needHole && !fillOk) && p3.w > 0.0005) {\n"
+    "                    float2 stx = float2(1.25 / 960.0, 1.25 / 540.0);\n"
+    "                    float dL = clamp(depth.sample(s, clamp(uv - float2(stx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "                    float dR = clamp(depth.sample(s, clamp(uv + float2(stx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "                    float dU = clamp(depth.sample(s, clamp(uv - float2(0.0, stx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "                    float dD = clamp(depth.sample(s, clamp(uv + float2(0.0, stx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "                    float dMaxN = max(max(dL, dR), max(dU, dD));\n"
+    "                    float halo = max(0.0, dMaxN - dC);\n"
+    "                    float sh = clamp(p3.w * smoothstep(0.025, 0.11, halo) * (0.35 + 0.65 * (1.0 - aFG)), 0.0, 0.4);\n"
+    "                    outc.rgb *= (1.0 - sh);\n"
     "                }\n"
     "                filled = hole && fillOk;\n"
     "                }\n"
@@ -4055,6 +4071,14 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!(f == f)) f = 0.8f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.bgValidMin"];
         } else if ([k isEqualToString:@"layerFillR"] || [k isEqualToString:@"px.layerFillR"]) {
             int iv = [v intValue]; if (iv < 1) iv = 1; if (iv > 24) iv = 24; [ud2 setInteger:iv forKey:@"px.layerFillR"];
+        } else if ([k isEqualToString:@"layerZoom"] || [k isEqualToString:@"px.layerZoom"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.06f; if (f < 0.0f) f = 0.0f; if (f > 0.15f) f = 0.15f; [ud2 setFloat:f forKey:@"px.layerZoom"];
+        } else if ([k isEqualToString:@"layerCX"] || [k isEqualToString:@"px.layerCX"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.5f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.layerCX"];
+        } else if ([k isEqualToString:@"layerCY"] || [k isEqualToString:@"px.layerCY"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.5f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.layerCY"];
+        } else if ([k isEqualToString:@"layerRelight"] || [k isEqualToString:@"px.layerRelight"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.18f; if (f < 0.0f) f = 0.0f; if (f > 0.4f) f = 0.4f; [ud2 setFloat:f forKey:@"px.layerRelight"];
         } else if ([k isEqualToString:@"bgHistory"] || [k isEqualToString:@"px.bgHistory"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.bgHistory"];
         } else if ([k isEqualToString:@"bgHistConfMin"] || [k isEqualToString:@"px.bgHistConfMin"]) {
@@ -9932,6 +9956,10 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float lSoft = [dpUD objectForKey:@"px.alphaSoftness"] ? [dpUD floatForKey:@"px.alphaSoftness"] : 0.08f;
                         float lBgMin = [dpUD objectForKey:@"px.bgValidMin"] ? [dpUD floatForKey:@"px.bgValidMin"] : 0.80f;
                         int lFillR = [dpUD objectForKey:@"px.layerFillR"] ? (int)[dpUD integerForKey:@"px.layerFillR"] : 8;
+                        float lZoom = [dpUD objectForKey:@"px.layerZoom"] ? [dpUD floatForKey:@"px.layerZoom"] : 0.06f; if (!isfinite(lZoom)) lZoom = 0.06f; if (lZoom < 0.0f) lZoom = 0.0f; if (lZoom > 0.15f) lZoom = 0.15f;
+                        float lCX = [dpUD objectForKey:@"px.layerCX"] ? [dpUD floatForKey:@"px.layerCX"] : 0.5f; if (!isfinite(lCX)) lCX = 0.5f; if (lCX < 0.0f) lCX = 0.0f; if (lCX > 1.0f) lCX = 1.0f;
+                        float lCY = [dpUD objectForKey:@"px.layerCY"] ? [dpUD floatForKey:@"px.layerCY"] : 0.5f; if (!isfinite(lCY)) lCY = 0.5f; if (lCY < 0.0f) lCY = 0.0f; if (lCY > 1.0f) lCY = 1.0f;
+                        float lRel = [dpUD objectForKey:@"px.layerRelight"] ? [dpUD floatForKey:@"px.layerRelight"] : 0.18f; if (!isfinite(lRel)) lRel = 0.18f; if (lRel < 0.0f) lRel = 0.0f; if (lRel > 0.4f) lRel = 0.4f;
                         if (!isfinite(lFG)) lFG = 2.0f; if (lFG < 0.0f) lFG = 0.0f; if (lFG > 8.0f) lFG = 8.0f;
                         if (!isfinite(lBG)) lBG = 1.0f; if (lBG < 0.0f) lBG = 0.0f; if (lBG > 8.0f) lBG = 8.0f;
                         if (!isfinite(lRel)) lRel = 3.0f; if (lRel < 0.0f) lRel = 0.0f; if (lRel > 8.0f) lRel = 8.0f;
@@ -9979,10 +10007,11 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         }
                         float lp1[4] = { lFG, lBG, lRel, lSoft };
                         float lp2[4] = { lGain, lBgMin, (float)lFillR, (bghActive && (bghSkip & 4) == 0) ? 1.0f : 0.0f };
+                        float lp3[4] = { lZoom, lCX, lCY, lRel };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_depthRefinedTex atIndex:1]; [enc setTexture:_immOutTex atIndex:2]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:3];
                         [enc setTexture:(bghActive && (bghSkip & 4) == 0 && bghCurC ? bghCurC : (_blackValid ? _blackTex : _blackZeroTex)) atIndex:4]; [enc setTexture:(bghActive && (bghSkip & 4) == 0 && bghCurV ? bghCurV : (_blackValid ? _blackTex : _blackZeroTex)) atIndex:5];
-                        [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1]; [enc setBytes:lp1 length:sizeof(lp1) atIndex:2]; [enc setBytes:lp2 length:sizeof(lp2) atIndex:3];
+                        [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1]; [enc setBytes:lp1 length:sizeof(lp1) atIndex:2]; [enc setBytes:lp2 length:sizeof(lp2) atIndex:3]; [enc setBytes:lp3 length:sizeof(lp3) atIndex:6];
                         [enc setBuffer:_layerStatsBuf offset:0 atIndex:4]; [enc setBuffer:_layerCtrBuf offset:0 atIndex:5];
                         [enc setComputePipelineState:_layerCompPipe];
                         [enc dispatchThreadgroups:MTLSizeMake(120, 68, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)]; [enc endEncoding];
