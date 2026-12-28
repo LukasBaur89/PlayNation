@@ -633,6 +633,7 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                           device atomic_uint *ctr [[buffer(5)]],
                           constant float4 &p3 [[buffer(6)]],
                           constant float4 &p4 [[buffer(7)]],
+                          constant float4 &p5 [[buffer(8)]],
                           uint2 gid [[thread_position_in_grid]],
                           uint tid [[thread_index_in_threadgroup]]) {
     threadgroup atomic_uint tgHole; threadgroup atomic_uint tgFill; threadgroup atomic_uint tgFG; threadgroup atomic_uint tgBG; threadgroup atomic_uint tgDual; threadgroup atomic_uint tgNeither; threadgroup atomic_uint tgSnap;
@@ -748,7 +749,7 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                     else { outc = c0; fallback = true; shadeOk = false; }
                     outc.a = 1.0;
                 }
-                if (shadeOk && p3.w > 0.0005) {
+                if (shadeOk && (p3.w > 0.0005 || p5.x > 0.5)) {
                     float2 stx = float2(1.25 / 960.0, 1.25 / 540.0);
                     float dL = clamp(depth.sample(s, clamp(uv - float2(stx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
                     float dR = clamp(depth.sample(s, clamp(uv + float2(stx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
@@ -756,8 +757,19 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                     float dD = clamp(depth.sample(s, clamp(uv + float2(0.0, stx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
                     float dMaxN = max(max(dL, dR), max(dU, dD));
                     float halo = max(0.0, dMaxN - dC);
-                    float sh = clamp(p3.w * smoothstep(0.035, 0.075, halo) * (0.35 + 0.65 * (1.0 - aFGshade)), 0.0, 0.15);
-                    outc.rgb *= (1.0 - sh);
+                    if (p3.w > 0.0005) {
+                        float sh = clamp(p3.w * smoothstep(0.035, 0.075, halo) * (0.35 + 0.65 * (1.0 - aFGshade)), 0.0, 0.15);
+                        outc.rgb *= (1.0 - sh);
+                    }
+                    if (p5.x > 0.5) {
+                        float sens = clamp(p5.z, 0.0, 120.0); float str = clamp(p5.y, 0.0, 2.5);
+                        float edgeGate = 1.0 - smoothstep(0.03, 0.08, halo);
+                        float3 N = normalize(float3(-sens * (dR - dL), -sens * (dD - dU), 1.0));
+                        float3 Ldir = normalize(float3(-0.35, -0.45, 0.82));
+                        float Ld = max(dot(N, Ldir), 0.0);
+                        float f = clamp(1.0 + str * edgeGate * (Ld - Ldir.z), 0.85, 1.15);
+                        outc.rgb = clamp(outc.rgb * f, 0.0, 4.0);
+                    }
                 }
             }
         }

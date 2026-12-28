@@ -1049,6 +1049,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                          device atomic_uint *ctr [[buffer(5)]],\n"
     "                          constant float4 &p3 [[buffer(6)]],\n"
     "                          constant float4 &p4 [[buffer(7)]],\n"
+    "                          constant float4 &p5 [[buffer(8)]],\n"
     "                          uint2 gid [[thread_position_in_grid]],\n"
     "                          uint tid [[thread_index_in_threadgroup]]) {\n"
     "    threadgroup atomic_uint tgHole; threadgroup atomic_uint tgFill; threadgroup atomic_uint tgFG; threadgroup atomic_uint tgBG; threadgroup atomic_uint tgDual; threadgroup atomic_uint tgNeither; threadgroup atomic_uint tgSnap;\n"
@@ -1164,7 +1165,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                    else { outc = c0; fallback = true; shadeOk = false; }\n"
     "                    outc.a = 1.0;\n"
     "                }\n"
-    "                if (shadeOk && p3.w > 0.0005) {\n"
+    "                if (shadeOk && (p3.w > 0.0005 || p5.x > 0.5)) {\n"
     "                    float2 stx = float2(1.25 / 960.0, 1.25 / 540.0);\n"
     "                    float dL = clamp(depth.sample(s, clamp(uv - float2(stx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
     "                    float dR = clamp(depth.sample(s, clamp(uv + float2(stx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
@@ -1172,8 +1173,19 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                    float dD = clamp(depth.sample(s, clamp(uv + float2(0.0, stx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
     "                    float dMaxN = max(max(dL, dR), max(dU, dD));\n"
     "                    float halo = max(0.0, dMaxN - dC);\n"
-    "                    float sh = clamp(p3.w * smoothstep(0.035, 0.075, halo) * (0.35 + 0.65 * (1.0 - aFGshade)), 0.0, 0.15);\n"
-    "                    outc.rgb *= (1.0 - sh);\n"
+    "                    if (p3.w > 0.0005) {\n"
+    "                        float sh = clamp(p3.w * smoothstep(0.035, 0.075, halo) * (0.35 + 0.65 * (1.0 - aFGshade)), 0.0, 0.15);\n"
+    "                        outc.rgb *= (1.0 - sh);\n"
+    "                    }\n"
+    "                    if (p5.x > 0.5) {\n"
+    "                        float sens = clamp(p5.z, 0.0, 120.0); float str = clamp(p5.y, 0.0, 2.5);\n"
+    "                        float edgeGate = 1.0 - smoothstep(0.03, 0.08, halo);\n"
+    "                        float3 N = normalize(float3(-sens * (dR - dL), -sens * (dD - dU), 1.0));\n"
+    "                        float3 Ldir = normalize(float3(-0.35, -0.45, 0.82));\n"
+    "                        float Ld = max(dot(N, Ldir), 0.0);\n"
+    "                        float f = clamp(1.0 + str * edgeGate * (Ld - Ldir.z), 0.85, 1.15);\n"
+    "                        outc.rgb = clamp(outc.rgb * f, 0.0, 4.0);\n"
+    "                    }\n"
     "                }\n"
     "            }\n"
     "        }\n"
@@ -4183,6 +4195,12 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!(f == f)) f = 1.0f; if (f < 0.0f) f = 0.0f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.layerEdgeSnapMax"];
         } else if ([k isEqualToString:@"layerEdgeAlignMin"] || [k isEqualToString:@"px.layerEdgeAlignMin"]) {
             float f = [v floatValue]; if (!(f == f)) f = 0.80f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.layerEdgeAlignMin"];
+        } else if ([k isEqualToString:@"depthLight"] || [k isEqualToString:@"px.depthLight"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.depthLight"];
+        } else if ([k isEqualToString:@"depthLightStrength"] || [k isEqualToString:@"px.depthLightStrength"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 1.0f; if (f < 0.0f) f = 0.0f; if (f > 2.5f) f = 2.5f; [ud2 setFloat:f forKey:@"px.depthLightStrength"];
+        } else if ([k isEqualToString:@"depthLightSens"] || [k isEqualToString:@"px.depthLightSens"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 30.0f; if (f < 0.0f) f = 0.0f; if (f > 120.0f) f = 120.0f; [ud2 setFloat:f forKey:@"px.depthLightSens"];
         } else if ([k isEqualToString:@"bgHistory"] || [k isEqualToString:@"px.bgHistory"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.bgHistory"];
         } else if ([k isEqualToString:@"bgHistConfMin"] || [k isEqualToString:@"px.bgHistConfMin"]) {
@@ -10068,6 +10086,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float lSnapOn = ([dpUD objectForKey:@"px.layerEdgeSnap"] ? [dpUD boolForKey:@"px.layerEdgeSnap"] : NO) ? 1.0f : 0.0f;
                         float lSnapMax = [dpUD objectForKey:@"px.layerEdgeSnapMax"] ? [dpUD floatForKey:@"px.layerEdgeSnapMax"] : 1.0f; if (!isfinite(lSnapMax)) lSnapMax = 1.0f; if (lSnapMax < 0.0f) lSnapMax = 0.0f; if (lSnapMax > 2.0f) lSnapMax = 2.0f;
                         float lAlignMin = [dpUD objectForKey:@"px.layerEdgeAlignMin"] ? [dpUD floatForKey:@"px.layerEdgeAlignMin"] : 0.80f; if (!isfinite(lAlignMin)) lAlignMin = 0.80f; if (lAlignMin < 0.0f) lAlignMin = 0.0f; if (lAlignMin > 1.0f) lAlignMin = 1.0f;
+                        float lDLight = ([dpUD objectForKey:@"px.depthLight"] ? [dpUD boolForKey:@"px.depthLight"] : NO) ? 1.0f : 0.0f;
+                        float lDLStr = [dpUD objectForKey:@"px.depthLightStrength"] ? [dpUD floatForKey:@"px.depthLightStrength"] : 1.0f; if (!isfinite(lDLStr)) lDLStr = 1.0f; if (lDLStr < 0.0f) lDLStr = 0.0f; if (lDLStr > 2.5f) lDLStr = 2.5f;
+                        float lDLSens = [dpUD objectForKey:@"px.depthLightSens"] ? [dpUD floatForKey:@"px.depthLightSens"] : 30.0f; if (!isfinite(lDLSens)) lDLSens = 30.0f; if (lDLSens < 0.0f) lDLSens = 0.0f; if (lDLSens > 120.0f) lDLSens = 120.0f;
                         if (!isfinite(lFG)) lFG = 2.0f; if (lFG < 0.0f) lFG = 0.0f; if (lFG > 8.0f) lFG = 8.0f;
                         if (!isfinite(lBG)) lBG = 1.0f; if (lBG < 0.0f) lBG = 0.0f; if (lBG > 8.0f) lBG = 8.0f;
                         if (!isfinite(lRel)) lRel = 3.0f; if (lRel < 0.0f) lRel = 0.0f; if (lRel > 8.0f) lRel = 8.0f;
@@ -10117,10 +10138,11 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float lp2[4] = { lGain, lBgMin, (float)lFillR, (bghActive && (bghSkip & 4) == 0) ? 1.0f : 0.0f };
                         float lp3[4] = { lZoom, lCX, lCY, lRelight };
                         float lp4[4] = { (float)lMaskMode, lSnapOn, lSnapMax, lAlignMin };
+                        float lp5[4] = { lDLight, lDLStr, lDLSens, 0.0f };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_depthRefinedTex atIndex:1]; [enc setTexture:_immOutTex atIndex:2]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:3];
                         [enc setTexture:(bghActive && (bghSkip & 4) == 0 && bghCurC ? bghCurC : (_blackValid ? _blackTex : _blackZeroTex)) atIndex:4]; [enc setTexture:(bghActive && (bghSkip & 4) == 0 && bghCurV ? bghCurV : (_blackValid ? _blackTex : _blackZeroTex)) atIndex:5];
-                        [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1]; [enc setBytes:lp1 length:sizeof(lp1) atIndex:2]; [enc setBytes:lp2 length:sizeof(lp2) atIndex:3]; [enc setBytes:lp3 length:sizeof(lp3) atIndex:6]; [enc setBytes:lp4 length:sizeof(lp4) atIndex:7];
+                        [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1]; [enc setBytes:lp1 length:sizeof(lp1) atIndex:2]; [enc setBytes:lp2 length:sizeof(lp2) atIndex:3]; [enc setBytes:lp3 length:sizeof(lp3) atIndex:6]; [enc setBytes:lp4 length:sizeof(lp4) atIndex:7]; [enc setBytes:lp5 length:sizeof(lp5) atIndex:8];
                         [enc setBuffer:_layerStatsBuf offset:0 atIndex:4]; [enc setBuffer:_layerCtrBuf offset:0 atIndex:5];
                         [enc setComputePipelineState:_layerCompPipe];
                         [enc dispatchThreadgroups:MTLSizeMake(120, 68, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)]; [enc endEncoding];
