@@ -9920,7 +9920,6 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 bghActive = YES; bghCurC = _bghFlip ? _bghColorB : _bghColorA; bghCurV = _bghFlip ? _bghValidB : _bghValidA;
                             }
                         }
-                        }
                         float lp1[4] = { lFG, lBG, lRel, lSoft };
                         float lp2[4] = { lGain, lBgMin, (float)lFillR, (bghActive && (bghSkip & 4) == 0) ? 1.0f : 0.0f };
                         enc = [cb computeCommandEncoder];
