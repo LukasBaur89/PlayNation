@@ -365,6 +365,7 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"layerValid": @(g_layerCtrPtr ? (double)g_layerCtrPtr[0] : 0.0),
              @"layerQ33": @(g_layerStatsPtr ? (double)g_layerStatsPtr[0] : 0.0), @"layerQ67": @(g_layerStatsPtr ? (double)g_layerStatsPtr[1] : 0.0),
              @"layerQGap": @(g_layerStatsPtr ? (double)g_layerStatsPtr[2] : 0.0), @"layerFgRatio": @(g_layerStatsPtr ? (double)g_layerStatsPtr[3] : 0.0),
+             @"layerCentroidX": @(g_layerStatsPtr ? (double)g_layerStatsPtr[5] : 0.0), @"layerCentroidY": @(g_layerStatsPtr ? (double)g_layerStatsPtr[6] : 0.0),
              @"layerHolePct": @((g_layerCtrPtr ? 100.0 * (double)g_layerCtrPtr[1] / (double)(1920 * 1080) : 0.0)),
              @"layerBgValidRatio": @((g_layerCtrPtr && g_layerCtrPtr[1] > 0 ? (double)g_layerCtrPtr[2] / (double)g_layerCtrPtr[1] : 0.0)),
              @"layerCandidates": @((double)layCand), @"layerFilled": @((double)layFilled), @"layerIdentityFallbackRatio": @((double)layFall),
@@ -944,7 +945,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "        if (c > 0u) atomic_fetch_add_explicit(&hist[tid], c, memory_order_relaxed);\n"
     "    }\n"
     "}\n"
-    "kernel void px_layer_stats(device atomic_uint *histIn [[buffer(0)]],\n"
+    "kernel void px_layer_stats(texture2d<float, access::read> depthRef [[texture(0)]],\n"
     "                           device float *st [[buffer(1)]],\n"
     "                           device atomic_uint *ctr [[buffer(2)]],\n"
     "                           uint tid [[thread_position_in_grid]]) {\n"
@@ -974,6 +975,17 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    }\n"
     "    bool valid = (N >= 1000.0) && (gap >= 0.08) && (fgFrac >= 0.05) && (fgFrac <= 0.65);\n"
     "    st[0] = q33; st[1] = q67; st[2] = gap; st[3] = fgFrac; st[4] = valid ? 1.0 : 0.0;\n"
+    "    float cx = 0.5; float cy = 0.5; float cn = 0.0;\n"
+    "    if (valid) {\n"
+    "        float sx = 0.0; float sy = 0.0; float cnt = 0.0;\n"
+    "        for (int gy = 4; gy < 540; gy += 8) { for (int gx = 4; gx < 960; gx += 8) {\n"
+    "            float dd = depthRef.read(uint2(gx, gy)).r;\n"
+    "            if (isfinite(dd) && dd > q67) { sx += float(gx) + 0.5; sy += float(gy) + 0.5; cnt += 1.0; }\n"
+    "        } }\n"
+    "        cn = cnt;\n"
+    "        if (cnt >= 20.0) { cx = clamp((sx / cnt) / 960.0, 0.08, 0.92); cy = clamp((sy / cnt) / 540.0, 0.08, 0.92); }\n"
+    "    }\n"
+    "    st[5] = cx; st[6] = cy; st[7] = cn;\n"
     "    for (int ci = 0; ci < 32; ++ci) atomic_store_explicit(&ctr[ci], 0u, memory_order_relaxed);\n"
     "    atomic_store_explicit(&ctr[0], valid ? 1u : 0u, memory_order_relaxed);\n"
     "}\n"
@@ -1021,12 +1033,13 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                float rel = shFG + shBG; float relMax = max(p1.z, 0.0);\n"
     "                if (rel > relMax && rel > 1e-6) { float sc = relMax / rel; shFG *= sc; shBG *= sc; }\n"
     "                float2 ctrUV = float2(clamp(p3.y, 0.0, 1.0), clamp(p3.z, 0.0, 1.0));\n"
+    "                float fgCXs = stats[5]; float fgCYs = stats[6]; float2 ctrFG = (isfinite(fgCXs) && isfinite(fgCYs) && fgCXs > 0.001 && fgCYs > 0.001) ? float2(clamp(fgCXs, 0.08, 0.92), clamp(fgCYs, 0.08, 0.92)) : ctrUV;\n"
     "                float zGain = clamp(p3.x, 0.0, 0.15);\n"
     "                float zNear = smoothstep(0.25, 0.95, n);\n"
     "                float bgW = max(f, 0.25);\n"
     "                float sFG = 1.0 + zGain * zNear;\n"
     "                float sBG = 1.0 + zGain * 0.20 * bgW;\n"
-    "                float2 uvFG = clamp(ctrUV + (uv - ctrUV) / max(sFG, 1.0) + float2(shFG / 1920.0, 0.0), float2(0.0), float2(1.0));\n"
+    "                float2 uvFG = clamp(ctrFG + (uv - ctrFG) / max(sFG, 1.0) + float2(shFG / 1920.0, 0.0), float2(0.0), float2(1.0));\n"
     "                float2 uvBG = clamp(ctrUV + (uv - ctrUV) / max(sBG, 1.0) - float2(shBG / 1920.0, 0.0), float2(0.0), float2(1.0));\n"
     "                float dAtFG = clamp(depth.sample(s, uvFG).r, 0.0, 1.0);\n"
     "                float aFG = smoothstep(t0, t1, dAtFG);\n"
@@ -9977,7 +9990,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [enc setComputePipelineState:_layerHistPipe];
                         [enc dispatchThreadgroups:MTLSizeMake(60, 34, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)]; [enc endEncoding];
                         enc = [cb computeCommandEncoder];
-                        [enc setBuffer:_layerHistBuf offset:0 atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:1]; [enc setBuffer:_layerCtrBuf offset:0 atIndex:2];
+[enc setTexture:_depthRefinedTex atIndex:0];                         [enc setBuffer:_layerHistBuf offset:0 atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:1]; [enc setBuffer:_layerCtrBuf offset:0 atIndex:2];
                         [enc setComputePipelineState:_layerStatsPipe]; [enc dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [enc endEncoding];
                         BOOL bghActive = NO; id<MTLTexture> bghCurC = nil; id<MTLTexture> bghCurV = nil;
                         if (bghWanted && _bghColorA && _bghColorB && _bghDepthA && _bghDepthB && _bghValidA && _bghValidB) {

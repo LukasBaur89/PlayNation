@@ -532,7 +532,7 @@ kernel void px_layer_hist(texture2d<float, access::read> depthRef [[texture(0)]]
         if (c > 0u) atomic_fetch_add_explicit(&hist[tid], c, memory_order_relaxed);
     }
 }
-kernel void px_layer_stats(device atomic_uint *histIn [[buffer(0)]],
+kernel void px_layer_stats(texture2d<float, access::read> depthRef [[texture(0)]],
                            device float *st [[buffer(1)]],
                            device atomic_uint *ctr [[buffer(2)]],
                            uint tid [[thread_position_in_grid]]) {
@@ -562,6 +562,17 @@ kernel void px_layer_stats(device atomic_uint *histIn [[buffer(0)]],
     }
     bool valid = (N >= 1000.0) && (gap >= 0.08) && (fgFrac >= 0.05) && (fgFrac <= 0.65);
     st[0] = q33; st[1] = q67; st[2] = gap; st[3] = fgFrac; st[4] = valid ? 1.0 : 0.0;
+    float cx = 0.5; float cy = 0.5; float cn = 0.0;
+    if (valid) {
+        float sx = 0.0; float sy = 0.0; float cnt = 0.0;
+        for (int gy = 4; gy < 540; gy += 8) { for (int gx = 4; gx < 960; gx += 8) {
+            float dd = depthRef.read(uint2(gx, gy)).r;
+            if (isfinite(dd) && dd > q67) { sx += float(gx) + 0.5; sy += float(gy) + 0.5; cnt += 1.0; }
+        } }
+        cn = cnt;
+        if (cnt >= 20.0) { cx = clamp((sx / cnt) / 960.0, 0.08, 0.92); cy = clamp((sy / cnt) / 540.0, 0.08, 0.92); }
+    }
+    st[5] = cx; st[6] = cy; st[7] = cn;
     for (int ci = 0; ci < 32; ++ci) atomic_store_explicit(&ctr[ci], 0u, memory_order_relaxed);
     atomic_store_explicit(&ctr[0], valid ? 1u : 0u, memory_order_relaxed);
 }
@@ -609,12 +620,13 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                 float rel = shFG + shBG; float relMax = max(p1.z, 0.0);
                 if (rel > relMax && rel > 1e-6) { float sc = relMax / rel; shFG *= sc; shBG *= sc; }
                 float2 ctrUV = float2(clamp(p3.y, 0.0, 1.0), clamp(p3.z, 0.0, 1.0));
+                float fgCXs = stats[5]; float fgCYs = stats[6]; float2 ctrFG = (isfinite(fgCXs) && isfinite(fgCYs) && fgCXs > 0.001 && fgCYs > 0.001) ? float2(clamp(fgCXs, 0.08, 0.92), clamp(fgCYs, 0.08, 0.92)) : ctrUV;
                 float zGain = clamp(p3.x, 0.0, 0.15);
                 float zNear = smoothstep(0.25, 0.95, n);
                 float bgW = max(f, 0.25);
                 float sFG = 1.0 + zGain * zNear;
                 float sBG = 1.0 + zGain * 0.20 * bgW;
-                float2 uvFG = clamp(ctrUV + (uv - ctrUV) / max(sFG, 1.0) + float2(shFG / 1920.0, 0.0), float2(0.0), float2(1.0));
+                float2 uvFG = clamp(ctrFG + (uv - ctrFG) / max(sFG, 1.0) + float2(shFG / 1920.0, 0.0), float2(0.0), float2(1.0));
                 float2 uvBG = clamp(ctrUV + (uv - ctrUV) / max(sBG, 1.0) - float2(shBG / 1920.0, 0.0), float2(0.0), float2(1.0));
                 float dAtFG = clamp(depth.sample(s, uvFG).r, 0.0, 1.0);
                 float aFG = smoothstep(t0, t1, dAtFG);
