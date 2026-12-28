@@ -574,8 +574,50 @@ kernel void px_layer_stats(texture2d<float, access::read> depthRef [[texture(0)]
         if (cnt >= 20.0) { cx = clamp((sx / cnt) / 960.0, 0.08, 0.92); cy = clamp((sy / cnt) / 540.0, 0.08, 0.92); }
     }
     st[5] = cx; st[6] = cy; st[7] = cn;
-    for (int ci = 0; ci < 32; ++ci) atomic_store_explicit(&ctr[ci], 0u, memory_order_relaxed);
+    for (int ci = 0; ci < 64; ++ci) atomic_store_explicit(&ctr[ci], 0u, memory_order_relaxed);
     atomic_store_explicit(&ctr[0], valid ? 1u : 0u, memory_order_relaxed);
+}
+inline float pxLayerSnapMask(texture2d<float, access::sample> depth, texture2d<float, access::sample> src,
+                             float2 uv, float q67, float soft, float snapMax, float alignMin) {
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float t0 = q67 - 0.5 * soft; float t1 = q67 + 0.5 * soft;
+    float dC = clamp(depth.sample(s, uv).r, 0.0, 1.0);
+    float a = smoothstep(t0, t1, dC);
+    if (a <= 0.001 || a >= 0.999) return a;
+    float2 tx = float2(1.0 / 960.0, 1.0 / 540.0);
+    float dL = clamp(depth.sample(s, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+    float dR = clamp(depth.sample(s, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+    float dU = clamp(depth.sample(s, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+    float dD = clamp(depth.sample(s, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
+    float2 g = float2(dR - dL, dD - dU);
+    float gl = length(g);
+    if (!(gl > 1e-4)) return a;
+    float2 n = g / gl;
+    float2 stepv = float2(n.x * tx.x, n.y * tx.y);
+    float3 w3 = float3(0.2126, 0.7152, 0.0722);
+    float bestK = 0.0; float bestMag = 0.0;
+    for (int k = -1; k <= 1; ++k) {
+        float2 p = uv + stepv * float(k);
+        float2 sA = stepv * 0.5;
+        float yl = dot(src.sample(s, clamp(p - sA, float2(0.0), float2(1.0))).rgb, w3);
+        float yr = dot(src.sample(s, clamp(p + sA, float2(0.0), float2(1.0))).rgb, w3);
+        float mag = fabs(yr - yl);
+        if (mag > bestMag) { bestMag = mag; bestK = float(k); }
+    }
+    float2 pc = uv + stepv * bestK;
+    float2 s2 = stepv;
+    float yl2 = dot(src.sample(s, clamp(pc - s2, float2(0.0), float2(1.0))).rgb, w3);
+    float yr2 = dot(src.sample(s, clamp(pc + s2, float2(0.0), float2(1.0))).rgb, w3);
+    float yU = dot(src.sample(s, clamp(pc - float2(0.0, tx.y) * 0.5, float2(0.0), float2(1.0))).rgb, w3);
+    float yD = dot(src.sample(s, clamp(pc + float2(0.0, tx.y) * 0.5, float2(0.0), float2(1.0))).rgb, w3);
+    float2 rg = float2(yr2 - yl2, yD - yU);
+    float rgl = length(rg);
+    float align = (rgl > 1e-5) ? fabs(dot(rg / rgl, n)) : 0.0;
+    if (!(bestMag > 0.02) || align < alignMin) return a;
+    float kUse = clamp(bestK, -snapMax, snapMax);
+    float2 snapUV = clamp(uv - stepv * kUse, float2(0.0), float2(1.0));
+    float dS = clamp(depth.sample(s, snapUV).r, 0.0, 1.0);
+    return smoothstep(t0, t1, dS);
 }
 kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                           texture2d<float, access::sample> depth [[texture(1)]],
@@ -590,10 +632,16 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                           device float *stats [[buffer(4)]],
                           device atomic_uint *ctr [[buffer(5)]],
                           constant float4 &p3 [[buffer(6)]],
+                          constant float4 &p4 [[buffer(7)]],
                           uint2 gid [[thread_position_in_grid]],
                           uint tid [[thread_index_in_threadgroup]]) {
-    threadgroup atomic_uint tgHole; threadgroup atomic_uint tgFill;
-    if (tid == 0u) { atomic_store_explicit(&tgHole, 0u, memory_order_relaxed); atomic_store_explicit(&tgFill, 0u, memory_order_relaxed); }
+    threadgroup atomic_uint tgHole; threadgroup atomic_uint tgFill; threadgroup atomic_uint tgFG; threadgroup atomic_uint tgBG; threadgroup atomic_uint tgDual; threadgroup atomic_uint tgNeither; threadgroup atomic_uint tgSnap;
+    if (tid == 0u) {
+        atomic_store_explicit(&tgHole, 0u, memory_order_relaxed); atomic_store_explicit(&tgFill, 0u, memory_order_relaxed);
+        atomic_store_explicit(&tgFG, 0u, memory_order_relaxed); atomic_store_explicit(&tgBG, 0u, memory_order_relaxed);
+        atomic_store_explicit(&tgDual, 0u, memory_order_relaxed); atomic_store_explicit(&tgNeither, 0u, memory_order_relaxed);
+        atomic_store_explicit(&tgSnap, 0u, memory_order_relaxed);
+    }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     uint w = dst.get_width(); uint h = dst.get_height();
     if (gid.x < w && gid.y < h) {
@@ -606,6 +654,7 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
         for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { bypass = true; break; } } }
         if (black.sample(s, float2(0.5, 0.5)).r > 0.5) bypass = true;
         bool hole = false; bool filled = false; bool fillTemporal = false; int fillDist = 0; bool failOob = false; bool failNoCand = false;
+        bool fallback = false; bool vFGc = false; bool vBGc = false; bool snapChanged = false; float aFGshade = 0.0; bool shadeOk = false;
         if (!bypass) {
             uint layerValid = atomic_load_explicit(&ctr[0], memory_order_relaxed);
             float q67 = stats[1];
@@ -621,7 +670,8 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                 float rel = shFG + shBG; float relMax = max(p1.z, 0.0);
                 if (rel > relMax && rel > 1e-6) { float sc = relMax / rel; shFG *= sc; shBG *= sc; }
                 float2 ctrUV = float2(clamp(p3.y, 0.0, 1.0), clamp(p3.z, 0.0, 1.0));
-                float fgCXs = stats[5]; float fgCYs = stats[6]; float2 ctrFG = (isfinite(fgCXs) && isfinite(fgCYs) && fgCXs > 0.001 && fgCYs > 0.001) ? float2(clamp(fgCXs, 0.08, 0.92), clamp(fgCYs, 0.08, 0.92)) : ctrUV;
+                float fgCXs = stats[5]; float fgCYs = stats[6];
+                float2 ctrFG = (isfinite(fgCXs) && isfinite(fgCYs) && fgCXs > 0.001 && fgCYs > 0.001) ? float2(clamp(fgCXs, 0.08, 0.92), clamp(fgCYs, 0.08, 0.92)) : ctrUV;
                 float zGain = clamp(p3.x, 0.0, 0.15);
                 float zNear = smoothstep(0.25, 0.95, n);
                 float bgW = max(f, 0.25);
@@ -630,53 +680,75 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                 float2 uvFG = clamp(ctrFG + (uv - ctrFG) / max(sFG, 1.0) + float2(shFG / 1920.0, 0.0), float2(0.0), float2(1.0));
                 float2 uvBG = clamp(ctrUV + (uv - ctrUV) / max(sBG, 1.0) - float2(shBG / 1920.0, 0.0), float2(0.0), float2(1.0));
                 float dAtFG = clamp(depth.sample(s, uvFG).r, 0.0, 1.0);
-                float aFG = smoothstep(t0, t1, dAtFG);
-                if (aFG >= 0.9995) {
-                    outc = src.sample(s, uvFG); outc.a = 1.0;
-                } else {
+                float aFGraw = smoothstep(t0, t1, dAtFG);
                 float dAtBG = clamp(depth.sample(s, uvBG).r, 0.0, 1.0);
-                float aBG = smoothstep(t0, t1, dAtBG);
-                float4 cBG = c0;
-                bool needHole = (aBG >= 0.5);
-                bool fillOk = true;
-                if (!needHole) {
-                    cBG = src.sample(s, uvBG);
-                } else {
-                    hole = true; fillOk = false;
-                    if (p2.w > 0.5 && histV.sample(s, uvBG).r >= 0.5) {
-                        cBG = histC.sample(s, uvBG); fillOk = true; fillTemporal = true;
-                    } else {
-                    int R = int(p2.z + 0.5); if (R < 1) R = 1; if (R > 24) R = 24;
-                    bool oobR = false; bool oobL = false;
-                    for (int k = 1; k <= R; ++k) {
-                        float qx = uvBG.x + float(k) / 1920.0;
-                        if (qx > 1.0) { oobR = true; break; }
-                        float2 q = float2(qx, uvBG.y);
-                        float dq = clamp(depth.sample(s, q).r, 0.0, 1.0);
-                        if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; fillDist = k; break; }
-                    }
-                    if (!fillOk) {
-                        for (int k = 1; k <= R; ++k) {
-                            float qx = uvBG.x - float(k) / 1920.0;
-                            if (qx < 0.0) { oobL = true; break; }
-                            float2 q = float2(qx, uvBG.y);
-                            float dq = clamp(depth.sample(s, q).r, 0.0, 1.0);
-                            if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; fillDist = k; break; }
-                        }
-                    }
-                    if (!fillOk) { if (oobR && oobL) failOob = true; else failNoCand = true; }
-                    }
+                float aBGraw = smoothstep(t0, t1, dAtBG);
+                float4 cFG = src.sample(s, uvFG);
+                int mode = int(clamp(p4.x, 0.0, 2.0) + 0.5);
+                float aFGm = aFGraw; float aBGm = aBGraw;
+                if (mode >= 2 && p4.y > 0.5) {
+                    float aFGs = pxLayerSnapMask(depth, src, uvFG, q67, soft, p4.z, p4.w);
+                    float aBGs = pxLayerSnapMask(depth, src, uvBG, q67, soft, p4.z, p4.w);
+                    snapChanged = (fabs(aFGs - aFGraw) > 0.25 || fabs(aBGs - aBGraw) > 0.25);
+                    aFGm = aFGs; aBGm = aBGs;
                 }
-                if (needHole && !fillOk) {
-                    outc = c0;
-                } else if (aFG <= 0.0005) {
-                    outc = cBG; outc.a = 1.0;
+                bool vFG = (aFGm >= 0.5); bool vBG = (aBGm < 0.5);
+                vFGc = vFG; vBGc = vBG; aFGshade = aFGraw;
+                if (mode == 0) {
+                    if (aFGraw >= 0.9995) {
+                        outc = cFG; outc.a = 1.0; shadeOk = true;
+                    } else {
+                        float4 cBG = c0;
+                        bool needHole = (aBGraw >= 0.5);
+                        bool fillOk = true;
+                        if (!needHole) {
+                            cBG = src.sample(s, uvBG);
+                        } else {
+                            hole = true; fillOk = false;
+                            if (p2.w > 0.5 && histV.sample(s, uvBG).r >= 0.5) {
+                                cBG = histC.sample(s, uvBG); fillOk = true; fillTemporal = true;
+                            } else {
+                                int R = int(p2.z + 0.5); if (R < 1) R = 1; if (R > 24) R = 24;
+                                bool oobR = false; bool oobL = false;
+                                for (int k = 1; k <= R; ++k) {
+                                    float qx = uvBG.x + float(k) / 1920.0;
+                                    if (qx > 1.0) { oobR = true; break; }
+                                    float2 q = float2(qx, uvBG.y);
+                                    float dq = clamp(depth.sample(s, q).r, 0.0, 1.0);
+                                    if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; fillDist = k; break; }
+                                }
+                                if (!fillOk) {
+                                    for (int k = 1; k <= R; ++k) {
+                                        float qx = uvBG.x - float(k) / 1920.0;
+                                        if (qx < 0.0) { oobL = true; break; }
+                                        float2 q = float2(qx, uvBG.y);
+                                        float dq = clamp(depth.sample(s, q).r, 0.0, 1.0);
+                                        if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; fillDist = k; break; }
+                                    }
+                                }
+                                if (!fillOk) { if (oobR && oobL) failOob = true; else failNoCand = true; }
+                            }
+                        }
+                        if (needHole && !fillOk) {
+                            outc = c0;
+                        } else if (aFGraw <= 0.0005) {
+                            outc = cBG; outc.a = 1.0; shadeOk = true;
+                        } else {
+                            outc = cFG * aFGraw + cBG * (1.0 - aFGraw);
+                            outc.a = 1.0; shadeOk = true;
+                        }
+                        filled = hole && fillOk;
+                        if (needHole && !fillOk) shadeOk = false;
+                    }
                 } else {
-                    float4 cFG = src.sample(s, uvFG);
-                    outc = cFG * aFG + cBG * (1.0 - aFG);
+                    float4 cBG = src.sample(s, uvBG);
+                    if (vFG && !vBG) { outc = cFG; shadeOk = true; aFGshade = 1.0; }
+                    else if (!vFG && vBG) { outc = cBG; shadeOk = true; aFGshade = 0.0; }
+                    else if (vFG && vBG) { bool fgWins = (dAtFG >= dAtBG); outc = fgWins ? cFG : cBG; shadeOk = true; aFGshade = fgWins ? 1.0 : 0.0; }
+                    else { outc = c0; fallback = true; shadeOk = false; }
                     outc.a = 1.0;
                 }
-                if (!(needHole && !fillOk) && p3.w > 0.0005) {
+                if (shadeOk && p3.w > 0.0005) {
                     float2 stx = float2(1.25 / 960.0, 1.25 / 540.0);
                     float dL = clamp(depth.sample(s, clamp(uv - float2(stx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
                     float dR = clamp(depth.sample(s, clamp(uv + float2(stx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);
@@ -684,10 +756,8 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                     float dD = clamp(depth.sample(s, clamp(uv + float2(0.0, stx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);
                     float dMaxN = max(max(dL, dR), max(dU, dD));
                     float halo = max(0.0, dMaxN - dC);
-                    float sh = clamp(p3.w * smoothstep(0.035, 0.075, halo) * (0.35 + 0.65 * (1.0 - aFG)), 0.0, 0.15);
+                    float sh = clamp(p3.w * smoothstep(0.035, 0.075, halo) * (0.35 + 0.65 * (1.0 - aFGshade)), 0.0, 0.15);
                     outc.rgb *= (1.0 - sh);
-                }
-                filled = hole && fillOk;
                 }
             }
         }
@@ -697,15 +767,22 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
         if (filled && !fillTemporal) { atomic_fetch_add_explicit(&ctr[3], (uint)fillDist, memory_order_relaxed); uint dbin = 8u + uint(min(fillDist, 24)); atomic_fetch_add_explicit(&ctr[dbin], 1u, memory_order_relaxed); atomic_fetch_add_explicit(&ctr[7], 1u, memory_order_relaxed); }
         if (failOob) atomic_fetch_add_explicit(&ctr[4], 1u, memory_order_relaxed);
         if (failNoCand) atomic_fetch_add_explicit(&ctr[5], 1u, memory_order_relaxed);
+        if (vFGc) atomic_fetch_add_explicit(&tgFG, 1u, memory_order_relaxed);
+        if (vBGc) atomic_fetch_add_explicit(&tgBG, 1u, memory_order_relaxed);
+        if (vFGc && vBGc) atomic_fetch_add_explicit(&tgDual, 1u, memory_order_relaxed);
+        if (!vFGc && !vBGc) atomic_fetch_add_explicit(&tgNeither, 1u, memory_order_relaxed);
+        if (snapChanged) atomic_fetch_add_explicit(&tgSnap, 1u, memory_order_relaxed);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (tid == 0u) {
-        uint hh = atomic_load_explicit(&tgHole, memory_order_relaxed);
-        if (hh > 0u) {
-            atomic_fetch_add_explicit(&ctr[1], hh, memory_order_relaxed);
-            uint ff = atomic_load_explicit(&tgFill, memory_order_relaxed);
-            if (ff > 0u) atomic_fetch_add_explicit(&ctr[2], ff, memory_order_relaxed);
-        }
+        uint v;
+        v = atomic_load_explicit(&tgHole, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&ctr[1], v, memory_order_relaxed);
+        v = atomic_load_explicit(&tgFill, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&ctr[2], v, memory_order_relaxed);
+        v = atomic_load_explicit(&tgFG, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&ctr[32], v, memory_order_relaxed);
+        v = atomic_load_explicit(&tgBG, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&ctr[33], v, memory_order_relaxed);
+        v = atomic_load_explicit(&tgDual, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&ctr[34], v, memory_order_relaxed);
+        v = atomic_load_explicit(&tgNeither, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&ctr[35], v, memory_order_relaxed);
+        v = atomic_load_explicit(&tgSnap, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&ctr[36], v, memory_order_relaxed);
     }
 }
 kernel void px_dp_combined(texture2d<float, access::sample> src [[texture(0)]],

@@ -344,6 +344,8 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
         layOob = (float)g_layerCtrPtr[4]; layNoCand = (float)g_layerCtrPtr[5];
     }
     float layTemporal = 0.0f, laySame = 0.0f, layTempSucc = 0.0f, laySameSucc = 0.0f;
+    float layMaskFG = 0.0f, layMaskBG = 0.0f, layMaskDual = 0.0f, layMaskNeither = 0.0f, laySnapPct = 0.0f;
+    if (g_layerCtrPtr) { float lpx = (float)(1920 * 1080); layMaskFG = 100.0f * (float)g_layerCtrPtr[32] / lpx; layMaskBG = 100.0f * (float)g_layerCtrPtr[33] / lpx; layMaskDual = 100.0f * (float)g_layerCtrPtr[34] / lpx; layMaskNeither = 100.0f * (float)g_layerCtrPtr[35] / lpx; laySnapPct = 100.0f * (float)g_layerCtrPtr[36] / lpx; }
     float bghSeedPct = 0.0f, bghCarryPct = 0.0f, bghCarryRatio = 0.0f; float bghCarryAttempt = 0.0f, bghFailCut = 0.0f, bghFailBounds = 0.0f, bghFailConf = 0.0f, bghFailPrevValid = 0.0f, bghFailDepth = 0.0f;
     if (g_layerCtrPtr) {
         layTemporal = (float)g_layerCtrPtr[6]; laySame = (float)g_layerCtrPtr[7];
@@ -377,6 +379,7 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"bgHistMeanSad": @(g_bghMotionPtr ? (double)g_bghMotionPtr[3] : 0.0), @"bgHistMeanConf": @(g_bghMotionPtr ? (double)g_bghMotionPtr[4] : 0.0), @"bgHistMeanFlowX": @(g_bghMotionPtr ? (double)g_bghMotionPtr[5] : 0.0), @"bgHistMeanFlowY": @(g_bghMotionPtr ? (double)g_bghMotionPtr[6] : 0.0), @"bgHistMeanFlowMag": @(g_bghMotionPtr ? (double)g_bghMotionPtr[7] : 0.0),
              @"bgHistValidBlocks": @(g_bghMotionPtr ? (double)g_bghMotionPtr[8] : 0.0), @"bgHistValidConfBlocks": @(g_bghMotionPtr ? (double)g_bghMotionPtr[9] : 0.0), @"bgHistTotalBlocks": @(g_bghMotionPtr ? (double)g_bghMotionPtr[10] : 0.0),
              @"layerTemporalFilled": @((double)layTemporal), @"layerSameFilled": @((double)laySame), @"layerTemporalFillSuccess": @((double)layTempSucc), @"layerSameFrameFillSuccess": @((double)laySameSucc),
+             @"layerMaskMode": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.layerMaskMode"]), @"layerMaskFGValidPct": @((double)layMaskFG), @"layerMaskBGValidPct": @((double)layMaskBG), @"layerDualValidPct": @((double)layMaskDual), @"layerNeitherValidPct": @((double)layMaskNeither), @"layerEdgeSnapPct": @((double)laySnapPct),
              @"oldrOn": @(atomic_load(&g_oldrOn)), @"oldrFrames": @(atomic_load(&g_oldrN)), @"oldrFallback": @(atomic_load(&g_oldrFallbackN)),
              @"oldrThreshold": @((double)oT), @"oldrThresholdRaw": @((double)oRaw), @"oldrValidRatio": @((double)oValid), @"oldrSpan": @((double)oSpan), @"oldrEnabled": @((double)oEn), @"oldrReason": @((double)oReason),
              @"oldrFgPct": @((double)oFg), @"oldrBgPct": @((double)oBg), @"oldrBasePct": @((double)oBase), @"oldrEdgePct": @((double)oEg), @"oldrProjPct": @((double)oProj), @"oldrBaseWinPct": @((double)oBaseWin),
@@ -987,8 +990,50 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "        if (cnt >= 20.0) { cx = clamp((sx / cnt) / 960.0, 0.08, 0.92); cy = clamp((sy / cnt) / 540.0, 0.08, 0.92); }\n"
     "    }\n"
     "    st[5] = cx; st[6] = cy; st[7] = cn;\n"
-    "    for (int ci = 0; ci < 32; ++ci) atomic_store_explicit(&ctr[ci], 0u, memory_order_relaxed);\n"
+    "    for (int ci = 0; ci < 64; ++ci) atomic_store_explicit(&ctr[ci], 0u, memory_order_relaxed);\n"
     "    atomic_store_explicit(&ctr[0], valid ? 1u : 0u, memory_order_relaxed);\n"
+    "}\n"
+    "inline float pxLayerSnapMask(texture2d<float, access::sample> depth, texture2d<float, access::sample> src,\n"
+    "                             float2 uv, float q67, float soft, float snapMax, float alignMin) {\n"
+    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    float t0 = q67 - 0.5 * soft; float t1 = q67 + 0.5 * soft;\n"
+    "    float dC = clamp(depth.sample(s, uv).r, 0.0, 1.0);\n"
+    "    float a = smoothstep(t0, t1, dC);\n"
+    "    if (a <= 0.001 || a >= 0.999) return a;\n"
+    "    float2 tx = float2(1.0 / 960.0, 1.0 / 540.0);\n"
+    "    float dL = clamp(depth.sample(s, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float dR = clamp(depth.sample(s, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float dU = clamp(depth.sample(s, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float dD = clamp(depth.sample(s, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
+    "    float2 g = float2(dR - dL, dD - dU);\n"
+    "    float gl = length(g);\n"
+    "    if (!(gl > 1e-4)) return a;\n"
+    "    float2 n = g / gl;\n"
+    "    float2 stepv = float2(n.x * tx.x, n.y * tx.y);\n"
+    "    float3 w3 = float3(0.2126, 0.7152, 0.0722);\n"
+    "    float bestK = 0.0; float bestMag = 0.0;\n"
+    "    for (int k = -1; k <= 1; ++k) {\n"
+    "        float2 p = uv + stepv * float(k);\n"
+    "        float2 sA = stepv * 0.5;\n"
+    "        float yl = dot(src.sample(s, clamp(p - sA, float2(0.0), float2(1.0))).rgb, w3);\n"
+    "        float yr = dot(src.sample(s, clamp(p + sA, float2(0.0), float2(1.0))).rgb, w3);\n"
+    "        float mag = fabs(yr - yl);\n"
+    "        if (mag > bestMag) { bestMag = mag; bestK = float(k); }\n"
+    "    }\n"
+    "    float2 pc = uv + stepv * bestK;\n"
+    "    float2 s2 = stepv;\n"
+    "    float yl2 = dot(src.sample(s, clamp(pc - s2, float2(0.0), float2(1.0))).rgb, w3);\n"
+    "    float yr2 = dot(src.sample(s, clamp(pc + s2, float2(0.0), float2(1.0))).rgb, w3);\n"
+    "    float yU = dot(src.sample(s, clamp(pc - float2(0.0, tx.y) * 0.5, float2(0.0), float2(1.0))).rgb, w3);\n"
+    "    float yD = dot(src.sample(s, clamp(pc + float2(0.0, tx.y) * 0.5, float2(0.0), float2(1.0))).rgb, w3);\n"
+    "    float2 rg = float2(yr2 - yl2, yD - yU);\n"
+    "    float rgl = length(rg);\n"
+    "    float align = (rgl > 1e-5) ? fabs(dot(rg / rgl, n)) : 0.0;\n"
+    "    if (!(bestMag > 0.02) || align < alignMin) return a;\n"
+    "    float kUse = clamp(bestK, -snapMax, snapMax);\n"
+    "    float2 snapUV = clamp(uv - stepv * kUse, float2(0.0), float2(1.0));\n"
+    "    float dS = clamp(depth.sample(s, snapUV).r, 0.0, 1.0);\n"
+    "    return smoothstep(t0, t1, dS);\n"
     "}\n"
     "kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],\n"
     "                          texture2d<float, access::sample> depth [[texture(1)]],\n"
@@ -1003,10 +1048,16 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                          device float *stats [[buffer(4)]],\n"
     "                          device atomic_uint *ctr [[buffer(5)]],\n"
     "                          constant float4 &p3 [[buffer(6)]],\n"
+    "                          constant float4 &p4 [[buffer(7)]],\n"
     "                          uint2 gid [[thread_position_in_grid]],\n"
     "                          uint tid [[thread_index_in_threadgroup]]) {\n"
-    "    threadgroup atomic_uint tgHole; threadgroup atomic_uint tgFill;\n"
-    "    if (tid == 0u) { atomic_store_explicit(&tgHole, 0u, memory_order_relaxed); atomic_store_explicit(&tgFill, 0u, memory_order_relaxed); }\n"
+    "    threadgroup atomic_uint tgHole; threadgroup atomic_uint tgFill; threadgroup atomic_uint tgFG; threadgroup atomic_uint tgBG; threadgroup atomic_uint tgDual; threadgroup atomic_uint tgNeither; threadgroup atomic_uint tgSnap;\n"
+    "    if (tid == 0u) {\n"
+    "        atomic_store_explicit(&tgHole, 0u, memory_order_relaxed); atomic_store_explicit(&tgFill, 0u, memory_order_relaxed);\n"
+    "        atomic_store_explicit(&tgFG, 0u, memory_order_relaxed); atomic_store_explicit(&tgBG, 0u, memory_order_relaxed);\n"
+    "        atomic_store_explicit(&tgDual, 0u, memory_order_relaxed); atomic_store_explicit(&tgNeither, 0u, memory_order_relaxed);\n"
+    "        atomic_store_explicit(&tgSnap, 0u, memory_order_relaxed);\n"
+    "    }\n"
     "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
     "    uint w = dst.get_width(); uint h = dst.get_height();\n"
     "    if (gid.x < w && gid.y < h) {\n"
@@ -1019,6 +1070,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "        for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { bypass = true; break; } } }\n"
     "        if (black.sample(s, float2(0.5, 0.5)).r > 0.5) bypass = true;\n"
     "        bool hole = false; bool filled = false; bool fillTemporal = false; int fillDist = 0; bool failOob = false; bool failNoCand = false;\n"
+    "        bool fallback = false; bool vFGc = false; bool vBGc = false; bool snapChanged = false; float aFGshade = 0.0; bool shadeOk = false;\n"
     "        if (!bypass) {\n"
     "            uint layerValid = atomic_load_explicit(&ctr[0], memory_order_relaxed);\n"
     "            float q67 = stats[1];\n"
@@ -1034,7 +1086,8 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                float rel = shFG + shBG; float relMax = max(p1.z, 0.0);\n"
     "                if (rel > relMax && rel > 1e-6) { float sc = relMax / rel; shFG *= sc; shBG *= sc; }\n"
     "                float2 ctrUV = float2(clamp(p3.y, 0.0, 1.0), clamp(p3.z, 0.0, 1.0));\n"
-    "                float fgCXs = stats[5]; float fgCYs = stats[6]; float2 ctrFG = (isfinite(fgCXs) && isfinite(fgCYs) && fgCXs > 0.001 && fgCYs > 0.001) ? float2(clamp(fgCXs, 0.08, 0.92), clamp(fgCYs, 0.08, 0.92)) : ctrUV;\n"
+    "                float fgCXs = stats[5]; float fgCYs = stats[6];\n"
+    "                float2 ctrFG = (isfinite(fgCXs) && isfinite(fgCYs) && fgCXs > 0.001 && fgCYs > 0.001) ? float2(clamp(fgCXs, 0.08, 0.92), clamp(fgCYs, 0.08, 0.92)) : ctrUV;\n"
     "                float zGain = clamp(p3.x, 0.0, 0.15);\n"
     "                float zNear = smoothstep(0.25, 0.95, n);\n"
     "                float bgW = max(f, 0.25);\n"
@@ -1043,53 +1096,75 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                float2 uvFG = clamp(ctrFG + (uv - ctrFG) / max(sFG, 1.0) + float2(shFG / 1920.0, 0.0), float2(0.0), float2(1.0));\n"
     "                float2 uvBG = clamp(ctrUV + (uv - ctrUV) / max(sBG, 1.0) - float2(shBG / 1920.0, 0.0), float2(0.0), float2(1.0));\n"
     "                float dAtFG = clamp(depth.sample(s, uvFG).r, 0.0, 1.0);\n"
-    "                float aFG = smoothstep(t0, t1, dAtFG);\n"
-    "                if (aFG >= 0.9995) {\n"
-    "                    outc = src.sample(s, uvFG); outc.a = 1.0;\n"
-    "                } else {\n"
+    "                float aFGraw = smoothstep(t0, t1, dAtFG);\n"
     "                float dAtBG = clamp(depth.sample(s, uvBG).r, 0.0, 1.0);\n"
-    "                float aBG = smoothstep(t0, t1, dAtBG);\n"
-    "                float4 cBG = c0;\n"
-    "                bool needHole = (aBG >= 0.5);\n"
-    "                bool fillOk = true;\n"
-    "                if (!needHole) {\n"
-    "                    cBG = src.sample(s, uvBG);\n"
-    "                } else {\n"
-    "                    hole = true; fillOk = false;\n"
-    "                    if (p2.w > 0.5 && histV.sample(s, uvBG).r >= 0.5) {\n"
-    "                        cBG = histC.sample(s, uvBG); fillOk = true; fillTemporal = true;\n"
-    "                    } else {\n"
-    "                    int R = int(p2.z + 0.5); if (R < 1) R = 1; if (R > 24) R = 24;\n"
-    "                    bool oobR = false; bool oobL = false;\n"
-    "                    for (int k = 1; k <= R; ++k) {\n"
-    "                        float qx = uvBG.x + float(k) / 1920.0;\n"
-    "                        if (qx > 1.0) { oobR = true; break; }\n"
-    "                        float2 q = float2(qx, uvBG.y);\n"
-    "                        float dq = clamp(depth.sample(s, q).r, 0.0, 1.0);\n"
-    "                        if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; fillDist = k; break; }\n"
-    "                    }\n"
-    "                    if (!fillOk) {\n"
-    "                        for (int k = 1; k <= R; ++k) {\n"
-    "                            float qx = uvBG.x - float(k) / 1920.0;\n"
-    "                            if (qx < 0.0) { oobL = true; break; }\n"
-    "                            float2 q = float2(qx, uvBG.y);\n"
-    "                            float dq = clamp(depth.sample(s, q).r, 0.0, 1.0);\n"
-    "                            if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; fillDist = k; break; }\n"
-    "                        }\n"
-    "                    }\n"
-    "                    if (!fillOk) { if (oobR && oobL) failOob = true; else failNoCand = true; }\n"
-    "                    }\n"
+    "                float aBGraw = smoothstep(t0, t1, dAtBG);\n"
+    "                float4 cFG = src.sample(s, uvFG);\n"
+    "                int mode = int(clamp(p4.x, 0.0, 2.0) + 0.5);\n"
+    "                float aFGm = aFGraw; float aBGm = aBGraw;\n"
+    "                if (mode >= 2 && p4.y > 0.5) {\n"
+    "                    float aFGs = pxLayerSnapMask(depth, src, uvFG, q67, soft, p4.z, p4.w);\n"
+    "                    float aBGs = pxLayerSnapMask(depth, src, uvBG, q67, soft, p4.z, p4.w);\n"
+    "                    snapChanged = (fabs(aFGs - aFGraw) > 0.25 || fabs(aBGs - aBGraw) > 0.25);\n"
+    "                    aFGm = aFGs; aBGm = aBGs;\n"
     "                }\n"
-    "                if (needHole && !fillOk) {\n"
-    "                    outc = c0;\n"
-    "                } else if (aFG <= 0.0005) {\n"
-    "                    outc = cBG; outc.a = 1.0;\n"
+    "                bool vFG = (aFGm >= 0.5); bool vBG = (aBGm < 0.5);\n"
+    "                vFGc = vFG; vBGc = vBG; aFGshade = aFGraw;\n"
+    "                if (mode == 0) {\n"
+    "                    if (aFGraw >= 0.9995) {\n"
+    "                        outc = cFG; outc.a = 1.0; shadeOk = true;\n"
+    "                    } else {\n"
+    "                        float4 cBG = c0;\n"
+    "                        bool needHole = (aBGraw >= 0.5);\n"
+    "                        bool fillOk = true;\n"
+    "                        if (!needHole) {\n"
+    "                            cBG = src.sample(s, uvBG);\n"
+    "                        } else {\n"
+    "                            hole = true; fillOk = false;\n"
+    "                            if (p2.w > 0.5 && histV.sample(s, uvBG).r >= 0.5) {\n"
+    "                                cBG = histC.sample(s, uvBG); fillOk = true; fillTemporal = true;\n"
+    "                            } else {\n"
+    "                                int R = int(p2.z + 0.5); if (R < 1) R = 1; if (R > 24) R = 24;\n"
+    "                                bool oobR = false; bool oobL = false;\n"
+    "                                for (int k = 1; k <= R; ++k) {\n"
+    "                                    float qx = uvBG.x + float(k) / 1920.0;\n"
+    "                                    if (qx > 1.0) { oobR = true; break; }\n"
+    "                                    float2 q = float2(qx, uvBG.y);\n"
+    "                                    float dq = clamp(depth.sample(s, q).r, 0.0, 1.0);\n"
+    "                                    if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; fillDist = k; break; }\n"
+    "                                }\n"
+    "                                if (!fillOk) {\n"
+    "                                    for (int k = 1; k <= R; ++k) {\n"
+    "                                        float qx = uvBG.x - float(k) / 1920.0;\n"
+    "                                        if (qx < 0.0) { oobL = true; break; }\n"
+    "                                        float2 q = float2(qx, uvBG.y);\n"
+    "                                        float dq = clamp(depth.sample(s, q).r, 0.0, 1.0);\n"
+    "                                        if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; fillDist = k; break; }\n"
+    "                                    }\n"
+    "                                }\n"
+    "                                if (!fillOk) { if (oobR && oobL) failOob = true; else failNoCand = true; }\n"
+    "                            }\n"
+    "                        }\n"
+    "                        if (needHole && !fillOk) {\n"
+    "                            outc = c0;\n"
+    "                        } else if (aFGraw <= 0.0005) {\n"
+    "                            outc = cBG; outc.a = 1.0; shadeOk = true;\n"
+    "                        } else {\n"
+    "                            outc = cFG * aFGraw + cBG * (1.0 - aFGraw);\n"
+    "                            outc.a = 1.0; shadeOk = true;\n"
+    "                        }\n"
+    "                        filled = hole && fillOk;\n"
+    "                        if (needHole && !fillOk) shadeOk = false;\n"
+    "                    }\n"
     "                } else {\n"
-    "                    float4 cFG = src.sample(s, uvFG);\n"
-    "                    outc = cFG * aFG + cBG * (1.0 - aFG);\n"
+    "                    float4 cBG = src.sample(s, uvBG);\n"
+    "                    if (vFG && !vBG) { outc = cFG; shadeOk = true; aFGshade = 1.0; }\n"
+    "                    else if (!vFG && vBG) { outc = cBG; shadeOk = true; aFGshade = 0.0; }\n"
+    "                    else if (vFG && vBG) { bool fgWins = (dAtFG >= dAtBG); outc = fgWins ? cFG : cBG; shadeOk = true; aFGshade = fgWins ? 1.0 : 0.0; }\n"
+    "                    else { outc = c0; fallback = true; shadeOk = false; }\n"
     "                    outc.a = 1.0;\n"
     "                }\n"
-    "                if (!(needHole && !fillOk) && p3.w > 0.0005) {\n"
+    "                if (shadeOk && p3.w > 0.0005) {\n"
     "                    float2 stx = float2(1.25 / 960.0, 1.25 / 540.0);\n"
     "                    float dL = clamp(depth.sample(s, clamp(uv - float2(stx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
     "                    float dR = clamp(depth.sample(s, clamp(uv + float2(stx.x, 0.0), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
@@ -1097,10 +1172,8 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                    float dD = clamp(depth.sample(s, clamp(uv + float2(0.0, stx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
     "                    float dMaxN = max(max(dL, dR), max(dU, dD));\n"
     "                    float halo = max(0.0, dMaxN - dC);\n"
-    "                    float sh = clamp(p3.w * smoothstep(0.035, 0.075, halo) * (0.35 + 0.65 * (1.0 - aFG)), 0.0, 0.15);\n"
+    "                    float sh = clamp(p3.w * smoothstep(0.035, 0.075, halo) * (0.35 + 0.65 * (1.0 - aFGshade)), 0.0, 0.15);\n"
     "                    outc.rgb *= (1.0 - sh);\n"
-    "                }\n"
-    "                filled = hole && fillOk;\n"
     "                }\n"
     "            }\n"
     "        }\n"
@@ -1110,15 +1183,22 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "        if (filled && !fillTemporal) { atomic_fetch_add_explicit(&ctr[3], (uint)fillDist, memory_order_relaxed); uint dbin = 8u + uint(min(fillDist, 24)); atomic_fetch_add_explicit(&ctr[dbin], 1u, memory_order_relaxed); atomic_fetch_add_explicit(&ctr[7], 1u, memory_order_relaxed); }\n"
     "        if (failOob) atomic_fetch_add_explicit(&ctr[4], 1u, memory_order_relaxed);\n"
     "        if (failNoCand) atomic_fetch_add_explicit(&ctr[5], 1u, memory_order_relaxed);\n"
+    "        if (vFGc) atomic_fetch_add_explicit(&tgFG, 1u, memory_order_relaxed);\n"
+    "        if (vBGc) atomic_fetch_add_explicit(&tgBG, 1u, memory_order_relaxed);\n"
+    "        if (vFGc && vBGc) atomic_fetch_add_explicit(&tgDual, 1u, memory_order_relaxed);\n"
+    "        if (!vFGc && !vBGc) atomic_fetch_add_explicit(&tgNeither, 1u, memory_order_relaxed);\n"
+    "        if (snapChanged) atomic_fetch_add_explicit(&tgSnap, 1u, memory_order_relaxed);\n"
     "    }\n"
     "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
     "    if (tid == 0u) {\n"
-    "        uint hh = atomic_load_explicit(&tgHole, memory_order_relaxed);\n"
-    "        if (hh > 0u) {\n"
-    "            atomic_fetch_add_explicit(&ctr[1], hh, memory_order_relaxed);\n"
-    "            uint ff = atomic_load_explicit(&tgFill, memory_order_relaxed);\n"
-    "            if (ff > 0u) atomic_fetch_add_explicit(&ctr[2], ff, memory_order_relaxed);\n"
-    "        }\n"
+    "        uint v;\n"
+    "        v = atomic_load_explicit(&tgHole, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&ctr[1], v, memory_order_relaxed);\n"
+    "        v = atomic_load_explicit(&tgFill, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&ctr[2], v, memory_order_relaxed);\n"
+    "        v = atomic_load_explicit(&tgFG, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&ctr[32], v, memory_order_relaxed);\n"
+    "        v = atomic_load_explicit(&tgBG, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&ctr[33], v, memory_order_relaxed);\n"
+    "        v = atomic_load_explicit(&tgDual, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&ctr[34], v, memory_order_relaxed);\n"
+    "        v = atomic_load_explicit(&tgNeither, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&ctr[35], v, memory_order_relaxed);\n"
+    "        v = atomic_load_explicit(&tgSnap, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&ctr[36], v, memory_order_relaxed);\n"
     "    }\n"
     "}\n"
     "kernel void px_dp_combined(texture2d<float, access::sample> src [[texture(0)]],\n"
@@ -4095,6 +4175,14 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!(f == f)) f = 0.5f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.layerCY"];
         } else if ([k isEqualToString:@"layerRelight"] || [k isEqualToString:@"px.layerRelight"]) {
             float f = [v floatValue]; if (!(f == f)) f = 0.10f; if (f < 0.0f) f = 0.0f; if (f > 0.15f) f = 0.15f; [ud2 setFloat:f forKey:@"px.layerRelight"];
+        } else if ([k isEqualToString:@"layerMaskMode"] || [k isEqualToString:@"px.layerMaskMode"]) {
+            int iv = [v intValue]; if (iv < 0) iv = 0; if (iv > 2) iv = 2; [ud2 setInteger:iv forKey:@"px.layerMaskMode"];
+        } else if ([k isEqualToString:@"layerEdgeSnap"] || [k isEqualToString:@"px.layerEdgeSnap"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.layerEdgeSnap"];
+        } else if ([k isEqualToString:@"layerEdgeSnapMax"] || [k isEqualToString:@"px.layerEdgeSnapMax"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 1.0f; if (f < 0.0f) f = 0.0f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.layerEdgeSnapMax"];
+        } else if ([k isEqualToString:@"layerEdgeAlignMin"] || [k isEqualToString:@"px.layerEdgeAlignMin"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.80f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.layerEdgeAlignMin"];
         } else if ([k isEqualToString:@"bgHistory"] || [k isEqualToString:@"px.bgHistory"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.bgHistory"];
         } else if ([k isEqualToString:@"bgHistConfMin"] || [k isEqualToString:@"px.bgHistConfMin"]) {
@@ -7795,9 +7883,9 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         if (_telemBuf) { memset(_telemBuf.contents, 0, 16); g_telemPtr = (float *)_telemBuf.contents; }
         _layerHistBuf = [_device newBufferWithLength:64 * 4 options:MTLResourceStorageModePrivate];
         _layerStatsBuf = [_device newBufferWithLength:32 options:MTLResourceStorageModeShared];
-        _layerCtrBuf = [_device newBufferWithLength:128 options:MTLResourceStorageModeShared];
+        _layerCtrBuf = [_device newBufferWithLength:256 options:MTLResourceStorageModeShared];
         if (_layerStatsBuf) { memset(_layerStatsBuf.contents, 0, 32); g_layerStatsPtr = (float *)_layerStatsBuf.contents; }
-        if (_layerCtrBuf) { memset(_layerCtrBuf.contents, 0, 128); g_layerCtrPtr = (uint32_t *)_layerCtrBuf.contents; }
+        if (_layerCtrBuf) { memset(_layerCtrBuf.contents, 0, 256); g_layerCtrPtr = (uint32_t *)_layerCtrBuf.contents; }
         {
             MTLTextureDescriptor *bhdC = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:960 height:540 mipmapped:NO];
             bhdC.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; bhdC.storageMode = MTLStorageModePrivate;
@@ -9976,6 +10064,10 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float lCX = [dpUD objectForKey:@"px.layerCX"] ? [dpUD floatForKey:@"px.layerCX"] : 0.5f; if (!isfinite(lCX)) lCX = 0.5f; if (lCX < 0.0f) lCX = 0.0f; if (lCX > 1.0f) lCX = 1.0f;
                         float lCY = [dpUD objectForKey:@"px.layerCY"] ? [dpUD floatForKey:@"px.layerCY"] : 0.5f; if (!isfinite(lCY)) lCY = 0.5f; if (lCY < 0.0f) lCY = 0.0f; if (lCY > 1.0f) lCY = 1.0f;
                         float lRelight = [dpUD objectForKey:@"px.layerRelight"] ? [dpUD floatForKey:@"px.layerRelight"] : 0.10f; if (!isfinite(lRelight)) lRelight = 0.10f; if (lRelight < 0.0f) lRelight = 0.0f; if (lRelight > 0.15f) lRelight = 0.15f;
+                        int lMaskMode = [dpUD objectForKey:@"px.layerMaskMode"] ? (int)[dpUD integerForKey:@"px.layerMaskMode"] : 0; if (lMaskMode < 0) lMaskMode = 0; if (lMaskMode > 2) lMaskMode = 2;
+                        float lSnapOn = ([dpUD objectForKey:@"px.layerEdgeSnap"] ? [dpUD boolForKey:@"px.layerEdgeSnap"] : NO) ? 1.0f : 0.0f;
+                        float lSnapMax = [dpUD objectForKey:@"px.layerEdgeSnapMax"] ? [dpUD floatForKey:@"px.layerEdgeSnapMax"] : 1.0f; if (!isfinite(lSnapMax)) lSnapMax = 1.0f; if (lSnapMax < 0.0f) lSnapMax = 0.0f; if (lSnapMax > 2.0f) lSnapMax = 2.0f;
+                        float lAlignMin = [dpUD objectForKey:@"px.layerEdgeAlignMin"] ? [dpUD floatForKey:@"px.layerEdgeAlignMin"] : 0.80f; if (!isfinite(lAlignMin)) lAlignMin = 0.80f; if (lAlignMin < 0.0f) lAlignMin = 0.0f; if (lAlignMin > 1.0f) lAlignMin = 1.0f;
                         if (!isfinite(lFG)) lFG = 2.0f; if (lFG < 0.0f) lFG = 0.0f; if (lFG > 8.0f) lFG = 8.0f;
                         if (!isfinite(lBG)) lBG = 1.0f; if (lBG < 0.0f) lBG = 0.0f; if (lBG > 8.0f) lBG = 8.0f;
                         if (!isfinite(lRel)) lRel = 3.0f; if (lRel < 0.0f) lRel = 0.0f; if (lRel > 8.0f) lRel = 8.0f;
@@ -10024,10 +10116,11 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float lp1[4] = { lFG, lBG, lRel, lSoft };
                         float lp2[4] = { lGain, lBgMin, (float)lFillR, (bghActive && (bghSkip & 4) == 0) ? 1.0f : 0.0f };
                         float lp3[4] = { lZoom, lCX, lCY, lRelight };
+                        float lp4[4] = { (float)lMaskMode, lSnapOn, lSnapMax, lAlignMin };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_depthRefinedTex atIndex:1]; [enc setTexture:_immOutTex atIndex:2]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:3];
                         [enc setTexture:(bghActive && (bghSkip & 4) == 0 && bghCurC ? bghCurC : (_blackValid ? _blackTex : _blackZeroTex)) atIndex:4]; [enc setTexture:(bghActive && (bghSkip & 4) == 0 && bghCurV ? bghCurV : (_blackValid ? _blackTex : _blackZeroTex)) atIndex:5];
-                        [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1]; [enc setBytes:lp1 length:sizeof(lp1) atIndex:2]; [enc setBytes:lp2 length:sizeof(lp2) atIndex:3]; [enc setBytes:lp3 length:sizeof(lp3) atIndex:6];
+                        [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1]; [enc setBytes:lp1 length:sizeof(lp1) atIndex:2]; [enc setBytes:lp2 length:sizeof(lp2) atIndex:3]; [enc setBytes:lp3 length:sizeof(lp3) atIndex:6]; [enc setBytes:lp4 length:sizeof(lp4) atIndex:7];
                         [enc setBuffer:_layerStatsBuf offset:0 atIndex:4]; [enc setBuffer:_layerCtrBuf offset:0 atIndex:5];
                         [enc setComputePipelineState:_layerCompPipe];
                         [enc dispatchThreadgroups:MTLSizeMake(120, 68, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)]; [enc endEncoding];
