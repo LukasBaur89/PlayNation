@@ -531,7 +531,7 @@ kernel void px_ff3d_stats(device atomic_uint *histIn [[buffer(0)]],
     }
     st[8] = q05; st[9] = q95;
     float sq05 = st[10]; float sq95 = st[11];
-    if (!(sq05 > 0.0) && !(sq95 > 0.0)) { sq05 = q05; sq95 = q95; }
+    if ((!(sq05 > 0.0) && !(sq95 > 0.0)) || fabs(q05 - sq05) > 0.12 || fabs(q95 - sq95) > 0.12) { sq05 = q05; sq95 = q95; }
     else { sq05 = sq05 * 0.78 + q05 * 0.22; sq95 = sq95 * 0.78 + q95 * 0.22; }
     st[10] = sq05; st[11] = sq95;
 }
@@ -1684,9 +1684,8 @@ kernel void px_head3d_vertices(texture2d<float, access::sample> depth [[texture(
         dMin = min(dMin, dn); dMax = max(dMax, dn); dSum += dn;
     } }
     float dRange = dMax - dMin;
-    float dSmooth = dSum / 9.0;
     float dNraw = clamp((d - q05) / span, 0.0, 1.0);
-    float dN = clamp((dSmooth - q05) / span, 0.0, 1.0);
+    float dN = dNraw;
     float edgeThr = max(p2.z, 0.001);
     float edgeGate = 1.0 - clamp(p2.w, 0.0, 1.0) * smoothstep(edgeThr, edgeThr * 2.0, dRange);
     float zFar = p2.y; float zNear = p2.x;
