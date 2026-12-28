@@ -530,6 +530,10 @@ kernel void px_ff3d_stats(device atomic_uint *histIn [[buffer(0)]],
         }
     }
     st[8] = q05; st[9] = q95;
+    float sq05 = st[10]; float sq95 = st[11];
+    if (!(sq05 > 0.0) && !(sq95 > 0.0)) { sq05 = q05; sq95 = q95; }
+    else { sq05 = sq05 * 0.78 + q05 * 0.22; sq95 = sq95 * 0.78 + q95 * 0.22; }
+    st[10] = sq05; st[11] = sq95;
 }
 kernel void px_ff3d_surface(texture2d<float, access::read> depthRef [[texture(0)]],
                             texture2d<float, access::sample> src [[texture(1)]],
@@ -1664,17 +1668,25 @@ kernel void px_head3d_vertices(texture2d<float, access::sample> depth [[texture(
     uint vid = gid.y * gw + gid.x;
     float2 uv = float2(float(gid.x) / float(gw - 1u), float(gid.y) / float(gh - 1u));
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
-    float q05 = stats[8]; float q95 = stats[9];
+    bool smQ = (stats[10] > 0.0 || stats[11] > 0.0);
+    float q05 = smQ ? stats[10] : stats[8];
+    float q95 = smQ ? stats[11] : stats[9];
     float d = depth.sample(s, uv, level(0.0)).r;
     if (!isfinite(d)) { PXMeshVert v; v.uv = uv; v.depth = -1.0; v.z = 1.0; v.clip = float4(0.0, 0.0, 1.0, 1.0); verts[vid] = v; return; }
     float span = max(q95 - q05, 0.05);
-    float dN = clamp((d - q05) / span, 0.0, 1.0);
-    float2 tx = float2(1.0 / 960.0, 1.0 / 540.0);
-    float dL = depth.sample(s, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0)), level(0.0)).r;
-    float dR = depth.sample(s, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0)), level(0.0)).r;
-    float dU = depth.sample(s, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0)), level(0.0)).r;
-    float dD = depth.sample(s, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0)), level(0.0)).r;
-    float dRange = max(max(dL, dR), max(dU, dD)) - min(min(dL, dR), min(dU, dD));
+    float stepx = 1.0 / float(gw - 1u); float stepy = 1.0 / float(gh - 1u);
+    float dMin = d; float dMax = d; float dSum = d;
+    for (int j = -1; j <= 1; ++j) { for (int i = -1; i <= 1; ++i) {
+        if (i == 0 && j == 0) continue;
+        float2 u2 = clamp(uv + float2(float(i) * stepx, float(j) * stepy), float2(0.0), float2(1.0));
+        float dn = depth.sample(s, u2, level(0.0)).r;
+        if (!isfinite(dn)) dn = d;
+        dMin = min(dMin, dn); dMax = max(dMax, dn); dSum += dn;
+    } }
+    float dRange = dMax - dMin;
+    float dSmooth = dSum / 9.0;
+    float dNraw = clamp((d - q05) / span, 0.0, 1.0);
+    float dN = clamp((dSmooth - q05) / span, 0.0, 1.0);
     float edgeThr = max(p2.z, 0.001);
     float edgeGate = 1.0 - clamp(p2.w, 0.0, 1.0) * smoothstep(edgeThr, edgeThr * 2.0, dRange);
     float zFar = p2.y; float zNear = p2.x;
@@ -1687,7 +1699,7 @@ kernel void px_head3d_vertices(texture2d<float, access::sample> depth [[texture(
     float2 ndc = float2(2.0 * scr.x / W, 2.0 * scr.y / H);
     float camDist = max(D - z, 10.0);
     float z01 = clamp((camDist - 50.0) / (1500.0 - 50.0), 0.0, 1.0);
-    PXMeshVert v; v.uv = uv; v.depth = dN; v.z = camDist; v.clip = float4(ndc.x * camDist, ndc.y * camDist, z01 * camDist, camDist);
+    PXMeshVert v; v.uv = uv; v.depth = dNraw; v.z = camDist; v.clip = float4(ndc.x * camDist, ndc.y * camDist, z01 * camDist, camDist);
     if (!(isfinite(v.clip.x) && isfinite(v.clip.y) && isfinite(v.clip.z) && isfinite(v.clip.w) && v.clip.w > 1e-3)) { v.depth = -1.0; v.clip = float4(0.0, 0.0, 1.0, 1.0); }
     verts[vid] = v;
 }

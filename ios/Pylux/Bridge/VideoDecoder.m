@@ -969,6 +969,10 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "        }\n"
     "    }\n"
     "    st[8] = q05; st[9] = q95;\n"
+    "    float sq05 = st[10]; float sq95 = st[11];\n"
+    "    if (!(sq05 > 0.0) && !(sq95 > 0.0)) { sq05 = q05; sq95 = q95; }\n"
+    "    else { sq05 = sq05 * 0.78 + q05 * 0.22; sq95 = sq95 * 0.78 + q95 * 0.22; }\n"
+    "    st[10] = sq05; st[11] = sq95;\n"
     "}\n"
     "kernel void px_ff3d_surface(texture2d<float, access::read> depthRef [[texture(0)]],\n"
     "                            texture2d<float, access::sample> src [[texture(1)]],\n"
@@ -2103,17 +2107,25 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    uint vid = gid.y * gw + gid.x;\n"
     "    float2 uv = float2(float(gid.x) / float(gw - 1u), float(gid.y) / float(gh - 1u));\n"
     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
-    "    float q05 = stats[8]; float q95 = stats[9];\n"
+    "    bool smQ = (stats[10] > 0.0 || stats[11] > 0.0);\n"
+    "    float q05 = smQ ? stats[10] : stats[8];\n"
+    "    float q95 = smQ ? stats[11] : stats[9];\n"
     "    float d = depth.sample(s, uv, level(0.0)).r;\n"
     "    if (!isfinite(d)) { PXMeshVert v; v.uv = uv; v.depth = -1.0; v.z = 1.0; v.clip = float4(0.0, 0.0, 1.0, 1.0); verts[vid] = v; return; }\n"
     "    float span = max(q95 - q05, 0.05);\n"
-    "    float dN = clamp((d - q05) / span, 0.0, 1.0);\n"
-    "    float2 tx = float2(1.0 / 960.0, 1.0 / 540.0);\n"
-    "    float dL = depth.sample(s, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0)), level(0.0)).r;\n"
-    "    float dR = depth.sample(s, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0)), level(0.0)).r;\n"
-    "    float dU = depth.sample(s, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0)), level(0.0)).r;\n"
-    "    float dD = depth.sample(s, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0)), level(0.0)).r;\n"
-    "    float dRange = max(max(dL, dR), max(dU, dD)) - min(min(dL, dR), min(dU, dD));\n"
+    "    float stepx = 1.0 / float(gw - 1u); float stepy = 1.0 / float(gh - 1u);\n"
+    "    float dMin = d; float dMax = d; float dSum = d;\n"
+    "    for (int j = -1; j <= 1; ++j) { for (int i = -1; i <= 1; ++i) {\n"
+    "        if (i == 0 && j == 0) continue;\n"
+    "        float2 u2 = clamp(uv + float2(float(i) * stepx, float(j) * stepy), float2(0.0), float2(1.0));\n"
+    "        float dn = depth.sample(s, u2, level(0.0)).r;\n"
+    "        if (!isfinite(dn)) dn = d;\n"
+    "        dMin = min(dMin, dn); dMax = max(dMax, dn); dSum += dn;\n"
+    "    } }\n"
+    "    float dRange = dMax - dMin;\n"
+    "    float dSmooth = dSum / 9.0;\n"
+    "    float dNraw = clamp((d - q05) / span, 0.0, 1.0);\n"
+    "    float dN = clamp((dSmooth - q05) / span, 0.0, 1.0);\n"
     "    float edgeThr = max(p2.z, 0.001);\n"
     "    float edgeGate = 1.0 - clamp(p2.w, 0.0, 1.0) * smoothstep(edgeThr, edgeThr * 2.0, dRange);\n"
     "    float zFar = p2.y; float zNear = p2.x;\n"
@@ -2126,7 +2138,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float2 ndc = float2(2.0 * scr.x / W, 2.0 * scr.y / H);\n"
     "    float camDist = max(D - z, 10.0);\n"
     "    float z01 = clamp((camDist - 50.0) / (1500.0 - 50.0), 0.0, 1.0);\n"
-    "    PXMeshVert v; v.uv = uv; v.depth = dN; v.z = camDist; v.clip = float4(ndc.x * camDist, ndc.y * camDist, z01 * camDist, camDist);\n"
+    "    PXMeshVert v; v.uv = uv; v.depth = dNraw; v.z = camDist; v.clip = float4(ndc.x * camDist, ndc.y * camDist, z01 * camDist, camDist);\n"
     "    if (!(isfinite(v.clip.x) && isfinite(v.clip.y) && isfinite(v.clip.z) && isfinite(v.clip.w) && v.clip.w > 1e-3)) { v.depth = -1.0; v.clip = float4(0.0, 0.0, 1.0, 1.0); }\n"
     "    verts[vid] = v;\n"
     "}\n"
@@ -10429,12 +10441,16 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setTexture:_depthRefinedTex atIndex:0]; [enc setBuffer:_meshVerts offset:0 atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:1];
                             [enc setBytes:hv0 length:sizeof(hv0) atIndex:2]; [enc setBytes:hv1 length:sizeof(hv1) atIndex:3]; [enc setBytes:hv2 length:sizeof(hv2) atIndex:4];
                             [self dispatch:enc pipe:_headVertPipe w:(NSUInteger)gw h:(NSUInteger)gh]; [enc endEncoding];
-                            float hi0[4] = { swET, 0.0f, 0.0f, 0.0f };
-                            float hi1[4] = { (float)gw, (float)gh, (float)gw, (float)gh };
-                            enc = [cb computeCommandEncoder];
-                            [enc setBuffer:_meshVerts offset:0 atIndex:0]; [enc setBuffer:_meshIndices offset:0 atIndex:1];
-                            [enc setBytes:hi0 length:sizeof(hi0) atIndex:2]; [enc setBytes:hi1 length:sizeof(hi1) atIndex:3];
-                            [self dispatch:enc pipe:_headIdxPipe w:(NSUInteger)(gw - 1) h:(NSUInteger)(gh - 1)]; [enc endEncoding];
+                            static int sSwIdxGw = 0, sSwIdxGh = 0; static float sSwIdxThr = -1.0f;
+                            if (ffNewDepth || gw != sSwIdxGw || gh != sSwIdxGh || fabsf(swET - sSwIdxThr) > 1e-6f) {
+                                float hi0[4] = { swET, 0.0f, 0.0f, 0.0f };
+                                float hi1[4] = { (float)gw, (float)gh, (float)gw, (float)gh };
+                                enc = [cb computeCommandEncoder];
+                                [enc setBuffer:_meshVerts offset:0 atIndex:0]; [enc setBuffer:_meshIndices offset:0 atIndex:1];
+                                [enc setBytes:hi0 length:sizeof(hi0) atIndex:2]; [enc setBytes:hi1 length:sizeof(hi1) atIndex:3];
+                                [self dispatch:enc pipe:_headIdxPipe w:(NSUInteger)(gw - 1) h:(NSUInteger)(gh - 1)]; [enc endEncoding];
+                                sSwIdxGw = gw; sSwIdxGh = gh; sSwIdxThr = swET;
+                            }
                             id<MTLBlitCommandEncoder> hb = [cb blitCommandEncoder];
                             [hb copyFromTexture:srcOrig sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(1920, 1080, 1) toTexture:_headOutTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
                             [hb endEncoding];
