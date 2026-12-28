@@ -532,7 +532,7 @@ kernel void px_ff3d_stats(device atomic_uint *histIn [[buffer(0)]],
     st[8] = q05; st[9] = q95;
     float sq05 = st[10]; float sq95 = st[11]; float cut = 0.0;
     if (!(sq05 > 0.0) && !(sq95 > 0.0)) { sq05 = q05; sq95 = q95; }
-    else if (fabs(q05 - sq05) > 0.12 || fabs(q95 - sq95) > 0.12) { sq05 = q05; sq95 = q95; cut = 1.0; }
+    else if (fabs(q05 - sq05) > 0.25 || fabs(q95 - sq95) > 0.25) { sq05 = q05; sq95 = q95; cut = 1.0; }
     else { sq05 = sq05 * 0.78 + q05 * 0.22; sq95 = sq95 * 0.78 + q95 * 0.22; }
     st[10] = sq05; st[11] = sq95; st[12] = cut;
 }
@@ -1656,6 +1656,68 @@ kernel void px_dp_mesh_indices(const device PXMeshVert *verts [[buffer(0)]],
     uint base = (gid.y * (gw - 1u) + gid.x) * 6u;
     idx[base + 0] = a; idx[base + 1] = v1 ? c : a; idx[base + 2] = v1 ? b : a;
     idx[base + 3] = b; idx[base + 4] = v2 ? c : b; idx[base + 5] = v2 ? d : b;
+}
+kernel void px_head3d_prep(texture2d<float, access::sample> depth [[texture(0)]],
+                           device float *stats [[buffer(0)]],
+                           device float4 *level [[buffer(1)]],
+                           constant float4 &p0 [[buffer(2)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    uint gw = uint(max(p0.x, 2.0)); uint gh = uint(max(p0.y, 2.0));
+    if (gid.x >= gw || gid.y >= gh) return;
+    uint vid = gid.y * gw + gid.x;
+    float2 uv = float2(float(gid.x) / float(gw - 1u), float(gid.y) / float(gh - 1u));
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    bool smQ = (stats[10] > 0.0 || stats[11] > 0.0);
+    float q05 = smQ ? stats[10] : stats[8];
+    float q95 = smQ ? stats[11] : stats[9];
+    float d = depth.sample(s, uv, level(0.0)).r;
+    if (!isfinite(d)) { level[vid] = float4(0.0, 0.0, 0.0, 0.0); return; }
+    float span = max(q95 - q05, 0.05);
+    float dNraw = clamp((d - q05) / span, 0.0, 1.0);
+    float stepx = 1.0 / float(gw - 1u); float stepy = 1.0 / float(gh - 1u);
+    float dMin = d; float dMax = d;
+    for (int j = -1; j <= 1; ++j) { for (int i = -1; i <= 1; ++i) {
+        if (i == 0 && j == 0) continue;
+        float2 u2 = clamp(uv + float2(float(i) * stepx, float(j) * stepy), float2(0.0), float2(1.0));
+        float dn = depth.sample(s, u2, level(0.0)).r;
+        if (!isfinite(dn)) dn = d;
+        dMin = min(dMin, dn); dMax = max(dMax, dn);
+    } }
+    float dRange = dMax - dMin;
+    float edgeThr = max(p0.z, 0.001);
+    float edgeGate = 1.0 - clamp(p0.w, 0.0, 1.0) * smoothstep(edgeThr, edgeThr * 2.0, dRange);
+    float reset = stats[12];
+    float4 prev = level[vid];
+    bool havePrev = prev.z > 0.5;
+    float dN = (havePrev && reset < 0.5) ? (prev.x * 0.72 + dNraw * 0.28) : dNraw;
+    level[vid] = float4(clamp(dN, 0.0, 1.0), edgeGate, 1.0, 0.0);
+}
+kernel void px_head3d_vertices2(const device float4 *level [[buffer(0)]],
+                                device PXMeshVert *verts [[buffer(1)]],
+                                constant float4 &p0 [[buffer(2)]],
+                                constant float4 &p1 [[buffer(3)]],
+                                constant float4 &p2 [[buffer(4)]],
+                                uint2 gid [[thread_position_in_grid]]) {
+    uint gw = uint(max(p1.z, 2.0)); uint gh = uint(max(p1.w, 2.0));
+    if (gid.x >= gw || gid.y >= gh) return;
+    uint vid = gid.y * gw + gid.x;
+    float2 uv = float2(float(gid.x) / float(gw - 1u), float(gid.y) / float(gh - 1u));
+    float4 lv = level[vid];
+    float dN = clamp(lv.x, 0.0, 1.0);
+    float edgeGate = clamp(lv.y, 0.0, 1.0);
+    float zFar = p2.y; float zNear = p2.x;
+    float z = mix(zFar, zNear, dN) * edgeGate;
+    float W = p1.x; float H = p1.y; float D = max(p0.z, 100.0);
+    float sx = (uv.x - 0.5) * W; float sy = (0.5 - uv.y) * H;
+    float3 P = float3(sx * (1.0 - z / D), sy * (1.0 - z / D), z);
+    float t = D / max(D - z, 10.0);
+    float2 scr = float2(p0.x + t * (P.x - p0.x), p0.y + t * (P.y - p0.y));
+    float2 ndc = float2(2.0 * scr.x / W, 2.0 * scr.y / H);
+    float camDist = max(D - z, 10.0);
+    float z01 = clamp((camDist - 50.0) / (1500.0 - 50.0), 0.0, 1.0);
+    PXMeshVert v; v.uv = uv; v.depth = dN; v.z = camDist; v.clip = float4(ndc.x * camDist, ndc.y * camDist, z01 * camDist, camDist);
+    if (!(isfinite(v.clip.x) && isfinite(v.clip.y) && isfinite(v.clip.z) && isfinite(v.clip.w) && v.clip.w > 1e-3)) { v.depth = -1.0; v.clip = float4(0.0, 0.0, 1.0, 1.0); }
+    verts[vid] = v;
 }
 kernel void px_head3d_vertices(texture2d<float, access::sample> depth [[texture(0)]],
                                 device PXMeshVert *verts [[buffer(0)]],

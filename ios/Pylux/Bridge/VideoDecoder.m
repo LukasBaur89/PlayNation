@@ -973,7 +973,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    st[8] = q05; st[9] = q95;\n"
     "    float sq05 = st[10]; float sq95 = st[11]; float cut = 0.0;\n"
     "    if (!(sq05 > 0.0) && !(sq95 > 0.0)) { sq05 = q05; sq95 = q95; }\n"
-    "    else if (fabs(q05 - sq05) > 0.12 || fabs(q95 - sq95) > 0.12) { sq05 = q05; sq95 = q95; cut = 1.0; }\n"
+    "    else if (fabs(q05 - sq05) > 0.25 || fabs(q95 - sq95) > 0.25) { sq05 = q05; sq95 = q95; cut = 1.0; }\n"
     "    else { sq05 = sq05 * 0.78 + q05 * 0.22; sq95 = sq95 * 0.78 + q95 * 0.22; }\n"
     "    st[10] = sq05; st[11] = sq95; st[12] = cut;\n"
     "}\n"
@@ -2097,6 +2097,68 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    uint base = (gid.y * (gw - 1u) + gid.x) * 6u;\n"
     "    idx[base + 0] = a; idx[base + 1] = v1 ? c : a; idx[base + 2] = v1 ? b : a;\n"
     "    idx[base + 3] = b; idx[base + 4] = v2 ? c : b; idx[base + 5] = v2 ? d : b;\n"
+    "}\n"
+    "kernel void px_head3d_prep(texture2d<float, access::sample> depth [[texture(0)]],\n"
+    "                           device float *stats [[buffer(0)]],\n"
+    "                           device float4 *level [[buffer(1)]],\n"
+    "                           constant float4 &p0 [[buffer(2)]],\n"
+    "                           uint2 gid [[thread_position_in_grid]]) {\n"
+    "    uint gw = uint(max(p0.x, 2.0)); uint gh = uint(max(p0.y, 2.0));\n"
+    "    if (gid.x >= gw || gid.y >= gh) return;\n"
+    "    uint vid = gid.y * gw + gid.x;\n"
+    "    float2 uv = float2(float(gid.x) / float(gw - 1u), float(gid.y) / float(gh - 1u));\n"
+    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    bool smQ = (stats[10] > 0.0 || stats[11] > 0.0);\n"
+    "    float q05 = smQ ? stats[10] : stats[8];\n"
+    "    float q95 = smQ ? stats[11] : stats[9];\n"
+    "    float d = depth.sample(s, uv, level(0.0)).r;\n"
+    "    if (!isfinite(d)) { level[vid] = float4(0.0, 0.0, 0.0, 0.0); return; }\n"
+    "    float span = max(q95 - q05, 0.05);\n"
+    "    float dNraw = clamp((d - q05) / span, 0.0, 1.0);\n"
+    "    float stepx = 1.0 / float(gw - 1u); float stepy = 1.0 / float(gh - 1u);\n"
+    "    float dMin = d; float dMax = d;\n"
+    "    for (int j = -1; j <= 1; ++j) { for (int i = -1; i <= 1; ++i) {\n"
+    "        if (i == 0 && j == 0) continue;\n"
+    "        float2 u2 = clamp(uv + float2(float(i) * stepx, float(j) * stepy), float2(0.0), float2(1.0));\n"
+    "        float dn = depth.sample(s, u2, level(0.0)).r;\n"
+    "        if (!isfinite(dn)) dn = d;\n"
+    "        dMin = min(dMin, dn); dMax = max(dMax, dn);\n"
+    "    } }\n"
+    "    float dRange = dMax - dMin;\n"
+    "    float edgeThr = max(p0.z, 0.001);\n"
+    "    float edgeGate = 1.0 - clamp(p0.w, 0.0, 1.0) * smoothstep(edgeThr, edgeThr * 2.0, dRange);\n"
+    "    float reset = stats[12];\n"
+    "    float4 prev = level[vid];\n"
+    "    bool havePrev = prev.z > 0.5;\n"
+    "    float dN = (havePrev && reset < 0.5) ? (prev.x * 0.72 + dNraw * 0.28) : dNraw;\n"
+    "    level[vid] = float4(clamp(dN, 0.0, 1.0), edgeGate, 1.0, 0.0);\n"
+    "}\n"
+    "kernel void px_head3d_vertices2(const device float4 *level [[buffer(0)]],\n"
+    "                                device PXMeshVert *verts [[buffer(1)]],\n"
+    "                                constant float4 &p0 [[buffer(2)]],\n"
+    "                                constant float4 &p1 [[buffer(3)]],\n"
+    "                                constant float4 &p2 [[buffer(4)]],\n"
+    "                                uint2 gid [[thread_position_in_grid]]) {\n"
+    "    uint gw = uint(max(p1.z, 2.0)); uint gh = uint(max(p1.w, 2.0));\n"
+    "    if (gid.x >= gw || gid.y >= gh) return;\n"
+    "    uint vid = gid.y * gw + gid.x;\n"
+    "    float2 uv = float2(float(gid.x) / float(gw - 1u), float(gid.y) / float(gh - 1u));\n"
+    "    float4 lv = level[vid];\n"
+    "    float dN = clamp(lv.x, 0.0, 1.0);\n"
+    "    float edgeGate = clamp(lv.y, 0.0, 1.0);\n"
+    "    float zFar = p2.y; float zNear = p2.x;\n"
+    "    float z = mix(zFar, zNear, dN) * edgeGate;\n"
+    "    float W = p1.x; float H = p1.y; float D = max(p0.z, 100.0);\n"
+    "    float sx = (uv.x - 0.5) * W; float sy = (0.5 - uv.y) * H;\n"
+    "    float3 P = float3(sx * (1.0 - z / D), sy * (1.0 - z / D), z);\n"
+    "    float t = D / max(D - z, 10.0);\n"
+    "    float2 scr = float2(p0.x + t * (P.x - p0.x), p0.y + t * (P.y - p0.y));\n"
+    "    float2 ndc = float2(2.0 * scr.x / W, 2.0 * scr.y / H);\n"
+    "    float camDist = max(D - z, 10.0);\n"
+    "    float z01 = clamp((camDist - 50.0) / (1500.0 - 50.0), 0.0, 1.0);\n"
+    "    PXMeshVert v; v.uv = uv; v.depth = dN; v.z = camDist; v.clip = float4(ndc.x * camDist, ndc.y * camDist, z01 * camDist, camDist);\n"
+    "    if (!(isfinite(v.clip.x) && isfinite(v.clip.y) && isfinite(v.clip.z) && isfinite(v.clip.w) && v.clip.w > 1e-3)) { v.depth = -1.0; v.clip = float4(0.0, 0.0, 1.0, 1.0); }\n"
+    "    verts[vid] = v;\n"
     "}\n"
     "kernel void px_head3d_vertices(texture2d<float, access::sample> depth [[texture(0)]],\n"
     "                                device PXMeshVert *verts [[buffer(0)]],\n"
@@ -7637,6 +7699,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLBuffer> _structTelemBuf;
     id<MTLComputePipelineState> _meshVertPipe, _meshIdxPipe; // IQ-039 Depth-aware Mesh Reprojection (Prototyp)
     id<MTLComputePipelineState> _headVertPipe, _headIdxPipe; // IQ-056 Head3D
+    id<MTLComputePipelineState> _headPrepPipe, _headVert2Pipe; // IQ-066 (6722)
+    id<MTLBuffer> _headLevelBuf;
     id<MTLComputePipelineState> _ff3dSurfacePipe, _ff3dCompPipe; // IQ-057 FullFrame3D
     id<MTLComputePipelineState> _ff3dStatsPipe; // IQ-057c
     BOOL _ff3dNormalValid; // IQ-057b
@@ -8065,6 +8129,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _meshIdxPipe = [self pipeline:dpLib name:@"px_dp_mesh_indices"];
             _headVertPipe = [self pipeline:dpLib name:@"px_head3d_vertices"];
             _headIdxPipe = [self pipeline:dpLib name:@"px_head3d_indices"];
+            _headPrepPipe = [self pipeline:dpLib name:@"px_head3d_prep"];
+            _headVert2Pipe = [self pipeline:dpLib name:@"px_head3d_vertices2"];
             _ff3dSurfacePipe = [self pipeline:dpLib name:@"px_ff3d_surface"];
             _ff3dStatsPipe = [self pipeline:dpLib name:@"px_ff3d_stats"];
             _ff3dCompPipe = [self pipeline:dpLib name:@"px_ff3d_comp"];
@@ -8237,6 +8303,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         _fillMaskDilTex = [_device newTextureWithDescriptor:vfd];
         _meshVerts = [_device newBufferWithLength:(NSUInteger)(640 * 360 * 32) options:MTLResourceStorageModePrivate];
         _meshIndices = [_device newBufferWithLength:(NSUInteger)(639 * 359 * 6 * 4) options:MTLResourceStorageModePrivate];
+        _headLevelBuf = [_device newBufferWithLength:(NSUInteger)(640 * 360 * 16) options:MTLResourceStorageModePrivate];
         _meshOutTex = nil; _meshDepthTex = nil; _meshW = 0; _meshH = 0;
         // IQ-041 OLDR-001: Arbeits-Texturen 960x540 + Buffer
         MTLTextureDescriptor *or8u = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Uint width:960 height:540 mipmapped:NO];
@@ -10396,7 +10463,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                           float cutF = (g_layerStatsPtr && g_layerStatsPtr[12] > 0.5f) ? 1.0f : 0.0f; atomic_store(&g_ff3dCutFlag, cutF > 0.5f ? 1 : 0);
                           static uint64_t sLastCutGen = 0; if (cutF > 0.5f && dpGen != sLastCutGen) { sLastCutGen = dpGen; atomic_fetch_add(&g_ff3dCutResetCount, 1); } }
                         BOOL ffSwayOn = [dpUD objectForKey:@"px.ff3d.sway"] ? [dpUD boolForKey:@"px.ff3d.sway"] : YES;
-                        BOOL ffSwayReady = ffSwayOn && _depthRefinedTex && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _meshVerts && _meshIndices && _meshRenderPSO && _meshDepthState && _headVertPipe && _headIdxPipe;
+                        BOOL ffSwayReady = ffSwayOn && _depthRefinedTex && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _meshVerts && _meshIndices && _meshRenderPSO && _meshDepthState && _headVertPipe && _headIdxPipe && _headPrepPipe && _headVert2Pipe && _headLevelBuf;
                         if (ffSwayReady) {
                             // IQ-062 (6718): Auto-Orbit 3D (Depth Motion) - Full-Frame-Mesh + Z-Buffer, virtuelle Kamera schwenkt automatisch (Motion Parallax), kein Licht, keine Kamera.
                             if (!_headOutTex || _headOutTex.width != 1920 || _headOutTex.height != 1080) {
@@ -10442,15 +10509,20 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 enc = [cb computeCommandEncoder];
                                 [enc setBuffer:_layerHistBuf offset:0 atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:1];
                                 [enc setComputePipelineState:_ff3dStatsPipe]; [enc dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [enc endEncoding];
+                                float hpp0[4] = { (float)gw, (float)gh, swET, swEL };
+                                enc = [cb computeCommandEncoder];
+                                [enc setTexture:_depthRefinedTex atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:0]; [enc setBuffer:_headLevelBuf offset:0 atIndex:1];
+                                [enc setBytes:hpp0 length:sizeof(hpp0) atIndex:2];
+                                [self dispatch:enc pipe:_headPrepPipe w:(NSUInteger)gw h:(NSUInteger)gh]; [enc endEncoding];
                                 atomic_fetch_add(&g_ff3dSurfN, 1);
                             }
                             float hv0[4] = { exPx, eyPx, swD, 0.0f };
                             float hv1[4] = { 1920.0f, 1080.0f, (float)gw, (float)gh };
                             float hv2[4] = { swNear, swFar, swET, swEL };
                             enc = [cb computeCommandEncoder];
-                            [enc setTexture:_depthRefinedTex atIndex:0]; [enc setBuffer:_meshVerts offset:0 atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:1];
+                            [enc setBuffer:_headLevelBuf offset:0 atIndex:0]; [enc setBuffer:_meshVerts offset:0 atIndex:1];
                             [enc setBytes:hv0 length:sizeof(hv0) atIndex:2]; [enc setBytes:hv1 length:sizeof(hv1) atIndex:3]; [enc setBytes:hv2 length:sizeof(hv2) atIndex:4];
-                            [self dispatch:enc pipe:_headVertPipe w:(NSUInteger)gw h:(NSUInteger)gh]; [enc endEncoding];
+                            [self dispatch:enc pipe:_headVert2Pipe w:(NSUInteger)gw h:(NSUInteger)gh]; [enc endEncoding];
                             static int sSwIdxGw = 0, sSwIdxGh = 0; static float sSwIdxThr = -1.0f;
                             if (ffNewDepth || gw != sSwIdxGw || gh != sSwIdxGh || fabsf(swET - sSwIdxThr) > 1e-6f) {
                                 float hi0[4] = { swET, 0.0f, 0.0f, 0.0f };
