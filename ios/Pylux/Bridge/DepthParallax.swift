@@ -805,7 +805,36 @@ public func PXDeviceTiltGetX() -> Float {
     DeviceTiltTracker.shared.getX()
 }
 
-// IQ-055 (6699, ChatGPT R37): ARKit TrueDepth Head Pose Provider (Cyclopean Eye Midpoint, worldAlignment .camera)
+// IQ-055/058 (6699/6714): ARKit TrueDepth Head Pose Provider (Cyclopean Eye Midpoint, worldAlignment .camera)
+// 6714: One-Euro-Filter (minCutoff 1.0 Hz, beta 0.035), Deadzone 1.0 mm, Ringpuffer 4 Samples mit ARFrame-Zeitstempel,
+// Pose-Alter <= 80 ms (sonst ungueltig -> keine Parallaxe), max 12 ms Praediktion, max 25 mm Offset.
+final class PXOneEuroFilter1D {
+    var minCutoff: Double = 1.0
+    var beta: Double = 0.035
+    var dCutoff: Double = 1.0
+    private var xPrev: Double = 0
+    private var dxPrev: Double = 0
+    private var tPrev: Double = -1
+    private var primed = false
+    func reset() { primed = false; xPrev = 0; dxPrev = 0; tPrev = -1 }
+    private func alpha(_ cutoff: Double, _ dt: Double) -> Double {
+        let tau = 1.0 / (2.0 * Double.pi * max(cutoff, 1e-3))
+        return 1.0 / (1.0 + tau / max(dt, 1e-4))
+    }
+    func filter(_ x: Double, _ t: Double) -> Double {
+        if !primed || t <= tPrev { primed = true; xPrev = x; dxPrev = 0; tPrev = t; return x }
+        let dt = t - tPrev
+        let dx = (x - xPrev) / dt
+        let aD = alpha(dCutoff, dt)
+        let dxHat = aD * dx + (1.0 - aD) * dxPrev
+        let cutoff = minCutoff + beta * abs(dxHat)
+        let a = alpha(cutoff, dt)
+        let xHat = a * x + (1.0 - a) * xPrev
+        xPrev = xHat; dxPrev = dxHat; tPrev = t
+        return xHat
+    }
+}
+
 final class PXHeadTracker: NSObject, ARSessionDelegate {
     static let shared = PXHeadTracker()
     private let session = ARSession()
@@ -816,10 +845,10 @@ final class PXHeadTracker: NSObject, ARSessionDelegate {
     private var refX: Float = 0
     private var refY: Float = 0
     private var refSet = false
-    private var curEye = SIMD3<Float>(repeating: 0)
-    private var curTime: TimeInterval = 0
+    private var filtX = PXOneEuroFilter1D()
+    private var filtY = PXOneEuroFilter1D()
+    private var ring: [(x: Float, y: Float, z: Float, t: TimeInterval)] = []
     private var havePose = false
-    private var lastPoseTime: TimeInterval = 0
     private var lostCount = 0
     private var recenterCount = 0
     private var wasTracked = false
@@ -831,6 +860,7 @@ final class PXHeadTracker: NSObject, ARSessionDelegate {
         if running { lock.unlock(); return }
         running = true
         refSamples.removeAll(); refSet = false; havePose = false; lostCount = 0; recenterCount = 0; fpsEma = 0; lastFrameT = 0; wasTracked = false
+        ring.removeAll(); filtX.reset(); filtY.reset()
         lock.unlock()
         guard ARFaceTrackingConfiguration.isSupported else { return }
         let cfg = ARFaceTrackingConfiguration()
@@ -847,6 +877,7 @@ final class PXHeadTracker: NSObject, ARSessionDelegate {
         lock.lock()
         if !running { lock.unlock(); return }
         running = false; havePose = false
+        ring.removeAll()
         lock.unlock()
         session.pause()
     }
@@ -854,12 +885,14 @@ final class PXHeadTracker: NSObject, ARSessionDelegate {
     func recenter() {
         lock.lock()
         refSamples.removeAll(); refSet = false; recenterCount += 1
+        ring.removeAll(); filtX.reset(); filtY.reset()
         lock.unlock()
     }
 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         let now = ProcessInfo.processInfo.systemUptime
         let face = frame.anchors.compactMap { $0 as? ARFaceAnchor }.first(where: { $0.isTracked })
+        let ft = frame.timestamp
         lock.lock()
         guard running else { lock.unlock(); return }
         if lastFrameT > 0 {
@@ -884,11 +917,20 @@ final class PXHeadTracker: NSObject, ARSessionDelegate {
                         refX = xs[xs.count / 2]
                         refY = ys[ys.count / 2]
                         refSet = true
+                        filtX.reset(); filtY.reset(); ring.removeAll()
                     }
                 }
-                curEye = eye
-                curTime = frame.timestamp
-                havePose = true
+                if refSet {
+                    let rx = Double(eye.x - refX)
+                    let ry = Double(eye.y - refY)
+                    var fx = Float(filtX.filter(rx, ft))
+                    var fy = Float(filtY.filter(ry, ft))
+                    if abs(fx) < 1.0 { fx = 0 }
+                    if abs(fy) < 1.0 { fy = 0 }
+                    ring.append((fx, fy, eyeZ, ft))
+                    if ring.count > 4 { ring.removeFirst(ring.count - 4) }
+                    havePose = true
+                }
                 wasTracked = true
             }
         } else if wasTracked {
@@ -903,19 +945,34 @@ final class PXHeadTracker: NSObject, ARSessionDelegate {
         lock.lock()
         let runningL = running
         let validRef = refSet && havePose
-        let ageMS = havePose ? max(0.0, (now - curTime) * 1000.0) : 9999.0
+        var ageMS = 9999.0
         var x: Float = 0
         var y: Float = 0
         var z: Float = 0
         var valid: Float = 0
-        if validRef && ageMS <= 250.0 {
-            x = curEye.x - refX
-            y = curEye.y - refY
-            z = curEye.z
-            let r = sqrt(x * x + y * y)
-            if r > 25.0 { let s = 25.0 / r; x *= s; y *= s }
-            if ageMS > 100.0 { let k = Float(max(0.0, 1.0 - (ageMS - 100.0) / 150.0)); x *= k; y *= k }
-            valid = 1
+        if validRef, let last = ring.last {
+            ageMS = max(0.0, (now - last.t) * 1000.0)
+            z = last.z
+            if ageMS <= 80.0 {
+                var px = last.x
+                var py = last.y
+                if ring.count >= 2 {
+                    let prev = ring[ring.count - 2]
+                    let dt = last.t - prev.t
+                    if dt > 0.002 && dt < 0.2 {
+                        let tPred = min(ageMS / 1000.0, 0.012)
+                        var vx = (last.x - prev.x) / Float(dt)
+                        var vy = (last.y - prev.y) / Float(dt)
+                        let vm = sqrt(vx * vx + vy * vy)
+                        if vm > 600.0 { let s = 600.0 / vm; vx *= s; vy *= s }
+                        px += vx * Float(tPred)
+                        py += vy * Float(tPred)
+                    }
+                }
+                let r = sqrt(px * px + py * py)
+                if r > 25.0 { let s = 25.0 / r; px *= s; py *= s }
+                x = px; y = py; valid = 1
+            }
         }
         let fps = Float(fpsEma)
         let lost = Float(lostCount)

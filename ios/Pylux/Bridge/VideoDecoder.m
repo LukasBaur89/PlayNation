@@ -326,6 +326,8 @@ static _Atomic int g_tdpFlowSrc = 0; static _Atomic uint64_t g_tdpSkipMask = 0;
 static _Atomic int g_mpxDebug = 0; static float g_mpxNNear = 0, g_mpxNFar = 0, g_mpxMeanDepth = 0, g_mpxQ33 = 0, g_mpxQ67 = 0, g_mpxQGap = 0, g_mpxMeanConf = 0, g_mpxStaticFlow = 0; static float g_mpxGmvX = 0, g_mpxGmvY = 0, g_mpxPanAct = 0;
 static float g_mpxNNearPre = 0, g_mpxNFarPre = 0, g_mpxNNearRaw = 0, g_mpxNFarRaw = 0, g_mpxReason = 0, g_mpxGmvValid = 0; static float g_mpxStaticMedianY = 0, g_mpxStaticCount = 0, g_mpxRelAct = 0;
 static float g_mpxShiftPx = 0.0f, g_mpxPanPx = 0.0f, g_mpxRelPx = 0.0f;
+static _Atomic uint64_t g_ff3dSurfN = 0, g_ff3dCompN = 0, g_ff3dWarpN = 0; // IQ-058 6714 FullFrame3D View Synthesis
+static _Atomic int g_ff3dPoseValid = 0; static float g_ff3dEx = 0, g_ff3dEy = 0, g_ff3dD = 0, g_ff3dAge = 9999;
 static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     float inferEma = 0.0f, inferLast = 0.0f, loadMs = -1.0f; int32_t infN = 0, errN = 0, mstate = 0; uint32_t outFmt = 0; int32_t facesN = 0;
     PXDepthParallaxStats(&inferEma, &inferLast, &infN, &errN, &mstate, &loadMs, &outFmt, &facesN);
@@ -391,7 +393,8 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"deviceTiltX": @((double)PXDeviceTiltGetX()), @"deviceParallaxOn": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.deviceParallax"] ? 1 : 0),
              @"headTrackOn": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.head3dTracking"] ? 1 : 0), @"headPoseValid": @((double)hp[7]), @"headState": @((double)hp[8]),
              @"headEyeXMM": @((double)hp[0]), @"headEyeYMM": @((double)hp[1]), @"headEyeZMM": @((double)hp[2]), @"headPoseAgeMS": @((double)hp[3]),
-             @"headTrackerFPS": @((double)hp[4]), @"headLostCount": @((double)hp[5]), @"headRecenterCount": @((double)hp[6]), @"headOverride": @(h3Over ? 1 : 0),
+             @"headTrackerFPS": @((double)hp[4]), @"headLostCount": @((double)hp[5]), @"headRecenterCount": @((double)hp[6]), @"headOverride": @(h3Over ? 1 : 0), @"ff3dSurfFrames": @(atomic_load(&g_ff3dSurfN)), @"ff3dCompFrames": @(atomic_load(&g_ff3dCompN)), @"ff3dWarpFrames": @(atomic_load(&g_ff3dWarpN)),
+             @"ff3dPoseValid": @((double)g_ff3dPoseValid), @"ff3dExMM": @((double)g_ff3dEx), @"ff3dEyMM": @((double)g_ff3dEy), @"ff3dDMM": @((double)g_ff3dD), @"ff3dPoseAgeMS": @((double)g_ff3dAge),
              @"bgHistCarryAttempt": @((double)bghCarryAttempt), @"bgHistFailCut": @((double)bghFailCut), @"bgHistFailBounds": @((double)bghFailBounds), @"bgHistFailConf": @((double)bghFailConf), @"bgHistFailPrevValid": @((double)bghFailPrevValid), @"bgHistFailDepth": @((double)bghFailDepth),
              @"bgHistSkip": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bghSkip"]),
              @"bgHistCutFlag": @(g_bghMotionPtr ? (double)g_bghMotionPtr[0] : 0.0), @"bgHistValidBlockFrac": @(g_bghMotionPtr ? (double)g_bghMotionPtr[1] : 0.0), @"bgHistValidConfFrac": @(g_bghMotionPtr ? (double)g_bghMotionPtr[2] : 0.0),
@@ -969,7 +972,6 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "kernel void px_ff3d_surface(texture2d<float, access::read> depthRef [[texture(0)]],\n"
     "                            texture2d<float, access::sample> src [[texture(1)]],\n"
     "                            texture2d<float, access::write> normalOut [[texture(2)]],\n"
-    "                            texture2d<float, access::write> edgeOut [[texture(3)]],\n"
     "                            device float *stats [[buffer(0)]],\n"
     "                            constant float4 &p0 [[buffer(1)]],\n"
     "                            uint2 gid [[thread_position_in_grid]]) {\n"
@@ -980,25 +982,17 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    int2 g = int2(gid);\n"
     "    float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);\n"
     "    float d = depthRef.read(gid).r;\n"
-    "    if (!isfinite(d)) { normalOut.write(float4(0.0, 0.0, 1.0, 0.0), gid); edgeOut.write(float4(0.0, 0.0, 0.0, 1.0), gid); return; }\n"
+    "    if (!isfinite(d)) { normalOut.write(float4(0.0, 0.0, 1.0, 0.0), gid); return; }\n"
     "    d = clamp(d, 0.0, 1.0);\n"
-    "    float maxDelta = 0.0;\n"
-    "    for (int dy = -1; dy <= 1; ++dy) { for (int dx = -1; dx <= 1; ++dx) {\n"
-    "        if (dx == 0 && dy == 0) continue;\n"
-    "        int2 q = clamp(g + int2(dx, dy), int2(0), int2(959, 539));\n"
-    "        float dn = clamp(depthRef.read(uint2(q)).r, 0.0, 1.0);\n"
-    "        maxDelta = max(maxDelta, fabs(dn - d));\n"
-    "    } }\n"
-    "    float edgeConf = (maxDelta <= edgeThr) ? 1.0 : 0.0;\n"
-    "    float a = 16.0 / 9.0;\n"
-    "    float3 w3 = float3(0.2126, 0.7152, 0.0722);\n"
-    "    float Yc = dot(src.sample(s, uv).rgb, w3); Yc = log2(1.0 + clamp(Yc, 0.0, 16.0)) / log2(17.0);\n"
-    "    float dN = clamp((d - q05) * invSpan, 0.0, 1.0);\n"
-    "    float3 Pc = float3(2.0 * a * (uv.x - 0.5), 1.0 - 2.0 * uv.y, depthSpan * (dN - 0.5));\n"
     "    int2 gL = clamp(g + int2(-1, 0), int2(0), int2(959, 539)); int2 gR = clamp(g + int2(1, 0), int2(0), int2(959, 539));\n"
     "    int2 gU = clamp(g + int2(0, -1), int2(0), int2(959, 539)); int2 gD = clamp(g + int2(0, 1), int2(0), int2(959, 539));\n"
     "    float dl = clamp(depthRef.read(uint2(gL)).r, 0.0, 1.0); float dr = clamp(depthRef.read(uint2(gR)).r, 0.0, 1.0);\n"
     "    float du = clamp(depthRef.read(uint2(gU)).r, 0.0, 1.0); float dd = clamp(depthRef.read(uint2(gD)).r, 0.0, 1.0);\n"
+    "    bool validL = fabs(dl - d) <= edgeThr; bool validR = fabs(dr - d) <= edgeThr;\n"
+    "    bool validU = fabs(du - d) <= edgeThr; bool validD = fabs(dd - d) <= edgeThr;\n"
+    "    float a = 16.0 / 9.0;\n"
+    "    float3 w3 = float3(0.2126, 0.7152, 0.0722);\n"
+    "    float Yc = dot(src.sample(s, uv).rgb, w3); Yc = log2(1.0 + clamp(Yc, 0.0, 16.0)) / log2(17.0);\n"
     "    float2 uvL = (float2(gL) + 0.5) / float2(960.0, 540.0); float2 uvR = (float2(gR) + 0.5) / float2(960.0, 540.0);\n"
     "    float2 uvU = (float2(gU) + 0.5) / float2(960.0, 540.0); float2 uvD = (float2(gD) + 0.5) / float2(960.0, 540.0);\n"
     "    float Yl = dot(src.sample(s, uvL).rgb, w3); Yl = log2(1.0 + clamp(Yl, 0.0, 16.0)) / log2(17.0);\n"
@@ -1009,52 +1003,91 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float wR = exp(-((dr - d) * (dr - d)) / (2.0 * sigD * sigD) - ((Yr - Yc) * (Yr - Yc)) / (2.0 * sigL * sigL));\n"
     "    float wU = exp(-((du - d) * (du - d)) / (2.0 * sigD * sigD) - ((Yu - Yc) * (Yu - Yc)) / (2.0 * sigL * sigL));\n"
     "    float wD = exp(-((dd - d) * (dd - d)) / (2.0 * sigD * sigD) - ((Yd - Yc) * (Yd - Yc)) / (2.0 * sigL * sigL));\n"
-    "    if (fabs(dl - d) > edgeThr) wL = 0.0; if (fabs(dr - d) > edgeThr) wR = 0.0;\n"
-    "    if (fabs(du - d) > edgeThr) wU = 0.0; if (fabs(dd - d) > edgeThr) wD = 0.0;\n"
+    "    if (!validL) wL = 0.0; if (!validR) wR = 0.0; if (!validU) wU = 0.0; if (!validD) wD = 0.0;\n"
+    "    float dNc = clamp((d - q05) * invSpan, 0.0, 1.0);\n"
+    "    float3 Pc = float3(2.0 * a * (uv.x - 0.5), 1.0 - 2.0 * uv.y, depthSpan * (dNc - 0.5));\n"
     "    float dNl = clamp((dl - q05) * invSpan, 0.0, 1.0); float dNr = clamp((dr - q05) * invSpan, 0.0, 1.0);\n"
     "    float dNu = clamp((du - q05) * invSpan, 0.0, 1.0); float dNd = clamp((dd - q05) * invSpan, 0.0, 1.0);\n"
     "    float3 PL = float3(2.0 * a * (uvL.x - 0.5), 1.0 - 2.0 * uvL.y, depthSpan * (dNl - 0.5));\n"
     "    float3 PR = float3(2.0 * a * (uvR.x - 0.5), 1.0 - 2.0 * uvR.y, depthSpan * (dNr - 0.5));\n"
     "    float3 PU = float3(2.0 * a * (uvU.x - 0.5), 1.0 - 2.0 * uvU.y, depthSpan * (dNu - 0.5));\n"
     "    float3 PD = float3(2.0 * a * (uvD.x - 0.5), 1.0 - 2.0 * uvD.y, depthSpan * (dNd - 0.5));\n"
-    "    float3 Tx = (wR * (PR - Pc) + wL * (Pc - PL)) / max(wR + wL, 1e-5);\n"
-    "    float3 Ty = (wU * (PU - Pc) + wD * (Pc - PD)) / max(wU + wD, 1e-5);\n"
+    "    float3 Tx; float relX = 0.0;\n"
+    "    if (validL && validR) { Tx = (PR - PL) * 0.5; relX = clamp((wL + wR) * 0.5, 0.0, 1.0); }\n"
+    "    else if (validR) { Tx = PR - Pc; relX = clamp(wR, 0.0, 1.0); }\n"
+    "    else if (validL) { Tx = Pc - PL; relX = clamp(wL, 0.0, 1.0); }\n"
+    "    else { Tx = float3(1.0, 0.0, 0.0); relX = 0.0; }\n"
+    "    float3 Ty; float relY = 0.0;\n"
+    "    if (validU && validD) { Ty = (PU - PD) * 0.5; relY = clamp((wU + wD) * 0.5, 0.0, 1.0); }\n"
+    "    else if (validU) { Ty = PU - Pc; relY = clamp(wU, 0.0, 1.0); }\n"
+    "    else if (validD) { Ty = Pc - PD; relY = clamp(wD, 0.0, 1.0); }\n"
+    "    else { Ty = float3(0.0, 1.0, 0.0); relY = 0.0; }\n"
     "    float3 N = cross(Tx, Ty);\n"
     "    float nl = length(N);\n"
-    "    float conf = 0.0;\n"
-    "    if (nl > 1e-8 && (wR + wL) > 1e-4 && (wU + wD) > 1e-4) {\n"
-    "        N = N / nl; if (N.z < 0.0) N = -N;\n"
-    "        conf = clamp(min(wR + wL, wU + wD), 0.0, 1.0);\n"
-    "    } else { N = float3(0.0, 0.0, 1.0); conf = 0.0; }\n"
+    "    float conf = clamp(min(relX, relY), 0.0, 1.0);\n"
+    "    if (nl > 1e-8) { N = N / nl; if (N.z < 0.0) N = -N; } else { N = float3(0.0, 0.0, 1.0); conf = 0.0; }\n"
     "    normalOut.write(float4(N.x, N.y, N.z, conf), gid);\n"
-    "    edgeOut.write(float4(edgeConf, 0.0, 0.0, 1.0), gid);\n"
     "}\n"
     "kernel void px_ff3d_comp(texture2d<float, access::sample> src [[texture(0)]],\n"
     "                         texture2d<float, access::sample> normalT [[texture(1)]],\n"
-    "                         texture2d<float, access::sample> edgeT [[texture(2)]],\n"
+    "                         texture2d<float, access::sample> depthT [[texture(2)]],\n"
     "                         texture2d<float, access::sample> black [[texture(3)]],\n"
     "                         texture2d<float, access::write> dst [[texture(4)]],\n"
     "                         constant float4 *hudRects [[buffer(0)]],\n"
     "                         constant float4 &hudMask [[buffer(1)]],\n"
     "                         constant float4 &p1 [[buffer(2)]],\n"
     "                         constant float4 &p2 [[buffer(3)]],\n"
+    "                         constant float4 &p3 [[buffer(4)]],\n"
+    "                         constant float4 &p4 [[buffer(5)]],\n"
+    "                         constant float4 &p5 [[buffer(6)]],\n"
+    "                         device float *stats [[buffer(7)]],\n"
     "                         uint2 gid [[thread_position_in_grid]]) {\n"
     "    uint w = dst.get_width(); uint h = dst.get_height();\n"
     "    if (gid.x >= w || gid.y >= h) return;\n"
     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
     "    constexpr sampler sn(coord::normalized, filter::nearest, address::clamp_to_edge);\n"
     "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
-    "    float4 c0 = src.sample(s, uv);\n"
+    "    float4 c0 = src.read(gid);\n"
     "    int hm = int(hudMask.x + 0.5);\n"
     "    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(c0, gid); return; } } }\n"
     "    if (black.sample(s, float2(0.5, 0.5)).r > 0.5) { dst.write(c0, gid); return; }\n"
-    "    float4 nd = normalT.sample(s, uv);\n"
-    "    float edgeConf = edgeT.sample(sn, uv).r;\n"
+    "    float q05 = stats[8]; float q95 = stats[9]; float invSpan = 1.0 / max(q95 - q05, 1e-4);\n"
+    "    float ex = p3.x; float ey = p3.y; float D = max(p3.z, 50.0); float swMM = max(p3.w, 1.0);\n"
+    "    float pxPerMM = float(w) / swMM;\n"
+    "    float farZ = p4.x; float nearZ = p4.y; float gamma = max(p4.z, 0.05); float maxShiftPx = max(p4.w, 0.0);\n"
+    "    float mismatchThr = max(p5.x, 1e-4); float iterResPx = max(p5.y, 0.0);\n"
+    "    float2 srcUV = uv;\n"
+    "    bool warped = false;\n"
+    "    if (fabs(ex) + fabs(ey) > 1e-4) {\n"
+    "        float d0 = clamp(depthT.sample(sn, uv).r, 0.0, 1.0);\n"
+    "        float dN0 = clamp((d0 - q05) * invSpan, 0.0, 1.0);\n"
+    "        float z0 = farZ + (nearZ - farZ) * pow(max(dN0, 1e-5), gamma);\n"
+    "        float den0 = max(D - z0, 1.0);\n"
+    "        float2 off0 = float2(-ex * z0 / den0 * pxPerMM, ey * z0 / den0 * pxPerMM);\n"
+    "        float ol0 = length(off0); if (ol0 > maxShiftPx && ol0 > 1e-5) off0 *= maxShiftPx / ol0;\n"
+    "        float2 s1 = uv - off0 / float2(float(w), float(h));\n"
+    "        float d1 = clamp(depthT.sample(sn, s1).r, 0.0, 1.0);\n"
+    "        float dN1 = clamp((d1 - q05) * invSpan, 0.0, 1.0);\n"
+    "        float z1 = farZ + (nearZ - farZ) * pow(max(dN1, 1e-5), gamma);\n"
+    "        float den1 = max(D - z1, 1.0);\n"
+    "        float2 off1 = float2(-ex * z1 / den1 * pxPerMM, ey * z1 / den1 * pxPerMM);\n"
+    "        float ol1 = length(off1); if (ol1 > maxShiftPx && ol1 > 1e-5) off1 *= maxShiftPx / ol1;\n"
+    "        float2 s2 = uv - off1 / float2(float(w), float(h));\n"
+    "        float2 dpx = (s2 - s1) * float2(float(w), float(h));\n"
+    "        float iterPx = length(dpx);\n"
+    "        bool inside = s2.x >= 0.0 && s2.x <= 1.0 && s2.y >= 0.0 && s2.y <= 1.0;\n"
+    "        bool depthOk = fabs(d1 - d0) <= mismatchThr;\n"
+    "        bool iterOk = iterPx <= iterResPx;\n"
+    "        if (inside && depthOk && iterOk) { srcUV = s2; warped = true; }\n"
+    "    }\n"
+    "    float4 cOut = c0;\n"
+    "    if (warped) { cOut = src.sample(s, srcUV); }\n"
+    "    float4 nd = normalT.sample(s, srcUV);\n"
     "    float3 N = normalize(nd.xyz + float3(0.0, 0.0, 1e-5));\n"
     "    float3 L = normalize(p1.yzw);\n"
     "    float ndotl = max(dot(N, L), 0.0);\n"
-    "    float shade = clamp(1.0 + p1.x * edgeConf * nd.a * (ndotl - L.z), p2.x, p2.y);\n"
-    "    dst.write(float4(c0.rgb * shade, c0.a), gid);\n"
+    "    float shade = clamp(1.0 + p1.x * clamp(nd.a, 0.0, 1.0) * (ndotl - L.z), p2.x, p2.y);\n"
+    "    dst.write(float4(cOut.rgb * shade, cOut.a), gid);\n"
     "}\n"
     "kernel void px_layer_hist_clear(device atomic_uint *hist [[buffer(0)]], uint tid [[thread_position_in_grid]]) {\n"
     "    if (tid < 64u) atomic_store_explicit(&hist[tid], 0u, memory_order_relaxed);\n"
@@ -4425,6 +4458,14 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.head3d"];
         } else if ([k isEqualToString:@"fullframe3d"] || [k isEqualToString:@"px.fullframe3d"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.fullframe3d"];
+        } else if ([k isEqualToString:@"ff3d.headParallax"] || [k isEqualToString:@"px.ff3d.headParallax"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.ff3d.headParallax"];
+        } else if ([k isEqualToString:@"ff3d.inverseWarp"] || [k isEqualToString:@"px.ff3d.inverseWarp"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.ff3d.inverseWarp"];
+        } else if ([k isEqualToString:@"ff3d.edgeAware"] || [k isEqualToString:@"px.ff3d.edgeAware"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.ff3d.edgeAware"];
+        } else if ([k isEqualToString:@"ff3d.geometricLighting"] || [k isEqualToString:@"px.ff3d.geometricLighting"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.ff3d.geometricLighting"];
         } else if ([k isEqualToString:@"bgHistory"] || [k isEqualToString:@"px.bgHistory"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.bgHistory"];
         } else if ([k isEqualToString:@"bgHistConfMin"] || [k isEqualToString:@"px.bgHistConfMin"]) {
@@ -7594,7 +7635,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _ff3dSurfacePipe, _ff3dCompPipe; // IQ-057 FullFrame3D
     id<MTLComputePipelineState> _ff3dStatsPipe; // IQ-057c
     BOOL _ff3dNormalValid; // IQ-057b
-    id<MTLTexture> _ff3dNormalTex, _ff3dEdgeTex;
+    id<MTLTexture> _ff3dNormalTex;
     id<MTLRenderPipelineState> _meshRenderPSO;
     id<MTLDepthStencilState> _meshDepthState;
     id<MTLTexture> _meshOutTex, _meshDepthTex;
@@ -10310,7 +10351,10 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     BOOL layeredWanted = [dpUD objectForKey:@"px.layered"] ? [dpUD boolForKey:@"px.layered"] : NO;
                     BOOL devWanted = ([dpUD objectForKey:@"px.deviceParallax"] ? [dpUD boolForKey:@"px.deviceParallax"] : NO) && layeredWanted;
                     static BOOL sDevTiltLast = NO;
-                    BOOL headTrackWanted = [dpUD objectForKey:@"px.head3dTracking"] ? [dpUD boolForKey:@"px.head3dTracking"] : NO;
+                    BOOL ffHeadOnEarly = [dpUD objectForKey:@"px.ff3d.headParallax"] ? [dpUD boolForKey:@"px.ff3d.headParallax"] : YES;
+                    BOOL ffWarpOnEarly = [dpUD objectForKey:@"px.ff3d.inverseWarp"] ? [dpUD boolForKey:@"px.ff3d.inverseWarp"] : YES;
+                    BOOL ffParOnEarly = ff3dEarly && ffHeadOnEarly && ffWarpOnEarly;
+                    BOOL headTrackWanted = ([dpUD objectForKey:@"px.head3dTracking"] ? [dpUD boolForKey:@"px.head3dTracking"] : NO) || ffParOnEarly;
                     static BOOL sHeadTrackLast = NO;
                     if (headTrackWanted != sHeadTrackLast) { if (headTrackWanted) PXHeadTrackingStart(); else PXHeadTrackingStop(); sHeadTrackLast = headTrackWanted; }
                     static int sHeadRecenterLast = 0;
@@ -10343,9 +10387,6 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             MTLTextureDescriptor *fnd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:960 height:540 mipmapped:NO];
                             fnd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; fnd.storageMode = MTLStorageModePrivate;
                             _ff3dNormalTex = [_device newTextureWithDescriptor:fnd];
-                            MTLTextureDescriptor *fed = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:960 height:540 mipmapped:NO];
-                            fed.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; fed.storageMode = MTLStorageModePrivate;
-                            _ff3dEdgeTex = [_device newTextureWithDescriptor:fed];
                         }
                         BOOL ffNewDepth = (dpCopied != 0) || !_ff3dNormalValid;
                         if (ffNewDepth) {
@@ -10359,24 +10400,57 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         enc = [cb computeCommandEncoder];
                         [enc setBuffer:_layerHistBuf offset:0 atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:1];
                         [enc setComputePipelineState:_ff3dStatsPipe]; [enc dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [enc endEncoding];
-                        float fsp[4] = { 0.20f, 0.015f, 0.06f, 0.035f };
+                        float fsp[4] = { 0.35f, 0.015f, 0.06f, 0.035f };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:_depthRefinedTex atIndex:0]; [enc setTexture:srcOrig atIndex:1]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:0];
-                        [enc setTexture:_ff3dNormalTex atIndex:2]; [enc setTexture:_ff3dEdgeTex atIndex:3];
+                        [enc setTexture:_ff3dNormalTex atIndex:2];
                         [enc setBytes:fsp length:sizeof(fsp) atIndex:1];
                         [self dispatch:enc pipe:_ff3dSurfacePipe w:960 h:540]; [enc endEncoding];
                         _ff3dNormalValid = YES;
+                        atomic_fetch_add(&g_ff3dSurfN, 1);
                         }
-                        float lx = -0.35f, ly = 0.45f, lz = 0.82f; float ln = sqrtf(lx * lx + ly * ly + lz * lz); lx /= ln; ly /= ln; lz /= ln;
+                        BOOL ffGeoOn = [dpUD objectForKey:@"px.ff3d.geometricLighting"] ? [dpUD boolForKey:@"px.ff3d.geometricLighting"] : YES;
+                        BOOL ffInvOn = [dpUD objectForKey:@"px.ff3d.inverseWarp"] ? [dpUD boolForKey:@"px.ff3d.inverseWarp"] : YES;
+                        BOOL ffHeadOn = [dpUD objectForKey:@"px.ff3d.headParallax"] ? [dpUD boolForKey:@"px.ff3d.headParallax"] : YES;
+                        float lx = -0.62f, ly = 0.45f, lz = 0.64f; float ln = sqrtf(lx * lx + ly * ly + lz * lz); lx /= ln; ly /= ln; lz /= ln;
                         static uint64_t sFf3dFrame = 0; static uint64_t sFf3dDepthFrame = 0;
                         sFf3dFrame++; if (ffNewDepth) sFf3dDepthFrame = sFf3dFrame;
-                        float ffStrength = ((sFf3dFrame - sFf3dDepthFrame) > 2) ? 0.0f : 0.24f;
+                        BOOL ffStale = ((sFf3dFrame - sFf3dDepthFrame) > 2);
+                        float ffStrength = (ffGeoOn && !ffStale) ? 0.40f : 0.0f;
+                        float ffEx = 0.0f, ffEy = 0.0f, ffD = 644.0f, ffAgeMS = 9999.0f; BOOL ffPoseValid = NO;
+                        if (ffInvOn && ffHeadOn && !ffStale) {
+                            if ([dpUD objectForKey:@"px.head3dOverride"] ? [dpUD boolForKey:@"px.head3dOverride"] : NO) {
+                                ffEx = ([dpUD objectForKey:@"px.head3dHX"] ? [dpUD floatForKey:@"px.head3dHX"] : 0.0f) * 25.0f;
+                                ffEy = ([dpUD objectForKey:@"px.head3dHY"] ? [dpUD floatForKey:@"px.head3dHY"] : 0.0f) * 25.0f;
+                                ffD = 644.0f; ffPoseValid = YES; ffAgeMS = 0.0f;
+                            } else {
+                                float hp2[9] = {0,0,0,0,0,0,0,0,0};
+                                PXHeadTrackingRead(hp2);
+                                ffAgeMS = hp2[3];
+                                if (hp2[7] > 0.5f && hp2[3] <= 80.0f) {
+                                    ffEx = fmaxf(-25.0f, fminf(25.0f, hp2[0]));
+                                    ffEy = fmaxf(-25.0f, fminf(25.0f, hp2[1]));
+                                    ffD = hp2[2]; if (!(ffD >= 300.0f && ffD <= 800.0f)) ffD = 644.0f;
+                                    ffPoseValid = YES;
+                                }
+                            }
+                        }
+                        if (!ffPoseValid) { ffEx = 0.0f; ffEy = 0.0f; }
+                        if (fabsf(ffEx) > 1e-4f || fabsf(ffEy) > 1e-4f) atomic_fetch_add(&g_ff3dWarpN, 1);
+                        g_ff3dPoseValid = ffPoseValid ? 1 : 0; g_ff3dEx = ffEx; g_ff3dEy = ffEy; g_ff3dD = ffD; g_ff3dAge = ffAgeMS;
                         float fcp[4] = { ffStrength, lx, ly, lz };
-                        float fcq[4] = { 0.88f, 1.12f, 0.0f, 0.0f };
+                        float fcq[4] = { 0.82f, 1.16f, 0.0f, 0.0f };
+                        float ffp3[4] = { ffEx, ffEy, ffD, 262.9f };
+                        float ffp4[4] = { -5.0f, 45.0f, 1.15f, 16.0f };
+                        float ffp5[4] = { 0.035f, 0.75f, 2.0f, 25.0f };
                         enc = [cb computeCommandEncoder];
-                        [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_ff3dNormalTex atIndex:1]; [enc setTexture:_ff3dEdgeTex atIndex:2]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:3]; [enc setTexture:_immOutTex atIndex:4];
-                        [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1]; [enc setBytes:fcp length:sizeof(fcp) atIndex:2]; [enc setBytes:fcq length:sizeof(fcq) atIndex:3];
+                        [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_ff3dNormalTex atIndex:1]; [enc setTexture:_depthRefinedTex atIndex:2]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:3]; [enc setTexture:_immOutTex atIndex:4];
+                        [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1];
+                        [enc setBytes:fcp length:sizeof(fcp) atIndex:2]; [enc setBytes:fcq length:sizeof(fcq) atIndex:3];
+                        [enc setBytes:ffp3 length:sizeof(ffp3) atIndex:4]; [enc setBytes:ffp4 length:sizeof(ffp4) atIndex:5]; [enc setBytes:ffp5 length:sizeof(ffp5) atIndex:6];
+                        [enc setBuffer:_layerStatsBuf offset:0 atIndex:7];
                         [self dispatch:enc pipe:_ff3dCompPipe w:sw h:sh]; [enc endEncoding];
+                        atomic_fetch_add(&g_ff3dCompN, 1);
                         srcTex = _immOutTex; combinedOn = YES; atomic_fetch_add(&g_immN, 1);
                     } else if (head3dWanted && h3PoseOk) {
                         if (!_headOutTex || _headOutTex.width != 1920 || _headOutTex.height != 1080) {

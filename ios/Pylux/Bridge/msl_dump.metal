@@ -534,7 +534,6 @@ kernel void px_ff3d_stats(device atomic_uint *histIn [[buffer(0)]],
 kernel void px_ff3d_surface(texture2d<float, access::read> depthRef [[texture(0)]],
                             texture2d<float, access::sample> src [[texture(1)]],
                             texture2d<float, access::write> normalOut [[texture(2)]],
-                            texture2d<float, access::write> edgeOut [[texture(3)]],
                             device float *stats [[buffer(0)]],
                             constant float4 &p0 [[buffer(1)]],
                             uint2 gid [[thread_position_in_grid]]) {
@@ -545,25 +544,17 @@ kernel void px_ff3d_surface(texture2d<float, access::read> depthRef [[texture(0)
     int2 g = int2(gid);
     float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);
     float d = depthRef.read(gid).r;
-    if (!isfinite(d)) { normalOut.write(float4(0.0, 0.0, 1.0, 0.0), gid); edgeOut.write(float4(0.0, 0.0, 0.0, 1.0), gid); return; }
+    if (!isfinite(d)) { normalOut.write(float4(0.0, 0.0, 1.0, 0.0), gid); return; }
     d = clamp(d, 0.0, 1.0);
-    float maxDelta = 0.0;
-    for (int dy = -1; dy <= 1; ++dy) { for (int dx = -1; dx <= 1; ++dx) {
-        if (dx == 0 && dy == 0) continue;
-        int2 q = clamp(g + int2(dx, dy), int2(0), int2(959, 539));
-        float dn = clamp(depthRef.read(uint2(q)).r, 0.0, 1.0);
-        maxDelta = max(maxDelta, fabs(dn - d));
-    } }
-    float edgeConf = (maxDelta <= edgeThr) ? 1.0 : 0.0;
-    float a = 16.0 / 9.0;
-    float3 w3 = float3(0.2126, 0.7152, 0.0722);
-    float Yc = dot(src.sample(s, uv).rgb, w3); Yc = log2(1.0 + clamp(Yc, 0.0, 16.0)) / log2(17.0);
-    float dN = clamp((d - q05) * invSpan, 0.0, 1.0);
-    float3 Pc = float3(2.0 * a * (uv.x - 0.5), 1.0 - 2.0 * uv.y, depthSpan * (dN - 0.5));
     int2 gL = clamp(g + int2(-1, 0), int2(0), int2(959, 539)); int2 gR = clamp(g + int2(1, 0), int2(0), int2(959, 539));
     int2 gU = clamp(g + int2(0, -1), int2(0), int2(959, 539)); int2 gD = clamp(g + int2(0, 1), int2(0), int2(959, 539));
     float dl = clamp(depthRef.read(uint2(gL)).r, 0.0, 1.0); float dr = clamp(depthRef.read(uint2(gR)).r, 0.0, 1.0);
     float du = clamp(depthRef.read(uint2(gU)).r, 0.0, 1.0); float dd = clamp(depthRef.read(uint2(gD)).r, 0.0, 1.0);
+    bool validL = fabs(dl - d) <= edgeThr; bool validR = fabs(dr - d) <= edgeThr;
+    bool validU = fabs(du - d) <= edgeThr; bool validD = fabs(dd - d) <= edgeThr;
+    float a = 16.0 / 9.0;
+    float3 w3 = float3(0.2126, 0.7152, 0.0722);
+    float Yc = dot(src.sample(s, uv).rgb, w3); Yc = log2(1.0 + clamp(Yc, 0.0, 16.0)) / log2(17.0);
     float2 uvL = (float2(gL) + 0.5) / float2(960.0, 540.0); float2 uvR = (float2(gR) + 0.5) / float2(960.0, 540.0);
     float2 uvU = (float2(gU) + 0.5) / float2(960.0, 540.0); float2 uvD = (float2(gD) + 0.5) / float2(960.0, 540.0);
     float Yl = dot(src.sample(s, uvL).rgb, w3); Yl = log2(1.0 + clamp(Yl, 0.0, 16.0)) / log2(17.0);
@@ -574,52 +565,91 @@ kernel void px_ff3d_surface(texture2d<float, access::read> depthRef [[texture(0)
     float wR = exp(-((dr - d) * (dr - d)) / (2.0 * sigD * sigD) - ((Yr - Yc) * (Yr - Yc)) / (2.0 * sigL * sigL));
     float wU = exp(-((du - d) * (du - d)) / (2.0 * sigD * sigD) - ((Yu - Yc) * (Yu - Yc)) / (2.0 * sigL * sigL));
     float wD = exp(-((dd - d) * (dd - d)) / (2.0 * sigD * sigD) - ((Yd - Yc) * (Yd - Yc)) / (2.0 * sigL * sigL));
-    if (fabs(dl - d) > edgeThr) wL = 0.0; if (fabs(dr - d) > edgeThr) wR = 0.0;
-    if (fabs(du - d) > edgeThr) wU = 0.0; if (fabs(dd - d) > edgeThr) wD = 0.0;
+    if (!validL) wL = 0.0; if (!validR) wR = 0.0; if (!validU) wU = 0.0; if (!validD) wD = 0.0;
+    float dNc = clamp((d - q05) * invSpan, 0.0, 1.0);
+    float3 Pc = float3(2.0 * a * (uv.x - 0.5), 1.0 - 2.0 * uv.y, depthSpan * (dNc - 0.5));
     float dNl = clamp((dl - q05) * invSpan, 0.0, 1.0); float dNr = clamp((dr - q05) * invSpan, 0.0, 1.0);
     float dNu = clamp((du - q05) * invSpan, 0.0, 1.0); float dNd = clamp((dd - q05) * invSpan, 0.0, 1.0);
     float3 PL = float3(2.0 * a * (uvL.x - 0.5), 1.0 - 2.0 * uvL.y, depthSpan * (dNl - 0.5));
     float3 PR = float3(2.0 * a * (uvR.x - 0.5), 1.0 - 2.0 * uvR.y, depthSpan * (dNr - 0.5));
     float3 PU = float3(2.0 * a * (uvU.x - 0.5), 1.0 - 2.0 * uvU.y, depthSpan * (dNu - 0.5));
     float3 PD = float3(2.0 * a * (uvD.x - 0.5), 1.0 - 2.0 * uvD.y, depthSpan * (dNd - 0.5));
-    float3 Tx = (wR * (PR - Pc) + wL * (Pc - PL)) / max(wR + wL, 1e-5);
-    float3 Ty = (wU * (PU - Pc) + wD * (Pc - PD)) / max(wU + wD, 1e-5);
+    float3 Tx; float relX = 0.0;
+    if (validL && validR) { Tx = (PR - PL) * 0.5; relX = clamp((wL + wR) * 0.5, 0.0, 1.0); }
+    else if (validR) { Tx = PR - Pc; relX = clamp(wR, 0.0, 1.0); }
+    else if (validL) { Tx = Pc - PL; relX = clamp(wL, 0.0, 1.0); }
+    else { Tx = float3(1.0, 0.0, 0.0); relX = 0.0; }
+    float3 Ty; float relY = 0.0;
+    if (validU && validD) { Ty = (PU - PD) * 0.5; relY = clamp((wU + wD) * 0.5, 0.0, 1.0); }
+    else if (validU) { Ty = PU - Pc; relY = clamp(wU, 0.0, 1.0); }
+    else if (validD) { Ty = Pc - PD; relY = clamp(wD, 0.0, 1.0); }
+    else { Ty = float3(0.0, 1.0, 0.0); relY = 0.0; }
     float3 N = cross(Tx, Ty);
     float nl = length(N);
-    float conf = 0.0;
-    if (nl > 1e-8 && (wR + wL) > 1e-4 && (wU + wD) > 1e-4) {
-        N = N / nl; if (N.z < 0.0) N = -N;
-        conf = clamp(min(wR + wL, wU + wD), 0.0, 1.0);
-    } else { N = float3(0.0, 0.0, 1.0); conf = 0.0; }
+    float conf = clamp(min(relX, relY), 0.0, 1.0);
+    if (nl > 1e-8) { N = N / nl; if (N.z < 0.0) N = -N; } else { N = float3(0.0, 0.0, 1.0); conf = 0.0; }
     normalOut.write(float4(N.x, N.y, N.z, conf), gid);
-    edgeOut.write(float4(edgeConf, 0.0, 0.0, 1.0), gid);
 }
 kernel void px_ff3d_comp(texture2d<float, access::sample> src [[texture(0)]],
                          texture2d<float, access::sample> normalT [[texture(1)]],
-                         texture2d<float, access::sample> edgeT [[texture(2)]],
+                         texture2d<float, access::sample> depthT [[texture(2)]],
                          texture2d<float, access::sample> black [[texture(3)]],
                          texture2d<float, access::write> dst [[texture(4)]],
                          constant float4 *hudRects [[buffer(0)]],
                          constant float4 &hudMask [[buffer(1)]],
                          constant float4 &p1 [[buffer(2)]],
                          constant float4 &p2 [[buffer(3)]],
+                         constant float4 &p3 [[buffer(4)]],
+                         constant float4 &p4 [[buffer(5)]],
+                         constant float4 &p5 [[buffer(6)]],
+                         device float *stats [[buffer(7)]],
                          uint2 gid [[thread_position_in_grid]]) {
     uint w = dst.get_width(); uint h = dst.get_height();
     if (gid.x >= w || gid.y >= h) return;
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
     constexpr sampler sn(coord::normalized, filter::nearest, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
-    float4 c0 = src.sample(s, uv);
+    float4 c0 = src.read(gid);
     int hm = int(hudMask.x + 0.5);
     for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(c0, gid); return; } } }
     if (black.sample(s, float2(0.5, 0.5)).r > 0.5) { dst.write(c0, gid); return; }
-    float4 nd = normalT.sample(s, uv);
-    float edgeConf = edgeT.sample(sn, uv).r;
+    float q05 = stats[8]; float q95 = stats[9]; float invSpan = 1.0 / max(q95 - q05, 1e-4);
+    float ex = p3.x; float ey = p3.y; float D = max(p3.z, 50.0); float swMM = max(p3.w, 1.0);
+    float pxPerMM = float(w) / swMM;
+    float farZ = p4.x; float nearZ = p4.y; float gamma = max(p4.z, 0.05); float maxShiftPx = max(p4.w, 0.0);
+    float mismatchThr = max(p5.x, 1e-4); float iterResPx = max(p5.y, 0.0);
+    float2 srcUV = uv;
+    bool warped = false;
+    if (fabs(ex) + fabs(ey) > 1e-4) {
+        float d0 = clamp(depthT.sample(sn, uv).r, 0.0, 1.0);
+        float dN0 = clamp((d0 - q05) * invSpan, 0.0, 1.0);
+        float z0 = farZ + (nearZ - farZ) * pow(max(dN0, 1e-5), gamma);
+        float den0 = max(D - z0, 1.0);
+        float2 off0 = float2(-ex * z0 / den0 * pxPerMM, ey * z0 / den0 * pxPerMM);
+        float ol0 = length(off0); if (ol0 > maxShiftPx && ol0 > 1e-5) off0 *= maxShiftPx / ol0;
+        float2 s1 = uv - off0 / float2(float(w), float(h));
+        float d1 = clamp(depthT.sample(sn, s1).r, 0.0, 1.0);
+        float dN1 = clamp((d1 - q05) * invSpan, 0.0, 1.0);
+        float z1 = farZ + (nearZ - farZ) * pow(max(dN1, 1e-5), gamma);
+        float den1 = max(D - z1, 1.0);
+        float2 off1 = float2(-ex * z1 / den1 * pxPerMM, ey * z1 / den1 * pxPerMM);
+        float ol1 = length(off1); if (ol1 > maxShiftPx && ol1 > 1e-5) off1 *= maxShiftPx / ol1;
+        float2 s2 = uv - off1 / float2(float(w), float(h));
+        float2 dpx = (s2 - s1) * float2(float(w), float(h));
+        float iterPx = length(dpx);
+        bool inside = s2.x >= 0.0 && s2.x <= 1.0 && s2.y >= 0.0 && s2.y <= 1.0;
+        bool depthOk = fabs(d1 - d0) <= mismatchThr;
+        bool iterOk = iterPx <= iterResPx;
+        if (inside && depthOk && iterOk) { srcUV = s2; warped = true; }
+    }
+    float4 cOut = c0;
+    if (warped) { cOut = src.sample(s, srcUV); }
+    float4 nd = normalT.sample(s, srcUV);
     float3 N = normalize(nd.xyz + float3(0.0, 0.0, 1e-5));
     float3 L = normalize(p1.yzw);
     float ndotl = max(dot(N, L), 0.0);
-    float shade = clamp(1.0 + p1.x * edgeConf * nd.a * (ndotl - L.z), p2.x, p2.y);
-    dst.write(float4(c0.rgb * shade, c0.a), gid);
+    float shade = clamp(1.0 + p1.x * clamp(nd.a, 0.0, 1.0) * (ndotl - L.z), p2.x, p2.y);
+    dst.write(float4(cOut.rgb * shade, cOut.a), gid);
 }
 kernel void px_layer_hist_clear(device atomic_uint *hist [[buffer(0)]], uint tid [[thread_position_in_grid]]) {
     if (tid < 64u) atomic_store_explicit(&hist[tid], 0u, memory_order_relaxed);
