@@ -7475,7 +7475,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _structTelemPipe; // IQ-039 Structure-Confidence-Telemetrie
     id<MTLTexture> _structBlockTex, _structTelemTex;
     id<MTLBuffer> _structTelemBuf;
-    id<MTLComputePipelineState> _meshVertPipe, _meshIdxPipe; // IQ-039 Depth-aware Mesh Reprojection (Prototyp) _headVertPipe, _headIdxPipe;
+    id<MTLComputePipelineState> _meshVertPipe, _meshIdxPipe; // IQ-039 Depth-aware Mesh Reprojection (Prototyp)
+    id<MTLComputePipelineState> _headVertPipe, _headIdxPipe; // IQ-056 Head3D
     id<MTLRenderPipelineState> _meshRenderPSO;
     id<MTLDepthStencilState> _meshDepthState;
     id<MTLTexture> _meshOutTex, _meshDepthTex;
