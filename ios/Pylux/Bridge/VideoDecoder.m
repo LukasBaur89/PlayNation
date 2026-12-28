@@ -266,6 +266,8 @@ static NSString *PXHcrShaderSource(void) {
 // IQ-015 Depth-Parallax (Spatial Window v1): Tiefenkarte (Depth Anything V2 Small, CoreML) + Kopftracking (ARKit TrueDepth)
 // + Metal-Warp VOR MetalFX Spatial. Flag px.depthParallax Default AUS; Rollback = Flag aus (Bild exakt wie vorher).
 extern void PXDepthParallaxSetActive(int32_t on);
+extern void PXDeviceTiltSetActive(int32_t on);
+extern float PXDeviceTiltGetX(void);
 extern void PXDepthParallaxSetTracking(int32_t on); // IQ-018: ARKit-Tracking getrennt vom Depth-Engine-Toggle
 extern void PXDepthParallaxResetDepthRange(void); // IQ-035: Perzentil-lo/hi-EMA bei bestaetigtem Cut neu initialisieren
 extern void PXDepthParallaxSetRangeFrozen(int32_t frozen); // IQ-036: Range-EMA waehrend Schwarzblende einfrieren
@@ -373,6 +375,7 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"layerCandidates": @((double)layCand), @"layerFilled": @((double)layFilled), @"layerIdentityFallbackRatio": @((double)layFall),
              @"layerFillDistMean": @((double)layDistMean), @"layerFillDistMax": @((double)layDistMax), @"layerFailOob": @((double)layOob), @"layerFailNoCand": @((double)layNoCand),
              @"bgHistOn": @(atomic_load(&g_bghOn)), @"bgHistFrames": @(atomic_load(&g_bghN)), @"bgHistSeedPct": @((double)bghSeedPct), @"bgHistCarryPct": @((double)bghCarryPct), @"bgHistCarryValidRatio": @((double)bghCarryRatio),
+             @"deviceTiltX": @((double)PXDeviceTiltGetX()), @"deviceParallaxOn": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.deviceParallax"] ? 1 : 0),
              @"bgHistCarryAttempt": @((double)bghCarryAttempt), @"bgHistFailCut": @((double)bghFailCut), @"bgHistFailBounds": @((double)bghFailBounds), @"bgHistFailConf": @((double)bghFailConf), @"bgHistFailPrevValid": @((double)bghFailPrevValid), @"bgHistFailDepth": @((double)bghFailDepth),
              @"bgHistSkip": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bghSkip"]),
              @"bgHistCutFlag": @(g_bghMotionPtr ? (double)g_bghMotionPtr[0] : 0.0), @"bgHistValidBlockFrac": @(g_bghMotionPtr ? (double)g_bghMotionPtr[1] : 0.0), @"bgHistValidConfFrac": @(g_bghMotionPtr ? (double)g_bghMotionPtr[2] : 0.0),
@@ -956,10 +959,10 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    if (tid >= 1u) return;\n"
     "    float h[64]; float N = 0.0;\n"
     "    for (int i = 0; i < 64; ++i) { h[i] = float(atomic_load_explicit(&histIn[i], memory_order_relaxed)); N += h[i]; }\n"
-    "    float q33 = 0.0; float q67 = 1.0;\n"
+    "    float q05 = 0.0; float q33 = 0.0; float q67 = 1.0; float q95 = 1.0;\n"
     "    if (N >= 1.0) {\n"
-    "        for (int ti = 0; ti < 2; ++ti) {\n"
-    "            float tq = (ti == 0) ? 0.33 : 0.67;\n"
+    "        for (int ti = 0; ti < 4; ++ti) {\n"
+    "            float tq = (ti == 0) ? 0.05 : ((ti == 1) ? 0.33 : ((ti == 2) ? 0.67 : 0.95));\n"
     "            float target = tq * (N - 1.0);\n"
     "            float cum = 0.0; float res = 1.0;\n"
     "            for (int b = 0; b < 64; ++b) {\n"
@@ -967,7 +970,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                if (cum + hb > target) { float al = (target - cum) / hb; res = (float(b) + clamp(al, 0.0, 1.0)) / 64.0; break; }\n"
     "                cum += hb;\n"
     "            }\n"
-    "            if (ti == 0) q33 = res; else q67 = res;\n"
+    "            if (ti == 0) q05 = res; else if (ti == 1) q33 = res; else if (ti == 2) q67 = res; else q95 = res;\n"
     "        }\n"
     "    }\n"
     "    float gap = q67 - q33;\n"
@@ -990,6 +993,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "        if (cnt >= 20.0) { cx = clamp((sx / cnt) / 960.0, 0.08, 0.92); cy = clamp((sy / cnt) / 540.0, 0.08, 0.92); }\n"
     "    }\n"
     "    st[5] = cx; st[6] = cy; st[7] = cn;\n"
+    "    st[8] = q05; st[9] = q95;\n"
     "    for (int ci = 0; ci < 64; ++ci) atomic_store_explicit(&ctr[ci], 0u, memory_order_relaxed);\n"
     "    atomic_store_explicit(&ctr[0], valid ? 1u : 0u, memory_order_relaxed);\n"
     "}\n"
@@ -1050,6 +1054,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                          constant float4 &p3 [[buffer(6)]],\n"
     "                          constant float4 &p4 [[buffer(7)]],\n"
     "                          constant float4 &p5 [[buffer(8)]],\n"
+    "                          constant float4 &p6 [[buffer(9)]],\n"
     "                          uint2 gid [[thread_position_in_grid]],\n"
     "                          uint tid [[thread_index_in_threadgroup]]) {\n"
     "    threadgroup atomic_uint tgHole; threadgroup atomic_uint tgFill; threadgroup atomic_uint tgFG; threadgroup atomic_uint tgBG; threadgroup atomic_uint tgDual; threadgroup atomic_uint tgNeither; threadgroup atomic_uint tgSnap;\n"
@@ -1094,8 +1099,12 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                float bgW = max(f, 0.25);\n"
     "                float sFG = 1.0 + zGain * zNear;\n"
     "                float sBG = 1.0 + zGain * 0.20 * bgW;\n"
-    "                float2 uvFG = clamp(ctrFG + (uv - ctrFG) / max(sFG, 1.0) + float2(shFG / 1920.0, 0.0), float2(0.0), float2(1.0));\n"
-    "                float2 uvBG = clamp(ctrUV + (uv - ctrUV) / max(sBG, 1.0) - float2(shBG / 1920.0, 0.0), float2(0.0), float2(1.0));\n"
+    "                float q05d = stats[8]; float q95d = stats[9];\n"
+    "                float wDev = clamp((dC - q05d) / max(q95d - q05d, 0.05), 0.0, 1.0);\n"
+    "                float devPx = (p6.x > 0.5) ? (p6.y * p6.z * pow(wDev, 1.3)) : 0.0;\n"
+    "                float2 devUV = float2(devPx / 1920.0, 0.0);\n"
+    "                float2 uvFG = clamp(ctrFG + (uv - ctrFG) / max(sFG, 1.0) + float2(shFG / 1920.0, 0.0) + devUV, float2(0.0), float2(1.0));\n"
+    "                float2 uvBG = clamp(ctrUV + (uv - ctrUV) / max(sBG, 1.0) - float2(shBG / 1920.0, 0.0) + devUV, float2(0.0), float2(1.0));\n"
     "                float dAtFG = clamp(depth.sample(s, uvFG).r, 0.0, 1.0);\n"
     "                float aFGraw = smoothstep(t0, t1, dAtFG);\n"
     "                float dAtBG = clamp(depth.sample(s, uvBG).r, 0.0, 1.0);\n"
@@ -4201,6 +4210,12 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!(f == f)) f = 1.0f; if (f < 0.0f) f = 0.0f; if (f > 2.5f) f = 2.5f; [ud2 setFloat:f forKey:@"px.depthLightStrength"];
         } else if ([k isEqualToString:@"depthLightSens"] || [k isEqualToString:@"px.depthLightSens"]) {
             float f = [v floatValue]; if (!(f == f)) f = 30.0f; if (f < 0.0f) f = 0.0f; if (f > 120.0f) f = 120.0f; [ud2 setFloat:f forKey:@"px.depthLightSens"];
+        } else if ([k isEqualToString:@"deviceParallax"] || [k isEqualToString:@"px.deviceParallax"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.deviceParallax"];
+        } else if ([k isEqualToString:@"deviceParallaxMax"] || [k isEqualToString:@"px.deviceParallaxMax"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 16.0f; if (f < 0.0f) f = 0.0f; if (f > 32.0f) f = 32.0f; [ud2 setFloat:f forKey:@"px.deviceParallaxMax"];
+        } else if ([k isEqualToString:@"deviceParallaxTest"] || [k isEqualToString:@"px.deviceParallaxTest"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.0f; if (f < -1.0f) f = -1.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.deviceParallaxTest"];
         } else if ([k isEqualToString:@"bgHistory"] || [k isEqualToString:@"px.bgHistory"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.bgHistory"];
         } else if ([k isEqualToString:@"bgHistConfMin"] || [k isEqualToString:@"px.bgHistConfMin"]) {
@@ -7900,9 +7915,9 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         _telemBuf = [_device newBufferWithLength:16 options:MTLResourceStorageModeShared];
         if (_telemBuf) { memset(_telemBuf.contents, 0, 16); g_telemPtr = (float *)_telemBuf.contents; }
         _layerHistBuf = [_device newBufferWithLength:64 * 4 options:MTLResourceStorageModePrivate];
-        _layerStatsBuf = [_device newBufferWithLength:32 options:MTLResourceStorageModeShared];
+        _layerStatsBuf = [_device newBufferWithLength:64 options:MTLResourceStorageModeShared];
         _layerCtrBuf = [_device newBufferWithLength:256 options:MTLResourceStorageModeShared];
-        if (_layerStatsBuf) { memset(_layerStatsBuf.contents, 0, 32); g_layerStatsPtr = (float *)_layerStatsBuf.contents; }
+        if (_layerStatsBuf) { memset(_layerStatsBuf.contents, 0, 64); g_layerStatsPtr = (float *)_layerStatsBuf.contents; }
         if (_layerCtrBuf) { memset(_layerCtrBuf.contents, 0, 256); g_layerCtrPtr = (uint32_t *)_layerCtrBuf.contents; }
         {
             MTLTextureDescriptor *bhdC = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:960 height:540 mipmapped:NO];
@@ -10070,6 +10085,15 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [self dispatch:enc pipe:_depthJbuPipe w:960 h:540]; [enc endEncoding];
                     }
                     BOOL layeredWanted = [dpUD objectForKey:@"px.layered"] ? [dpUD boolForKey:@"px.layered"] : NO;
+                    BOOL devWanted = ([dpUD objectForKey:@"px.deviceParallax"] ? [dpUD boolForKey:@"px.deviceParallax"] : NO) && layeredWanted;
+                    static BOOL sDevTiltLast = NO;
+                    if (devWanted != sDevTiltLast) { PXDeviceTiltSetActive(devWanted ? 1 : 0); sDevTiltLast = devWanted; }
+                    float devUx = 0.0f;
+                    if (devWanted) {
+                        if ([dpUD objectForKey:@"px.deviceParallaxTest"] != nil) devUx = [dpUD floatForKey:@"px.deviceParallaxTest"]; else devUx = PXDeviceTiltGetX();
+                        if (!isfinite(devUx)) devUx = 0.0f; if (devUx < -1.0f) devUx = -1.0f; if (devUx > 1.0f) devUx = 1.0f;
+                    }
+                    float devMaxPx = [dpUD objectForKey:@"px.deviceParallaxMax"] ? [dpUD floatForKey:@"px.deviceParallaxMax"] : 16.0f; if (!isfinite(devMaxPx)) devMaxPx = 16.0f; if (devMaxPx < 0.0f) devMaxPx = 0.0f; if (devMaxPx > 32.0f) devMaxPx = 32.0f;
                     if (layeredWanted && _depthRefinedTex && _layerHistClearPipe && _layerHistPipe && _layerStatsPipe && _layerCompPipe && _layerHistBuf && _layerStatsBuf && _layerCtrBuf && sw == 1920 && sh == 1080) {
                         float lFG = [dpUD objectForKey:@"px.fgShiftMax"] ? [dpUD floatForKey:@"px.fgShiftMax"] : 2.0f;
                         float lBG = [dpUD objectForKey:@"px.bgShiftMax"] ? [dpUD floatForKey:@"px.bgShiftMax"] : 1.0f;
@@ -10139,10 +10163,11 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float lp3[4] = { lZoom, lCX, lCY, lRelight };
                         float lp4[4] = { (float)lMaskMode, lSnapOn, lSnapMax, lAlignMin };
                         float lp5[4] = { lDLight, lDLStr, lDLSens, 0.0f };
+                        float lp6[4] = { devWanted ? 1.0f : 0.0f, devUx, devMaxPx, 0.0f };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_depthRefinedTex atIndex:1]; [enc setTexture:_immOutTex atIndex:2]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:3];
                         [enc setTexture:(bghActive && (bghSkip & 4) == 0 && bghCurC ? bghCurC : (_blackValid ? _blackTex : _blackZeroTex)) atIndex:4]; [enc setTexture:(bghActive && (bghSkip & 4) == 0 && bghCurV ? bghCurV : (_blackValid ? _blackTex : _blackZeroTex)) atIndex:5];
-                        [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1]; [enc setBytes:lp1 length:sizeof(lp1) atIndex:2]; [enc setBytes:lp2 length:sizeof(lp2) atIndex:3]; [enc setBytes:lp3 length:sizeof(lp3) atIndex:6]; [enc setBytes:lp4 length:sizeof(lp4) atIndex:7]; [enc setBytes:lp5 length:sizeof(lp5) atIndex:8];
+                        [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1]; [enc setBytes:lp1 length:sizeof(lp1) atIndex:2]; [enc setBytes:lp2 length:sizeof(lp2) atIndex:3]; [enc setBytes:lp3 length:sizeof(lp3) atIndex:6]; [enc setBytes:lp4 length:sizeof(lp4) atIndex:7]; [enc setBytes:lp5 length:sizeof(lp5) atIndex:8]; [enc setBytes:lp6 length:sizeof(lp6) atIndex:9];
                         [enc setBuffer:_layerStatsBuf offset:0 atIndex:4]; [enc setBuffer:_layerCtrBuf offset:0 atIndex:5];
                         [enc setComputePipelineState:_layerCompPipe];
                         [enc dispatchThreadgroups:MTLSizeMake(120, 68, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)]; [enc endEncoding];

@@ -13,6 +13,7 @@ import CoreMedia
 import CoreML
 import CoreImage
 import CoreVideo
+import CoreMotion
 import os
 
 private let dpLog = Logger(subsystem: "com.playnation.app", category: "DepthParallax")
@@ -731,4 +732,73 @@ public func PXDepthParallaxStats(_ inferEma: UnsafeMutablePointer<Float>?, _ inf
                                  _ mState: UnsafeMutablePointer<Int32>?, _ lMs: UnsafeMutablePointer<Float>?,
                                  _ fmt: UnsafeMutablePointer<UInt32>?, _ faces: UnsafeMutablePointer<Int32>?) -> Int32 {
     return DepthParallaxEngine.shared.stats(inferEma: inferEma, inferLast: inferLast, inN: inN, eN: eN, mState: mState, lMs: lMs, fmt: fmt, faces: faces)
+}
+
+// IQ-054 (6698): Device-Motion Parallax via CoreMotion (relative Quaternion -> Roll um Display-Normalachse)
+final class DeviceTiltTracker {
+    static let shared = DeviceTiltTracker()
+    private let mm = CMMotionManager()
+    private let lock = NSLock()
+    private var q0: CMQuaternion?
+    private var ux: Double = 0
+    private var active = false
+    private var lastT: Double = 0
+    private let deadDeg = 0.7
+    private let fullDeg = 5.0
+    private let tau = 0.03
+
+    func setActive(_ on: Bool) {
+        lock.lock()
+        if on == active { lock.unlock(); return }
+        active = on
+        lock.unlock()
+        if on {
+            q0 = nil; ux = 0; lastT = 0
+            guard mm.isDeviceMotionAvailable else { return }
+            mm.deviceMotionUpdateInterval = 1.0 / 60.0
+            mm.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: .main) { [weak self] dm, _ in self?.onMotion(dm) }
+        } else {
+            mm.stopDeviceMotionUpdates()
+            lock.lock(); q0 = nil; ux = 0; lock.unlock()
+        }
+    }
+
+    private func onMotion(_ dm: CMDeviceMotion?) {
+        guard let dm = dm else { return }
+        let q = dm.attitude.quaternion
+        lock.lock()
+        if q0 == nil { q0 = q; lastT = dm.timestamp; lock.unlock(); return }
+        guard let a = q0 else { lock.unlock(); return }
+        let bw = a.w, bx = -a.x, by = -a.y, bz = -a.z
+        let cw = q.w, cx = q.x, cy = q.y, cz = q.z
+        let w = bw * cw - bx * cx - by * cy - bz * cz
+        let x = bw * cx + bx * cw + by * cz - bz * cy
+        let y = bw * cy - bx * cz + by * cw + bz * cx
+        let z = bw * cz + bx * cy - by * cx + bz * cw
+        let roll = atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z)) * 180.0 / Double.pi
+        let ar = abs(roll)
+        var eff = 0.0
+        if ar > deadDeg { eff = min(1.0, (ar - deadDeg) / (fullDeg - deadDeg)) * (roll < 0 ? -1.0 : 1.0) }
+        let now = dm.timestamp
+        let dt = lastT > 0 ? max(0.0, min(0.1, now - lastT)) : 0.016
+        lastT = now
+        let alpha = 1.0 - exp(-dt / tau)
+        ux = ux + alpha * (eff - ux)
+        lock.unlock()
+    }
+
+    func getX() -> Float {
+        lock.lock(); defer { lock.unlock() }
+        return Float(ux)
+    }
+}
+
+@_cdecl("PXDeviceTiltSetActive")
+public func PXDeviceTiltSetActive(_ on: Int32) {
+    DeviceTiltTracker.shared.setActive(on != 0)
+}
+
+@_cdecl("PXDeviceTiltGetX")
+public func PXDeviceTiltGetX() -> Float {
+    DeviceTiltTracker.shared.getX()
 }

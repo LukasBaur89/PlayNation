@@ -540,10 +540,10 @@ kernel void px_layer_stats(texture2d<float, access::read> depthRef [[texture(0)]
     if (tid >= 1u) return;
     float h[64]; float N = 0.0;
     for (int i = 0; i < 64; ++i) { h[i] = float(atomic_load_explicit(&histIn[i], memory_order_relaxed)); N += h[i]; }
-    float q33 = 0.0; float q67 = 1.0;
+    float q05 = 0.0; float q33 = 0.0; float q67 = 1.0; float q95 = 1.0;
     if (N >= 1.0) {
-        for (int ti = 0; ti < 2; ++ti) {
-            float tq = (ti == 0) ? 0.33 : 0.67;
+        for (int ti = 0; ti < 4; ++ti) {
+            float tq = (ti == 0) ? 0.05 : ((ti == 1) ? 0.33 : ((ti == 2) ? 0.67 : 0.95));
             float target = tq * (N - 1.0);
             float cum = 0.0; float res = 1.0;
             for (int b = 0; b < 64; ++b) {
@@ -551,7 +551,7 @@ kernel void px_layer_stats(texture2d<float, access::read> depthRef [[texture(0)]
                 if (cum + hb > target) { float al = (target - cum) / hb; res = (float(b) + clamp(al, 0.0, 1.0)) / 64.0; break; }
                 cum += hb;
             }
-            if (ti == 0) q33 = res; else q67 = res;
+            if (ti == 0) q05 = res; else if (ti == 1) q33 = res; else if (ti == 2) q67 = res; else q95 = res;
         }
     }
     float gap = q67 - q33;
@@ -574,6 +574,7 @@ kernel void px_layer_stats(texture2d<float, access::read> depthRef [[texture(0)]
         if (cnt >= 20.0) { cx = clamp((sx / cnt) / 960.0, 0.08, 0.92); cy = clamp((sy / cnt) / 540.0, 0.08, 0.92); }
     }
     st[5] = cx; st[6] = cy; st[7] = cn;
+    st[8] = q05; st[9] = q95;
     for (int ci = 0; ci < 64; ++ci) atomic_store_explicit(&ctr[ci], 0u, memory_order_relaxed);
     atomic_store_explicit(&ctr[0], valid ? 1u : 0u, memory_order_relaxed);
 }
@@ -634,6 +635,7 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                           constant float4 &p3 [[buffer(6)]],
                           constant float4 &p4 [[buffer(7)]],
                           constant float4 &p5 [[buffer(8)]],
+                          constant float4 &p6 [[buffer(9)]],
                           uint2 gid [[thread_position_in_grid]],
                           uint tid [[thread_index_in_threadgroup]]) {
     threadgroup atomic_uint tgHole; threadgroup atomic_uint tgFill; threadgroup atomic_uint tgFG; threadgroup atomic_uint tgBG; threadgroup atomic_uint tgDual; threadgroup atomic_uint tgNeither; threadgroup atomic_uint tgSnap;
@@ -678,8 +680,12 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                 float bgW = max(f, 0.25);
                 float sFG = 1.0 + zGain * zNear;
                 float sBG = 1.0 + zGain * 0.20 * bgW;
-                float2 uvFG = clamp(ctrFG + (uv - ctrFG) / max(sFG, 1.0) + float2(shFG / 1920.0, 0.0), float2(0.0), float2(1.0));
-                float2 uvBG = clamp(ctrUV + (uv - ctrUV) / max(sBG, 1.0) - float2(shBG / 1920.0, 0.0), float2(0.0), float2(1.0));
+                float q05d = stats[8]; float q95d = stats[9];
+                float wDev = clamp((dC - q05d) / max(q95d - q05d, 0.05), 0.0, 1.0);
+                float devPx = (p6.x > 0.5) ? (p6.y * p6.z * pow(wDev, 1.3)) : 0.0;
+                float2 devUV = float2(devPx / 1920.0, 0.0);
+                float2 uvFG = clamp(ctrFG + (uv - ctrFG) / max(sFG, 1.0) + float2(shFG / 1920.0, 0.0) + devUV, float2(0.0), float2(1.0));
+                float2 uvBG = clamp(ctrUV + (uv - ctrUV) / max(sBG, 1.0) - float2(shBG / 1920.0, 0.0) + devUV, float2(0.0), float2(1.0));
                 float dAtFG = clamp(depth.sample(s, uvFG).r, 0.0, 1.0);
                 float aFGraw = smoothstep(t0, t1, dAtFG);
                 float dAtBG = clamp(depth.sample(s, uvBG).r, 0.0, 1.0);
