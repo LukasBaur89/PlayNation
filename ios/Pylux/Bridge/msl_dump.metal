@@ -1555,6 +1555,73 @@ kernel void px_dp_mesh_indices(const device PXMeshVert *verts [[buffer(0)]],
     idx[base + 0] = a; idx[base + 1] = v1 ? c : a; idx[base + 2] = v1 ? b : a;
     idx[base + 3] = b; idx[base + 4] = v2 ? c : b; idx[base + 5] = v2 ? d : b;
 }
+kernel void px_head3d_vertices(texture2d<float, access::sample> depth [[texture(0)]],
+                                device PXMeshVert *verts [[buffer(0)]],
+                                device float *stats [[buffer(1)]],
+                                constant float4 &p0 [[buffer(2)]],
+                                constant float4 &p1 [[buffer(3)]],
+                                constant float4 &p2 [[buffer(4)]],
+                                uint2 gid [[thread_position_in_grid]]) {
+    uint gw = uint(max(p1.z, 2.0)); uint gh = uint(max(p1.w, 2.0));
+    if (gid.x >= gw || gid.y >= gh) return;
+    uint vid = gid.y * gw + gid.x;
+    float2 uv = float2(float(gid.x) / float(gw - 1u), float(gid.y) / float(gh - 1u));
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float q05 = stats[8]; float q95 = stats[9];
+    float d = depth.sample(s, uv, level(0.0)).r;
+    if (!isfinite(d)) { PXMeshVert v; v.uv = uv; v.depth = -1.0; v.z = 1.0; v.clip = float4(0.0, 0.0, 1.0, 1.0); verts[vid] = v; return; }
+    float span = max(q95 - q05, 0.05);
+    float dN = clamp((d - q05) / span, 0.0, 1.0);
+    float2 tx = float2(1.0 / 960.0, 1.0 / 540.0);
+    float dL = depth.sample(s, clamp(uv - float2(tx.x, 0.0), float2(0.0), float2(1.0)), level(0.0)).r;
+    float dR = depth.sample(s, clamp(uv + float2(tx.x, 0.0), float2(0.0), float2(1.0)), level(0.0)).r;
+    float dU = depth.sample(s, clamp(uv - float2(0.0, tx.y), float2(0.0), float2(1.0)), level(0.0)).r;
+    float dD = depth.sample(s, clamp(uv + float2(0.0, tx.y), float2(0.0), float2(1.0)), level(0.0)).r;
+    float dRange = max(max(dL, dR), max(dU, dD)) - min(min(dL, dR), min(dU, dD));
+    float edgeThr = max(p2.z, 0.001);
+    float edgeGate = 1.0 - clamp(p2.w, 0.0, 1.0) * smoothstep(edgeThr, edgeThr * 2.0, dRange);
+    float zFar = p2.y; float zNear = p2.x;
+    float z = mix(zFar, zNear, dN) * edgeGate;
+    float W = p1.x; float H = p1.y; float D = max(p0.z, 100.0);
+    float sx = (uv.x - 0.5) * W; float sy = (0.5 - uv.y) * H;
+    float3 P = float3(sx * (1.0 - z / D), sy * (1.0 - z / D), z);
+    float t = D / max(D - z, 10.0);
+    float2 scr = float2(p0.x + t * (P.x - p0.x), p0.y + t * (P.y - p0.y));
+    float2 ndc = float2(2.0 * scr.x / W, 2.0 * scr.y / H);
+    float camDist = max(D - z, 10.0);
+    float z01 = clamp((camDist - 50.0) / (1500.0 - 50.0), 0.0, 1.0);
+    PXMeshVert v; v.uv = uv; v.depth = dN; v.z = camDist; v.clip = float4(ndc.x * camDist, ndc.y * camDist, z01 * camDist, camDist);
+    if (!(isfinite(v.clip.x) && isfinite(v.clip.y) && isfinite(v.clip.z) && isfinite(v.clip.w) && v.clip.w > 1e-3)) { v.depth = -1.0; v.clip = float4(0.0, 0.0, 1.0, 1.0); }
+    verts[vid] = v;
+}
+kernel void px_head3d_indices(const device PXMeshVert *verts [[buffer(0)]],
+                              device uint *idx [[buffer(1)]],
+                              constant float4 &p0 [[buffer(2)]],
+                              constant float4 &p1 [[buffer(3)]],
+                              uint2 gid [[thread_position_in_grid]]) {
+    uint gw = uint(max(p1.z, 2.0)); uint gh = uint(max(p1.w, 2.0));
+    if (gid.x + 1u >= gw || gid.y + 1u >= gh) return;
+    uint a = gid.y * gw + gid.x; uint b = a + 1u; uint c = a + gw; uint d = c + 1u;
+    float da = verts[a].depth; float db = verts[b].depth; float dc = verts[c].depth; float dd = verts[d].depth;
+    float thr = p0.x;
+    bool okA = da >= 0.0 && db >= 0.0 && dc >= 0.0 && dd >= 0.0;
+    if (!okA) { uint base = (gid.y * (gw - 1u) + gid.x) * 6u; idx[base] = a; idx[base+1] = a; idx[base+2] = a; idx[base+3] = a; idx[base+4] = a; idx[base+5] = a; return; }
+    float dA = fabs(da - dd); float dB = fabs(db - dc);
+    uint t1a; uint t1b; uint t1c; uint t2a; uint t2b; uint t2c;
+    bool v1; bool v2;
+    if (dA <= dB) {
+        t1a = a; t1b = c; t1c = d; t2a = a; t2b = d; t2c = b;
+        v1 = (fabs(da - dc) <= thr) && (fabs(dc - dd) <= thr) && (fabs(dd - da) <= thr);
+        v2 = (fabs(da - dd) <= thr) && (fabs(dd - db) <= thr) && (fabs(db - da) <= thr);
+    } else {
+        t1a = a; t1b = c; t1c = b; t2a = b; t2b = c; t2c = d;
+        v1 = (fabs(da - dc) <= thr) && (fabs(dc - db) <= thr) && (fabs(db - da) <= thr);
+        v2 = (fabs(db - dc) <= thr) && (fabs(dc - dd) <= thr) && (fabs(dd - db) <= thr);
+    }
+    uint base = (gid.y * (gw - 1u) + gid.x) * 6u;
+    idx[base + 0] = t1a; idx[base + 1] = v1 ? t1b : t1a; idx[base + 2] = v1 ? t1c : t1a;
+    idx[base + 3] = t2a; idx[base + 4] = v2 ? t2b : t2a; idx[base + 5] = v2 ? t2c : t2a;
+}
 vertex PXMeshVOut px_dp_mesh_vertex(const device PXMeshVert *verts [[buffer(0)]], uint vid [[vertex_id]]) {
     PXMeshVert v = verts[vid];
     PXMeshVOut o; o.pos = v.clip; o.uv = v.uv;

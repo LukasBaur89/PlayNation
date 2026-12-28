@@ -872,8 +872,10 @@ final class PXHeadTracker: NSObject, ARSessionDelegate {
             let rm = f.transform * f.rightEyeTransform
             let le = SIMD3<Float>(lm.columns.3.x, lm.columns.3.y, lm.columns.3.z)
             let re = SIMD3<Float>(rm.columns.3.x, rm.columns.3.y, rm.columns.3.z)
-            let eye = (le + re) * 0.5 * 1000.0
-            if eye.z >= 250 && eye.z <= 800 {
+            let eyeRaw = (le + re) * 0.5 * 1000.0
+            let eyeZ = abs(eyeRaw.z)
+            if eyeZ >= 250 && eyeZ <= 800 {
+                let eye = SIMD3<Float>(eyeRaw.x, eyeRaw.y, eyeZ)
                 if !refSet {
                     refSamples.append(eye)
                     if refSamples.count >= 30 {
