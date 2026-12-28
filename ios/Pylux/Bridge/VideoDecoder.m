@@ -9603,7 +9603,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     [enc setTexture:_confTex atIndex:0]; [enc setTexture:_sadTex atIndex:1]; [enc setTexture:_cutTex atIndex:2];
                     [self dispatch:enc pipe:_cutPipe w:1 h:1]; [enc endEncoding];
                     enc = [cb computeCommandEncoder];
-                    [enc setTexture:_flowTex atIndex:0]; [enc setTexture:_confTex atIndex:1]; [enc setTexture:_sadTex atIndex:2]; [enc setTexture:_cutTex atIndex:3];
+                    [enc setTexture:_flowTex atIndex:0]; [enc setTexture:_confTex atIndex:1]; [enc setTexture:_sadTex atIndex:2]; [enc setTexture:_cutTex atIndex:3]; [enc setTexture:_bghConfDbgTex atIndex:4];
                     [enc setBuffer:_bghMotionBuf offset:0 atIndex:0];
                     [enc setComputePipelineState:_bghMotionPipe]; [enc dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [enc endEncoding];
                     id<MTLBlitCommandEncoder> bmb = [cb blitCommandEncoder];
