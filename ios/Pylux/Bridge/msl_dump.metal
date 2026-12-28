@@ -509,6 +509,28 @@ kernel void px_bghist_update(texture2d<float, access::sample> src [[texture(0)]]
         v = atomic_load_explicit(&tgFDep, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[6], v, memory_order_relaxed);
     }
 }
+kernel void px_ff3d_stats(device atomic_uint *histIn [[buffer(0)]],
+                           device float *st [[buffer(1)]],
+                           uint tid [[thread_position_in_grid]]) {
+    if (tid >= 1u) return;
+    float h[64]; float N = 0.0;
+    for (int i = 0; i < 64; ++i) { h[i] = float(atomic_load_explicit(&histIn[i], memory_order_relaxed)); N += h[i]; }
+    float q05 = 0.0; float q95 = 1.0;
+    if (N >= 1.0) {
+        for (int ti = 0; ti < 2; ++ti) {
+            float tq = (ti == 0) ? 0.05 : 0.95;
+            float target = tq * (N - 1.0);
+            float cum = 0.0; float res = 1.0;
+            for (int b = 0; b < 64; ++b) {
+                float hb = h[b]; if (hb <= 0.0) continue;
+                if (cum + hb > target) { float al = (target - cum) / hb; res = (float(b) + clamp(al, 0.0, 1.0)) / 64.0; break; }
+                cum += hb;
+            }
+            if (ti == 0) q05 = res; else q95 = res;
+        }
+    }
+    st[8] = q05; st[9] = q95;
+}
 kernel void px_ff3d_surface(texture2d<float, access::read> depthRef [[texture(0)]],
                             texture2d<float, access::sample> src [[texture(1)]],
                             texture2d<float, access::write> normalOut [[texture(2)]],

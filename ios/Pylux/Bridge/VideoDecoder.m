@@ -944,6 +944,28 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "        v = atomic_load_explicit(&tgFDep, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[6], v, memory_order_relaxed);\n"
     "    }\n"
     "}\n"
+    "kernel void px_ff3d_stats(device atomic_uint *histIn [[buffer(0)]],\n"
+    "                           device float *st [[buffer(1)]],\n"
+    "                           uint tid [[thread_position_in_grid]]) {\n"
+    "    if (tid >= 1u) return;\n"
+    "    float h[64]; float N = 0.0;\n"
+    "    for (int i = 0; i < 64; ++i) { h[i] = float(atomic_load_explicit(&histIn[i], memory_order_relaxed)); N += h[i]; }\n"
+    "    float q05 = 0.0; float q95 = 1.0;\n"
+    "    if (N >= 1.0) {\n"
+    "        for (int ti = 0; ti < 2; ++ti) {\n"
+    "            float tq = (ti == 0) ? 0.05 : 0.95;\n"
+    "            float target = tq * (N - 1.0);\n"
+    "            float cum = 0.0; float res = 1.0;\n"
+    "            for (int b = 0; b < 64; ++b) {\n"
+    "                float hb = h[b]; if (hb <= 0.0) continue;\n"
+    "                if (cum + hb > target) { float al = (target - cum) / hb; res = (float(b) + clamp(al, 0.0, 1.0)) / 64.0; break; }\n"
+    "                cum += hb;\n"
+    "            }\n"
+    "            if (ti == 0) q05 = res; else q95 = res;\n"
+    "        }\n"
+    "    }\n"
+    "    st[8] = q05; st[9] = q95;\n"
+    "}\n"
     "kernel void px_ff3d_surface(texture2d<float, access::read> depthRef [[texture(0)]],\n"
     "                            texture2d<float, access::sample> src [[texture(1)]],\n"
     "                            texture2d<float, access::write> normalOut [[texture(2)]],\n"
@@ -7570,6 +7592,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _meshVertPipe, _meshIdxPipe; // IQ-039 Depth-aware Mesh Reprojection (Prototyp)
     id<MTLComputePipelineState> _headVertPipe, _headIdxPipe; // IQ-056 Head3D
     id<MTLComputePipelineState> _ff3dSurfacePipe, _ff3dCompPipe; // IQ-057 FullFrame3D
+    id<MTLComputePipelineState> _ff3dStatsPipe; // IQ-057c
     BOOL _ff3dNormalValid; // IQ-057b
     id<MTLTexture> _ff3dNormalTex, _ff3dEdgeTex;
     id<MTLRenderPipelineState> _meshRenderPSO;
@@ -7997,6 +8020,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _headVertPipe = [self pipeline:dpLib name:@"px_head3d_vertices"];
             _headIdxPipe = [self pipeline:dpLib name:@"px_head3d_indices"];
             _ff3dSurfacePipe = [self pipeline:dpLib name:@"px_ff3d_surface"];
+            _ff3dStatsPipe = [self pipeline:dpLib name:@"px_ff3d_stats"];
             _ff3dCompPipe = [self pipeline:dpLib name:@"px_ff3d_comp"];
             _blockStructPipe = [self pipeline:dpLib name:@"px_dp_block_struct"]; // IQ-040
             _fillGuidePipe = [self pipeline:dpLib name:@"px_dp_guide_full"];
@@ -10333,8 +10357,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [enc setComputePipelineState:_layerHistPipe];
                         [enc dispatchThreadgroups:MTLSizeMake(60, 34, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)]; [enc endEncoding];
                         enc = [cb computeCommandEncoder];
-                        [enc setTexture:_depthRefinedTex atIndex:0]; [enc setBuffer:_layerHistBuf offset:0 atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:1]; [enc setBuffer:_layerCtrBuf offset:0 atIndex:2];
-                        [enc setComputePipelineState:_layerStatsPipe]; [enc dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [enc endEncoding];
+                        [enc setBuffer:_layerHistBuf offset:0 atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:1];
+                        [enc setComputePipelineState:_ff3dStatsPipe]; [enc dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [enc endEncoding];
                         float fsp[4] = { 0.20f, 0.015f, 0.06f, 0.035f };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:_depthRefinedTex atIndex:0]; [enc setTexture:srcOrig atIndex:1]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:0];
