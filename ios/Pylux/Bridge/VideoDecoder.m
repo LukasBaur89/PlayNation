@@ -944,6 +944,96 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "        v = atomic_load_explicit(&tgFDep, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[6], v, memory_order_relaxed);\n"
     "    }\n"
     "}\n"
+    "kernel void px_ff3d_surface(texture2d<float, access::read> depthRef [[texture(0)]],\n"
+    "                            texture2d<float, access::sample> src [[texture(1)]],\n"
+    "                            texture2d<float, access::write> normalOut [[texture(2)]],\n"
+    "                            texture2d<float, access::write> edgeOut [[texture(3)]],\n"
+    "                            device float *stats [[buffer(0)]],\n"
+    "                            constant float4 &p0 [[buffer(1)]],\n"
+    "                            uint2 gid [[thread_position_in_grid]]) {\n"
+    "    if (gid.x >= 960u || gid.y >= 540u) return;\n"
+    "    float depthSpan = p0.x; float sigD = max(p0.y, 1e-4); float sigL = max(p0.z, 1e-4); float edgeThr = max(p0.w, 1e-4);\n"
+    "    float q05 = stats[8]; float q95 = stats[9]; float invSpan = 1.0 / max(q95 - q05, 1e-4);\n"
+    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    int2 g = int2(gid);\n"
+    "    float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);\n"
+    "    float d = depthRef.read(gid).r;\n"
+    "    if (!isfinite(d)) { normalOut.write(float4(0.0, 0.0, 1.0, 0.0), gid); edgeOut.write(float4(0.0, 0.0, 0.0, 1.0), gid); return; }\n"
+    "    d = clamp(d, 0.0, 1.0);\n"
+    "    float maxDelta = 0.0;\n"
+    "    for (int dy = -1; dy <= 1; ++dy) { for (int dx = -1; dx <= 1; ++dx) {\n"
+    "        if (dx == 0 && dy == 0) continue;\n"
+    "        int2 q = clamp(g + int2(dx, dy), int2(0), int2(959, 539));\n"
+    "        float dn = clamp(depthRef.read(uint2(q)).r, 0.0, 1.0);\n"
+    "        maxDelta = max(maxDelta, fabs(dn - d));\n"
+    "    } }\n"
+    "    float edgeConf = (maxDelta <= edgeThr) ? 1.0 : 0.0;\n"
+    "    float a = 16.0 / 9.0;\n"
+    "    float3 w3 = float3(0.2126, 0.7152, 0.0722);\n"
+    "    float Yc = dot(src.sample(s, uv).rgb, w3); Yc = log2(1.0 + clamp(Yc, 0.0, 16.0)) / log2(17.0);\n"
+    "    float dN = clamp((d - q05) * invSpan, 0.0, 1.0);\n"
+    "    float3 Pc = float3(2.0 * a * (uv.x - 0.5), 1.0 - 2.0 * uv.y, depthSpan * (dN - 0.5));\n"
+    "    int2 gL = clamp(g + int2(-1, 0), int2(0), int2(959, 539)); int2 gR = clamp(g + int2(1, 0), int2(0), int2(959, 539));\n"
+    "    int2 gU = clamp(g + int2(0, -1), int2(0), int2(959, 539)); int2 gD = clamp(g + int2(0, 1), int2(0), int2(959, 539));\n"
+    "    float dl = clamp(depthRef.read(uint2(gL)).r, 0.0, 1.0); float dr = clamp(depthRef.read(uint2(gR)).r, 0.0, 1.0);\n"
+    "    float du = clamp(depthRef.read(uint2(gU)).r, 0.0, 1.0); float dd = clamp(depthRef.read(uint2(gD)).r, 0.0, 1.0);\n"
+    "    float2 uvL = (float2(gL) + 0.5) / float2(960.0, 540.0); float2 uvR = (float2(gR) + 0.5) / float2(960.0, 540.0);\n"
+    "    float2 uvU = (float2(gU) + 0.5) / float2(960.0, 540.0); float2 uvD = (float2(gD) + 0.5) / float2(960.0, 540.0);\n"
+    "    float Yl = dot(src.sample(s, uvL).rgb, w3); Yl = log2(1.0 + clamp(Yl, 0.0, 16.0)) / log2(17.0);\n"
+    "    float Yr = dot(src.sample(s, uvR).rgb, w3); Yr = log2(1.0 + clamp(Yr, 0.0, 16.0)) / log2(17.0);\n"
+    "    float Yu = dot(src.sample(s, uvU).rgb, w3); Yu = log2(1.0 + clamp(Yu, 0.0, 16.0)) / log2(17.0);\n"
+    "    float Yd = dot(src.sample(s, uvD).rgb, w3); Yd = log2(1.0 + clamp(Yd, 0.0, 16.0)) / log2(17.0);\n"
+    "    float wL = exp(-((dl - d) * (dl - d)) / (2.0 * sigD * sigD) - ((Yl - Yc) * (Yl - Yc)) / (2.0 * sigL * sigL));\n"
+    "    float wR = exp(-((dr - d) * (dr - d)) / (2.0 * sigD * sigD) - ((Yr - Yc) * (Yr - Yc)) / (2.0 * sigL * sigL));\n"
+    "    float wU = exp(-((du - d) * (du - d)) / (2.0 * sigD * sigD) - ((Yu - Yc) * (Yu - Yc)) / (2.0 * sigL * sigL));\n"
+    "    float wD = exp(-((dd - d) * (dd - d)) / (2.0 * sigD * sigD) - ((Yd - Yc) * (Yd - Yc)) / (2.0 * sigL * sigL));\n"
+    "    if (fabs(dl - d) > edgeThr) wL = 0.0; if (fabs(dr - d) > edgeThr) wR = 0.0;\n"
+    "    if (fabs(du - d) > edgeThr) wU = 0.0; if (fabs(dd - d) > edgeThr) wD = 0.0;\n"
+    "    float dNl = clamp((dl - q05) * invSpan, 0.0, 1.0); float dNr = clamp((dr - q05) * invSpan, 0.0, 1.0);\n"
+    "    float dNu = clamp((du - q05) * invSpan, 0.0, 1.0); float dNd = clamp((dd - q05) * invSpan, 0.0, 1.0);\n"
+    "    float3 PL = float3(2.0 * a * (uvL.x - 0.5), 1.0 - 2.0 * uvL.y, depthSpan * (dNl - 0.5));\n"
+    "    float3 PR = float3(2.0 * a * (uvR.x - 0.5), 1.0 - 2.0 * uvR.y, depthSpan * (dNr - 0.5));\n"
+    "    float3 PU = float3(2.0 * a * (uvU.x - 0.5), 1.0 - 2.0 * uvU.y, depthSpan * (dNu - 0.5));\n"
+    "    float3 PD = float3(2.0 * a * (uvD.x - 0.5), 1.0 - 2.0 * uvD.y, depthSpan * (dNd - 0.5));\n"
+    "    float3 Tx = (wR * (PR - Pc) + wL * (Pc - PL)) / max(wR + wL, 1e-5);\n"
+    "    float3 Ty = (wU * (PU - Pc) + wD * (Pc - PD)) / max(wU + wD, 1e-5);\n"
+    "    float3 N = cross(Tx, Ty);\n"
+    "    float nl = length(N);\n"
+    "    float conf = 0.0;\n"
+    "    if (nl > 1e-8 && (wR + wL) > 1e-4 && (wU + wD) > 1e-4) {\n"
+    "        N = N / nl; if (N.z < 0.0) N = -N;\n"
+    "        conf = clamp(min(wR + wL, wU + wD), 0.0, 1.0);\n"
+    "    } else { N = float3(0.0, 0.0, 1.0); conf = 0.0; }\n"
+    "    normalOut.write(float4(N.x, N.y, N.z, conf), gid);\n"
+    "    edgeOut.write(float4(edgeConf, 0.0, 0.0, 1.0), gid);\n"
+    "}\n"
+    "kernel void px_ff3d_comp(texture2d<float, access::sample> src [[texture(0)]],\n"
+    "                         texture2d<float, access::sample> normalT [[texture(1)]],\n"
+    "                         texture2d<float, access::sample> edgeT [[texture(2)]],\n"
+    "                         texture2d<float, access::sample> black [[texture(3)]],\n"
+    "                         texture2d<float, access::write> dst [[texture(4)]],\n"
+    "                         constant float4 *hudRects [[buffer(0)]],\n"
+    "                         constant float4 &hudMask [[buffer(1)]],\n"
+    "                         constant float4 &p1 [[buffer(2)]],\n"
+    "                         constant float4 &p2 [[buffer(3)]],\n"
+    "                         uint2 gid [[thread_position_in_grid]]) {\n"
+    "    uint w = dst.get_width(); uint h = dst.get_height();\n"
+    "    if (gid.x >= w || gid.y >= h) return;\n"
+    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    constexpr sampler sn(coord::normalized, filter::nearest, address::clamp_to_edge);\n"
+    "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
+    "    float4 c0 = src.sample(s, uv);\n"
+    "    int hm = int(hudMask.x + 0.5);\n"
+    "    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(c0, gid); return; } } }\n"
+    "    if (black.sample(s, float2(0.5, 0.5)).r > 0.5) { dst.write(c0, gid); return; }\n"
+    "    float4 nd = normalT.sample(s, uv);\n"
+    "    float edgeConf = edgeT.sample(sn, uv).r;\n"
+    "    float3 N = normalize(nd.xyz + float3(0.0, 0.0, 1e-5));\n"
+    "    float3 L = normalize(p1.yzw);\n"
+    "    float ndotl = max(dot(N, L), 0.0);\n"
+    "    float shade = clamp(1.0 + p1.x * edgeConf * nd.a * (ndotl - L.z), p2.x, p2.y);\n"
+    "    dst.write(float4(c0.rgb * shade, c0.a), gid);\n"
+    "}\n"
     "kernel void px_layer_hist_clear(device atomic_uint *hist [[buffer(0)]], uint tid [[thread_position_in_grid]]) {\n"
     "    if (tid < 64u) atomic_store_explicit(&hist[tid], 0u, memory_order_relaxed);\n"
     "}\n"
@@ -4311,6 +4401,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!(f == f)) f = 0.0f; if (f < -1.0f) f = -1.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.head3dHY"];
         } else if ([k isEqualToString:@"head3d"] || [k isEqualToString:@"px.head3d"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.head3d"];
+        } else if ([k isEqualToString:@"fullframe3d"] || [k isEqualToString:@"px.fullframe3d"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.fullframe3d"];
         } else if ([k isEqualToString:@"bgHistory"] || [k isEqualToString:@"px.bgHistory"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.bgHistory"];
         } else if ([k isEqualToString:@"bgHistConfMin"] || [k isEqualToString:@"px.bgHistConfMin"]) {
@@ -7477,6 +7569,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLBuffer> _structTelemBuf;
     id<MTLComputePipelineState> _meshVertPipe, _meshIdxPipe; // IQ-039 Depth-aware Mesh Reprojection (Prototyp)
     id<MTLComputePipelineState> _headVertPipe, _headIdxPipe; // IQ-056 Head3D
+    id<MTLComputePipelineState> _ff3dSurfacePipe, _ff3dCompPipe; // IQ-057 FullFrame3D
+    id<MTLTexture> _ff3dNormalTex, _ff3dEdgeTex;
     id<MTLRenderPipelineState> _meshRenderPSO;
     id<MTLDepthStencilState> _meshDepthState;
     id<MTLTexture> _meshOutTex, _meshDepthTex;
@@ -7901,6 +7995,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _meshIdxPipe = [self pipeline:dpLib name:@"px_dp_mesh_indices"];
             _headVertPipe = [self pipeline:dpLib name:@"px_head3d_vertices"];
             _headIdxPipe = [self pipeline:dpLib name:@"px_head3d_indices"];
+            _ff3dSurfacePipe = [self pipeline:dpLib name:@"px_ff3d_surface"];
+            _ff3dCompPipe = [self pipeline:dpLib name:@"px_ff3d_comp"];
             _blockStructPipe = [self pipeline:dpLib name:@"px_dp_block_struct"]; // IQ-040
             _fillGuidePipe = [self pipeline:dpLib name:@"px_dp_guide_full"];
             _fillMaskPipe = [self pipeline:dpLib name:@"px_dp_fill_mask"];
@@ -10213,7 +10309,41 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (!isfinite(devUx)) devUx = 0.0f; if (devUx < -1.0f) devUx = -1.0f; if (devUx > 1.0f) devUx = 1.0f;
                     }
                     float devMaxPx = [dpUD objectForKey:@"px.deviceParallaxMax"] ? [dpUD floatForKey:@"px.deviceParallaxMax"] : 16.0f; if (!isfinite(devMaxPx)) devMaxPx = 16.0f; if (devMaxPx < 0.0f) devMaxPx = 0.0f; if (devMaxPx > 32.0f) devMaxPx = 32.0f;
-                    if (head3dWanted && h3PoseOk) {
+                    BOOL ff3dWanted = ([dpUD objectForKey:@"px.fullframe3d"] ? [dpUD boolForKey:@"px.fullframe3d"] : NO) && _depthRefinedTex && _immOutTex && _layerHistClearPipe && _layerHistPipe && _layerStatsPipe && _ff3dSurfacePipe && _ff3dCompPipe && sw == 1920 && sh == 1080;
+                    if (ff3dWanted) {
+                        if (!_ff3dNormalTex || _ff3dNormalTex.width != 960 || _ff3dNormalTex.height != 540) {
+                            MTLTextureDescriptor *fnd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:960 height:540 mipmapped:NO];
+                            fnd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; fnd.storageMode = MTLStorageModePrivate;
+                            _ff3dNormalTex = [_device newTextureWithDescriptor:fnd];
+                            MTLTextureDescriptor *fed = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:960 height:540 mipmapped:NO];
+                            fed.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; fed.storageMode = MTLStorageModePrivate;
+                            _ff3dEdgeTex = [_device newTextureWithDescriptor:fed];
+                        }
+                        enc = [cb computeCommandEncoder];
+                        [enc setBuffer:_layerHistBuf offset:0 atIndex:0];
+                        [self dispatch:enc pipe:_layerHistClearPipe w:64 h:1]; [enc endEncoding];
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:_depthRefinedTex atIndex:0]; [enc setBuffer:_layerHistBuf offset:0 atIndex:0];
+                        [enc setComputePipelineState:_layerHistPipe];
+                        [enc dispatchThreadgroups:MTLSizeMake(60, 34, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)]; [enc endEncoding];
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:_depthRefinedTex atIndex:0]; [enc setBuffer:_layerHistBuf offset:0 atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:1]; [enc setBuffer:_layerCtrBuf offset:0 atIndex:2];
+                        [enc setComputePipelineState:_layerStatsPipe]; [enc dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [enc endEncoding];
+                        float fsp[4] = { 0.20f, 0.015f, 0.06f, 0.035f };
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:_depthRefinedTex atIndex:0]; [enc setTexture:srcOrig atIndex:1]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:0];
+                        [enc setTexture:_ff3dNormalTex atIndex:2]; [enc setTexture:_ff3dEdgeTex atIndex:3];
+                        [enc setBytes:fsp length:sizeof(fsp) atIndex:1];
+                        [self dispatch:enc pipe:_ff3dSurfacePipe w:960 h:540]; [enc endEncoding];
+                        float lx = -0.35f, ly = 0.45f, lz = 0.82f; float ln = sqrtf(lx * lx + ly * ly + lz * lz); lx /= ln; ly /= ln; lz /= ln;
+                        float fcp[4] = { 0.24f, lx, ly, lz };
+                        float fcq[4] = { 0.88f, 1.12f, 0.0f, 0.0f };
+                        enc = [cb computeCommandEncoder];
+                        [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_ff3dNormalTex atIndex:1]; [enc setTexture:_ff3dEdgeTex atIndex:2]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:3]; [enc setTexture:_immOutTex atIndex:4];
+                        [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1]; [enc setBytes:fcp length:sizeof(fcp) atIndex:2]; [enc setBytes:fcq length:sizeof(fcq) atIndex:3];
+                        [self dispatch:enc pipe:_ff3dCompPipe w:sw h:sh]; [enc endEncoding];
+                        srcTex = _immOutTex; combinedOn = YES; atomic_fetch_add(&g_immN, 1);
+                    } else if (head3dWanted && h3PoseOk) {
                         if (!_headOutTex || _headOutTex.width != 1920 || _headOutTex.height != 1080) {
                             MTLTextureDescriptor *hod = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:1920 height:1080 mipmapped:NO];
                             hod.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget; hod.storageMode = MTLStorageModePrivate;
