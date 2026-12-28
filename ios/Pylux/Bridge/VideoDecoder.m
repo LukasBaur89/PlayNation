@@ -305,6 +305,7 @@ static _Atomic uint64_t g_fillN = 0, g_fillSkipBlackN = 0, g_fillSkipUIN = 0;
 static _Atomic int g_layeredOn = 0; static _Atomic uint64_t g_layeredN = 0; // IQ-048 Layered FG/BG
 static float *g_layerStatsPtr = NULL; static uint32_t *g_layerCtrPtr = NULL;
 static _Atomic int g_bghOn = 0; static _Atomic uint64_t g_bghN = 0; static uint32_t *g_bghCtrPtr = NULL; // IQ-049B BG-Historie
+static float *g_bghMotionPtr = NULL; // IQ-049c Motion-Telemetrie [cut, validBlockFrac, validConfFrac, meanSad, meanConf, meanFlowX, meanFlowY, meanMag, validBlocks, validConfBlocks, totalBlocks]
 static _Atomic uint64_t g_oldrN = 0; // IQ-041 OLDR-Frames
 static _Atomic int g_oldrOn = 0, g_oldrFallbackN = 0;
 static float *g_oldrThreshPtr = NULL; // [fgT, rawQ70, validRatio, span, enabled, reason, init, 0]
@@ -343,7 +344,7 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
         layOob = (float)g_layerCtrPtr[4]; layNoCand = (float)g_layerCtrPtr[5];
     }
     float layTemporal = 0.0f, laySame = 0.0f, layTempSucc = 0.0f, laySameSucc = 0.0f;
-    float bghSeedPct = 0.0f, bghCarryPct = 0.0f, bghCarryRatio = 0.0f;
+    float bghSeedPct = 0.0f, bghCarryPct = 0.0f, bghCarryRatio = 0.0f; float bghCarryAttempt = 0.0f, bghFailCut = 0.0f, bghFailBounds = 0.0f, bghFailConf = 0.0f, bghFailPrevValid = 0.0f, bghFailDepth = 0.0f;
     if (g_layerCtrPtr) {
         layTemporal = (float)g_layerCtrPtr[6]; laySame = (float)g_layerCtrPtr[7];
         if (g_layerCtrPtr[1] > 0u) { layTempSucc = layTemporal / (float)g_layerCtrPtr[1]; laySameSucc = laySame / (float)g_layerCtrPtr[1]; }
@@ -352,8 +353,9 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
         float btot = (float)(960 * 540);
         bghSeedPct = 100.0f * (float)g_bghCtrPtr[0] / btot;
         bghCarryPct = 100.0f * (float)g_bghCtrPtr[1] / btot;
-        float bsum = (float)g_bghCtrPtr[1] + (float)g_bghCtrPtr[2];
-        if (bsum > 0.0f) bghCarryRatio = (float)g_bghCtrPtr[1] / bsum;
+        bghCarryAttempt = (float)g_bghCtrPtr[1] + (float)g_bghCtrPtr[2] + (float)g_bghCtrPtr[3] + (float)g_bghCtrPtr[4] + (float)g_bghCtrPtr[5] + (float)g_bghCtrPtr[6];
+        if (bghCarryAttempt > 0.0f) bghCarryRatio = (float)g_bghCtrPtr[1] / bghCarryAttempt;
+        bghFailCut = (float)g_bghCtrPtr[2]; bghFailBounds = (float)g_bghCtrPtr[3]; bghFailConf = (float)g_bghCtrPtr[4]; bghFailPrevValid = (float)g_bghCtrPtr[5]; bghFailDepth = (float)g_bghCtrPtr[6];
     }
     return @{@"warp": @(atomic_load(&g_dpWarpN)), @"skip": @(atomic_load(&g_dpSkipN)), @"sub": @(atomic_load(&g_dpSubN)),
              @"have": @(atomic_load(&g_dpHave)), @"trk": @(atomic_load(&g_dpTrk)),
@@ -368,6 +370,11 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"layerCandidates": @((double)layCand), @"layerFilled": @((double)layFilled), @"layerIdentityFallbackRatio": @((double)layFall),
              @"layerFillDistMean": @((double)layDistMean), @"layerFillDistMax": @((double)layDistMax), @"layerFailOob": @((double)layOob), @"layerFailNoCand": @((double)layNoCand),
              @"bgHistOn": @(atomic_load(&g_bghOn)), @"bgHistFrames": @(atomic_load(&g_bghN)), @"bgHistSeedPct": @((double)bghSeedPct), @"bgHistCarryPct": @((double)bghCarryPct), @"bgHistCarryValidRatio": @((double)bghCarryRatio),
+             @"bgHistCarryAttempt": @((double)bghCarryAttempt), @"bgHistFailCut": @((double)bghFailCut), @"bgHistFailBounds": @((double)bghFailBounds), @"bgHistFailConf": @((double)bghFailConf), @"bgHistFailPrevValid": @((double)bghFailPrevValid), @"bgHistFailDepth": @((double)bghFailDepth),
+             @"bgHistSkip": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bghSkip"]),
+             @"bgHistCutFlag": @(g_bghMotionPtr ? (double)g_bghMotionPtr[0] : 0.0), @"bgHistValidBlockFrac": @(g_bghMotionPtr ? (double)g_bghMotionPtr[1] : 0.0), @"bgHistValidConfFrac": @(g_bghMotionPtr ? (double)g_bghMotionPtr[2] : 0.0),
+             @"bgHistMeanSad": @(g_bghMotionPtr ? (double)g_bghMotionPtr[3] : 0.0), @"bgHistMeanConf": @(g_bghMotionPtr ? (double)g_bghMotionPtr[4] : 0.0), @"bgHistMeanFlowX": @(g_bghMotionPtr ? (double)g_bghMotionPtr[5] : 0.0), @"bgHistMeanFlowY": @(g_bghMotionPtr ? (double)g_bghMotionPtr[6] : 0.0), @"bgHistMeanFlowMag": @(g_bghMotionPtr ? (double)g_bghMotionPtr[7] : 0.0),
+             @"bgHistValidBlocks": @(g_bghMotionPtr ? (double)g_bghMotionPtr[8] : 0.0), @"bgHistValidConfBlocks": @(g_bghMotionPtr ? (double)g_bghMotionPtr[9] : 0.0), @"bgHistTotalBlocks": @(g_bghMotionPtr ? (double)g_bghMotionPtr[10] : 0.0),
              @"layerTemporalFilled": @((double)layTemporal), @"layerSameFilled": @((double)laySame), @"layerTemporalFillSuccess": @((double)layTempSucc), @"layerSameFrameFillSuccess": @((double)laySameSucc),
              @"oldrOn": @(atomic_load(&g_oldrOn)), @"oldrFrames": @(atomic_load(&g_oldrN)), @"oldrFallback": @(atomic_load(&g_oldrFallbackN)),
              @"oldrThreshold": @((double)oT), @"oldrThresholdRaw": @((double)oRaw), @"oldrValidRatio": @((double)oValid), @"oldrSpan": @((double)oSpan), @"oldrEnabled": @((double)oEn), @"oldrReason": @((double)oReason),
@@ -741,7 +748,38 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    outD.write(float4(clamp(dJ, 0.0, 1.0), 0.0, 0.0, 1.0), gid);\n"
     "}\n"
     "kernel void px_bghist_clear(device atomic_uint *bctr [[buffer(0)]], uint tid [[thread_position_in_grid]]) {\n"
-    "    if (tid < 8u) atomic_store_explicit(&bctr[tid], 0u, memory_order_relaxed);\n"
+    "    if (tid < 16u) atomic_store_explicit(&bctr[tid], 0u, memory_order_relaxed);\n"
+    "}\n"
+    "kernel void px_bgh_motion_stats(texture2d<float, access::read> flow [[texture(0)]],\n"
+    "                                texture2d<float, access::read> conf [[texture(1)]],\n"
+    "                                texture2d<float, access::read> sad [[texture(2)]],\n"
+    "                                texture2d<float, access::read> cut [[texture(3)]],\n"
+    "                                device float *out [[buffer(0)]],\n"
+    "                                uint tid [[thread_position_in_grid]]) {\n"
+    "    if (tid >= 1u) return;\n"
+    "    float sumSad = 0.0; float sumConf = 0.0; float sumFx = 0.0; float sumFy = 0.0; float sumMag = 0.0;\n"
+    "    int validBlocks = 0; int validConf = 0; int n = 33 * 25;\n"
+    "    for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {\n"
+    "        float2 f = flow.read(uint2(x, y)).rg;\n"
+    "        float c = conf.read(uint2(x, y)).r;\n"
+    "        float2 sv = sad.read(uint2(x, y)).rg;\n"
+    "        sumSad += sv.r; sumConf += c;\n"
+    "        sumFx += f.x; sumFy += f.y; sumMag += length(f);\n"
+    "        if (c > 0.5 && sv.r < 1.0) validBlocks += 1;\n"
+    "        if (c > 0.5) validConf += 1;\n"
+    "    } }\n"
+    "    float inv = 1.0 / float(n);\n"
+    "    out[0] = cut.read(uint2(0, 0)).r;\n"
+    "    out[1] = float(validBlocks) * inv;\n"
+    "    out[2] = float(validConf) * inv;\n"
+    "    out[3] = sumSad * inv;\n"
+    "    out[4] = sumConf * inv;\n"
+    "    out[5] = sumFx * inv;\n"
+    "    out[6] = sumFy * inv;\n"
+    "    out[7] = sumMag * inv;\n"
+    "    out[8] = float(validBlocks);\n"
+    "    out[9] = float(validConf);\n"
+    "    out[10] = float(n);\n"
     "}\n"
     "kernel void px_bghist_update(texture2d<float, access::sample> src [[texture(0)]],\n"
     "                             texture2d<float, access::read> depthRef [[texture(1)]],\n"
@@ -759,8 +797,13 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                             constant float4 &p0 [[buffer(2)]],\n"
     "                             uint2 gid [[thread_position_in_grid]],\n"
     "                             uint tid [[thread_index_in_threadgroup]]) {\n"
-    "    threadgroup atomic_uint tgBg; threadgroup atomic_uint tgCarry; threadgroup atomic_uint tgFail;\n"
-    "    if (tid == 0u) { atomic_store_explicit(&tgBg, 0u, memory_order_relaxed); atomic_store_explicit(&tgCarry, 0u, memory_order_relaxed); atomic_store_explicit(&tgFail, 0u, memory_order_relaxed); }\n"
+    "    threadgroup atomic_uint tgBg; threadgroup atomic_uint tgCarry; threadgroup atomic_uint tgFCut; threadgroup atomic_uint tgFBnd; threadgroup atomic_uint tgFConf; threadgroup atomic_uint tgFPrev; threadgroup atomic_uint tgFDep;\n"
+    "    if (tid == 0u) {\n"
+    "        atomic_store_explicit(&tgBg, 0u, memory_order_relaxed); atomic_store_explicit(&tgCarry, 0u, memory_order_relaxed);\n"
+    "        atomic_store_explicit(&tgFCut, 0u, memory_order_relaxed); atomic_store_explicit(&tgFBnd, 0u, memory_order_relaxed);\n"
+    "        atomic_store_explicit(&tgFConf, 0u, memory_order_relaxed); atomic_store_explicit(&tgFPrev, 0u, memory_order_relaxed);\n"
+    "        atomic_store_explicit(&tgFDep, 0u, memory_order_relaxed);\n"
+    "    }\n"
     "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
     "    if (gid.x < 960u && gid.y < 540u) {\n"
     "        constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -782,38 +825,53 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "            histCurV.write(float4(1.0, 0.0, 0.0, 1.0), gid);\n"
     "            atomic_fetch_add_explicit(&tgBg, 1u, memory_order_relaxed);\n"
     "        } else {\n"
-    "            bool carried = false;\n"
-    "            float pv = 0.0; float pd = 1.0; float2 puv = float2(0.0);\n"
-    "            if (!cut) {\n"
+    "            int fail = 0; bool carried = false;\n"
+    "            float2 puv = float2(0.0); float pd = 1.0;\n"
+    "            if (cut) fail = 1;\n"
+    "            else {\n"
     "                float2 fl = flowTex.sample(s, uv).rg;\n"
     "                float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);\n"
     "                puv = uv + fl / float2(259.0, 196.0);\n"
-    "                if (puv.x >= 0.0 && puv.x <= 1.0 && puv.y >= 0.0 && puv.y <= 1.0 && cf >= p0.x) {\n"
+    "                if (!(puv.x >= 0.0 && puv.x <= 1.0 && puv.y >= 0.0 && puv.y <= 1.0)) fail = 2;\n"
+    "                else if (cf < p0.x) fail = 3;\n"
+    "                else {\n"
     "                    uint2 pg = uint2(clamp(int(puv.x * 960.0), 0, 959), clamp(int(puv.y * 540.0), 0, 539));\n"
-    "                    pv = histPrevV.read(pg).r;\n"
+    "                    float pv = histPrevV.read(pg).r;\n"
     "                    pd = histPrevD.read(pg).r;\n"
-    "                    if (pv >= 0.5 && isfinite(pd) && pd < d - p0.y) carried = true;\n"
+    "                    if (pv < 0.5) fail = 4;\n"
+    "                    else if (!(isfinite(pd) && pd < d - p0.y)) fail = 5;\n"
+    "                    else {\n"
+    "                        carried = true;\n"
+    "                        float4 pc = histPrevC.sample(s, puv);\n"
+    "                        histCurC.write(pc, gid);\n"
+    "                        histCurD.write(float4(pd, 0.0, 0.0, 1.0), gid);\n"
+    "                        histCurV.write(float4(1.0, 0.0, 0.0, 1.0), gid);\n"
+    "                        atomic_fetch_add_explicit(&tgCarry, 1u, memory_order_relaxed);\n"
+    "                    }\n"
     "                }\n"
     "            }\n"
-    "            if (carried) {\n"
-    "                float4 pc = histPrevC.sample(s, puv);\n"
-    "                histCurC.write(pc, gid);\n"
-    "                histCurD.write(float4(pd, 0.0, 0.0, 1.0), gid);\n"
-    "                histCurV.write(float4(1.0, 0.0, 0.0, 1.0), gid);\n"
-    "                atomic_fetch_add_explicit(&tgCarry, 1u, memory_order_relaxed);\n"
-    "            } else {\n"
+    "            if (!carried) {\n"
     "                histCurC.write(float4(0.0, 0.0, 0.0, 1.0), gid);\n"
     "                histCurD.write(float4(1.0, 0.0, 0.0, 1.0), gid);\n"
     "                histCurV.write(float4(0.0, 0.0, 0.0, 1.0), gid);\n"
-    "                atomic_fetch_add_explicit(&tgFail, 1u, memory_order_relaxed);\n"
+    "                if (fail == 1) atomic_fetch_add_explicit(&tgFCut, 1u, memory_order_relaxed);\n"
+    "                else if (fail == 2) atomic_fetch_add_explicit(&tgFBnd, 1u, memory_order_relaxed);\n"
+    "                else if (fail == 3) atomic_fetch_add_explicit(&tgFConf, 1u, memory_order_relaxed);\n"
+    "                else if (fail == 4) atomic_fetch_add_explicit(&tgFPrev, 1u, memory_order_relaxed);\n"
+    "                else atomic_fetch_add_explicit(&tgFDep, 1u, memory_order_relaxed);\n"
     "            }\n"
     "        }\n"
     "    }\n"
     "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
     "    if (tid == 0u) {\n"
-    "        uint b = atomic_load_explicit(&tgBg, memory_order_relaxed); if (b > 0u) atomic_fetch_add_explicit(&bctr[0], b, memory_order_relaxed);\n"
-    "        uint c = atomic_load_explicit(&tgCarry, memory_order_relaxed); if (c > 0u) atomic_fetch_add_explicit(&bctr[1], c, memory_order_relaxed);\n"
-    "        uint f = atomic_load_explicit(&tgFail, memory_order_relaxed); if (f > 0u) atomic_fetch_add_explicit(&bctr[2], f, memory_order_relaxed);\n"
+    "        uint v;\n"
+    "        v = atomic_load_explicit(&tgBg, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[0], v, memory_order_relaxed);\n"
+    "        v = atomic_load_explicit(&tgCarry, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[1], v, memory_order_relaxed);\n"
+    "        v = atomic_load_explicit(&tgFCut, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[2], v, memory_order_relaxed);\n"
+    "        v = atomic_load_explicit(&tgFBnd, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[3], v, memory_order_relaxed);\n"
+    "        v = atomic_load_explicit(&tgFConf, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[4], v, memory_order_relaxed);\n"
+    "        v = atomic_load_explicit(&tgFPrev, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[5], v, memory_order_relaxed);\n"
+    "        v = atomic_load_explicit(&tgFDep, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[6], v, memory_order_relaxed);\n"
     "    }\n"
     "}\n"
     "kernel void px_layer_hist_clear(device atomic_uint *hist [[buffer(0)]], uint tid [[thread_position_in_grid]]) {\n"
@@ -3954,6 +4012,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!(f == f)) f = 0.5f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.bgHistConfMin"];
         } else if ([k isEqualToString:@"bgHistDepthMargin"] || [k isEqualToString:@"px.bgHistDepthMargin"]) {
             float f = [v floatValue]; if (!(f == f)) f = 0.02f; if (f < 0.0f) f = 0.0f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.bgHistDepthMargin"];
+        } else if ([k isEqualToString:@"bghSkip"] || [k isEqualToString:@"px.bghSkip"]) {
+            int iv = [v intValue]; iv &= 7; [ud2 setInteger:iv forKey:@"px.bghSkip"];
         } else if ([k isEqualToString:@"depthBleed"] || [k isEqualToString:@"px.depthBleed"]) { // IQ-026: Bleed-Guard: Quellpixel mit Tiefensprung > Tol wird verworfen (kein Schlieren an Silhouetten), 0=aus, 0..0.25
             float f = [v floatValue]; if (f < 0.0f) f = 0.0f; if (f > 0.25f) f = 0.25f; [ud2 setFloat:f forKey:@"px.depthBleed"];
         } else if ([k isEqualToString:@"depthEdge"] || [k isEqualToString:@"px.depthEdge"]) { // IQ-019: Tiefenkanten-Schaerfung fuer knackige Objekt-Silhouetten (Default an)
@@ -7134,6 +7194,9 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _layerHistClearPipe, _layerHistPipe, _layerStatsPipe, _layerCompPipe; // IQ-048 Layered FG/BG
     id<MTLBuffer> _layerHistBuf, _layerStatsBuf, _layerCtrBuf;
     id<MTLComputePipelineState> _bghClearPipe, _bghUpdatePipe; // IQ-049B BG-Historie
+    id<MTLComputePipelineState> _bghMotionPipe; // IQ-049c Motion-Telemetrie
+    id<MTLBuffer> _bghMotionBuf;
+    BOOL _bghHasData;
     id<MTLTexture> _bghColorA, _bghColorB, _bghDepthA, _bghDepthB, _bghValidA, _bghValidB;
     id<MTLBuffer> _bghCtrBuf;
     BOOL _bghFlip, _bghPrimed;
@@ -7508,6 +7571,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _layerCompPipe = [self pipeline:dpLib name:@"px_layer_comp"];
             _bghClearPipe = [self pipeline:dpLib name:@"px_bghist_clear"];
             _bghUpdatePipe = [self pipeline:dpLib name:@"px_bghist_update"];
+            _bghMotionPipe = [self pipeline:dpLib name:@"px_bgh_motion_stats"];
             _guideABPipe = [self pipeline:dpLib name:@"px_dp_guide_ab"];
             _guideApplyPipe = [self pipeline:dpLib name:@"px_dp_guide_apply"];
             _lumaPipe = [self pipeline:dpLib name:@"px_dp_luma"];
@@ -7654,9 +7718,11 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             MTLTextureDescriptor *bhdV = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:960 height:540 mipmapped:NO];
             bhdV.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; bhdV.storageMode = MTLStorageModePrivate;
             _bghValidA = [_device newTextureWithDescriptor:bhdV]; _bghValidB = [_device newTextureWithDescriptor:bhdV];
-            _bghFlip = NO; _bghPrimed = NO;
-            _bghCtrBuf = [_device newBufferWithLength:32 options:MTLResourceStorageModeShared];
-            if (_bghCtrBuf) { memset(_bghCtrBuf.contents, 0, 32); g_bghCtrPtr = (uint32_t *)_bghCtrBuf.contents; }
+            _bghFlip = NO; _bghPrimed = NO; _bghHasData = NO;
+            _bghCtrBuf = [_device newBufferWithLength:64 options:MTLResourceStorageModeShared];
+            if (_bghCtrBuf) { memset(_bghCtrBuf.contents, 0, 64); g_bghCtrPtr = (uint32_t *)_bghCtrBuf.contents; }
+            _bghMotionBuf = [_device newBufferWithLength:64 options:MTLResourceStorageModeShared];
+            if (_bghMotionBuf) { memset(_bghMotionBuf.contents, 0, 64); g_bghMotionPtr = (float *)_bghMotionBuf.contents; }
         }
         _blackReadBuf = [_device newBufferWithLength:4 options:MTLResourceStorageModeShared];
         if (_blackReadBuf) { memset(_blackReadBuf.contents, 0, 4); g_blackPtr = (float *)_blackReadBuf.contents; }
@@ -9458,9 +9524,10 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     atomic_store(&g_mpxOn, 1); atomic_fetch_add(&g_mpxN, 1);
                 }
                 BOOL bghWanted = ([dpUD objectForKey:@"px.bgHistory"] ? [dpUD boolForKey:@"px.bgHistory"] : NO);
-                if (!bghWanted) _bghPrimed = NO;
+                if (!bghWanted) { _bghPrimed = NO; _bghHasData = NO; }
+                int bghSkip = [dpUD objectForKey:@"px.bghSkip"] ? (int)[dpUD integerForKey:@"px.bghSkip"] : 0; bghSkip &= 7;
                 BOOL bghMotionReady = bghWanted && _lumaPipe && _blockStructPipe && _blockPipe && _cutPipe && _lumaCurTex && _lumaPrevTex && _structBlockTex && _flowTex && _confTex && _sadTex && _cutTex;
-                if (bghMotionReady) {
+                if (bghMotionReady && (bghSkip & 1) == 0) {
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:srcTex atIndex:0]; [enc setTexture:_lumaCurTex atIndex:1];
                     [self dispatch:enc pipe:_lumaPipe w:259 h:196]; [enc endEncoding];
@@ -9479,6 +9546,10 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:_confTex atIndex:0]; [enc setTexture:_sadTex atIndex:1]; [enc setTexture:_cutTex atIndex:2];
                     [self dispatch:enc pipe:_cutPipe w:1 h:1]; [enc endEncoding];
+                    enc = [cb computeCommandEncoder];
+                    [enc setTexture:_flowTex atIndex:0]; [enc setTexture:_confTex atIndex:1]; [enc setTexture:_sadTex atIndex:2]; [enc setTexture:_cutTex atIndex:3];
+                    [enc setBuffer:_bghMotionBuf offset:0 atIndex:0];
+                    [enc setComputePipelineState:_bghMotionPipe]; [enc dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [enc endEncoding];
                     id<MTLBlitCommandEncoder> bmb = [cb blitCommandEncoder];
                     [bmb copyFromTexture:_lumaCurTex sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(259, 196, 1) toTexture:_lumaPrevTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
                     [bmb endEncoding];
@@ -9822,34 +9893,39 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [enc setBuffer:_layerHistBuf offset:0 atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:1]; [enc setBuffer:_layerCtrBuf offset:0 atIndex:2];
                         [enc setComputePipelineState:_layerStatsPipe]; [enc dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [enc endEncoding];
                         BOOL bghActive = NO; id<MTLTexture> bghCurC = nil; id<MTLTexture> bghCurV = nil;
-                        if (bghWanted && bghMotionReady && _bghClearPipe && _bghUpdatePipe && _bghCtrBuf && _bghColorA && _bghColorB && _bghDepthA && _bghDepthB && _bghValidA && _bghValidB) {
-                            id<MTLTexture> hPrevC = _bghFlip ? _bghColorB : _bghColorA;
-                            id<MTLTexture> hCurC2 = _bghFlip ? _bghColorA : _bghColorB;
-                            id<MTLTexture> hPrevD = _bghFlip ? _bghDepthB : _bghDepthA;
-                            id<MTLTexture> hCurD2 = _bghFlip ? _bghDepthA : _bghDepthB;
-                            id<MTLTexture> hPrevV = _bghFlip ? _bghValidB : _bghValidA;
-                            id<MTLTexture> hCurV2 = _bghFlip ? _bghValidA : _bghValidB;
-                            float bConfMin = [dpUD objectForKey:@"px.bgHistConfMin"] ? [dpUD floatForKey:@"px.bgHistConfMin"] : 0.5f; if (!isfinite(bConfMin)) bConfMin = 0.5f; if (bConfMin < 0.0f) bConfMin = 0.0f; if (bConfMin > 1.0f) bConfMin = 1.0f;
-                            float bDMargin = [dpUD objectForKey:@"px.bgHistDepthMargin"] ? [dpUD floatForKey:@"px.bgHistDepthMargin"] : 0.02f; if (!isfinite(bDMargin)) bDMargin = 0.02f; if (bDMargin < 0.0f) bDMargin = 0.0f; if (bDMargin > 0.5f) bDMargin = 0.5f;
-                            float bP[4] = { bConfMin, bDMargin, _bghPrimed ? 0.0f : 1.0f, 0.0f };
-                            enc = [cb computeCommandEncoder];
-                            [enc setBuffer:_bghCtrBuf offset:0 atIndex:0];
-                            [self dispatch:enc pipe:_bghClearPipe w:8 h:1]; [enc endEncoding];
-                            enc = [cb computeCommandEncoder];
-                            [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_depthRefinedTex atIndex:1]; [enc setTexture:hPrevC atIndex:2]; [enc setTexture:hPrevD atIndex:3]; [enc setTexture:hPrevV atIndex:4];
-                            [enc setTexture:_flowTex atIndex:5]; [enc setTexture:_confTex atIndex:6]; [enc setTexture:_cutTex atIndex:7];
-                            [enc setTexture:hCurC2 atIndex:8]; [enc setTexture:hCurD2 atIndex:9]; [enc setTexture:hCurV2 atIndex:10];
-                            [enc setBuffer:_layerStatsBuf offset:0 atIndex:0]; [enc setBuffer:_bghCtrBuf offset:0 atIndex:1]; [enc setBytes:bP length:sizeof(bP) atIndex:2];
-                            [enc setComputePipelineState:_bghUpdatePipe];
-                            [enc dispatchThreadgroups:MTLSizeMake(60, 34, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)]; [enc endEncoding];
-                            _bghFlip = !_bghFlip; _bghPrimed = YES; bghActive = YES; bghCurC = hCurC2; bghCurV = hCurV2;
-                            atomic_store(&g_bghOn, 1); atomic_fetch_add(&g_bghN, 1);
+                        if (bghWanted && _bghColorA && _bghColorB && _bghDepthA && _bghDepthB && _bghValidA && _bghValidB) {
+                            if (bghMotionReady && _bghClearPipe && _bghUpdatePipe && _bghCtrBuf && (bghSkip & 2) == 0) {
+                                id<MTLTexture> hPrevC = _bghFlip ? _bghColorB : _bghColorA;
+                                id<MTLTexture> hCurC2 = _bghFlip ? _bghColorA : _bghColorB;
+                                id<MTLTexture> hPrevD = _bghFlip ? _bghDepthB : _bghDepthA;
+                                id<MTLTexture> hCurD2 = _bghFlip ? _bghDepthA : _bghDepthB;
+                                id<MTLTexture> hPrevV = _bghFlip ? _bghValidB : _bghValidA;
+                                id<MTLTexture> hCurV2 = _bghFlip ? _bghValidA : _bghValidB;
+                                float bConfMin = [dpUD objectForKey:@"px.bgHistConfMin"] ? [dpUD floatForKey:@"px.bgHistConfMin"] : 0.5f; if (!isfinite(bConfMin)) bConfMin = 0.5f; if (bConfMin < 0.0f) bConfMin = 0.0f; if (bConfMin > 1.0f) bConfMin = 1.0f;
+                                float bDMargin = [dpUD objectForKey:@"px.bgHistDepthMargin"] ? [dpUD floatForKey:@"px.bgHistDepthMargin"] : 0.02f; if (!isfinite(bDMargin)) bDMargin = 0.02f; if (bDMargin < 0.0f) bDMargin = 0.0f; if (bDMargin > 0.5f) bDMargin = 0.5f;
+                                float bP[4] = { bConfMin, bDMargin, _bghPrimed ? 0.0f : 1.0f, 0.0f };
+                                enc = [cb computeCommandEncoder];
+                                [enc setBuffer:_bghCtrBuf offset:0 atIndex:0];
+                                [self dispatch:enc pipe:_bghClearPipe w:16 h:1]; [enc endEncoding];
+                                enc = [cb computeCommandEncoder];
+                                [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_depthRefinedTex atIndex:1]; [enc setTexture:hPrevC atIndex:2]; [enc setTexture:hPrevD atIndex:3]; [enc setTexture:hPrevV atIndex:4];
+                                [enc setTexture:_flowTex atIndex:5]; [enc setTexture:_confTex atIndex:6]; [enc setTexture:_cutTex atIndex:7];
+                                [enc setTexture:hCurC2 atIndex:8]; [enc setTexture:hCurD2 atIndex:9]; [enc setTexture:hCurV2 atIndex:10];
+                                [enc setBuffer:_layerStatsBuf offset:0 atIndex:0]; [enc setBuffer:_bghCtrBuf offset:0 atIndex:1]; [enc setBytes:bP length:sizeof(bP) atIndex:2];
+                                [enc setComputePipelineState:_bghUpdatePipe];
+                                [enc dispatchThreadgroups:MTLSizeMake(60, 34, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)]; [enc endEncoding];
+                                _bghFlip = !_bghFlip; _bghPrimed = YES; _bghHasData = YES; bghActive = YES; bghCurC = hCurC2; bghCurV = hCurV2;
+                                atomic_store(&g_bghOn, 1); atomic_fetch_add(&g_bghN, 1);
+                            } else if (_bghHasData) {
+                                bghActive = YES; bghCurC = _bghFlip ? _bghColorB : _bghColorA; bghCurV = _bghFlip ? _bghValidB : _bghValidA;
+                            }
+                        }
                         }
                         float lp1[4] = { lFG, lBG, lRel, lSoft };
-                        float lp2[4] = { lGain, lBgMin, (float)lFillR, bghActive ? 1.0f : 0.0f };
+                        float lp2[4] = { lGain, lBgMin, (float)lFillR, (bghActive && (bghSkip & 4) == 0) ? 1.0f : 0.0f };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_depthRefinedTex atIndex:1]; [enc setTexture:_immOutTex atIndex:2]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:3];
-                        [enc setTexture:(bghActive && bghCurC ? bghCurC : (_blackValid ? _blackTex : _blackZeroTex)) atIndex:4]; [enc setTexture:(bghActive && bghCurV ? bghCurV : (_blackValid ? _blackTex : _blackZeroTex)) atIndex:5];
+                        [enc setTexture:(bghActive && (bghSkip & 4) == 0 && bghCurC ? bghCurC : (_blackValid ? _blackTex : _blackZeroTex)) atIndex:4]; [enc setTexture:(bghActive && (bghSkip & 4) == 0 && bghCurV ? bghCurV : (_blackValid ? _blackTex : _blackZeroTex)) atIndex:5];
                         [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1]; [enc setBytes:lp1 length:sizeof(lp1) atIndex:2]; [enc setBytes:lp2 length:sizeof(lp2) atIndex:3];
                         [enc setBuffer:_layerStatsBuf offset:0 atIndex:4]; [enc setBuffer:_layerCtrBuf offset:0 atIndex:5];
                         [enc setComputePipelineState:_layerCompPipe];

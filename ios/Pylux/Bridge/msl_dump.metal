@@ -352,7 +352,38 @@ kernel void px_depth_jbu(texture2d<float, access::sample> depthLow [[texture(0)]
     outD.write(float4(clamp(dJ, 0.0, 1.0), 0.0, 0.0, 1.0), gid);
 }
 kernel void px_bghist_clear(device atomic_uint *bctr [[buffer(0)]], uint tid [[thread_position_in_grid]]) {
-    if (tid < 8u) atomic_store_explicit(&bctr[tid], 0u, memory_order_relaxed);
+    if (tid < 16u) atomic_store_explicit(&bctr[tid], 0u, memory_order_relaxed);
+}
+kernel void px_bgh_motion_stats(texture2d<float, access::read> flow [[texture(0)]],
+                                texture2d<float, access::read> conf [[texture(1)]],
+                                texture2d<float, access::read> sad [[texture(2)]],
+                                texture2d<float, access::read> cut [[texture(3)]],
+                                device float *out [[buffer(0)]],
+                                uint tid [[thread_position_in_grid]]) {
+    if (tid >= 1u) return;
+    float sumSad = 0.0; float sumConf = 0.0; float sumFx = 0.0; float sumFy = 0.0; float sumMag = 0.0;
+    int validBlocks = 0; int validConf = 0; int n = 33 * 25;
+    for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {
+        float2 f = flow.read(uint2(x, y)).rg;
+        float c = conf.read(uint2(x, y)).r;
+        float2 sv = sad.read(uint2(x, y)).rg;
+        sumSad += sv.r; sumConf += c;
+        sumFx += f.x; sumFy += f.y; sumMag += length(f);
+        if (c > 0.5 && sv.r < 1.0) validBlocks += 1;
+        if (c > 0.5) validConf += 1;
+    } }
+    float inv = 1.0 / float(n);
+    out[0] = cut.read(uint2(0, 0)).r;
+    out[1] = float(validBlocks) * inv;
+    out[2] = float(validConf) * inv;
+    out[3] = sumSad * inv;
+    out[4] = sumConf * inv;
+    out[5] = sumFx * inv;
+    out[6] = sumFy * inv;
+    out[7] = sumMag * inv;
+    out[8] = float(validBlocks);
+    out[9] = float(validConf);
+    out[10] = float(n);
 }
 kernel void px_bghist_update(texture2d<float, access::sample> src [[texture(0)]],
                              texture2d<float, access::read> depthRef [[texture(1)]],
@@ -370,8 +401,13 @@ kernel void px_bghist_update(texture2d<float, access::sample> src [[texture(0)]]
                              constant float4 &p0 [[buffer(2)]],
                              uint2 gid [[thread_position_in_grid]],
                              uint tid [[thread_index_in_threadgroup]]) {
-    threadgroup atomic_uint tgBg; threadgroup atomic_uint tgCarry; threadgroup atomic_uint tgFail;
-    if (tid == 0u) { atomic_store_explicit(&tgBg, 0u, memory_order_relaxed); atomic_store_explicit(&tgCarry, 0u, memory_order_relaxed); atomic_store_explicit(&tgFail, 0u, memory_order_relaxed); }
+    threadgroup atomic_uint tgBg; threadgroup atomic_uint tgCarry; threadgroup atomic_uint tgFCut; threadgroup atomic_uint tgFBnd; threadgroup atomic_uint tgFConf; threadgroup atomic_uint tgFPrev; threadgroup atomic_uint tgFDep;
+    if (tid == 0u) {
+        atomic_store_explicit(&tgBg, 0u, memory_order_relaxed); atomic_store_explicit(&tgCarry, 0u, memory_order_relaxed);
+        atomic_store_explicit(&tgFCut, 0u, memory_order_relaxed); atomic_store_explicit(&tgFBnd, 0u, memory_order_relaxed);
+        atomic_store_explicit(&tgFConf, 0u, memory_order_relaxed); atomic_store_explicit(&tgFPrev, 0u, memory_order_relaxed);
+        atomic_store_explicit(&tgFDep, 0u, memory_order_relaxed);
+    }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (gid.x < 960u && gid.y < 540u) {
         constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
@@ -393,38 +429,53 @@ kernel void px_bghist_update(texture2d<float, access::sample> src [[texture(0)]]
             histCurV.write(float4(1.0, 0.0, 0.0, 1.0), gid);
             atomic_fetch_add_explicit(&tgBg, 1u, memory_order_relaxed);
         } else {
-            bool carried = false;
-            float pv = 0.0; float pd = 1.0; float2 puv = float2(0.0);
-            if (!cut) {
+            int fail = 0; bool carried = false;
+            float2 puv = float2(0.0); float pd = 1.0;
+            if (cut) fail = 1;
+            else {
                 float2 fl = flowTex.sample(s, uv).rg;
                 float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);
                 puv = uv + fl / float2(259.0, 196.0);
-                if (puv.x >= 0.0 && puv.x <= 1.0 && puv.y >= 0.0 && puv.y <= 1.0 && cf >= p0.x) {
+                if (!(puv.x >= 0.0 && puv.x <= 1.0 && puv.y >= 0.0 && puv.y <= 1.0)) fail = 2;
+                else if (cf < p0.x) fail = 3;
+                else {
                     uint2 pg = uint2(clamp(int(puv.x * 960.0), 0, 959), clamp(int(puv.y * 540.0), 0, 539));
-                    pv = histPrevV.read(pg).r;
+                    float pv = histPrevV.read(pg).r;
                     pd = histPrevD.read(pg).r;
-                    if (pv >= 0.5 && isfinite(pd) && pd < d - p0.y) carried = true;
+                    if (pv < 0.5) fail = 4;
+                    else if (!(isfinite(pd) && pd < d - p0.y)) fail = 5;
+                    else {
+                        carried = true;
+                        float4 pc = histPrevC.sample(s, puv);
+                        histCurC.write(pc, gid);
+                        histCurD.write(float4(pd, 0.0, 0.0, 1.0), gid);
+                        histCurV.write(float4(1.0, 0.0, 0.0, 1.0), gid);
+                        atomic_fetch_add_explicit(&tgCarry, 1u, memory_order_relaxed);
+                    }
                 }
             }
-            if (carried) {
-                float4 pc = histPrevC.sample(s, puv);
-                histCurC.write(pc, gid);
-                histCurD.write(float4(pd, 0.0, 0.0, 1.0), gid);
-                histCurV.write(float4(1.0, 0.0, 0.0, 1.0), gid);
-                atomic_fetch_add_explicit(&tgCarry, 1u, memory_order_relaxed);
-            } else {
+            if (!carried) {
                 histCurC.write(float4(0.0, 0.0, 0.0, 1.0), gid);
                 histCurD.write(float4(1.0, 0.0, 0.0, 1.0), gid);
                 histCurV.write(float4(0.0, 0.0, 0.0, 1.0), gid);
-                atomic_fetch_add_explicit(&tgFail, 1u, memory_order_relaxed);
+                if (fail == 1) atomic_fetch_add_explicit(&tgFCut, 1u, memory_order_relaxed);
+                else if (fail == 2) atomic_fetch_add_explicit(&tgFBnd, 1u, memory_order_relaxed);
+                else if (fail == 3) atomic_fetch_add_explicit(&tgFConf, 1u, memory_order_relaxed);
+                else if (fail == 4) atomic_fetch_add_explicit(&tgFPrev, 1u, memory_order_relaxed);
+                else atomic_fetch_add_explicit(&tgFDep, 1u, memory_order_relaxed);
             }
         }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (tid == 0u) {
-        uint b = atomic_load_explicit(&tgBg, memory_order_relaxed); if (b > 0u) atomic_fetch_add_explicit(&bctr[0], b, memory_order_relaxed);
-        uint c = atomic_load_explicit(&tgCarry, memory_order_relaxed); if (c > 0u) atomic_fetch_add_explicit(&bctr[1], c, memory_order_relaxed);
-        uint f = atomic_load_explicit(&tgFail, memory_order_relaxed); if (f > 0u) atomic_fetch_add_explicit(&bctr[2], f, memory_order_relaxed);
+        uint v;
+        v = atomic_load_explicit(&tgBg, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[0], v, memory_order_relaxed);
+        v = atomic_load_explicit(&tgCarry, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[1], v, memory_order_relaxed);
+        v = atomic_load_explicit(&tgFCut, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[2], v, memory_order_relaxed);
+        v = atomic_load_explicit(&tgFBnd, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[3], v, memory_order_relaxed);
+        v = atomic_load_explicit(&tgFConf, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[4], v, memory_order_relaxed);
+        v = atomic_load_explicit(&tgFPrev, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[5], v, memory_order_relaxed);
+        v = atomic_load_explicit(&tgFDep, memory_order_relaxed); if (v > 0u) atomic_fetch_add_explicit(&bctr[6], v, memory_order_relaxed);
     }
 }
 kernel void px_layer_hist_clear(device atomic_uint *hist [[buffer(0)]], uint tid [[thread_position_in_grid]]) {
