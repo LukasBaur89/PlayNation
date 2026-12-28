@@ -591,65 +591,20 @@ kernel void px_ff3d_surface(texture2d<float, access::read> depthRef [[texture(0)
     normalOut.write(float4(N.x, N.y, N.z, conf), gid);
 }
 kernel void px_ff3d_comp(texture2d<float, access::sample> src [[texture(0)]],
-                         texture2d<float, access::sample> normalT [[texture(1)]],
-                         texture2d<float, access::sample> depthT [[texture(2)]],
-                         texture2d<float, access::sample> black [[texture(3)]],
-                         texture2d<float, access::write> dst [[texture(4)]],
+                         texture2d<float, access::sample> black [[texture(1)]],
+                         texture2d<float, access::write> dst [[texture(2)]],
                          constant float4 *hudRects [[buffer(0)]],
                          constant float4 &hudMask [[buffer(1)]],
-                         constant float4 &p1 [[buffer(2)]],
-                         constant float4 &p2 [[buffer(3)]],
-                         constant float4 &p3 [[buffer(4)]],
-                         constant float4 &p4 [[buffer(5)]],
-                         constant float4 &p5 [[buffer(6)]],
-                         device float *stats [[buffer(7)]],
                          uint2 gid [[thread_position_in_grid]]) {
     uint w = dst.get_width(); uint h = dst.get_height();
     if (gid.x >= w || gid.y >= h) return;
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
-    constexpr sampler sn(coord::normalized, filter::nearest, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
     float4 c0 = src.read(gid);
     int hm = int(hudMask.x + 0.5);
     for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(c0, gid); return; } } }
     if (black.sample(s, float2(0.5, 0.5)).r > 0.5) { dst.write(c0, gid); return; }
-    float q05 = stats[8]; float q95 = stats[9]; float invSpan = 1.0 / max(q95 - q05, 1e-4);
-    float ex = p3.x; float ey = p3.y; float D = max(p3.z, 50.0); float swMM = max(p3.w, 1.0);
-    float pxPerMM = float(w) / swMM;
-    float farZ = p4.x; float nearZ = p4.y; float gamma = max(p4.z, 0.05); float maxShiftPx = max(p4.w, 0.0);
-    float mismatchThr = max(p5.x, 1e-4); float iterResPx = max(p5.y, 0.0);
-    float2 srcUV = uv;
-    bool warped = false;
-    if (fabs(ex) + fabs(ey) > 1e-4) {
-        float d0 = clamp(depthT.sample(sn, uv).r, 0.0, 1.0);
-        float dN0 = clamp((d0 - q05) * invSpan, 0.0, 1.0);
-        float z0 = farZ + (nearZ - farZ) * pow(max(dN0, 1e-5), gamma);
-        float den0 = max(D - z0, 1.0);
-        float2 off0 = float2(-ex * z0 / den0 * pxPerMM, ey * z0 / den0 * pxPerMM);
-        float ol0 = length(off0); if (ol0 > maxShiftPx && ol0 > 1e-5) off0 *= maxShiftPx / ol0;
-        float2 s1 = uv - off0 / float2(float(w), float(h));
-        float d1 = clamp(depthT.sample(sn, s1).r, 0.0, 1.0);
-        float dN1 = clamp((d1 - q05) * invSpan, 0.0, 1.0);
-        float z1 = farZ + (nearZ - farZ) * pow(max(dN1, 1e-5), gamma);
-        float den1 = max(D - z1, 1.0);
-        float2 off1 = float2(-ex * z1 / den1 * pxPerMM, ey * z1 / den1 * pxPerMM);
-        float ol1 = length(off1); if (ol1 > maxShiftPx && ol1 > 1e-5) off1 *= maxShiftPx / ol1;
-        float2 s2 = uv - off1 / float2(float(w), float(h));
-        float2 dpx = (s2 - s1) * float2(float(w), float(h));
-        float iterPx = length(dpx);
-        bool inside = s2.x >= 0.0 && s2.x <= 1.0 && s2.y >= 0.0 && s2.y <= 1.0;
-        bool depthOk = fabs(d1 - d0) <= mismatchThr;
-        bool iterOk = iterPx <= iterResPx;
-        if (inside && depthOk && iterOk) { srcUV = s2; warped = true; }
-    }
-    float4 cOut = c0;
-    if (warped) { cOut = src.sample(s, srcUV); }
-    float4 nd = normalT.sample(s, srcUV);
-    float3 N = normalize(nd.xyz + float3(0.0, 0.0, 1e-5));
-    float3 L = normalize(p1.yzw);
-    float ndotl = max(dot(N, L), 0.0);
-    float shade = clamp(1.0 + p1.x * clamp(nd.a, 0.0, 1.0) * (ndotl - L.z), p2.x, p2.y);
-    dst.write(float4(cOut.rgb * shade, cOut.a), gid);
+    dst.write(c0, gid);
 }
 kernel void px_layer_hist_clear(device atomic_uint *hist [[buffer(0)]], uint tid [[thread_position_in_grid]]) {
     if (tid < 64u) atomic_store_explicit(&hist[tid], 0u, memory_order_relaxed);

@@ -1030,65 +1030,20 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    normalOut.write(float4(N.x, N.y, N.z, conf), gid);\n"
     "}\n"
     "kernel void px_ff3d_comp(texture2d<float, access::sample> src [[texture(0)]],\n"
-    "                         texture2d<float, access::sample> normalT [[texture(1)]],\n"
-    "                         texture2d<float, access::sample> depthT [[texture(2)]],\n"
-    "                         texture2d<float, access::sample> black [[texture(3)]],\n"
-    "                         texture2d<float, access::write> dst [[texture(4)]],\n"
+    "                         texture2d<float, access::sample> black [[texture(1)]],\n"
+    "                         texture2d<float, access::write> dst [[texture(2)]],\n"
     "                         constant float4 *hudRects [[buffer(0)]],\n"
     "                         constant float4 &hudMask [[buffer(1)]],\n"
-    "                         constant float4 &p1 [[buffer(2)]],\n"
-    "                         constant float4 &p2 [[buffer(3)]],\n"
-    "                         constant float4 &p3 [[buffer(4)]],\n"
-    "                         constant float4 &p4 [[buffer(5)]],\n"
-    "                         constant float4 &p5 [[buffer(6)]],\n"
-    "                         device float *stats [[buffer(7)]],\n"
     "                         uint2 gid [[thread_position_in_grid]]) {\n"
     "    uint w = dst.get_width(); uint h = dst.get_height();\n"
     "    if (gid.x >= w || gid.y >= h) return;\n"
     "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
-    "    constexpr sampler sn(coord::normalized, filter::nearest, address::clamp_to_edge);\n"
     "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
     "    float4 c0 = src.read(gid);\n"
     "    int hm = int(hudMask.x + 0.5);\n"
     "    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(c0, gid); return; } } }\n"
     "    if (black.sample(s, float2(0.5, 0.5)).r > 0.5) { dst.write(c0, gid); return; }\n"
-    "    float q05 = stats[8]; float q95 = stats[9]; float invSpan = 1.0 / max(q95 - q05, 1e-4);\n"
-    "    float ex = p3.x; float ey = p3.y; float D = max(p3.z, 50.0); float swMM = max(p3.w, 1.0);\n"
-    "    float pxPerMM = float(w) / swMM;\n"
-    "    float farZ = p4.x; float nearZ = p4.y; float gamma = max(p4.z, 0.05); float maxShiftPx = max(p4.w, 0.0);\n"
-    "    float mismatchThr = max(p5.x, 1e-4); float iterResPx = max(p5.y, 0.0);\n"
-    "    float2 srcUV = uv;\n"
-    "    bool warped = false;\n"
-    "    if (fabs(ex) + fabs(ey) > 1e-4) {\n"
-    "        float d0 = clamp(depthT.sample(sn, uv).r, 0.0, 1.0);\n"
-    "        float dN0 = clamp((d0 - q05) * invSpan, 0.0, 1.0);\n"
-    "        float z0 = farZ + (nearZ - farZ) * pow(max(dN0, 1e-5), gamma);\n"
-    "        float den0 = max(D - z0, 1.0);\n"
-    "        float2 off0 = float2(-ex * z0 / den0 * pxPerMM, ey * z0 / den0 * pxPerMM);\n"
-    "        float ol0 = length(off0); if (ol0 > maxShiftPx && ol0 > 1e-5) off0 *= maxShiftPx / ol0;\n"
-    "        float2 s1 = uv - off0 / float2(float(w), float(h));\n"
-    "        float d1 = clamp(depthT.sample(sn, s1).r, 0.0, 1.0);\n"
-    "        float dN1 = clamp((d1 - q05) * invSpan, 0.0, 1.0);\n"
-    "        float z1 = farZ + (nearZ - farZ) * pow(max(dN1, 1e-5), gamma);\n"
-    "        float den1 = max(D - z1, 1.0);\n"
-    "        float2 off1 = float2(-ex * z1 / den1 * pxPerMM, ey * z1 / den1 * pxPerMM);\n"
-    "        float ol1 = length(off1); if (ol1 > maxShiftPx && ol1 > 1e-5) off1 *= maxShiftPx / ol1;\n"
-    "        float2 s2 = uv - off1 / float2(float(w), float(h));\n"
-    "        float2 dpx = (s2 - s1) * float2(float(w), float(h));\n"
-    "        float iterPx = length(dpx);\n"
-    "        bool inside = s2.x >= 0.0 && s2.x <= 1.0 && s2.y >= 0.0 && s2.y <= 1.0;\n"
-    "        bool depthOk = fabs(d1 - d0) <= mismatchThr;\n"
-    "        bool iterOk = iterPx <= iterResPx;\n"
-    "        if (inside && depthOk && iterOk) { srcUV = s2; warped = true; }\n"
-    "    }\n"
-    "    float4 cOut = c0;\n"
-    "    if (warped) { cOut = src.sample(s, srcUV); }\n"
-    "    float4 nd = normalT.sample(s, srcUV);\n"
-    "    float3 N = normalize(nd.xyz + float3(0.0, 0.0, 1e-5));\n"
-    "    float3 L = normalize(p1.yzw);\n"
-    "    float ndotl = max(dot(N, L), 0.0);\n"
-    "    float shade = clamp(1.0 + p1.x * clamp(nd.a, 0.0, 1.0) * (ndotl - L.z), p2.x, p2.y);\n"
-    "    dst.write(float4(cOut.rgb * shade, cOut.a), gid);\n"
+    "    dst.write(c0, gid);\n"
     "}\n"
     "kernel void px_layer_hist_clear(device atomic_uint *hist [[buffer(0)]], uint tid [[thread_position_in_grid]]) {\n"
     "    if (tid < 64u) atomic_store_explicit(&hist[tid], 0u, memory_order_relaxed);\n"
@@ -9657,10 +9612,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                          && _fillGuidePipe && _depthFullTex && _validFullTex && _oldrHistBuf && _oldrThreshBuf && _oldrCtrBuf;
             BOOL engOn = warpCfg || cineCfg || shadeCfg || stereoCfg || edgeCfg || immCfg || tempCfg || layerCfg || guideCfg || meshCfg || oldrCfg;
             if (engOn != _dpActiveLast) { _dpActiveLast = engOn; PXDepthParallaxSetActive(engOn ? 1 : 0); }
-            BOOL ffVisionTrack = ([dpUD objectForKey:@"px.fullframe3d"] ? [dpUD boolForKey:@"px.fullframe3d"] : NO)
-                                 && ([dpUD objectForKey:@"px.ff3d.headParallax"] ? [dpUD boolForKey:@"px.ff3d.headParallax"] : NO)
-                                 && ([dpUD objectForKey:@"px.ff3d.headBackend"] ? ([dpUD integerForKey:@"px.ff3d.headBackend"] == 1) : YES);
-            BOOL dpTrackWant = dpCfg || ffVisionTrack;
+            BOOL dpTrackWant = dpCfg; // IQ-061 (6717): FF3D startet keine Kamera (nur Legacy px.depthParallax)
             if (dpTrackWant != _dpTrackLast) { _dpTrackLast = dpTrackWant; PXDepthParallaxSetTracking(dpTrackWant ? 1 : 0); }
             atomic_store(&g_cineOn, cineCfg ? 1 : 0);
             atomic_store(&g_shadeOn, shadeCfg ? 1 : 0);
@@ -10350,8 +10302,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         _depthRefinedTex = [_device newTextureWithDescriptor:drd];
                     }
                     BOOL ff3dEarly = ([dpUD objectForKey:@"px.fullframe3d"] ? [dpUD boolForKey:@"px.fullframe3d"] : NO);
-                    if (!ff3dEarly) _ff3dNormalValid = NO;
-                    BOOL ffRunJbu = !(ff3dEarly && _ff3dNormalValid && !dpCopied);
+                    BOOL ffRunJbu = !(ff3dEarly && !dpCopied); // IQ-061 (6717): JBU nur bei neuer Depth-Generation (15 Hz Gating)
                     if (_depthRefinedTex && _depthJbuPipe && ffRunJbu) {
                         float jb[4] = { 0.06f, 0.12f, 1e-4f, 0.02f };
                         enc = [cb computeCommandEncoder];
@@ -10362,11 +10313,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     BOOL layeredWanted = [dpUD objectForKey:@"px.layered"] ? [dpUD boolForKey:@"px.layered"] : NO;
                     BOOL devWanted = ([dpUD objectForKey:@"px.deviceParallax"] ? [dpUD boolForKey:@"px.deviceParallax"] : NO) && layeredWanted;
                     static BOOL sDevTiltLast = NO;
-                    BOOL ffHeadOnEarly = [dpUD objectForKey:@"px.ff3d.headParallax"] ? [dpUD boolForKey:@"px.ff3d.headParallax"] : NO;
-                    BOOL ffWarpOnEarly = [dpUD objectForKey:@"px.ff3d.inverseWarp"] ? [dpUD boolForKey:@"px.ff3d.inverseWarp"] : NO;
-                    int ffBackendEarly = [dpUD objectForKey:@"px.ff3d.headBackend"] ? (int)[dpUD integerForKey:@"px.ff3d.headBackend"] : 1;
-                    BOOL ffArkitOnEarly = ff3dEarly && ffHeadOnEarly && (ffBackendEarly == 2);
-                    BOOL headTrackWanted = ([dpUD objectForKey:@"px.head3dTracking"] ? [dpUD boolForKey:@"px.head3dTracking"] : NO) || ffArkitOnEarly;
+                    BOOL headTrackWanted = ([dpUD objectForKey:@"px.head3dTracking"] ? [dpUD boolForKey:@"px.head3dTracking"] : NO);
                     static BOOL sHeadTrackLast = NO;
                     if (headTrackWanted != sHeadTrackLast) { if (headTrackWanted) PXHeadTrackingStart(); else PXHeadTrackingStop(); sHeadTrackLast = headTrackWanted; }
                     static int sHeadRecenterLast = 0;
@@ -10393,89 +10340,17 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (!isfinite(devUx)) devUx = 0.0f; if (devUx < -1.0f) devUx = -1.0f; if (devUx > 1.0f) devUx = 1.0f;
                     }
                     float devMaxPx = [dpUD objectForKey:@"px.deviceParallaxMax"] ? [dpUD floatForKey:@"px.deviceParallaxMax"] : 16.0f; if (!isfinite(devMaxPx)) devMaxPx = 16.0f; if (devMaxPx < 0.0f) devMaxPx = 0.0f; if (devMaxPx > 32.0f) devMaxPx = 32.0f;
-                    BOOL ff3dWanted = ([dpUD objectForKey:@"px.fullframe3d"] ? [dpUD boolForKey:@"px.fullframe3d"] : NO) && _depthRefinedTex && _immOutTex && _layerHistClearPipe && _layerHistPipe && _layerStatsPipe && _ff3dSurfacePipe && _ff3dCompPipe && sw == 1920 && sh == 1080;
+                    BOOL ff3dWanted = ([dpUD objectForKey:@"px.fullframe3d"] ? [dpUD boolForKey:@"px.fullframe3d"] : NO) && _immOutTex && _ff3dCompPipe && sw == 1920 && sh == 1080;
                     if (ff3dWanted) {
-                        if (!_ff3dNormalTex || _ff3dNormalTex.width != 960 || _ff3dNormalTex.height != 540) {
-                            MTLTextureDescriptor *fnd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:960 height:540 mipmapped:NO];
-                            fnd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; fnd.storageMode = MTLStorageModePrivate;
-                            _ff3dNormalTex = [_device newTextureWithDescriptor:fnd];
-                        }
-                        BOOL ffNewDepth = (dpCopied != 0) || !_ff3dNormalValid;
-                        if (ffNewDepth) {
+                        // IQ-061 (6717, R47): Reset-Pfad = Original-RGB unveraendert (nur HUD/Black-Guard), kein Licht/Warp/Kamera/Tracker.
+                        atomic_store(&g_ff3dBackend, 0); g_ff3dPoseValid = 0; g_ff3dEx = 0; g_ff3dEy = 0; g_ff3dD = 644.0f; g_ff3dAge = 9999.0f;
                         enc = [cb computeCommandEncoder];
-                        [enc setBuffer:_layerHistBuf offset:0 atIndex:0];
-                        [self dispatch:enc pipe:_layerHistClearPipe w:64 h:1]; [enc endEncoding];
-                        enc = [cb computeCommandEncoder];
-                        [enc setTexture:_depthRefinedTex atIndex:0]; [enc setBuffer:_layerHistBuf offset:0 atIndex:0];
-                        [enc setComputePipelineState:_layerHistPipe];
-                        [enc dispatchThreadgroups:MTLSizeMake(60, 34, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)]; [enc endEncoding];
-                        enc = [cb computeCommandEncoder];
-                        [enc setBuffer:_layerHistBuf offset:0 atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:1];
-                        [enc setComputePipelineState:_ff3dStatsPipe]; [enc dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [enc endEncoding];
-                        float fsp[4] = { 0.35f, 0.015f, 0.06f, 0.035f };
-                        enc = [cb computeCommandEncoder];
-                        [enc setTexture:_depthRefinedTex atIndex:0]; [enc setTexture:srcOrig atIndex:1]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:0];
-                        [enc setTexture:_ff3dNormalTex atIndex:2];
-                        [enc setBytes:fsp length:sizeof(fsp) atIndex:1];
-                        [self dispatch:enc pipe:_ff3dSurfacePipe w:960 h:540]; [enc endEncoding];
-                        _ff3dNormalValid = YES;
-                        atomic_fetch_add(&g_ff3dSurfN, 1);
-                        }
-                        BOOL ffGeoOn = [dpUD objectForKey:@"px.ff3d.geometricLighting"] ? [dpUD boolForKey:@"px.ff3d.geometricLighting"] : YES;
-                        BOOL ffInvOn = [dpUD objectForKey:@"px.ff3d.inverseWarp"] ? [dpUD boolForKey:@"px.ff3d.inverseWarp"] : NO;
-                        BOOL ffHeadOn = [dpUD objectForKey:@"px.ff3d.headParallax"] ? [dpUD boolForKey:@"px.ff3d.headParallax"] : NO;
-                        int ffBackend = [dpUD objectForKey:@"px.ff3d.headBackend"] ? (int)[dpUD integerForKey:@"px.ff3d.headBackend"] : 1;
-                        atomic_store(&g_ff3dBackend, ffHeadOn ? ffBackend : 0);
-                        float lx = -0.62f, ly = 0.45f, lz = 0.64f; float ln = sqrtf(lx * lx + ly * ly + lz * lz); lx /= ln; ly /= ln; lz /= ln;
-                        static uint64_t sFf3dFrame = 0; static uint64_t sFf3dDepthFrame = 0;
-                        sFf3dFrame++; if (ffNewDepth) sFf3dDepthFrame = sFf3dFrame;
-                        BOOL ffStale = ((sFf3dFrame - sFf3dDepthFrame) > 2);
-                        float ffStrength = (ffGeoOn && !ffStale) ? 0.40f : 0.0f;
-                        float ffEx = 0.0f, ffEy = 0.0f, ffD = 644.0f, ffAgeMS = 9999.0f; BOOL ffPoseValid = NO;
-                        if (ffInvOn && ffHeadOn && !ffStale) {
-                            if ([dpUD objectForKey:@"px.head3dOverride"] ? [dpUD boolForKey:@"px.head3dOverride"] : NO) {
-                                ffEx = ([dpUD objectForKey:@"px.head3dHX"] ? [dpUD floatForKey:@"px.head3dHX"] : 0.0f) * 25.0f;
-                                ffEy = ([dpUD objectForKey:@"px.head3dHY"] ? [dpUD floatForKey:@"px.head3dHY"] : 0.0f) * 25.0f;
-                                ffD = 644.0f; ffPoseValid = YES; ffAgeMS = 0.0f;
-                            } else if (ffBackend == 2) {
-                                float hp2[9] = {0,0,0,0,0,0,0,0,0};
-                                PXHeadTrackingRead(hp2);
-                                ffAgeMS = hp2[3];
-                                if (hp2[7] > 0.5f && hp2[3] <= 80.0f) {
-                                    ffEx = fmaxf(-25.0f, fminf(25.0f, hp2[0]));
-                                    ffEy = fmaxf(-25.0f, fminf(25.0f, hp2[1]));
-                                    ffD = hp2[2]; if (!(ffD >= 300.0f && ffD <= 800.0f)) ffD = 644.0f;
-                                    ffPoseValid = YES;
-                                }
-                            } else {
-                                float vh[5] = {0,0,0,9999,0};
-                                PXVisionHeadRead(vh);
-                                ffAgeMS = vh[3];
-                                int vst = (int)(vh[4] + 0.5f);
-                                if (vst == 2 && vh[3] <= 80.0f) {
-                                    ffEx = fmaxf(-1.0f, fminf(1.0f, vh[0])) * 25.0f;
-                                    ffEy = fmaxf(-1.0f, fminf(1.0f, vh[1])) * 25.0f;
-                                    ffD = 644.0f; ffPoseValid = YES;
-                                }
-                            }
-                        }
-                        if (!ffPoseValid) { ffEx = 0.0f; ffEy = 0.0f; }
-                        if (fabsf(ffEx) > 1e-4f || fabsf(ffEy) > 1e-4f) atomic_fetch_add(&g_ff3dWarpN, 1);
-                        g_ff3dPoseValid = ffPoseValid ? 1 : 0; g_ff3dEx = ffEx; g_ff3dEy = ffEy; g_ff3dD = ffD; g_ff3dAge = ffAgeMS;
-                        float fcp[4] = { ffStrength, lx, ly, lz };
-                        float fcq[4] = { 0.82f, 1.16f, 0.0f, 0.0f };
-                        float ffp3[4] = { ffEx, ffEy, ffD, 262.9f };
-                        float ffp4[4] = { -5.0f, 45.0f, 1.15f, 16.0f };
-                        float ffp5[4] = { 0.035f, 0.75f, 2.0f, 25.0f };
-                        enc = [cb computeCommandEncoder];
-                        [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_ff3dNormalTex atIndex:1]; [enc setTexture:_depthRefinedTex atIndex:2]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:3]; [enc setTexture:_immOutTex atIndex:4];
+                        [enc setTexture:srcOrig atIndex:0]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:1]; [enc setTexture:_immOutTex atIndex:2];
                         [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1];
-                        [enc setBytes:fcp length:sizeof(fcp) atIndex:2]; [enc setBytes:fcq length:sizeof(fcq) atIndex:3];
-                        [enc setBytes:ffp3 length:sizeof(ffp3) atIndex:4]; [enc setBytes:ffp4 length:sizeof(ffp4) atIndex:5]; [enc setBytes:ffp5 length:sizeof(ffp5) atIndex:6];
-                        [enc setBuffer:_layerStatsBuf offset:0 atIndex:7];
                         [self dispatch:enc pipe:_ff3dCompPipe w:sw h:sh]; [enc endEncoding];
                         atomic_fetch_add(&g_ff3dCompN, 1);
                         srcTex = _immOutTex; combinedOn = YES; atomic_fetch_add(&g_immN, 1);
+                    } else if (head3dWanted && h3PoseOk) {
                     } else if (head3dWanted && h3PoseOk) {
                         if (!_headOutTex || _headOutTex.width != 1920 || _headOutTex.height != 1080) {
                             MTLTextureDescriptor *hod = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:1920 height:1080 mipmapped:NO];
