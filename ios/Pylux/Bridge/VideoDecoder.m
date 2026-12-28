@@ -328,7 +328,7 @@ static _Atomic int g_mpxDebug = 0; static float g_mpxNNear = 0, g_mpxNFar = 0, g
 static float g_mpxNNearPre = 0, g_mpxNFarPre = 0, g_mpxNNearRaw = 0, g_mpxNFarRaw = 0, g_mpxReason = 0, g_mpxGmvValid = 0; static float g_mpxStaticMedianY = 0, g_mpxStaticCount = 0, g_mpxRelAct = 0;
 static float g_mpxShiftPx = 0.0f, g_mpxPanPx = 0.0f, g_mpxRelPx = 0.0f;
 static _Atomic uint64_t g_ff3dSurfN = 0, g_ff3dCompN = 0, g_ff3dWarpN = 0; // IQ-058 6714 FullFrame3D View Synthesis
-static _Atomic int g_ff3dPoseValid = 0; static float g_ff3dEx = 0, g_ff3dEy = 0, g_ff3dD = 0, g_ff3dAge = 9999; static _Atomic int g_ff3dBackend = 0;
+static _Atomic int g_ff3dPoseValid = 0; static float g_ff3dEx = 0, g_ff3dEy = 0, g_ff3dD = 0, g_ff3dAge = 9999; static _Atomic int g_ff3dBackend = 0; static _Atomic int g_ff3dGridW = 0, g_ff3dGridH = 0, g_ff3dEdgeLockMilli = 0; // IQ-063
 static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     float inferEma = 0.0f, inferLast = 0.0f, loadMs = -1.0f; int32_t infN = 0, errN = 0, mstate = 0; uint32_t outFmt = 0; int32_t facesN = 0;
     PXDepthParallaxStats(&inferEma, &inferLast, &infN, &errN, &mstate, &loadMs, &outFmt, &facesN);
@@ -395,7 +395,7 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"headTrackOn": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.head3dTracking"] ? 1 : 0), @"headPoseValid": @((double)hp[7]), @"headState": @((double)hp[8]),
              @"headEyeXMM": @((double)hp[0]), @"headEyeYMM": @((double)hp[1]), @"headEyeZMM": @((double)hp[2]), @"headPoseAgeMS": @((double)hp[3]),
              @"headTrackerFPS": @((double)hp[4]), @"headLostCount": @((double)hp[5]), @"headRecenterCount": @((double)hp[6]), @"headOverride": @(h3Over ? 1 : 0), @"ff3dSurfFrames": @(atomic_load(&g_ff3dSurfN)), @"ff3dCompFrames": @(atomic_load(&g_ff3dCompN)), @"ff3dWarpFrames": @(atomic_load(&g_ff3dWarpN)),
-             @"ff3dPoseValid": @((double)g_ff3dPoseValid), @"ff3dExMM": @((double)g_ff3dEx), @"ff3dEyMM": @((double)g_ff3dEy), @"ff3dDMM": @((double)g_ff3dD), @"ff3dPoseAgeMS": @((double)g_ff3dAge), @"ff3dBackend": @(atomic_load(&g_ff3dBackend)),
+             @"ff3dPoseValid": @((double)g_ff3dPoseValid), @"ff3dExMM": @((double)g_ff3dEx), @"ff3dEyMM": @((double)g_ff3dEy), @"ff3dDMM": @((double)g_ff3dD), @"ff3dPoseAgeMS": @((double)g_ff3dAge), @"ff3dBackend": @(atomic_load(&g_ff3dBackend)), @"ff3dEdgeLock": @((double)atomic_load(&g_ff3dEdgeLockMilli) / 1000.0), @"ff3dGridW": @(atomic_load(&g_ff3dGridW)), @"ff3dGridH": @(atomic_load(&g_ff3dGridH)),
              @"bgHistCarryAttempt": @((double)bghCarryAttempt), @"bgHistFailCut": @((double)bghFailCut), @"bgHistFailBounds": @((double)bghFailBounds), @"bgHistFailConf": @((double)bghFailConf), @"bgHistFailPrevValid": @((double)bghFailPrevValid), @"bgHistFailDepth": @((double)bghFailDepth),
              @"bgHistSkip": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bghSkip"]),
              @"bgHistCutFlag": @(g_bghMotionPtr ? (double)g_bghMotionPtr[0] : 0.0), @"bgHistValidBlockFrac": @(g_bghMotionPtr ? (double)g_bghMotionPtr[1] : 0.0), @"bgHistValidConfFrac": @(g_bghMotionPtr ? (double)g_bghMotionPtr[2] : 0.0),
@@ -4441,7 +4441,7 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"ff3d.swayFarZ"] || [k isEqualToString:@"px.ff3d.swayFarZ"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = -5.0f; if (f < -100.0f) f = -100.0f; if (f > 0.0f) f = 0.0f; [ud2 setFloat:f forKey:@"px.ff3d.swayFarZ"];
         } else if ([k isEqualToString:@"ff3d.swayEdgeLock"] || [k isEqualToString:@"px.ff3d.swayEdgeLock"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 0.85f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.ff3d.swayEdgeLock"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 1.0f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.ff3d.swayEdgeLock"];
         } else if ([k isEqualToString:@"ff3d.swayEdgeThr"] || [k isEqualToString:@"px.ff3d.swayEdgeThr"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.045f; if (f < 0.005f) f = 0.005f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.ff3d.swayEdgeThr"];
         } else if ([k isEqualToString:@"ff3d.swayExMM"] || [k isEqualToString:@"px.ff3d.swayExMM"]) {
@@ -10397,7 +10397,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             float swD = [dpUD objectForKey:@"px.ff3d.swayD"] ? [dpUD floatForKey:@"px.ff3d.swayD"] : 450.0f; if (!isfinite(swD) || swD < 150.0f) swD = 450.0f; if (swD > 1500.0f) swD = 1500.0f;
                             float swNear = [dpUD objectForKey:@"px.ff3d.swayNearZ"] ? [dpUD floatForKey:@"px.ff3d.swayNearZ"] : 40.0f; if (!isfinite(swNear)) swNear = 40.0f; if (swNear < 0.0f) swNear = 0.0f; if (swNear > 150.0f) swNear = 150.0f;
                             float swFar = [dpUD objectForKey:@"px.ff3d.swayFarZ"] ? [dpUD floatForKey:@"px.ff3d.swayFarZ"] : -5.0f; if (!isfinite(swFar)) swFar = -5.0f; if (swFar < -100.0f) swFar = -100.0f; if (swFar > 0.0f) swFar = 0.0f;
-                            float swEL = [dpUD objectForKey:@"px.ff3d.swayEdgeLock"] ? [dpUD floatForKey:@"px.ff3d.swayEdgeLock"] : 0.85f; if (!isfinite(swEL)) swEL = 0.85f; if (swEL < 0.0f) swEL = 0.0f; if (swEL > 1.0f) swEL = 1.0f;
+                            float swEL = [dpUD objectForKey:@"px.ff3d.swayEdgeLock"] ? [dpUD floatForKey:@"px.ff3d.swayEdgeLock"] : 1.0f; if (!isfinite(swEL)) swEL = 1.0f; if (swEL < 0.0f) swEL = 0.0f; if (swEL > 1.0f) swEL = 1.0f;
                             float swET = [dpUD objectForKey:@"px.ff3d.swayEdgeThr"] ? [dpUD floatForKey:@"px.ff3d.swayEdgeThr"] : 0.045f; if (!isfinite(swET) || swET < 0.005f) swET = 0.045f; if (swET > 0.5f) swET = 0.5f;
                             double tnow = CACurrentMediaTime();
                             float exmm = swAx * sinf((float)(2.0 * M_PI * tnow / (double)swTx));
@@ -10406,6 +10406,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 exmm = [dpUD objectForKey:@"px.ff3d.swayExMM"] ? [dpUD floatForKey:@"px.ff3d.swayExMM"] : 0.0f; if (!isfinite(exmm)) exmm = 0.0f;
                                 eymm = [dpUD objectForKey:@"px.ff3d.swayEyMM"] ? [dpUD floatForKey:@"px.ff3d.swayEyMM"] : 0.0f; if (!isfinite(eymm)) eymm = 0.0f;
                             }
+                            atomic_store(&g_ff3dGridW, gw); atomic_store(&g_ff3dGridH, gh); atomic_store(&g_ff3dEdgeLockMilli, (int)lrintf(swEL * 1000.0f));
                             float exPx = exmm * (1920.0f / 262.9f);
                             float eyPx = eymm * (1080.0f / 147.85f);
                             if (ffNewDepth) {
