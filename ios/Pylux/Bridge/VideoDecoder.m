@@ -4427,27 +4427,27 @@ static void PXApplyLiveParams(void) {
             int bid = [sv containsString:@"arkit"] ? 2 : 1;
             [ud2 setInteger:bid forKey:@"px.ff3d.headBackend"];
         } else if ([k isEqualToString:@"ff3d.swayX"] || [k isEqualToString:@"px.ff3d.swayX"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 15f; if (f < 0f) f = 0f; if (f > 40f) f = 40f; [ud2 setFloat:f forKey:@"px.ff3d.swayX"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 15.0f; if (f < 0.0f) f = 0.0f; if (f > 40.0f) f = 40.0f; [ud2 setFloat:f forKey:@"px.ff3d.swayX"];
         } else if ([k isEqualToString:@"ff3d.swayY"] || [k isEqualToString:@"px.ff3d.swayY"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 7f; if (f < 0f) f = 0f; if (f > 40f) f = 40f; [ud2 setFloat:f forKey:@"px.ff3d.swayY"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 7.0f; if (f < 0.0f) f = 0.0f; if (f > 40.0f) f = 40.0f; [ud2 setFloat:f forKey:@"px.ff3d.swayY"];
         } else if ([k isEqualToString:@"ff3d.swayPeriodX"] || [k isEqualToString:@"px.ff3d.swayPeriodX"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 6f; if (f < 1f) f = 1f; if (f > 60f) f = 60f; [ud2 setFloat:f forKey:@"px.ff3d.swayPeriodX"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 6.0f; if (f < 1.0f) f = 1.0f; if (f > 60.0f) f = 60.0f; [ud2 setFloat:f forKey:@"px.ff3d.swayPeriodX"];
         } else if ([k isEqualToString:@"ff3d.swayPeriodY"] || [k isEqualToString:@"px.ff3d.swayPeriodY"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 7.9f; if (f < 1f) f = 1f; if (f > 60f) f = 60f; [ud2 setFloat:f forKey:@"px.ff3d.swayPeriodY"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 7.9f; if (f < 1.0f) f = 1.0f; if (f > 60.0f) f = 60.0f; [ud2 setFloat:f forKey:@"px.ff3d.swayPeriodY"];
         } else if ([k isEqualToString:@"ff3d.swayD"] || [k isEqualToString:@"px.ff3d.swayD"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 450f; if (f < 150f) f = 150f; if (f > 1500f) f = 1500f; [ud2 setFloat:f forKey:@"px.ff3d.swayD"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 450.0f; if (f < 150.0f) f = 150.0f; if (f > 1500.0f) f = 1500.0f; [ud2 setFloat:f forKey:@"px.ff3d.swayD"];
         } else if ([k isEqualToString:@"ff3d.swayNearZ"] || [k isEqualToString:@"px.ff3d.swayNearZ"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 40f; if (f < 0f) f = 0f; if (f > 150f) f = 150f; [ud2 setFloat:f forKey:@"px.ff3d.swayNearZ"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 40.0f; if (f < 0.0f) f = 0.0f; if (f > 150.0f) f = 150.0f; [ud2 setFloat:f forKey:@"px.ff3d.swayNearZ"];
         } else if ([k isEqualToString:@"ff3d.swayFarZ"] || [k isEqualToString:@"px.ff3d.swayFarZ"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = -5f; if (f < -100f) f = -100f; if (f > 0f) f = 0f; [ud2 setFloat:f forKey:@"px.ff3d.swayFarZ"];
+            float f = [v floatValue]; if (!isfinite(f)) f = -5.0f; if (f < -100.0f) f = -100.0f; if (f > 0.0f) f = 0.0f; [ud2 setFloat:f forKey:@"px.ff3d.swayFarZ"];
         } else if ([k isEqualToString:@"ff3d.swayEdgeLock"] || [k isEqualToString:@"px.ff3d.swayEdgeLock"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 0.85f; if (f < 0f) f = 0f; if (f > 1f) f = 1f; [ud2 setFloat:f forKey:@"px.ff3d.swayEdgeLock"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.85f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.ff3d.swayEdgeLock"];
         } else if ([k isEqualToString:@"ff3d.swayEdgeThr"] || [k isEqualToString:@"px.ff3d.swayEdgeThr"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.045f; if (f < 0.005f) f = 0.005f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.ff3d.swayEdgeThr"];
         } else if ([k isEqualToString:@"ff3d.swayExMM"] || [k isEqualToString:@"px.ff3d.swayExMM"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 0f; if (f < -80f) f = -80f; if (f > 80f) f = 80f; [ud2 setFloat:f forKey:@"px.ff3d.swayExMM"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.0f; if (f < -80.0f) f = -80.0f; if (f > 80.0f) f = 80.0f; [ud2 setFloat:f forKey:@"px.ff3d.swayExMM"];
         } else if ([k isEqualToString:@"ff3d.swayEyMM"] || [k isEqualToString:@"px.ff3d.swayEyMM"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 0f; if (f < -80f) f = -80f; if (f > 80f) f = 80f; [ud2 setFloat:f forKey:@"px.ff3d.swayEyMM"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.0f; if (f < -80.0f) f = -80.0f; if (f > 80.0f) f = 80.0f; [ud2 setFloat:f forKey:@"px.ff3d.swayEyMM"];
         } else if ([k isEqualToString:@"ff3d.sway"] || [k isEqualToString:@"px.ff3d.sway"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.ff3d.sway"];
         } else if ([k isEqualToString:@"ff3d.swayOverride"] || [k isEqualToString:@"px.ff3d.swayOverride"]) {
