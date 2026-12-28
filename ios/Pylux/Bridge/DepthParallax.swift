@@ -70,6 +70,8 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
     private var camOutput: AVCaptureVideoDataOutput?
     private var camStarting = false
     private var lastFaceT: CFAbsoluteTime = 0
+    private var visionFX = PXOneEuroFilter1D()
+    private var visionFY = PXOneEuroFilter1D()
     private var lastProcT: CFAbsoluteTime = 0
     private var faceWasSeen = false
     private var centerInit = false
@@ -189,6 +191,7 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         faceWasSeen = false
         centerInit = false
         sizeInit = false
+        visionFX.reset(); visionFY.reset()
         headX = 0
         headY = 0
         headZ = 0
@@ -223,6 +226,7 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         faceWasSeen = false
         centerInit = false
         sizeInit = false
+        visionFX.reset(); visionFY.reset()
         lock.unlock()
         if let s { DispatchQueue.global(qos: .utility).async { s.stopRunning() } }
     }
@@ -272,6 +276,7 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
             centerY = ry
             fastX = rx
             fastY = ry
+            visionFX.reset(); visionFY.reset()
             centerInit = true
             lastFaceT = 0
         }
@@ -282,9 +287,11 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         var dt: Float = 0.055
         if prevT > 0 { dt = Float(max(0.02, min(0.12, now - prevT))) }
         let tauFast: Float = ud.object(forKey: "px.headSmooth") != nil ? max(0.03, min(0.60, ud.float(forKey: "px.headSmooth"))) : 0.14
-        let aFast = 1.0 - expf(-dt / tauFast)   // IQ-022: Glaettung live tunbar (px.headSmooth, Default 140 ms)
-        fastX += (rx - fastX) * aFast
-        fastY += (ry - fastY) * aFast
+        let aFast = 1.0 - expf(-dt / tauFast)   // IQ-022: Glaettung fuer Groesse; Kopf-X/Y: One-Euro (siehe unten)
+        visionFX.minCutoff = 1.0; visionFX.beta = 0.035; visionFX.dCutoff = 1.0
+        visionFY.minCutoff = 1.0; visionFY.beta = 0.035; visionFY.dCutoff = 1.0
+        fastX = Float(visionFX.filter(Double(rx), now))
+        fastY = Float(visionFY.filter(Double(ry), now))
         let aSlow = 1.0 - expf(-dt / 6.0)    // Drift-Baseline ~6 s (Ruheposition = kein Effekt)
         centerX += (rx - centerX) * aSlow
         centerY += (ry - centerY) * aSlow
@@ -658,6 +665,17 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         return valid ? 1 : 0
     }
 
+    func readVisionHead(_ out: UnsafeMutablePointer<Float>) {
+        let now = CACurrentMediaTime()
+        lock.lock()
+        let st = trkState
+        let seen = faceWasSeen
+        let age = seen ? max(0.0, (now - lastFaceT) * 1000.0) : 9999.0
+        let hx = headX; let hy = headY; let hz = headZ
+        lock.unlock()
+        out[0] = hx; out[1] = hy; out[2] = hz; out[3] = Float(age); out[4] = Float(st)
+    }
+
     func stats(inferEma: UnsafeMutablePointer<Float>?, inferLast: UnsafeMutablePointer<Float>?, inN: UnsafeMutablePointer<Int32>?,
                eN: UnsafeMutablePointer<Int32>?, mState: UnsafeMutablePointer<Int32>?, lMs: UnsafeMutablePointer<Float>?,
                fmt: UnsafeMutablePointer<UInt32>?, faces: UnsafeMutablePointer<Int32>?) -> Int32 {
@@ -692,6 +710,12 @@ public func PXDepthParallaxSubmit(_ pb: CVPixelBuffer?) -> Int32 {
     guard let pb else { return 0 }
     DepthParallaxEngine.shared.submit(pb)
     return 1
+}
+
+@_cdecl("PXVisionHeadRead")
+public func PXVisionHeadRead(_ out: UnsafeMutablePointer<Float>?) {
+    guard let out = out else { return }
+    DepthParallaxEngine.shared.readVisionHead(out)
 }
 
 @_cdecl("PXDepthParallaxCopyLatest")
