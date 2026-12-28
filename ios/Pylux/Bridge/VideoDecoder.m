@@ -1023,9 +1023,11 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                float2 ctrUV = float2(clamp(p3.y, 0.0, 1.0), clamp(p3.z, 0.0, 1.0));\n"
     "                float zGain = clamp(p3.x, 0.0, 0.15);\n"
     "                float zNear = smoothstep(0.25, 0.95, n);\n"
-    "                float sFG = 1.0 + zGain * gain * zNear;\n"
+    "                float bgW = max(f, 0.25);\n"
+    "                float sFG = 1.0 + zGain * zNear;\n"
+    "                float sBG = 1.0 + zGain * 0.20 * bgW;\n"
     "                float2 uvFG = clamp(ctrUV + (uv - ctrUV) / max(sFG, 1.0) + float2(shFG / 1920.0, 0.0), float2(0.0), float2(1.0));\n"
-    "                float2 uvBG = clamp(uv - float2(shBG / 1920.0, 0.0), float2(0.0), float2(1.0));\n"
+    "                float2 uvBG = clamp(ctrUV + (uv - ctrUV) / max(sBG, 1.0) - float2(shBG / 1920.0, 0.0), float2(0.0), float2(1.0));\n"
     "                float dAtFG = clamp(depth.sample(s, uvFG).r, 0.0, 1.0);\n"
     "                float aFG = smoothstep(t0, t1, dAtFG);\n"
     "                if (aFG >= 0.9995) {\n"
@@ -1081,7 +1083,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                    float dD = clamp(depth.sample(s, clamp(uv + float2(0.0, stx.y), float2(0.0), float2(1.0))).r, 0.0, 1.0);\n"
     "                    float dMaxN = max(max(dL, dR), max(dU, dD));\n"
     "                    float halo = max(0.0, dMaxN - dC);\n"
-    "                    float sh = clamp(p3.w * smoothstep(0.025, 0.11, halo) * (0.35 + 0.65 * (1.0 - aFG)), 0.0, 0.4);\n"
+    "                    float sh = clamp(p3.w * smoothstep(0.035, 0.075, halo) * (0.35 + 0.65 * (1.0 - aFG)), 0.0, 0.15);\n"
     "                    outc.rgb *= (1.0 - sh);\n"
     "                }\n"
     "                filled = hole && fillOk;\n"
@@ -4078,7 +4080,7 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"layerCY"] || [k isEqualToString:@"px.layerCY"]) {
             float f = [v floatValue]; if (!(f == f)) f = 0.5f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.layerCY"];
         } else if ([k isEqualToString:@"layerRelight"] || [k isEqualToString:@"px.layerRelight"]) {
-            float f = [v floatValue]; if (!(f == f)) f = 0.18f; if (f < 0.0f) f = 0.0f; if (f > 0.4f) f = 0.4f; [ud2 setFloat:f forKey:@"px.layerRelight"];
+            float f = [v floatValue]; if (!(f == f)) f = 0.10f; if (f < 0.0f) f = 0.0f; if (f > 0.15f) f = 0.15f; [ud2 setFloat:f forKey:@"px.layerRelight"];
         } else if ([k isEqualToString:@"bgHistory"] || [k isEqualToString:@"px.bgHistory"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.bgHistory"];
         } else if ([k isEqualToString:@"bgHistConfMin"] || [k isEqualToString:@"px.bgHistConfMin"]) {
@@ -9959,7 +9961,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float lZoom = [dpUD objectForKey:@"px.layerZoom"] ? [dpUD floatForKey:@"px.layerZoom"] : 0.06f; if (!isfinite(lZoom)) lZoom = 0.06f; if (lZoom < 0.0f) lZoom = 0.0f; if (lZoom > 0.15f) lZoom = 0.15f;
                         float lCX = [dpUD objectForKey:@"px.layerCX"] ? [dpUD floatForKey:@"px.layerCX"] : 0.5f; if (!isfinite(lCX)) lCX = 0.5f; if (lCX < 0.0f) lCX = 0.0f; if (lCX > 1.0f) lCX = 1.0f;
                         float lCY = [dpUD objectForKey:@"px.layerCY"] ? [dpUD floatForKey:@"px.layerCY"] : 0.5f; if (!isfinite(lCY)) lCY = 0.5f; if (lCY < 0.0f) lCY = 0.0f; if (lCY > 1.0f) lCY = 1.0f;
-                        float lRel = [dpUD objectForKey:@"px.layerRelight"] ? [dpUD floatForKey:@"px.layerRelight"] : 0.18f; if (!isfinite(lRel)) lRel = 0.18f; if (lRel < 0.0f) lRel = 0.0f; if (lRel > 0.4f) lRel = 0.4f;
+                        float lRelight = [dpUD objectForKey:@"px.layerRelight"] ? [dpUD floatForKey:@"px.layerRelight"] : 0.10f; if (!isfinite(lRelight)) lRelight = 0.10f; if (lRelight < 0.0f) lRelight = 0.0f; if (lRelight > 0.15f) lRelight = 0.15f;
                         if (!isfinite(lFG)) lFG = 2.0f; if (lFG < 0.0f) lFG = 0.0f; if (lFG > 8.0f) lFG = 8.0f;
                         if (!isfinite(lBG)) lBG = 1.0f; if (lBG < 0.0f) lBG = 0.0f; if (lBG > 8.0f) lBG = 8.0f;
                         if (!isfinite(lRel)) lRel = 3.0f; if (lRel < 0.0f) lRel = 0.0f; if (lRel > 8.0f) lRel = 8.0f;
@@ -10007,7 +10009,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         }
                         float lp1[4] = { lFG, lBG, lRel, lSoft };
                         float lp2[4] = { lGain, lBgMin, (float)lFillR, (bghActive && (bghSkip & 4) == 0) ? 1.0f : 0.0f };
-                        float lp3[4] = { lZoom, lCX, lCY, lRel };
+                        float lp3[4] = { lZoom, lCX, lCY, lRelight };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_depthRefinedTex atIndex:1]; [enc setTexture:_immOutTex atIndex:2]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:3];
                         [enc setTexture:(bghActive && (bghSkip & 4) == 0 && bghCurC ? bghCurC : (_blackValid ? _blackTex : _blackZeroTex)) atIndex:4]; [enc setTexture:(bghActive && (bghSkip & 4) == 0 && bghCurV ? bghCurV : (_blackValid ? _blackTex : _blackZeroTex)) atIndex:5];
