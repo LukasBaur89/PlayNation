@@ -280,6 +280,7 @@ extern int32_t PXDepthParallaxSubmit(CVPixelBufferRef _Nonnull pb);
 extern int32_t PXDepthParallaxCopyLatest(void * _Nullable dst, int32_t * _Nullable w, int32_t * _Nullable h, uint64_t * _Nullable gen, int32_t * _Nullable copied, float * _Nullable headX, float * _Nullable headY, int32_t * _Nullable trk, float * _Nullable headZ); // IQ-017: 9. Arg headZ
 extern int32_t PXDepthParallaxSubmitV2(CVPixelBufferRef _Nonnull pb, uint64_t jobID); // IQ-031: Luma-Job-Zuordnung
 extern int32_t PXDepthParallaxCopyLatestV2(void * _Nullable dst, int32_t * _Nullable w, int32_t * _Nullable h, uint64_t * _Nullable gen, int32_t * _Nullable copied, float * _Nullable headX, float * _Nullable headY, int32_t * _Nullable trk, float * _Nullable headZ, uint64_t * _Nullable jobID);
+extern int32_t PXDepthMetaRead(uint64_t * _Nullable gen, uint64_t * _Nullable jobID, double * _Nullable startT, double * _Nullable readyT); // IQ-067
 extern void PXDepthParallaxStats(float * _Nullable inferMsEma, float * _Nullable inferMsLast, int32_t * _Nullable inferN, int32_t * _Nullable errN, int32_t * _Nullable modelState, float * _Nullable loadMs, uint32_t * _Nullable outFmt, int32_t * _Nullable faces); // IQ-017: 8. Arg facesSeen
 #define PX_DP_W 518
 #define PX_DP_H 392
@@ -331,6 +332,7 @@ static _Atomic uint64_t g_ff3dSurfN = 0, g_ff3dCompN = 0, g_ff3dWarpN = 0; // IQ
 static _Atomic int g_ff3dPoseValid = 0; static float g_ff3dEx = 0, g_ff3dEy = 0, g_ff3dD = 0, g_ff3dAge = 9999; static _Atomic int g_ff3dBackend = 0; static _Atomic int g_ff3dGridW = 0, g_ff3dGridH = 0, g_ff3dEdgeLockMilli = 0; // IQ-063
 static _Atomic int g_ff3dDepthAgeFrames = -1, g_ff3dDepthAgeMs10 = -10; static _Atomic uint64_t g_ff3dDepthGen = 0, g_ff3dDepthSrcId = 0, g_ff3dRgbFrameId = 0; // IQ-065
 static _Atomic int g_ff3dCutFlag = 0, g_ff3dCutResetCount = 0; // IQ-065
+static _Atomic int g_ff3dSrcAgeMs10 = -10, g_ff3dQueueAgeMs10 = -10, g_ff3dInferLatMs10 = -10, g_ff3dSrcFrameDelta = -1, g_ff3dScaleJump = 0; static _Atomic uint64_t g_ff3dRenderFrameId = 0; // IQ-067
 static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     float inferEma = 0.0f, inferLast = 0.0f, loadMs = -1.0f; int32_t infN = 0, errN = 0, mstate = 0; uint32_t outFmt = 0; int32_t facesN = 0;
     PXDepthParallaxStats(&inferEma, &inferLast, &infN, &errN, &mstate, &loadMs, &outFmt, &facesN);
@@ -397,7 +399,7 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"headTrackOn": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.head3dTracking"] ? 1 : 0), @"headPoseValid": @((double)hp[7]), @"headState": @((double)hp[8]),
              @"headEyeXMM": @((double)hp[0]), @"headEyeYMM": @((double)hp[1]), @"headEyeZMM": @((double)hp[2]), @"headPoseAgeMS": @((double)hp[3]),
              @"headTrackerFPS": @((double)hp[4]), @"headLostCount": @((double)hp[5]), @"headRecenterCount": @((double)hp[6]), @"headOverride": @(h3Over ? 1 : 0), @"ff3dSurfFrames": @(atomic_load(&g_ff3dSurfN)), @"ff3dCompFrames": @(atomic_load(&g_ff3dCompN)), @"ff3dWarpFrames": @(atomic_load(&g_ff3dWarpN)),
-             @"ff3dPoseValid": @((double)g_ff3dPoseValid), @"ff3dExMM": @((double)g_ff3dEx), @"ff3dEyMM": @((double)g_ff3dEy), @"ff3dDMM": @((double)g_ff3dD), @"ff3dPoseAgeMS": @((double)g_ff3dAge), @"ff3dBackend": @(atomic_load(&g_ff3dBackend)), @"ff3dEdgeLock": @((double)atomic_load(&g_ff3dEdgeLockMilli) / 1000.0), @"ff3dGridW": @(atomic_load(&g_ff3dGridW)), @"ff3dGridH": @(atomic_load(&g_ff3dGridH)), @"ff3dQ05Raw": @((double)(g_layerStatsPtr ? g_layerStatsPtr[8] : 0.0)), @"ff3dQ95Raw": @((double)(g_layerStatsPtr ? g_layerStatsPtr[9] : 0.0)), @"ff3dQ05Smooth": @((double)(g_layerStatsPtr ? g_layerStatsPtr[10] : 0.0)), @"ff3dQ95Smooth": @((double)(g_layerStatsPtr ? g_layerStatsPtr[11] : 0.0)), @"ff3dDepthAgeFrames": @(atomic_load(&g_ff3dDepthAgeFrames)), @"ff3dDepthAgeMs": @((double)atomic_load(&g_ff3dDepthAgeMs10) / 10.0), @"ff3dCutFlag": @(atomic_load(&g_ff3dCutFlag)), @"ff3dCutResetCount": @(atomic_load(&g_ff3dCutResetCount)), @"ff3dDepthInferMsEma": @((double)inferEma), @"ff3dDepthInferMsLast": @((double)inferLast), @"ff3dDepthGen": @((double)atomic_load(&g_ff3dDepthGen)), @"ff3dDepthSourceFrameId": @((double)atomic_load(&g_ff3dDepthSrcId)), @"ff3dRgbFrameId": @((double)atomic_load(&g_ff3dRgbFrameId)),
+             @"ff3dPoseValid": @((double)g_ff3dPoseValid), @"ff3dExMM": @((double)g_ff3dEx), @"ff3dEyMM": @((double)g_ff3dEy), @"ff3dDMM": @((double)g_ff3dD), @"ff3dPoseAgeMS": @((double)g_ff3dAge), @"ff3dBackend": @(atomic_load(&g_ff3dBackend)), @"ff3dEdgeLock": @((double)atomic_load(&g_ff3dEdgeLockMilli) / 1000.0), @"ff3dGridW": @(atomic_load(&g_ff3dGridW)), @"ff3dGridH": @(atomic_load(&g_ff3dGridH)), @"ff3dQ05Raw": @((double)(g_layerStatsPtr ? g_layerStatsPtr[8] : 0.0)), @"ff3dQ95Raw": @((double)(g_layerStatsPtr ? g_layerStatsPtr[9] : 0.0)), @"ff3dQ05Smooth": @((double)(g_layerStatsPtr ? g_layerStatsPtr[10] : 0.0)), @"ff3dQ95Smooth": @((double)(g_layerStatsPtr ? g_layerStatsPtr[11] : 0.0)), @"ff3dDepthAgeFrames": @(atomic_load(&g_ff3dDepthAgeFrames)), @"ff3dDepthAgeMs": @((double)atomic_load(&g_ff3dDepthAgeMs10) / 10.0), @"ff3dCutFlag": @(atomic_load(&g_ff3dCutFlag)), @"ff3dCutResetCount": @(atomic_load(&g_ff3dCutResetCount)), @"ff3dDepthInferMsEma": @((double)inferEma), @"ff3dDepthInferMsLast": @((double)inferLast), @"ff3dSourceToRenderAgeMs": @((double)atomic_load(&g_ff3dSrcAgeMs10) / 10.0), @"ff3dDepthQueueAgeMs": @((double)atomic_load(&g_ff3dQueueAgeMs10) / 10.0), @"ff3dInferenceLatencyMs": @((double)atomic_load(&g_ff3dInferLatMs10) / 10.0), @"ff3dSourceFrameDelta": @(atomic_load(&g_ff3dSrcFrameDelta)), @"ff3dRenderFrameId": @((double)atomic_load(&g_ff3dRenderFrameId)), @"ff3dDepthScaleJump": @(atomic_load(&g_ff3dScaleJump)), @"ff3dSceneCut": @(0), @"ff3dDepthGen": @((double)atomic_load(&g_ff3dDepthGen)), @"ff3dDepthSourceFrameId": @((double)atomic_load(&g_ff3dDepthSrcId)), @"ff3dRgbFrameId": @((double)atomic_load(&g_ff3dRgbFrameId)),
              @"bgHistCarryAttempt": @((double)bghCarryAttempt), @"bgHistFailCut": @((double)bghFailCut), @"bgHistFailBounds": @((double)bghFailBounds), @"bgHistFailConf": @((double)bghFailConf), @"bgHistFailPrevValid": @((double)bghFailPrevValid), @"bgHistFailDepth": @((double)bghFailDepth),
              @"bgHistSkip": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bghSkip"]),
              @"bgHistCutFlag": @(g_bghMotionPtr ? (double)g_bghMotionPtr[0] : 0.0), @"bgHistValidBlockFrac": @(g_bghMotionPtr ? (double)g_bghMotionPtr[1] : 0.0), @"bgHistValidConfFrac": @(g_bghMotionPtr ? (double)g_bghMotionPtr[2] : 0.0),
@@ -971,11 +973,10 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "        }\n"
     "    }\n"
     "    st[8] = q05; st[9] = q95;\n"
-    "    float sq05 = st[10]; float sq95 = st[11]; float cut = 0.0;\n"
+    "    float sq05 = st[10]; float sq95 = st[11]; float jump = 0.0;\n"
     "    if (!(sq05 > 0.0) && !(sq95 > 0.0)) { sq05 = q05; sq95 = q95; }\n"
-    "    else if (fabs(q05 - sq05) > 0.25 || fabs(q95 - sq95) > 0.25) { sq05 = q05; sq95 = q95; cut = 1.0; }\n"
-    "    else { sq05 = sq05 * 0.78 + q05 * 0.22; sq95 = sq95 * 0.78 + q95 * 0.22; }\n"
-    "    st[10] = sq05; st[11] = sq95; st[12] = cut;\n"
+    "    else { if (fabs(q05 - sq05) > 0.25 || fabs(q95 - sq95) > 0.25) jump = 1.0; sq05 = sq05 * 0.78 + q05 * 0.22; sq95 = sq95 * 0.78 + q95 * 0.22; }\n"
+    "    st[10] = sq05; st[11] = sq95; st[12] = 0.0; st[13] = jump;\n"
     "}\n"
     "kernel void px_ff3d_surface(texture2d<float, access::read> depthRef [[texture(0)]],\n"
     "                            texture2d<float, access::sample> src [[texture(1)]],\n"
@@ -2100,7 +2101,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "}\n"
     "kernel void px_head3d_prep(texture2d<float, access::sample> depth [[texture(0)]],\n"
     "                           device float *stats [[buffer(0)]],\n"
-    "                           device float4 *level [[buffer(1)]],\n"
+    "                           device float4 *lvl [[buffer(1)]],\n"
     "                           constant float4 &p0 [[buffer(2)]],\n"
     "                           uint2 gid [[thread_position_in_grid]]) {\n"
     "    uint gw = uint(max(p0.x, 2.0)); uint gh = uint(max(p0.y, 2.0));\n"
@@ -2112,7 +2113,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float q05 = smQ ? stats[10] : stats[8];\n"
     "    float q95 = smQ ? stats[11] : stats[9];\n"
     "    float d = depth.sample(s, uv, level(0.0)).r;\n"
-    "    if (!isfinite(d)) { level[vid] = float4(0.0, 0.0, 0.0, 0.0); return; }\n"
+    "    if (!isfinite(d)) { lvl[vid] = float4(0.0, 0.0, 0.0, 0.0); return; }\n"
     "    float span = max(q95 - q05, 0.05);\n"
     "    float dNraw = clamp((d - q05) / span, 0.0, 1.0);\n"
     "    float stepx = 1.0 / float(gw - 1u); float stepy = 1.0 / float(gh - 1u);\n"
@@ -2128,12 +2129,12 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float edgeThr = max(p0.z, 0.001);\n"
     "    float edgeGate = 1.0 - clamp(p0.w, 0.0, 1.0) * smoothstep(edgeThr, edgeThr * 2.0, dRange);\n"
     "    float reset = stats[12];\n"
-    "    float4 prev = level[vid];\n"
+    "    float4 prev = lvl[vid];\n"
     "    bool havePrev = prev.z > 0.5;\n"
     "    float dN = (havePrev && reset < 0.5) ? (prev.x * 0.72 + dNraw * 0.28) : dNraw;\n"
-    "    level[vid] = float4(clamp(dN, 0.0, 1.0), edgeGate, 1.0, 0.0);\n"
+    "    lvl[vid] = float4(clamp(dN, 0.0, 1.0), edgeGate, 1.0, 0.0);\n"
     "}\n"
-    "kernel void px_head3d_vertices2(const device float4 *level [[buffer(0)]],\n"
+    "kernel void px_head3d_vertices2(const device float4 *lvl [[buffer(0)]],\n"
     "                                device PXMeshVert *verts [[buffer(1)]],\n"
     "                                constant float4 &p0 [[buffer(2)]],\n"
     "                                constant float4 &p1 [[buffer(3)]],\n"
@@ -2143,7 +2144,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    if (gid.x >= gw || gid.y >= gh) return;\n"
     "    uint vid = gid.y * gw + gid.x;\n"
     "    float2 uv = float2(float(gid.x) / float(gw - 1u), float(gid.y) / float(gh - 1u));\n"
-    "    float4 lv = level[vid];\n"
+    "    float4 lv = lvl[vid];\n"
     "    float dN = clamp(lv.x, 0.0, 1.0);\n"
     "    float edgeGate = clamp(lv.y, 0.0, 1.0);\n"
     "    float zFar = p2.y; float zNear = p2.x;\n"
@@ -7681,6 +7682,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     uint64_t _lumaRingJob[4];
     uint64_t _dpJobCounter;
     double _dpJobTime[64]; // IQ-065
+    uint64_t _dpJobRgbFrame[64]; // IQ-067
     double _dpLastDepthT;
     BOOL _blackValid;
     BOOL _tempWasOn;
@@ -9810,7 +9812,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [enc setTexture:dpIn atIndex:1];
                                 [self dispatch:enc pipe:_dpExtractPipe w:PX_DP_W h:PX_DP_H];
                                 [enc endEncoding];
-                                uint64_t jobID = ++_dpJobCounter; _dpJobTime[jobID & 63] = CACurrentMediaTime();
+                                uint64_t jobID = ++_dpJobCounter; _dpJobTime[jobID & 63] = CACurrentMediaTime(); _dpJobRgbFrame[jobID & 63] = _dpFrameCount;
                                 int lslot = (int)(jobID & 3);
                                 if (_lumaPipe && _lumaRing[lslot]) {
                                     enc = [cb computeCommandEncoder];
@@ -10455,13 +10457,26 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     BOOL ff3dWanted = ([dpUD objectForKey:@"px.fullframe3d"] ? [dpUD boolForKey:@"px.fullframe3d"] : NO) && _immOutTex && _ff3dCompPipe && sw == 1920 && sh == 1080;
                     if (ff3dWanted) {
                         BOOL ffNewDepth = (dpCopied != 0);
-                        { uint64_t curJob = _dpJobCounter; uint64_t srcJob = dpJobID; int ageF = (srcJob > 0 && curJob >= srcJob && (curJob - srcJob) < 60) ? (int)(curJob - srcJob) : -1;
-                          double tnowJob = CACurrentMediaTime(); double srcT = (srcJob > 0 && curJob >= srcJob && (curJob - srcJob) < 60) ? _dpJobTime[srcJob & 63] : 0.0;
-                          float ageMsReal = (ageF >= 0 && srcT > 0.0) ? (float)((tnowJob - srcT) * 1000.0) : -1.0f;
-                          atomic_store(&g_ff3dDepthAgeFrames, ageF); atomic_store(&g_ff3dDepthAgeMs10, ageF >= 0 ? (int)lrintf(ageMsReal * 10.0f) : -10);
-                          atomic_store(&g_ff3dDepthGen, dpGen); atomic_store(&g_ff3dDepthSrcId, srcJob); atomic_store(&g_ff3dRgbFrameId, curJob);
-                          float cutF = (g_layerStatsPtr && g_layerStatsPtr[12] > 0.5f) ? 1.0f : 0.0f; atomic_store(&g_ff3dCutFlag, cutF > 0.5f ? 1 : 0);
-                          static uint64_t sLastCutGen = 0; if (cutF > 0.5f && dpGen != sLastCutGen) { sLastCutGen = dpGen; atomic_fetch_add(&g_ff3dCutResetCount, 1); } }
+                        { uint64_t curJob = _dpJobCounter; uint64_t srcJob = dpJobID; int ageJobs = (srcJob > 0 && curJob >= srcJob && (curJob - srcJob) < 60) ? (int)(curJob - srcJob) : -1;
+                          double tnowJob = CACurrentMediaTime();
+                          double srcSubmitT = (srcJob > 0 && curJob >= srcJob && (curJob - srcJob) < 60) ? _dpJobTime[srcJob & 63] : 0.0;
+                          float srcAgeMs = (srcSubmitT > 0.0) ? (float)((tnowJob - srcSubmitT) * 1000.0) : -1.0f;
+                          uint64_t mGen = 0, mJob = 0; double mStart = 0.0, mReady = 0.0;
+                          PXDepthMetaRead(&mGen, &mJob, &mStart, &mReady);
+                          float queueMs = (mReady > 0.0) ? (float)((tnowJob - mReady) * 1000.0) : -1.0f;
+                          float inferMs = (mReady > mStart && mStart > 0.0) ? (float)((mReady - mStart) * 1000.0) : -1.0f;
+                          int64_t srcFrame = (srcJob > 0 && curJob >= srcJob && (curJob - srcJob) < 60) ? (int64_t)_dpJobRgbFrame[srcJob & 63] : -1;
+                          int64_t deltaF = (srcFrame > 0) ? ((int64_t)_dpFrameCount - srcFrame) : -1;
+                          atomic_store(&g_ff3dDepthAgeFrames, ageJobs);
+                          atomic_store(&g_ff3dDepthAgeMs10, srcAgeMs >= 0.0f ? (int)lrintf(srcAgeMs * 10.0f) : -10);
+                          atomic_store(&g_ff3dSrcAgeMs10, srcAgeMs >= 0.0f ? (int)lrintf(srcAgeMs * 10.0f) : -10);
+                          atomic_store(&g_ff3dQueueAgeMs10, queueMs >= 0.0f ? (int)lrintf(queueMs * 10.0f) : -10);
+                          atomic_store(&g_ff3dInferLatMs10, inferMs >= 0.0f ? (int)lrintf(inferMs * 10.0f) : -10);
+                          atomic_store(&g_ff3dSrcFrameDelta, (int)deltaF);
+                          atomic_store(&g_ff3dDepthGen, dpGen); atomic_store(&g_ff3dDepthSrcId, srcFrame >= 0 ? (uint64_t)srcFrame : 0);
+                          atomic_store(&g_ff3dRgbFrameId, (uint64_t)_dpFrameCount); atomic_store(&g_ff3dRenderFrameId, (uint64_t)_dpFrameCount);
+                          float jumpF = (g_layerStatsPtr && g_layerStatsPtr[13] > 0.5f) ? 1.0f : 0.0f; atomic_store(&g_ff3dScaleJump, jumpF > 0.5f ? 1 : 0);
+                          float cutF = (g_layerStatsPtr && g_layerStatsPtr[12] > 0.5f) ? 1.0f : 0.0f; atomic_store(&g_ff3dCutFlag, cutF > 0.5f ? 1 : 0); }
                         BOOL ffSwayOn = [dpUD objectForKey:@"px.ff3d.sway"] ? [dpUD boolForKey:@"px.ff3d.sway"] : YES;
                         BOOL ffSwayReady = ffSwayOn && _depthRefinedTex && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _meshVerts && _meshIndices && _meshRenderPSO && _meshDepthState && _headVertPipe && _headIdxPipe && _headPrepPipe && _headVert2Pipe && _headLevelBuf;
                         if (ffSwayReady) {

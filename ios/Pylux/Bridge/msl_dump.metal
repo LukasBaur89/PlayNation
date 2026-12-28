@@ -530,11 +530,10 @@ kernel void px_ff3d_stats(device atomic_uint *histIn [[buffer(0)]],
         }
     }
     st[8] = q05; st[9] = q95;
-    float sq05 = st[10]; float sq95 = st[11]; float cut = 0.0;
+    float sq05 = st[10]; float sq95 = st[11]; float jump = 0.0;
     if (!(sq05 > 0.0) && !(sq95 > 0.0)) { sq05 = q05; sq95 = q95; }
-    else if (fabs(q05 - sq05) > 0.25 || fabs(q95 - sq95) > 0.25) { sq05 = q05; sq95 = q95; cut = 1.0; }
-    else { sq05 = sq05 * 0.78 + q05 * 0.22; sq95 = sq95 * 0.78 + q95 * 0.22; }
-    st[10] = sq05; st[11] = sq95; st[12] = cut;
+    else { if (fabs(q05 - sq05) > 0.25 || fabs(q95 - sq95) > 0.25) jump = 1.0; sq05 = sq05 * 0.78 + q05 * 0.22; sq95 = sq95 * 0.78 + q95 * 0.22; }
+    st[10] = sq05; st[11] = sq95; st[12] = 0.0; st[13] = jump;
 }
 kernel void px_ff3d_surface(texture2d<float, access::read> depthRef [[texture(0)]],
                             texture2d<float, access::sample> src [[texture(1)]],
@@ -1659,7 +1658,7 @@ kernel void px_dp_mesh_indices(const device PXMeshVert *verts [[buffer(0)]],
 }
 kernel void px_head3d_prep(texture2d<float, access::sample> depth [[texture(0)]],
                            device float *stats [[buffer(0)]],
-                           device float4 *level [[buffer(1)]],
+                           device float4 *lvl [[buffer(1)]],
                            constant float4 &p0 [[buffer(2)]],
                            uint2 gid [[thread_position_in_grid]]) {
     uint gw = uint(max(p0.x, 2.0)); uint gh = uint(max(p0.y, 2.0));
@@ -1671,7 +1670,7 @@ kernel void px_head3d_prep(texture2d<float, access::sample> depth [[texture(0)]]
     float q05 = smQ ? stats[10] : stats[8];
     float q95 = smQ ? stats[11] : stats[9];
     float d = depth.sample(s, uv, level(0.0)).r;
-    if (!isfinite(d)) { level[vid] = float4(0.0, 0.0, 0.0, 0.0); return; }
+    if (!isfinite(d)) { lvl[vid] = float4(0.0, 0.0, 0.0, 0.0); return; }
     float span = max(q95 - q05, 0.05);
     float dNraw = clamp((d - q05) / span, 0.0, 1.0);
     float stepx = 1.0 / float(gw - 1u); float stepy = 1.0 / float(gh - 1u);
@@ -1687,12 +1686,12 @@ kernel void px_head3d_prep(texture2d<float, access::sample> depth [[texture(0)]]
     float edgeThr = max(p0.z, 0.001);
     float edgeGate = 1.0 - clamp(p0.w, 0.0, 1.0) * smoothstep(edgeThr, edgeThr * 2.0, dRange);
     float reset = stats[12];
-    float4 prev = level[vid];
+    float4 prev = lvl[vid];
     bool havePrev = prev.z > 0.5;
     float dN = (havePrev && reset < 0.5) ? (prev.x * 0.72 + dNraw * 0.28) : dNraw;
-    level[vid] = float4(clamp(dN, 0.0, 1.0), edgeGate, 1.0, 0.0);
+    lvl[vid] = float4(clamp(dN, 0.0, 1.0), edgeGate, 1.0, 0.0);
 }
-kernel void px_head3d_vertices2(const device float4 *level [[buffer(0)]],
+kernel void px_head3d_vertices2(const device float4 *lvl [[buffer(0)]],
                                 device PXMeshVert *verts [[buffer(1)]],
                                 constant float4 &p0 [[buffer(2)]],
                                 constant float4 &p1 [[buffer(3)]],
@@ -1702,7 +1701,7 @@ kernel void px_head3d_vertices2(const device float4 *level [[buffer(0)]],
     if (gid.x >= gw || gid.y >= gh) return;
     uint vid = gid.y * gw + gid.x;
     float2 uv = float2(float(gid.x) / float(gw - 1u), float(gid.y) / float(gh - 1u));
-    float4 lv = level[vid];
+    float4 lv = lvl[vid];
     float dN = clamp(lv.x, 0.0, 1.0);
     float edgeGate = clamp(lv.y, 0.0, 1.0);
     float zFar = p2.y; float zNear = p2.x;

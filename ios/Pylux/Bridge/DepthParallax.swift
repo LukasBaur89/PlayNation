@@ -48,6 +48,8 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
     private var pendingBuffer: CVPixelBuffer?
     private var pendingJobID: UInt64 = 0
     private var latestJobID: UInt64 = 0
+    private var latestInferStartT: Double = 0
+    private var latestReadyT: Double = 0
     private var active = false
     private var depthHalf = [Float16](repeating: 0, count: kDPCount)
     private var depthGen: UInt64 = 0
@@ -393,6 +395,8 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
                 let ms = Float((CACurrentMediaTime() - t0) * 1000.0)
                 lock.lock()
                 inferN += 1
+                latestInferStartT = t0
+                latestReadyT = t0 + Double(ms) / 1000.0
                 inferMsLast = ms
                 inferMsEma = (inferMsEma <= 0) ? ms : (inferMsEma + (ms - inferMsEma) / 8.0)
                 lock.unlock()
@@ -676,6 +680,16 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
         out[0] = hx; out[1] = hy; out[2] = hz; out[3] = Float(age); out[4] = Float(st)
     }
 
+    func metaRead(gen: UnsafeMutablePointer<UInt64>?, jobID: UnsafeMutablePointer<UInt64>?, startT: UnsafeMutablePointer<Double>?, readyT: UnsafeMutablePointer<Double>?) -> Int32 {
+        lock.lock()
+        gen?.pointee = depthGen
+        jobID?.pointee = latestJobID
+        startT?.pointee = latestInferStartT
+        readyT?.pointee = latestReadyT
+        lock.unlock()
+        return 1
+    }
+
     func stats(inferEma: UnsafeMutablePointer<Float>?, inferLast: UnsafeMutablePointer<Float>?, inN: UnsafeMutablePointer<Int32>?,
                eN: UnsafeMutablePointer<Int32>?, mState: UnsafeMutablePointer<Int32>?, lMs: UnsafeMutablePointer<Float>?,
                fmt: UnsafeMutablePointer<UInt32>?, faces: UnsafeMutablePointer<Int32>?) -> Int32 {
@@ -716,6 +730,11 @@ public func PXDepthParallaxSubmit(_ pb: CVPixelBuffer?) -> Int32 {
 public func PXVisionHeadRead(_ out: UnsafeMutablePointer<Float>?) {
     guard let out = out else { return }
     DepthParallaxEngine.shared.readVisionHead(out)
+}
+
+@_cdecl("PXDepthMetaRead")
+public func PXDepthMetaRead(_ gen: UnsafeMutablePointer<UInt64>?, _ jobID: UnsafeMutablePointer<UInt64>?, _ startT: UnsafeMutablePointer<Double>?, _ readyT: UnsafeMutablePointer<Double>?) -> Int32 {
+    return DepthParallaxEngine.shared.metaRead(gen: gen, jobID: jobID, startT: startT, readyT: readyT)
 }
 
 @_cdecl("PXDepthParallaxCopyLatest")
