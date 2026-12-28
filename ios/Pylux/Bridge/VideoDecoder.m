@@ -10351,7 +10351,6 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         atomic_fetch_add(&g_ff3dCompN, 1);
                         srcTex = _immOutTex; combinedOn = YES; atomic_fetch_add(&g_immN, 1);
                     } else if (head3dWanted && h3PoseOk) {
-                    } else if (head3dWanted && h3PoseOk) {
                         if (!_headOutTex || _headOutTex.width != 1920 || _headOutTex.height != 1080) {
                             MTLTextureDescriptor *hod = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:1920 height:1080 mipmapped:NO];
                             hod.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget; hod.storageMode = MTLStorageModePrivate;
