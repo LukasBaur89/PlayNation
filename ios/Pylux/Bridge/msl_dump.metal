@@ -351,6 +351,82 @@ kernel void px_depth_jbu(texture2d<float, access::sample> depthLow [[texture(0)]
     dJ = clamp(dJ, clamp(dMin - cl, 0.0, 1.0), clamp(dMax + cl, 0.0, 1.0));
     outD.write(float4(clamp(dJ, 0.0, 1.0), 0.0, 0.0, 1.0), gid);
 }
+kernel void px_bghist_clear(device atomic_uint *bctr [[buffer(0)]], uint tid [[thread_position_in_grid]]) {
+    if (tid < 8u) atomic_store_explicit(&bctr[tid], 0u, memory_order_relaxed);
+}
+kernel void px_bghist_update(texture2d<float, access::sample> src [[texture(0)]],
+                             texture2d<float, access::read> depthRef [[texture(1)]],
+                             texture2d<float, access::sample> histPrevC [[texture(2)]],
+                             texture2d<float, access::read> histPrevD [[texture(3)]],
+                             texture2d<float, access::read> histPrevV [[texture(4)]],
+                             texture2d<float, access::sample> flowTex [[texture(5)]],
+                             texture2d<float, access::sample> confTex [[texture(6)]],
+                             texture2d<float, access::sample> cutTex [[texture(7)]],
+                             texture2d<float, access::write> histCurC [[texture(8)]],
+                             texture2d<float, access::write> histCurD [[texture(9)]],
+                             texture2d<float, access::write> histCurV [[texture(10)]],
+                             device float *stats [[buffer(0)]],
+                             device atomic_uint *bctr [[buffer(1)]],
+                             constant float4 &p0 [[buffer(2)]],
+                             uint2 gid [[thread_position_in_grid]],
+                             uint tid [[thread_index_in_threadgroup]]) {
+    threadgroup atomic_uint tgBg; threadgroup atomic_uint tgCarry; threadgroup atomic_uint tgFail;
+    if (tid == 0u) { atomic_store_explicit(&tgBg, 0u, memory_order_relaxed); atomic_store_explicit(&tgCarry, 0u, memory_order_relaxed); atomic_store_explicit(&tgFail, 0u, memory_order_relaxed); }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (gid.x < 960u && gid.y < 540u) {
+        constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+        float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);
+        float q67 = stats[1];
+        float layerValid = stats[4];
+        float soft = 0.08;
+        float t0 = q67 - 0.5 * soft; float t1 = q67 + 0.5 * soft;
+        float d = clamp(depthRef.read(gid).r, 0.0, 1.0);
+        bool okLayer = isfinite(q67) && q67 > 0.02 && q67 < 0.98 && layerValid > 0.5;
+        bool isFG = okLayer ? (smoothstep(t0, t1, d) >= 0.5) : false;
+        bool cut = p0.z > 0.5;
+        if (!cut) { float c = cutTex.sample(s, float2(0.5, 0.5)).r; if (c > 0.5) cut = true; }
+        if (!okLayer) cut = true;
+        if (!isFG) {
+            float4 c = src.sample(s, uv);
+            histCurC.write(c, gid);
+            histCurD.write(float4(d, 0.0, 0.0, 1.0), gid);
+            histCurV.write(float4(1.0, 0.0, 0.0, 1.0), gid);
+            atomic_fetch_add_explicit(&tgBg, 1u, memory_order_relaxed);
+        } else {
+            bool carried = false;
+            float pv = 0.0; float pd = 1.0; float2 puv = float2(0.0);
+            if (!cut) {
+                float2 fl = flowTex.sample(s, uv).rg;
+                float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);
+                puv = uv + fl / float2(259.0, 196.0);
+                if (puv.x >= 0.0 && puv.x <= 1.0 && puv.y >= 0.0 && puv.y <= 1.0 && cf >= p0.x) {
+                    uint2 pg = uint2(clamp(int(puv.x * 960.0), 0, 959), clamp(int(puv.y * 540.0), 0, 539));
+                    pv = histPrevV.read(pg).r;
+                    pd = histPrevD.read(pg).r;
+                    if (pv >= 0.5 && isfinite(pd) && pd < d - p0.y) carried = true;
+                }
+            }
+            if (carried) {
+                float4 pc = histPrevC.sample(s, puv);
+                histCurC.write(pc, gid);
+                histCurD.write(float4(pd, 0.0, 0.0, 1.0), gid);
+                histCurV.write(float4(1.0, 0.0, 0.0, 1.0), gid);
+                atomic_fetch_add_explicit(&tgCarry, 1u, memory_order_relaxed);
+            } else {
+                histCurC.write(float4(0.0, 0.0, 0.0, 1.0), gid);
+                histCurD.write(float4(1.0, 0.0, 0.0, 1.0), gid);
+                histCurV.write(float4(0.0, 0.0, 0.0, 1.0), gid);
+                atomic_fetch_add_explicit(&tgFail, 1u, memory_order_relaxed);
+            }
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0u) {
+        uint b = atomic_load_explicit(&tgBg, memory_order_relaxed); if (b > 0u) atomic_fetch_add_explicit(&bctr[0], b, memory_order_relaxed);
+        uint c = atomic_load_explicit(&tgCarry, memory_order_relaxed); if (c > 0u) atomic_fetch_add_explicit(&bctr[1], c, memory_order_relaxed);
+        uint f = atomic_load_explicit(&tgFail, memory_order_relaxed); if (f > 0u) atomic_fetch_add_explicit(&bctr[2], f, memory_order_relaxed);
+    }
+}
 kernel void px_layer_hist_clear(device atomic_uint *hist [[buffer(0)]], uint tid [[thread_position_in_grid]]) {
     if (tid < 64u) atomic_store_explicit(&hist[tid], 0u, memory_order_relaxed);
 }
@@ -411,6 +487,8 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                           texture2d<float, access::sample> depth [[texture(1)]],
                           texture2d<float, access::write> dst [[texture(2)]],
                           texture2d<float, access::sample> black [[texture(3)]],
+                          texture2d<float, access::sample> histC [[texture(4)]],
+                          texture2d<float, access::sample> histV [[texture(5)]],
                           constant float4 *hudRects [[buffer(0)]],
                           constant float4 &hudMask [[buffer(1)]],
                           constant float4 &p1 [[buffer(2)]],
@@ -432,7 +510,7 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
         int hm = int(hudMask.x + 0.5);
         for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { bypass = true; break; } } }
         if (black.sample(s, float2(0.5, 0.5)).r > 0.5) bypass = true;
-        bool hole = false; bool filled = false; int fillDist = 0; bool failOob = false; bool failNoCand = false;
+        bool hole = false; bool filled = false; bool fillTemporal = false; int fillDist = 0; bool failOob = false; bool failNoCand = false;
         if (!bypass) {
             uint layerValid = atomic_load_explicit(&ctr[0], memory_order_relaxed);
             float q67 = stats[1];
@@ -463,6 +541,9 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                     cBG = src.sample(s, uvBG);
                 } else {
                     hole = true; fillOk = false;
+                    if (p2.w > 0.5 && histV.sample(s, uvBG).r >= 0.5) {
+                        cBG = histC.sample(s, uvBG); fillOk = true; fillTemporal = true;
+                    } else {
                     int R = int(p2.z + 0.5); if (R < 1) R = 1; if (R > 24) R = 24;
                     bool oobR = false; bool oobL = false;
                     for (int k = 1; k <= R; ++k) {
@@ -482,6 +563,7 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                         }
                     }
                     if (!fillOk) { if (oobR && oobL) failOob = true; else failNoCand = true; }
+                    }
                 }
                 if (needHole && !fillOk) {
                     outc = c0;
@@ -498,7 +580,8 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
         }
         dst.write(outc, gid);
         if (hole) { atomic_fetch_add_explicit(&tgHole, 1u, memory_order_relaxed); if (filled) atomic_fetch_add_explicit(&tgFill, 1u, memory_order_relaxed); }
-        if (filled) { atomic_fetch_add_explicit(&ctr[3], (uint)fillDist, memory_order_relaxed); uint dbin = 8u + uint(min(fillDist, 24)); atomic_fetch_add_explicit(&ctr[dbin], 1u, memory_order_relaxed); }
+        if (filled && fillTemporal) atomic_fetch_add_explicit(&ctr[6], 1u, memory_order_relaxed);
+        if (filled && !fillTemporal) { atomic_fetch_add_explicit(&ctr[3], (uint)fillDist, memory_order_relaxed); uint dbin = 8u + uint(min(fillDist, 24)); atomic_fetch_add_explicit(&ctr[dbin], 1u, memory_order_relaxed); atomic_fetch_add_explicit(&ctr[7], 1u, memory_order_relaxed); }
         if (failOob) atomic_fetch_add_explicit(&ctr[4], 1u, memory_order_relaxed);
         if (failNoCand) atomic_fetch_add_explicit(&ctr[5], 1u, memory_order_relaxed);
     }
