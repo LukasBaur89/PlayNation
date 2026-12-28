@@ -14,6 +14,8 @@ import CoreML
 import CoreImage
 import CoreVideo
 import CoreMotion
+import ARKit
+import simd
 import os
 
 private let dpLog = Logger(subsystem: "com.playnation.app", category: "DepthParallax")
@@ -801,4 +803,138 @@ public func PXDeviceTiltSetActive(_ on: Int32) {
 @_cdecl("PXDeviceTiltGetX")
 public func PXDeviceTiltGetX() -> Float {
     DeviceTiltTracker.shared.getX()
+}
+
+// IQ-055 (6699, ChatGPT R37): ARKit TrueDepth Head Pose Provider (Cyclopean Eye Midpoint, worldAlignment .camera)
+final class PXHeadTracker: NSObject, ARSessionDelegate {
+    static let shared = PXHeadTracker()
+    private let session = ARSession()
+    private let q = DispatchQueue(label: "px.headtracking.queue", qos: .userInteractive)
+    private let lock = NSLock()
+    private var running = false
+    private var refSamples: [SIMD3<Float>] = []
+    private var refX: Float = 0
+    private var refY: Float = 0
+    private var refSet = false
+    private var curEye = SIMD3<Float>(repeating: 0)
+    private var curTime: TimeInterval = 0
+    private var havePose = false
+    private var lastPoseTime: TimeInterval = 0
+    private var lostCount = 0
+    private var recenterCount = 0
+    private var wasTracked = false
+    private var fpsEma: Double = 0
+    private var lastFrameT: TimeInterval = 0
+
+    func start() {
+        lock.lock()
+        if running { lock.unlock(); return }
+        running = true
+        refSamples.removeAll(); refSet = false; havePose = false; lostCount = 0; recenterCount = 0; fpsEma = 0; lastFrameT = 0; wasTracked = false
+        lock.unlock()
+        guard ARFaceTrackingConfiguration.isSupported else { return }
+        let cfg = ARFaceTrackingConfiguration()
+        cfg.worldAlignment = .camera
+        cfg.isLightEstimationEnabled = false
+        cfg.maximumNumberOfTrackedFaces = 1
+        cfg.isWorldTrackingEnabled = false
+        session.delegate = self
+        session.delegateQueue = q
+        session.run(cfg, options: [.resetTracking, .removeExistingAnchors])
+    }
+
+    func stop() {
+        lock.lock()
+        if !running { lock.unlock(); return }
+        running = false; havePose = false
+        lock.unlock()
+        session.pause()
+    }
+
+    func recenter() {
+        lock.lock()
+        refSamples.removeAll(); refSet = false; recenterCount += 1
+        lock.unlock()
+    }
+
+    func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let face = frame.anchors.compactMap { $0 as? ARFaceAnchor }.first(where: { $0.isTracked })
+        lock.lock()
+        guard running else { lock.unlock(); return }
+        if lastFrameT > 0 {
+            let dt = now - lastFrameT
+            if dt > 0.001 { let inst = 1.0 / dt; fpsEma = fpsEma <= 0 ? inst : (fpsEma * 0.9 + inst * 0.1) }
+        }
+        lastFrameT = now
+        if let f = face {
+            let lm = f.transform * f.leftEyeTransform
+            let rm = f.transform * f.rightEyeTransform
+            let le = SIMD3<Float>(lm.columns.3.x, lm.columns.3.y, lm.columns.3.z)
+            let re = SIMD3<Float>(rm.columns.3.x, rm.columns.3.y, rm.columns.3.z)
+            let eye = (le + re) * 0.5 * 1000.0
+            if eye.z >= 250 && eye.z <= 800 {
+                if !refSet {
+                    refSamples.append(eye)
+                    if refSamples.count >= 30 {
+                        let xs = refSamples.map { $0.x }.sorted()
+                        let ys = refSamples.map { $0.y }.sorted()
+                        refX = xs[xs.count / 2]
+                        refY = ys[ys.count / 2]
+                        refSet = true
+                    }
+                }
+                curEye = eye
+                curTime = frame.timestamp
+                havePose = true
+                wasTracked = true
+            }
+        } else if wasTracked {
+            lostCount += 1
+            wasTracked = false
+        }
+        lock.unlock()
+    }
+
+    func read(_ out: UnsafeMutablePointer<Float>) {
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock()
+        let runningL = running
+        let validRef = refSet && havePose
+        let ageMS = havePose ? max(0.0, (now - curTime) * 1000.0) : 9999.0
+        var x: Float = 0
+        var y: Float = 0
+        var z: Float = 0
+        var valid: Float = 0
+        if validRef && ageMS <= 250.0 {
+            x = curEye.x - refX
+            y = curEye.y - refY
+            z = curEye.z
+            let r = sqrt(x * x + y * y)
+            if r > 25.0 { let s = 25.0 / r; x *= s; y *= s }
+            if ageMS > 100.0 { let k = Float(max(0.0, 1.0 - (ageMS - 100.0) / 150.0)); x *= k; y *= k }
+            valid = 1
+        }
+        let fps = Float(fpsEma)
+        let lost = Float(lostCount)
+        let rec = Float(recenterCount)
+        let st: Float = validRef ? 2 : (runningL ? 1 : 0)
+        lock.unlock()
+        out[0] = x; out[1] = y; out[2] = z; out[3] = Float(ageMS); out[4] = fps; out[5] = lost; out[6] = rec; out[7] = valid; out[8] = st
+    }
+}
+
+@_cdecl("PXHeadTrackingStart")
+public func PXHeadTrackingStart() { PXHeadTracker.shared.start() }
+
+@_cdecl("PXHeadTrackingStop")
+public func PXHeadTrackingStop() { PXHeadTracker.shared.stop() }
+
+@_cdecl("PXHeadTrackingRecenter")
+public func PXHeadTrackingRecenter() { PXHeadTracker.shared.recenter() }
+
+@_cdecl("PXHeadTrackingRead")
+public func PXHeadTrackingRead(_ out: UnsafeMutablePointer<Float>?) {
+    guard let out = out else { return }
+    PXHeadTracker.shared.read(out)
 }

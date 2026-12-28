@@ -268,6 +268,10 @@ static NSString *PXHcrShaderSource(void) {
 extern void PXDepthParallaxSetActive(int32_t on);
 extern void PXDeviceTiltSetActive(int32_t on);
 extern float PXDeviceTiltGetX(void);
+extern void PXHeadTrackingStart(void);
+extern void PXHeadTrackingStop(void);
+extern void PXHeadTrackingRecenter(void);
+extern void PXHeadTrackingRead(float *out);
 extern void PXDepthParallaxSetTracking(int32_t on); // IQ-018: ARKit-Tracking getrennt vom Depth-Engine-Toggle
 extern void PXDepthParallaxResetDepthRange(void); // IQ-035: Perzentil-lo/hi-EMA bei bestaetigtem Cut neu initialisieren
 extern void PXDepthParallaxSetRangeFrozen(int32_t frozen); // IQ-036: Range-EMA waehrend Schwarzblende einfrieren
@@ -361,6 +365,15 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
         if (bghCarryAttempt > 0.0f) bghCarryRatio = (float)g_bghCtrPtr[1] / bghCarryAttempt;
         bghFailCut = (float)g_bghCtrPtr[2]; bghFailBounds = (float)g_bghCtrPtr[3]; bghFailConf = (float)g_bghCtrPtr[4]; bghFailPrevValid = (float)g_bghCtrPtr[5]; bghFailDepth = (float)g_bghCtrPtr[6];
     }
+    float hp[9] = {0,0,0,0,0,0,0,0,0};
+    BOOL h3Over = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.head3dOverride"];
+    if (h3Over) {
+        hp[0] = [[NSUserDefaults standardUserDefaults] floatForKey:@"px.head3dHX"] * 25.0f;
+        hp[1] = [[NSUserDefaults standardUserDefaults] floatForKey:@"px.head3dHY"] * 25.0f;
+        hp[2] = 450.0f; hp[7] = 1.0f; hp[8] = 3.0f;
+    } else {
+        PXHeadTrackingRead(hp);
+    }
     NSMutableDictionary *sd = [NSMutableDictionary dictionaryWithDictionary:@{@"warp": @(atomic_load(&g_dpWarpN)), @"skip": @(atomic_load(&g_dpSkipN)), @"sub": @(atomic_load(&g_dpSubN)),
              @"have": @(atomic_load(&g_dpHave)), @"trk": @(atomic_load(&g_dpTrk)),
              @"hx": @((double)atomic_load(&g_dpHeadXm) / 1000.0), @"hy": @((double)atomic_load(&g_dpHeadYm) / 1000.0),
@@ -376,6 +389,9 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"layerFillDistMean": @((double)layDistMean), @"layerFillDistMax": @((double)layDistMax), @"layerFailOob": @((double)layOob), @"layerFailNoCand": @((double)layNoCand),
              @"bgHistOn": @(atomic_load(&g_bghOn)), @"bgHistFrames": @(atomic_load(&g_bghN)), @"bgHistSeedPct": @((double)bghSeedPct), @"bgHistCarryPct": @((double)bghCarryPct), @"bgHistCarryValidRatio": @((double)bghCarryRatio),
              @"deviceTiltX": @((double)PXDeviceTiltGetX()), @"deviceParallaxOn": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.deviceParallax"] ? 1 : 0),
+             @"headTrackOn": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.head3dTracking"] ? 1 : 0), @"headPoseValid": @((double)hp[7]), @"headState": @((double)hp[8]),
+             @"headEyeXMM": @((double)hp[0]), @"headEyeYMM": @((double)hp[1]), @"headEyeZMM": @((double)hp[2]), @"headPoseAgeMS": @((double)hp[3]),
+             @"headTrackerFPS": @((double)hp[4]), @"headLostCount": @((double)hp[5]), @"headRecenterCount": @((double)hp[6]), @"headOverride": @(h3Over ? 1 : 0),
              @"bgHistCarryAttempt": @((double)bghCarryAttempt), @"bgHistFailCut": @((double)bghFailCut), @"bgHistFailBounds": @((double)bghFailBounds), @"bgHistFailConf": @((double)bghFailConf), @"bgHistFailPrevValid": @((double)bghFailPrevValid), @"bgHistFailDepth": @((double)bghFailDepth),
              @"bgHistSkip": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bghSkip"]),
              @"bgHistCutFlag": @(g_bghMotionPtr ? (double)g_bghMotionPtr[0] : 0.0), @"bgHistValidBlockFrac": @(g_bghMotionPtr ? (double)g_bghMotionPtr[1] : 0.0), @"bgHistValidConfFrac": @(g_bghMotionPtr ? (double)g_bghMotionPtr[2] : 0.0),
@@ -4216,6 +4232,16 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!(f == f)) f = 16.0f; if (f < 0.0f) f = 0.0f; if (f > 32.0f) f = 32.0f; [ud2 setFloat:f forKey:@"px.deviceParallaxMax"];
         } else if ([k isEqualToString:@"deviceParallaxTest"] || [k isEqualToString:@"px.deviceParallaxTest"]) {
             float f = [v floatValue]; if (!(f == f)) f = 0.0f; if (f < -1.0f) f = -1.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.deviceParallaxTest"];
+        } else if ([k isEqualToString:@"head3dTracking"] || [k isEqualToString:@"px.head3dTracking"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.head3dTracking"];
+        } else if ([k isEqualToString:@"head3dRecenter"] || [k isEqualToString:@"px.head3dRecenter"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.head3dRecenter"];
+        } else if ([k isEqualToString:@"head3dOverride"] || [k isEqualToString:@"px.head3dOverride"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.head3dOverride"];
+        } else if ([k isEqualToString:@"head3dHX"] || [k isEqualToString:@"px.head3dHX"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.0f; if (f < -1.0f) f = -1.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.head3dHX"];
+        } else if ([k isEqualToString:@"head3dHY"] || [k isEqualToString:@"px.head3dHY"]) {
+            float f = [v floatValue]; if (!(f == f)) f = 0.0f; if (f < -1.0f) f = -1.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.head3dHY"];
         } else if ([k isEqualToString:@"bgHistory"] || [k isEqualToString:@"px.bgHistory"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.bgHistory"];
         } else if ([k isEqualToString:@"bgHistConfMin"] || [k isEqualToString:@"px.bgHistConfMin"]) {
@@ -10087,6 +10113,13 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     BOOL layeredWanted = [dpUD objectForKey:@"px.layered"] ? [dpUD boolForKey:@"px.layered"] : NO;
                     BOOL devWanted = ([dpUD objectForKey:@"px.deviceParallax"] ? [dpUD boolForKey:@"px.deviceParallax"] : NO) && layeredWanted;
                     static BOOL sDevTiltLast = NO;
+                    BOOL headTrackWanted = [dpUD objectForKey:@"px.head3dTracking"] ? [dpUD boolForKey:@"px.head3dTracking"] : NO;
+                    static BOOL sHeadTrackLast = NO;
+                    if (headTrackWanted != sHeadTrackLast) { if (headTrackWanted) PXHeadTrackingStart(); else PXHeadTrackingStop(); sHeadTrackLast = headTrackWanted; }
+                    static int sHeadRecenterLast = 0;
+                    int headRecNow = [dpUD objectForKey:@"px.head3dRecenter"] ? (int)[dpUD integerForKey:@"px.head3dRecenter"] : 0;
+                    if (headRecNow == 1 && sHeadRecenterLast == 0) PXHeadTrackingRecenter();
+                    sHeadRecenterLast = headRecNow;
                     if (devWanted != sDevTiltLast) { PXDeviceTiltSetActive(devWanted ? 1 : 0); sDevTiltLast = devWanted; }
                     float devUx = 0.0f;
                     if (devWanted) {
