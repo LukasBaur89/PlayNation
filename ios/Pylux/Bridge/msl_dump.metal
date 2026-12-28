@@ -530,10 +530,11 @@ kernel void px_ff3d_stats(device atomic_uint *histIn [[buffer(0)]],
         }
     }
     st[8] = q05; st[9] = q95;
-    float sq05 = st[10]; float sq95 = st[11];
-    if ((!(sq05 > 0.0) && !(sq95 > 0.0)) || fabs(q05 - sq05) > 0.12 || fabs(q95 - sq95) > 0.12) { sq05 = q05; sq95 = q95; }
+    float sq05 = st[10]; float sq95 = st[11]; float cut = 0.0;
+    if (!(sq05 > 0.0) && !(sq95 > 0.0)) { sq05 = q05; sq95 = q95; }
+    else if (fabs(q05 - sq05) > 0.12 || fabs(q95 - sq95) > 0.12) { sq05 = q05; sq95 = q95; cut = 1.0; }
     else { sq05 = sq05 * 0.78 + q05 * 0.22; sq95 = sq95 * 0.78 + q95 * 0.22; }
-    st[10] = sq05; st[11] = sq95;
+    st[10] = sq05; st[11] = sq95; st[12] = cut;
 }
 kernel void px_ff3d_surface(texture2d<float, access::read> depthRef [[texture(0)]],
                             texture2d<float, access::sample> src [[texture(1)]],
