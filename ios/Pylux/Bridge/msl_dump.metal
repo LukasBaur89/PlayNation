@@ -404,10 +404,8 @@ kernel void px_layer_stats(device atomic_uint *histIn [[buffer(0)]],
     }
     bool valid = (N >= 1000.0) && (gap >= 0.08) && (fgFrac >= 0.05) && (fgFrac <= 0.65);
     st[0] = q33; st[1] = q67; st[2] = gap; st[3] = fgFrac; st[4] = valid ? 1.0 : 0.0;
+    for (int ci = 0; ci < 32; ++ci) atomic_store_explicit(&ctr[ci], 0u, memory_order_relaxed);
     atomic_store_explicit(&ctr[0], valid ? 1u : 0u, memory_order_relaxed);
-    atomic_store_explicit(&ctr[1], 0u, memory_order_relaxed);
-    atomic_store_explicit(&ctr[2], 0u, memory_order_relaxed);
-    atomic_store_explicit(&ctr[3], 0u, memory_order_relaxed);
 }
 kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                           texture2d<float, access::sample> depth [[texture(1)]],
@@ -434,7 +432,7 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
         int hm = int(hudMask.x + 0.5);
         for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { bypass = true; break; } } }
         if (black.sample(s, float2(0.5, 0.5)).r > 0.5) bypass = true;
-        bool hole = false; bool filled = false;
+        bool hole = false; bool filled = false; int fillDist = 0; bool failOob = false; bool failNoCand = false;
         if (!bypass) {
             uint layerValid = atomic_load_explicit(&ctr[0], memory_order_relaxed);
             float q67 = stats[1];
@@ -466,22 +464,24 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
                 } else {
                     hole = true; fillOk = false;
                     int R = int(p2.z + 0.5); if (R < 1) R = 1; if (R > 24) R = 24;
+                    bool oobR = false; bool oobL = false;
                     for (int k = 1; k <= R; ++k) {
                         float qx = uvBG.x + float(k) / 1920.0;
-                        if (qx > 1.0) break;
+                        if (qx > 1.0) { oobR = true; break; }
                         float2 q = float2(qx, uvBG.y);
                         float dq = clamp(depth.sample(s, q).r, 0.0, 1.0);
-                        if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; break; }
+                        if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; fillDist = k; break; }
                     }
                     if (!fillOk) {
                         for (int k = 1; k <= R; ++k) {
                             float qx = uvBG.x - float(k) / 1920.0;
-                            if (qx < 0.0) break;
+                            if (qx < 0.0) { oobL = true; break; }
                             float2 q = float2(qx, uvBG.y);
                             float dq = clamp(depth.sample(s, q).r, 0.0, 1.0);
-                            if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; break; }
+                            if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; fillDist = k; break; }
                         }
                     }
+                    if (!fillOk) { if (oobR && oobL) failOob = true; else failNoCand = true; }
                 }
                 if (needHole && !fillOk) {
                     outc = c0;
@@ -498,6 +498,9 @@ kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],
         }
         dst.write(outc, gid);
         if (hole) { atomic_fetch_add_explicit(&tgHole, 1u, memory_order_relaxed); if (filled) atomic_fetch_add_explicit(&tgFill, 1u, memory_order_relaxed); }
+        if (filled) { atomic_fetch_add_explicit(&ctr[3], (uint)fillDist, memory_order_relaxed); uint dbin = 8u + uint(min(fillDist, 24)); atomic_fetch_add_explicit(&ctr[dbin], 1u, memory_order_relaxed); }
+        if (failOob) atomic_fetch_add_explicit(&ctr[4], 1u, memory_order_relaxed);
+        if (failNoCand) atomic_fetch_add_explicit(&ctr[5], 1u, memory_order_relaxed);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (tid == 0u) {

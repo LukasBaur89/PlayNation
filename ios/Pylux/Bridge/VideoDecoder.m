@@ -333,6 +333,14 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
         oProj = 100.0f * (float)g_oldrCtrPtr[11] / npx; oBaseWin = 100.0f * (float)g_oldrCtrPtr[5] / npx;
         oFilled = 100.0f * (float)g_oldrCtrPtr[6] / npx; oUnfilled = 100.0f * (float)g_oldrCtrPtr[7] / npx; oConf = 100.0f * (float)g_oldrCtrPtr[8] / npx;
     }
+    float layCand = 0.0f, layFilled = 0.0f, layFall = 0.0f, layDistMean = 0.0f, layDistMax = 0.0f, layOob = 0.0f, layNoCand = 0.0f;
+    if (g_layerCtrPtr) {
+        layCand = (float)g_layerCtrPtr[1]; layFilled = (float)g_layerCtrPtr[2];
+        if (layCand > 0.0f) layFall = 1.0f - layFilled / layCand;
+        if (g_layerCtrPtr[2] > 0u) layDistMean = (float)g_layerCtrPtr[3] / (float)g_layerCtrPtr[2];
+        for (int k = 24; k >= 1; --k) { if (g_layerCtrPtr[8 + k] > 0u) { layDistMax = (float)k; break; } }
+        layOob = (float)g_layerCtrPtr[4]; layNoCand = (float)g_layerCtrPtr[5];
+    }
     return @{@"warp": @(atomic_load(&g_dpWarpN)), @"skip": @(atomic_load(&g_dpSkipN)), @"sub": @(atomic_load(&g_dpSubN)),
              @"have": @(atomic_load(&g_dpHave)), @"trk": @(atomic_load(&g_dpTrk)),
              @"hx": @((double)atomic_load(&g_dpHeadXm) / 1000.0), @"hy": @((double)atomic_load(&g_dpHeadYm) / 1000.0),
@@ -343,6 +351,8 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"layerQGap": @(g_layerStatsPtr ? (double)g_layerStatsPtr[2] : 0.0), @"layerFgRatio": @(g_layerStatsPtr ? (double)g_layerStatsPtr[3] : 0.0),
              @"layerHolePct": @((g_layerCtrPtr ? 100.0 * (double)g_layerCtrPtr[1] / (double)(1920 * 1080) : 0.0)),
              @"layerBgValidRatio": @((g_layerCtrPtr && g_layerCtrPtr[1] > 0 ? (double)g_layerCtrPtr[2] / (double)g_layerCtrPtr[1] : 0.0)),
+             @"layerCandidates": @((double)layCand), @"layerFilled": @((double)layFilled), @"layerIdentityFallbackRatio": @((double)layFall),
+             @"layerFillDistMean": @((double)layDistMean), @"layerFillDistMax": @((double)layDistMax), @"layerFailOob": @((double)layOob), @"layerFailNoCand": @((double)layNoCand),
              @"oldrOn": @(atomic_load(&g_oldrOn)), @"oldrFrames": @(atomic_load(&g_oldrN)), @"oldrFallback": @(atomic_load(&g_oldrFallbackN)),
              @"oldrThreshold": @((double)oT), @"oldrThresholdRaw": @((double)oRaw), @"oldrValidRatio": @((double)oValid), @"oldrSpan": @((double)oSpan), @"oldrEnabled": @((double)oEn), @"oldrReason": @((double)oReason),
              @"oldrFgPct": @((double)oFg), @"oldrBgPct": @((double)oBg), @"oldrBasePct": @((double)oBase), @"oldrEdgePct": @((double)oEg), @"oldrProjPct": @((double)oProj), @"oldrBaseWinPct": @((double)oBaseWin),
@@ -767,10 +777,8 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    }\n"
     "    bool valid = (N >= 1000.0) && (gap >= 0.08) && (fgFrac >= 0.05) && (fgFrac <= 0.65);\n"
     "    st[0] = q33; st[1] = q67; st[2] = gap; st[3] = fgFrac; st[4] = valid ? 1.0 : 0.0;\n"
+    "    for (int ci = 0; ci < 32; ++ci) atomic_store_explicit(&ctr[ci], 0u, memory_order_relaxed);\n"
     "    atomic_store_explicit(&ctr[0], valid ? 1u : 0u, memory_order_relaxed);\n"
-    "    atomic_store_explicit(&ctr[1], 0u, memory_order_relaxed);\n"
-    "    atomic_store_explicit(&ctr[2], 0u, memory_order_relaxed);\n"
-    "    atomic_store_explicit(&ctr[3], 0u, memory_order_relaxed);\n"
     "}\n"
     "kernel void px_layer_comp(texture2d<float, access::sample> src [[texture(0)]],\n"
     "                          texture2d<float, access::sample> depth [[texture(1)]],\n"
@@ -797,7 +805,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "        int hm = int(hudMask.x + 0.5);\n"
     "        for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { bypass = true; break; } } }\n"
     "        if (black.sample(s, float2(0.5, 0.5)).r > 0.5) bypass = true;\n"
-    "        bool hole = false; bool filled = false;\n"
+    "        bool hole = false; bool filled = false; int fillDist = 0; bool failOob = false; bool failNoCand = false;\n"
     "        if (!bypass) {\n"
     "            uint layerValid = atomic_load_explicit(&ctr[0], memory_order_relaxed);\n"
     "            float q67 = stats[1];\n"
@@ -829,22 +837,24 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                } else {\n"
     "                    hole = true; fillOk = false;\n"
     "                    int R = int(p2.z + 0.5); if (R < 1) R = 1; if (R > 24) R = 24;\n"
+    "                    bool oobR = false; bool oobL = false;\n"
     "                    for (int k = 1; k <= R; ++k) {\n"
     "                        float qx = uvBG.x + float(k) / 1920.0;\n"
-    "                        if (qx > 1.0) break;\n"
+    "                        if (qx > 1.0) { oobR = true; break; }\n"
     "                        float2 q = float2(qx, uvBG.y);\n"
     "                        float dq = clamp(depth.sample(s, q).r, 0.0, 1.0);\n"
-    "                        if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; break; }\n"
+    "                        if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; fillDist = k; break; }\n"
     "                    }\n"
     "                    if (!fillOk) {\n"
     "                        for (int k = 1; k <= R; ++k) {\n"
     "                            float qx = uvBG.x - float(k) / 1920.0;\n"
-    "                            if (qx < 0.0) break;\n"
+    "                            if (qx < 0.0) { oobL = true; break; }\n"
     "                            float2 q = float2(qx, uvBG.y);\n"
     "                            float dq = clamp(depth.sample(s, q).r, 0.0, 1.0);\n"
-    "                            if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; break; }\n"
+    "                            if (smoothstep(t0, t1, dq) < 0.5) { cBG = src.sample(s, q); fillOk = true; fillDist = k; break; }\n"
     "                        }\n"
     "                    }\n"
+    "                    if (!fillOk) { if (oobR && oobL) failOob = true; else failNoCand = true; }\n"
     "                }\n"
     "                if (needHole && !fillOk) {\n"
     "                    outc = c0;\n"
@@ -861,6 +871,9 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "        }\n"
     "        dst.write(outc, gid);\n"
     "        if (hole) { atomic_fetch_add_explicit(&tgHole, 1u, memory_order_relaxed); if (filled) atomic_fetch_add_explicit(&tgFill, 1u, memory_order_relaxed); }\n"
+    "        if (filled) { atomic_fetch_add_explicit(&ctr[3], (uint)fillDist, memory_order_relaxed); uint dbin = 8u + uint(min(fillDist, 24)); atomic_fetch_add_explicit(&ctr[dbin], 1u, memory_order_relaxed); }\n"
+    "        if (failOob) atomic_fetch_add_explicit(&ctr[4], 1u, memory_order_relaxed);\n"
+    "        if (failNoCand) atomic_fetch_add_explicit(&ctr[5], 1u, memory_order_relaxed);\n"
     "    }\n"
     "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
     "    if (tid == 0u) {\n"
@@ -7517,9 +7530,9 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         if (_telemBuf) { memset(_telemBuf.contents, 0, 16); g_telemPtr = (float *)_telemBuf.contents; }
         _layerHistBuf = [_device newBufferWithLength:64 * 4 options:MTLResourceStorageModePrivate];
         _layerStatsBuf = [_device newBufferWithLength:32 options:MTLResourceStorageModeShared];
-        _layerCtrBuf = [_device newBufferWithLength:32 options:MTLResourceStorageModeShared];
+        _layerCtrBuf = [_device newBufferWithLength:128 options:MTLResourceStorageModeShared];
         if (_layerStatsBuf) { memset(_layerStatsBuf.contents, 0, 32); g_layerStatsPtr = (float *)_layerStatsBuf.contents; }
-        if (_layerCtrBuf) { memset(_layerCtrBuf.contents, 0, 32); g_layerCtrPtr = (uint32_t *)_layerCtrBuf.contents; }
+        if (_layerCtrBuf) { memset(_layerCtrBuf.contents, 0, 128); g_layerCtrPtr = (uint32_t *)_layerCtrBuf.contents; }
         _blackReadBuf = [_device newBufferWithLength:4 options:MTLResourceStorageModeShared];
         if (_blackReadBuf) { memset(_blackReadBuf.contents, 0, 4); g_blackPtr = (float *)_blackReadBuf.contents; }
         _lastBlack = NO;
