@@ -357,7 +357,7 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
         if (bghCarryAttempt > 0.0f) bghCarryRatio = (float)g_bghCtrPtr[1] / bghCarryAttempt;
         bghFailCut = (float)g_bghCtrPtr[2]; bghFailBounds = (float)g_bghCtrPtr[3]; bghFailConf = (float)g_bghCtrPtr[4]; bghFailPrevValid = (float)g_bghCtrPtr[5]; bghFailDepth = (float)g_bghCtrPtr[6];
     }
-    return @{@"warp": @(atomic_load(&g_dpWarpN)), @"skip": @(atomic_load(&g_dpSkipN)), @"sub": @(atomic_load(&g_dpSubN)),
+    NSMutableDictionary *sd = [NSMutableDictionary dictionaryWithDictionary:@{@"warp": @(atomic_load(&g_dpWarpN)), @"skip": @(atomic_load(&g_dpSkipN)), @"sub": @(atomic_load(&g_dpSubN)),
              @"have": @(atomic_load(&g_dpHave)), @"trk": @(atomic_load(&g_dpTrk)),
              @"hx": @((double)atomic_load(&g_dpHeadXm) / 1000.0), @"hy": @((double)atomic_load(&g_dpHeadYm) / 1000.0),
              @"shiftPx": @((double)atomic_load(&g_dpShiftPxMilli) / 1000.0), @"cine": @(atomic_load(&g_cineN)), @"cineOn": @(atomic_load(&g_cineOn)), @"shade": @(atomic_load(&g_shadeN)), @"shadeOn": @(atomic_load(&g_shadeOn)), @"stereo": @(atomic_load(&g_stereoN)), @"stereoOn": @(atomic_load(&g_stereoOn)), @"edge": @(atomic_load(&g_edgeN)), @"edgeOn": @(atomic_load(&g_edgeOn)), @"imm": @(atomic_load(&g_immN)), @"immOn": @(atomic_load(&g_immOn)), @"immM": @((double)atomic_load(&g_immMotionM) / 1000.0), @"temp": @(atomic_load(&g_tempN)), @"tempOn": @(atomic_load(&g_tempOn)), @"layers": @(atomic_load(&g_layerN)), @"layersOn": @(atomic_load(&g_layerOn)), @"anchorOn": @(atomic_load(&g_anchorOn)), @"anchorValid": @(g_anchorPtr ? g_anchorPtr[0] : 0.0), @"anchorSpread": @(g_anchorPtr ? g_anchorPtr[1] : 0.0), @"avgCf": @(g_telemPtr ? g_telemPtr[0] : 0.0), @"validFlow": @(g_telemPtr ? g_telemPtr[1] : 0.0), @"meanSad": @(g_telemPtr ? g_telemPtr[2] : 0.0), @"cutFlag": @(g_telemPtr ? g_telemPtr[3] : 0.0), @"avgT": @(g_structPtr ? g_structPtr[0] : 0.0), @"avgLmin": @(g_structPtr ? g_structPtr[1] : 0.0), @"avgCT": @(g_structPtr ? g_structPtr[2] : 0.0), @"avgCJ": @(g_structPtr ? g_structPtr[3] : 0.0), @"avgTFlow": @(g_structFlowPtr ? g_structFlowPtr[0] : 0.0), @"avgLminFlow": @(g_structFlowPtr ? g_structFlowPtr[1] : 0.0), @"meshFrames": @(atomic_load(&g_meshN)), @"meshOn": @(atomic_load(&g_meshOn)), @"bgFillOn": @(atomic_load(&g_bgFillOn)), @"meshW": @(atomic_load(&g_meshActualW)), @"meshH": @(atomic_load(&g_meshActualH)), @"fillFrames": @(atomic_load(&g_fillN)), @"fillSkipBlack": @(atomic_load(&g_fillSkipBlackN)), @"fillSkipUI": @(atomic_load(&g_fillSkipUIN)),
@@ -391,7 +391,23 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"mpxValidReason": @((double)g_mpxReason), @"mpxGmvValid": @((double)g_mpxGmvValid), @"mpxStaticMedianY": @((double)g_mpxStaticMedianY), @"mpxStaticCount": @((double)g_mpxStaticCount), @"mpxRelAct": @((double)g_mpxRelAct),
              @"mpxShiftPx": @((double)g_mpxShiftPx), @"mpxPanPx": @((double)g_mpxPanPx), @"mpxRelPx": @((double)g_mpxRelPx),
              @"inferN": @(infN), @"errN": @(errN), @"inferMsEma": @((double)inferEma), @"inferMsLast": @((double)inferLast),
-             @"model": @(mstate), @"loadMs": @((double)loadMs), @"fmt": @(outFmt)};
+             @"model": @(mstate), @"loadMs": @((double)loadMs), @"fmt": @(outFmt)}];
+    if (g_bghMotionPtr) {
+        NSArray *mn = @[@"S1", @"S2", @"Uniq", @"SadExp", @"Cf", @"CT", @"CJ", @"Conf"];
+        NSArray *sn = @[@"Mean", @"P50", @"P90", @"Lt05", @"Gt50"];
+        for (int mi = 0; mi < 8; ++mi) {
+            for (int si = 0; si < 5; ++si) {
+                sd[[NSString stringWithFormat:@"bgc%@%@", mn[mi], sn[si]]] = @((double)g_bghMotionPtr[11 + mi * 5 + si]);
+            }
+        }
+        sd[@"bgcBlocksTotal"] = @((double)g_bghMotionPtr[51]);
+        sd[@"bgcAfterSAD"] = @((double)g_bghMotionPtr[52]);
+        sd[@"bgcAfterCF"] = @((double)g_bghMotionPtr[53]);
+        sd[@"bgcAfterCT"] = @((double)g_bghMotionPtr[54]);
+        sd[@"bgcAfterCJ"] = @((double)g_bghMotionPtr[55]);
+        sd[@"bgcFinalConf"] = @((double)g_bghMotionPtr[56]);
+    }
+    return sd;
 }
 static NSString *PXDepthParallaxShaderSource(void) {
     return @"#include <metal_stdlib>\n"
@@ -754,19 +770,37 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                                texture2d<float, access::read> conf [[texture(1)]],\n"
     "                                texture2d<float, access::read> sad [[texture(2)]],\n"
     "                                texture2d<float, access::read> cut [[texture(3)]],\n"
+    "                                texture2d<float, access::read> dbg [[texture(4)]],\n"
     "                                device float *out [[buffer(0)]],\n"
     "                                uint tid [[thread_position_in_grid]]) {\n"
     "    if (tid >= 1u) return;\n"
     "    float sumSad = 0.0; float sumConf = 0.0; float sumFx = 0.0; float sumFy = 0.0; float sumMag = 0.0;\n"
     "    int validBlocks = 0; int validConf = 0; int n = 33 * 25;\n"
+    "    float sum[8]; float cntLt[8]; float cntGt[8]; int hist[160];\n"
+    "    for (int m = 0; m < 8; ++m) { sum[m] = 0.0; cntLt[m] = 0.0; cntGt[m] = 0.0; for (int b = 0; b < 20; ++b) hist[m * 20 + b] = 0; }\n"
+    "    int afterSAD = 0; int afterCF = 0; int afterCT = 0; int afterCJ = 0; int finalConf = 0;\n"
     "    for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {\n"
     "        float2 f = flow.read(uint2(x, y)).rg;\n"
     "        float c = conf.read(uint2(x, y)).r;\n"
     "        float2 sv = sad.read(uint2(x, y)).rg;\n"
-    "        sumSad += sv.r; sumConf += c;\n"
+    "        float4 dg = dbg.read(uint2(x, y));\n"
+    "        float s1 = sv.r; float cfRaw = sv.g; float s2 = dg.r; float uniqF = dg.g; float CT = dg.b; float CJ = dg.a;\n"
+    "        float sadExp = exp(-s1 / 0.06);\n"
+    "        sumSad += s1; sumConf += c;\n"
     "        sumFx += f.x; sumFy += f.y; sumMag += length(f);\n"
-    "        if (c > 0.5 && sv.r < 1.0) validBlocks += 1;\n"
+    "        if (c > 0.5 && s1 < 1.0) validBlocks += 1;\n"
     "        if (c > 0.5) validConf += 1;\n"
+    "        float vals[8]; vals[0]=s1; vals[1]=s2; vals[2]=uniqF; vals[3]=sadExp; vals[4]=cfRaw; vals[5]=CT; vals[6]=CJ; vals[7]=c;\n"
+    "        for (int m = 0; m < 8; ++m) {\n"
+    "            float v = vals[m]; if (!isfinite(v)) v = 0.0;\n"
+    "            sum[m] += v; if (v < 0.05) cntLt[m] += 1.0; if (v > 0.5) cntGt[m] += 1.0;\n"
+    "            int bi = clamp(int(clamp(v, 0.0, 0.9999) * 20.0), 0, 19); hist[m * 20 + bi] += 1;\n"
+    "        }\n"
+    "        if (sadExp >= 0.5) afterSAD += 1;\n"
+    "        if (cfRaw >= 0.5) afterCF += 1;\n"
+    "        if (cfRaw >= 0.5 && CT >= 0.5) afterCT += 1;\n"
+    "        if (cfRaw >= 0.5 && CT >= 0.5 && CJ >= 0.5) afterCJ += 1;\n"
+    "        if (c >= 0.5) finalConf += 1;\n"
     "    } }\n"
     "    float inv = 1.0 / float(n);\n"
     "    out[0] = cut.read(uint2(0, 0)).r;\n"
@@ -780,6 +814,19 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    out[8] = float(validBlocks);\n"
     "    out[9] = float(validConf);\n"
     "    out[10] = float(n);\n"
+    "    for (int m = 0; m < 8; ++m) {\n"
+    "        int base = 11 + m * 5;\n"
+    "        out[base + 0] = sum[m] * inv;\n"
+    "        int t50 = int(0.5 * float(n)); int t90 = int(0.9 * float(n)); int cum = 0; float p50 = 0.0; float p90 = 1.0; bool f50 = false; bool f90 = false;\n"
+    "        for (int b = 0; b < 20; ++b) {\n"
+    "            cum += hist[m * 20 + b];\n"
+    "            if (!f50 && cum >= t50) { p50 = (float(b) + 0.5) / 20.0; f50 = true; }\n"
+    "            if (!f90 && cum >= t90) { p90 = (float(b) + 0.5) / 20.0; f90 = true; break; }\n"
+    "        }\n"
+    "        out[base + 1] = p50; out[base + 2] = p90;\n"
+    "        out[base + 3] = cntLt[m] * inv; out[base + 4] = cntGt[m] * inv;\n"
+    "    }\n"
+    "    out[51] = float(n); out[52] = float(afterSAD); out[53] = float(afterCF); out[54] = float(afterCT); out[55] = float(afterCJ); out[56] = float(finalConf);\n"
     "}\n"
     "kernel void px_bghist_update(texture2d<float, access::sample> src [[texture(0)]],\n"
     "                             texture2d<float, access::read> depthRef [[texture(1)]],\n"
@@ -1268,6 +1315,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                             texture2d<float, access::write> conf [[texture(3)]],\n"
     "                             texture2d<float, access::write> sadT [[texture(4)]],\n"
     "                             texture2d<float, access::read> structT [[texture(5)]],\n"
+    "                             texture2d<float, access::write> confDbg [[texture(6)]],\n"
     "                             constant float4 &tp [[buffer(0)]],\n"
     "                             uint2 gid [[thread_position_in_grid]]) {\n"
     "    if (gid.x >= 33 || gid.y >= 25) return;\n"
@@ -1286,13 +1334,14 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    int2 bOff = offs[bi]; float s1 = sads[bi]; float s2 = 10.0;\n"
     "    for (int i = 0; i < n; ++i) { int2 dd = offs[i] - bOff; if (max(abs(dd.x), abs(dd.y)) > 1 && sads[i] < s2) s2 = sads[i]; }\n"
     "    flow.write(float4(float(bOff.x), float(bOff.y), 0.0, 0.0), gid);\n"
-    "    float cf = clamp((s2 - s1) / max(s2, 0.001), 0.0, 1.0) * exp(-s1 / 0.06);\n"
+    "    float uniqF = clamp((s2 - s1) / max(s2, 0.001), 0.0, 1.0); float sadExp = exp(-s1 / 0.06); float cf = uniqF * sadExp;\n"
     "    float2 st = structT.read(gid).rg;\n"
     "    bool sv = isfinite(st.x) && isfinite(st.y) && st.x >= 0.0 && st.y >= 0.0;\n"
     "    float tLo = tp.x; float tHi = max(tp.y, tLo + 1e-6); float jLo = tp.z; float jHi = max(tp.w, jLo + 1e-9);\n"
     "    float CT = sv ? smoothstep(tLo, tHi, st.x) : 0.0;\n"
     "    float CJ = sv ? smoothstep(jLo, jHi, st.y) : 0.0;\n"
     "    conf.write(float4(cf * CT * CJ, 0.0, 0.0, 0.0), gid);\n"
+    "    confDbg.write(float4(s2, uniqF, CT, CJ), gid);\n"
     "    sadT.write(float4(s1, cf, 0.0, 0.0), gid);\n"
     "}\n"
     "kernel void px_dp_temporal(texture2d<float, access::sample> aiDepth [[texture(0)]],\n"
@@ -7197,6 +7246,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _bghMotionPipe; // IQ-049c Motion-Telemetrie
     id<MTLBuffer> _bghMotionBuf;
     BOOL _bghHasData;
+    id<MTLTexture> _bghConfDbgTex; // IQ-050 Konfidenz-Diagnose (s2, uniq, CT, CJ)
     id<MTLTexture> _bghColorA, _bghColorB, _bghDepthA, _bghDepthB, _bghValidA, _bghValidB;
     id<MTLBuffer> _bghCtrBuf;
     BOOL _bghFlip, _bghPrimed;
@@ -7718,11 +7768,14 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             MTLTextureDescriptor *bhdV = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:960 height:540 mipmapped:NO];
             bhdV.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; bhdV.storageMode = MTLStorageModePrivate;
             _bghValidA = [_device newTextureWithDescriptor:bhdV]; _bghValidB = [_device newTextureWithDescriptor:bhdV];
+            MTLTextureDescriptor *bhdCd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:33 height:25 mipmapped:NO];
+            bhdCd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; bhdCd.storageMode = MTLStorageModePrivate;
+            _bghConfDbgTex = [_device newTextureWithDescriptor:bhdCd];
             _bghFlip = NO; _bghPrimed = NO; _bghHasData = NO;
             _bghCtrBuf = [_device newBufferWithLength:64 options:MTLResourceStorageModeShared];
             if (_bghCtrBuf) { memset(_bghCtrBuf.contents, 0, 64); g_bghCtrPtr = (uint32_t *)_bghCtrBuf.contents; }
-            _bghMotionBuf = [_device newBufferWithLength:64 options:MTLResourceStorageModeShared];
-            if (_bghMotionBuf) { memset(_bghMotionBuf.contents, 0, 64); g_bghMotionPtr = (float *)_bghMotionBuf.contents; }
+            _bghMotionBuf = [_device newBufferWithLength:256 options:MTLResourceStorageModeShared];
+            if (_bghMotionBuf) { memset(_bghMotionBuf.contents, 0, 256); g_bghMotionPtr = (float *)_bghMotionBuf.contents; }
         }
         _blackReadBuf = [_device newBufferWithLength:4 options:MTLResourceStorageModeShared];
         if (_blackReadBuf) { memset(_blackReadBuf.contents, 0, 4); g_blackPtr = (float *)_blackReadBuf.contents; }
@@ -9392,6 +9445,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     if ((tdpSkip & 1) == 0) {
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:lCur atIndex:0]; [enc setTexture:lPrev atIndex:1]; [enc setTexture:_flowTex atIndex:2]; [enc setTexture:_confTex atIndex:3]; [enc setTexture:_sadTex atIndex:4]; [enc setTexture:_structBlockTex atIndex:5];
+                        [enc setTexture:_bghConfDbgTex atIndex:6];
                         [enc setBytes:texP2 length:sizeof(texP2) atIndex:0];
                         [self dispatch:enc pipe:_blockPipe w:33 h:25]; [enc endEncoding];
                         enc = [cb computeCommandEncoder];
@@ -9463,6 +9517,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float mTP[4] = { mTLo, mTHi, mJLo, mJHi };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:_lumaCurTex atIndex:0]; [enc setTexture:_lumaPrevTex atIndex:1]; [enc setTexture:_flowTex atIndex:2]; [enc setTexture:_confTex atIndex:3]; [enc setTexture:_sadTex atIndex:4]; [enc setTexture:_structBlockTex atIndex:5];
+                        [enc setTexture:_bghConfDbgTex atIndex:6];
                         [enc setBytes:mTP length:sizeof(mTP) atIndex:0];
                         [self dispatch:enc pipe:_blockPipe w:33 h:25]; [enc endEncoding];
                         enc = [cb computeCommandEncoder];
@@ -9541,6 +9596,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float bTP[4] = { bTLo, bTHi, bJLo, bJHi };
                     enc = [cb computeCommandEncoder];
                     [enc setTexture:_lumaCurTex atIndex:0]; [enc setTexture:_lumaPrevTex atIndex:1]; [enc setTexture:_flowTex atIndex:2]; [enc setTexture:_confTex atIndex:3]; [enc setTexture:_sadTex atIndex:4]; [enc setTexture:_structBlockTex atIndex:5];
+                    [enc setTexture:_bghConfDbgTex atIndex:6];
                     [enc setBytes:bTP length:sizeof(bTP) atIndex:0];
                     [self dispatch:enc pipe:_blockPipe w:33 h:25]; [enc endEncoding];
                     enc = [cb computeCommandEncoder];
@@ -9635,6 +9691,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setTexture:_confTex atIndex:3];
                             [enc setTexture:_sadTex atIndex:4];
                             if (_structBlockTex) [enc setTexture:_structBlockTex atIndex:5];
+                            if (_structBlockTex) [enc setTexture:_bghConfDbgTex atIndex:6];
                             [enc setBytes:texP length:sizeof(texP) atIndex:0];
                             [self dispatch:enc pipe:_blockPipe w:33 h:25];
                             [enc endEncoding];

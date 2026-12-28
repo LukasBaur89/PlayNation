@@ -358,19 +358,37 @@ kernel void px_bgh_motion_stats(texture2d<float, access::read> flow [[texture(0)
                                 texture2d<float, access::read> conf [[texture(1)]],
                                 texture2d<float, access::read> sad [[texture(2)]],
                                 texture2d<float, access::read> cut [[texture(3)]],
+                                texture2d<float, access::read> dbg [[texture(4)]],
                                 device float *out [[buffer(0)]],
                                 uint tid [[thread_position_in_grid]]) {
     if (tid >= 1u) return;
     float sumSad = 0.0; float sumConf = 0.0; float sumFx = 0.0; float sumFy = 0.0; float sumMag = 0.0;
     int validBlocks = 0; int validConf = 0; int n = 33 * 25;
+    float sum[8]; float cntLt[8]; float cntGt[8]; int hist[160];
+    for (int m = 0; m < 8; ++m) { sum[m] = 0.0; cntLt[m] = 0.0; cntGt[m] = 0.0; for (int b = 0; b < 20; ++b) hist[m * 20 + b] = 0; }
+    int afterSAD = 0; int afterCF = 0; int afterCT = 0; int afterCJ = 0; int finalConf = 0;
     for (int y = 0; y < 25; ++y) { for (int x = 0; x < 33; ++x) {
         float2 f = flow.read(uint2(x, y)).rg;
         float c = conf.read(uint2(x, y)).r;
         float2 sv = sad.read(uint2(x, y)).rg;
-        sumSad += sv.r; sumConf += c;
+        float4 dg = dbg.read(uint2(x, y));
+        float s1 = sv.r; float cfRaw = sv.g; float s2 = dg.r; float uniqF = dg.g; float CT = dg.b; float CJ = dg.a;
+        float sadExp = exp(-s1 / 0.06);
+        sumSad += s1; sumConf += c;
         sumFx += f.x; sumFy += f.y; sumMag += length(f);
-        if (c > 0.5 && sv.r < 1.0) validBlocks += 1;
+        if (c > 0.5 && s1 < 1.0) validBlocks += 1;
         if (c > 0.5) validConf += 1;
+        float vals[8]; vals[0]=s1; vals[1]=s2; vals[2]=uniqF; vals[3]=sadExp; vals[4]=cfRaw; vals[5]=CT; vals[6]=CJ; vals[7]=c;
+        for (int m = 0; m < 8; ++m) {
+            float v = vals[m]; if (!isfinite(v)) v = 0.0;
+            sum[m] += v; if (v < 0.05) cntLt[m] += 1.0; if (v > 0.5) cntGt[m] += 1.0;
+            int bi = clamp(int(clamp(v, 0.0, 0.9999) * 20.0), 0, 19); hist[m * 20 + bi] += 1;
+        }
+        if (sadExp >= 0.5) afterSAD += 1;
+        if (cfRaw >= 0.5) afterCF += 1;
+        if (cfRaw >= 0.5 && CT >= 0.5) afterCT += 1;
+        if (cfRaw >= 0.5 && CT >= 0.5 && CJ >= 0.5) afterCJ += 1;
+        if (c >= 0.5) finalConf += 1;
     } }
     float inv = 1.0 / float(n);
     out[0] = cut.read(uint2(0, 0)).r;
@@ -384,6 +402,19 @@ kernel void px_bgh_motion_stats(texture2d<float, access::read> flow [[texture(0)
     out[8] = float(validBlocks);
     out[9] = float(validConf);
     out[10] = float(n);
+    for (int m = 0; m < 8; ++m) {
+        int base = 11 + m * 5;
+        out[base + 0] = sum[m] * inv;
+        int t50 = int(0.5 * float(n)); int t90 = int(0.9 * float(n)); int cum = 0; float p50 = 0.0; float p90 = 1.0; bool f50 = false; bool f90 = false;
+        for (int b = 0; b < 20; ++b) {
+            cum += hist[m * 20 + b];
+            if (!f50 && cum >= t50) { p50 = (float(b) + 0.5) / 20.0; f50 = true; }
+            if (!f90 && cum >= t90) { p90 = (float(b) + 0.5) / 20.0; f90 = true; break; }
+        }
+        out[base + 1] = p50; out[base + 2] = p90;
+        out[base + 3] = cntLt[m] * inv; out[base + 4] = cntGt[m] * inv;
+    }
+    out[51] = float(n); out[52] = float(afterSAD); out[53] = float(afterCF); out[54] = float(afterCT); out[55] = float(afterCJ); out[56] = float(finalConf);
 }
 kernel void px_bghist_update(texture2d<float, access::sample> src [[texture(0)]],
                              texture2d<float, access::read> depthRef [[texture(1)]],
@@ -872,6 +903,7 @@ kernel void px_dp_blockmatch(texture2d<float, access::read> cur [[texture(0)]],
                              texture2d<float, access::write> conf [[texture(3)]],
                              texture2d<float, access::write> sadT [[texture(4)]],
                              texture2d<float, access::read> structT [[texture(5)]],
+                             texture2d<float, access::write> confDbg [[texture(6)]],
                              constant float4 &tp [[buffer(0)]],
                              uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 33 || gid.y >= 25) return;
@@ -890,13 +922,14 @@ kernel void px_dp_blockmatch(texture2d<float, access::read> cur [[texture(0)]],
     int2 bOff = offs[bi]; float s1 = sads[bi]; float s2 = 10.0;
     for (int i = 0; i < n; ++i) { int2 dd = offs[i] - bOff; if (max(abs(dd.x), abs(dd.y)) > 1 && sads[i] < s2) s2 = sads[i]; }
     flow.write(float4(float(bOff.x), float(bOff.y), 0.0, 0.0), gid);
-    float cf = clamp((s2 - s1) / max(s2, 0.001), 0.0, 1.0) * exp(-s1 / 0.06);
+    float uniqF = clamp((s2 - s1) / max(s2, 0.001), 0.0, 1.0); float sadExp = exp(-s1 / 0.06); float cf = uniqF * sadExp;
     float2 st = structT.read(gid).rg;
     bool sv = isfinite(st.x) && isfinite(st.y) && st.x >= 0.0 && st.y >= 0.0;
     float tLo = tp.x; float tHi = max(tp.y, tLo + 1e-6); float jLo = tp.z; float jHi = max(tp.w, jLo + 1e-9);
     float CT = sv ? smoothstep(tLo, tHi, st.x) : 0.0;
     float CJ = sv ? smoothstep(jLo, jHi, st.y) : 0.0;
     conf.write(float4(cf * CT * CJ, 0.0, 0.0, 0.0), gid);
+    confDbg.write(float4(s2, uniqF, CT, CJ), gid);
     sadT.write(float4(s1, cf, 0.0, 0.0), gid);
 }
 kernel void px_dp_temporal(texture2d<float, access::sample> aiDepth [[texture(0)]],
