@@ -4426,6 +4426,36 @@ static void PXApplyLiveParams(void) {
             NSString *sv = [[v description] lowercaseString];
             int bid = [sv containsString:@"arkit"] ? 2 : 1;
             [ud2 setInteger:bid forKey:@"px.ff3d.headBackend"];
+        } else if ([k isEqualToString:@"ff3d.swayX"] || [k isEqualToString:@"px.ff3d.swayX"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 15f; if (f < 0f) f = 0f; if (f > 40f) f = 40f; [ud2 setFloat:f forKey:@"px.ff3d.swayX"];
+        } else if ([k isEqualToString:@"ff3d.swayY"] || [k isEqualToString:@"px.ff3d.swayY"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 7f; if (f < 0f) f = 0f; if (f > 40f) f = 40f; [ud2 setFloat:f forKey:@"px.ff3d.swayY"];
+        } else if ([k isEqualToString:@"ff3d.swayPeriodX"] || [k isEqualToString:@"px.ff3d.swayPeriodX"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 6f; if (f < 1f) f = 1f; if (f > 60f) f = 60f; [ud2 setFloat:f forKey:@"px.ff3d.swayPeriodX"];
+        } else if ([k isEqualToString:@"ff3d.swayPeriodY"] || [k isEqualToString:@"px.ff3d.swayPeriodY"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 7.9f; if (f < 1f) f = 1f; if (f > 60f) f = 60f; [ud2 setFloat:f forKey:@"px.ff3d.swayPeriodY"];
+        } else if ([k isEqualToString:@"ff3d.swayD"] || [k isEqualToString:@"px.ff3d.swayD"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 450f; if (f < 150f) f = 150f; if (f > 1500f) f = 1500f; [ud2 setFloat:f forKey:@"px.ff3d.swayD"];
+        } else if ([k isEqualToString:@"ff3d.swayNearZ"] || [k isEqualToString:@"px.ff3d.swayNearZ"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 40f; if (f < 0f) f = 0f; if (f > 150f) f = 150f; [ud2 setFloat:f forKey:@"px.ff3d.swayNearZ"];
+        } else if ([k isEqualToString:@"ff3d.swayFarZ"] || [k isEqualToString:@"px.ff3d.swayFarZ"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = -5f; if (f < -100f) f = -100f; if (f > 0f) f = 0f; [ud2 setFloat:f forKey:@"px.ff3d.swayFarZ"];
+        } else if ([k isEqualToString:@"ff3d.swayEdgeLock"] || [k isEqualToString:@"px.ff3d.swayEdgeLock"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.85f; if (f < 0f) f = 0f; if (f > 1f) f = 1f; [ud2 setFloat:f forKey:@"px.ff3d.swayEdgeLock"];
+        } else if ([k isEqualToString:@"ff3d.swayEdgeThr"] || [k isEqualToString:@"px.ff3d.swayEdgeThr"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.045f; if (f < 0.005f) f = 0.005f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.ff3d.swayEdgeThr"];
+        } else if ([k isEqualToString:@"ff3d.swayExMM"] || [k isEqualToString:@"px.ff3d.swayExMM"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 0f; if (f < -80f) f = -80f; if (f > 80f) f = 80f; [ud2 setFloat:f forKey:@"px.ff3d.swayExMM"];
+        } else if ([k isEqualToString:@"ff3d.swayEyMM"] || [k isEqualToString:@"px.ff3d.swayEyMM"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 0f; if (f < -80f) f = -80f; if (f > 80f) f = 80f; [ud2 setFloat:f forKey:@"px.ff3d.swayEyMM"];
+        } else if ([k isEqualToString:@"ff3d.sway"] || [k isEqualToString:@"px.ff3d.sway"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.ff3d.sway"];
+        } else if ([k isEqualToString:@"ff3d.swayOverride"] || [k isEqualToString:@"px.ff3d.swayOverride"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.ff3d.swayOverride"];
+        } else if ([k isEqualToString:@"ff3d.swayGridW"] || [k isEqualToString:@"px.ff3d.swayGridW"]) {
+            int iv = (int)[v integerValue]; if (iv < 90) iv = 90; if (iv > 640) iv = 640; [ud2 setInteger:iv forKey:@"px.ff3d.swayGridW"];
+        } else if ([k isEqualToString:@"ff3d.swayGridH"] || [k isEqualToString:@"px.ff3d.swayGridH"]) {
+            int iv = (int)[v integerValue]; if (iv < 90) iv = 90; if (iv > 640) iv = 640; [ud2 setInteger:iv forKey:@"px.ff3d.swayGridH"];
         } else if ([k isEqualToString:@"bgHistory"] || [k isEqualToString:@"px.bgHistory"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.bgHistory"];
         } else if ([k isEqualToString:@"bgHistConfMin"] || [k isEqualToString:@"px.bgHistConfMin"]) {
@@ -8190,8 +8220,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         _validFullTex = [_device newTextureWithDescriptor:vfd];
         _fillMaskRawTex = [_device newTextureWithDescriptor:vfd];
         _fillMaskDilTex = [_device newTextureWithDescriptor:vfd];
-        _meshVerts = [_device newBufferWithLength:(NSUInteger)(480 * 270 * 32) options:MTLResourceStorageModePrivate];
-        _meshIndices = [_device newBufferWithLength:(NSUInteger)(479 * 269 * 6 * 4) options:MTLResourceStorageModePrivate];
+        _meshVerts = [_device newBufferWithLength:(NSUInteger)(640 * 360 * 32) options:MTLResourceStorageModePrivate];
+        _meshIndices = [_device newBufferWithLength:(NSUInteger)(639 * 359 * 6 * 4) options:MTLResourceStorageModePrivate];
         _meshOutTex = nil; _meshDepthTex = nil; _meshW = 0; _meshH = 0;
         // IQ-041 OLDR-001: Arbeits-Texturen 960x540 + Buffer
         MTLTextureDescriptor *or8u = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Uint width:960 height:540 mipmapped:NO];
@@ -10342,14 +10372,95 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     float devMaxPx = [dpUD objectForKey:@"px.deviceParallaxMax"] ? [dpUD floatForKey:@"px.deviceParallaxMax"] : 16.0f; if (!isfinite(devMaxPx)) devMaxPx = 16.0f; if (devMaxPx < 0.0f) devMaxPx = 0.0f; if (devMaxPx > 32.0f) devMaxPx = 32.0f;
                     BOOL ff3dWanted = ([dpUD objectForKey:@"px.fullframe3d"] ? [dpUD boolForKey:@"px.fullframe3d"] : NO) && _immOutTex && _ff3dCompPipe && sw == 1920 && sh == 1080;
                     if (ff3dWanted) {
-                        // IQ-061 (6717, R47): Reset-Pfad = Original-RGB unveraendert (nur HUD/Black-Guard), kein Licht/Warp/Kamera/Tracker.
-                        atomic_store(&g_ff3dBackend, 0); g_ff3dPoseValid = 0; g_ff3dEx = 0; g_ff3dEy = 0; g_ff3dD = 644.0f; g_ff3dAge = 9999.0f;
-                        enc = [cb computeCommandEncoder];
-                        [enc setTexture:srcOrig atIndex:0]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:1]; [enc setTexture:_immOutTex atIndex:2];
-                        [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1];
-                        [self dispatch:enc pipe:_ff3dCompPipe w:sw h:sh]; [enc endEncoding];
-                        atomic_fetch_add(&g_ff3dCompN, 1);
-                        srcTex = _immOutTex; combinedOn = YES; atomic_fetch_add(&g_immN, 1);
+                        BOOL ffNewDepth = (dpCopied != 0);
+                        BOOL ffSwayOn = [dpUD objectForKey:@"px.ff3d.sway"] ? [dpUD boolForKey:@"px.ff3d.sway"] : YES;
+                        BOOL ffSwayReady = ffSwayOn && _depthRefinedTex && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _meshVerts && _meshIndices && _meshRenderPSO && _meshDepthState && _headVertPipe && _headIdxPipe;
+                        if (ffSwayReady) {
+                            // IQ-062 (6718): Auto-Orbit 3D (Depth Motion) - Full-Frame-Mesh + Z-Buffer, virtuelle Kamera schwenkt automatisch (Motion Parallax), kein Licht, keine Kamera.
+                            if (!_headOutTex || _headOutTex.width != 1920 || _headOutTex.height != 1080) {
+                                MTLTextureDescriptor *hod = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:1920 height:1080 mipmapped:NO];
+                                hod.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget; hod.storageMode = MTLStorageModePrivate;
+                                _headOutTex = [_device newTextureWithDescriptor:hod];
+                                MTLTextureDescriptor *hdd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:1920 height:1080 mipmapped:NO];
+                                hdd.usage = MTLTextureUsageRenderTarget; hdd.storageMode = MTLStorageModePrivate;
+                                _headDepthTex = [_device newTextureWithDescriptor:hdd];
+                            }
+                            int gw = [dpUD objectForKey:@"px.ff3d.swayGridW"] ? (int)[dpUD integerForKey:@"px.ff3d.swayGridW"] : 480;
+                            int gh = [dpUD objectForKey:@"px.ff3d.swayGridH"] ? (int)[dpUD integerForKey:@"px.ff3d.swayGridH"] : 270;
+                            if (gw < 160) gw = 480; if (gh < 90) gh = 270;
+                            if (gw > 640) gw = 640; if (gh > 360) gh = 360;
+                            if ((double)gw * (double)gh * 32.0 > (double)_meshVerts.length) { gw = 640; gh = 360; }
+                            float swAx = [dpUD objectForKey:@"px.ff3d.swayX"] ? [dpUD floatForKey:@"px.ff3d.swayX"] : 15.0f; if (!isfinite(swAx)) swAx = 15.0f; if (swAx < 0.0f) swAx = 0.0f; if (swAx > 40.0f) swAx = 40.0f;
+                            float swAy = [dpUD objectForKey:@"px.ff3d.swayY"] ? [dpUD floatForKey:@"px.ff3d.swayY"] : 7.0f; if (!isfinite(swAy)) swAy = 7.0f; if (swAy < 0.0f) swAy = 0.0f; if (swAy > 40.0f) swAy = 40.0f;
+                            float swTx = [dpUD objectForKey:@"px.ff3d.swayPeriodX"] ? [dpUD floatForKey:@"px.ff3d.swayPeriodX"] : 6.0f; if (!isfinite(swTx) || swTx < 1.0f) swTx = 6.0f; if (swTx > 60.0f) swTx = 60.0f;
+                            float swTy = [dpUD objectForKey:@"px.ff3d.swayPeriodY"] ? [dpUD floatForKey:@"px.ff3d.swayPeriodY"] : 7.9f; if (!isfinite(swTy) || swTy < 1.0f) swTy = 7.9f; if (swTy > 60.0f) swTy = 60.0f;
+                            float swD = [dpUD objectForKey:@"px.ff3d.swayD"] ? [dpUD floatForKey:@"px.ff3d.swayD"] : 450.0f; if (!isfinite(swD) || swD < 150.0f) swD = 450.0f; if (swD > 1500.0f) swD = 1500.0f;
+                            float swNear = [dpUD objectForKey:@"px.ff3d.swayNearZ"] ? [dpUD floatForKey:@"px.ff3d.swayNearZ"] : 40.0f; if (!isfinite(swNear)) swNear = 40.0f; if (swNear < 0.0f) swNear = 0.0f; if (swNear > 150.0f) swNear = 150.0f;
+                            float swFar = [dpUD objectForKey:@"px.ff3d.swayFarZ"] ? [dpUD floatForKey:@"px.ff3d.swayFarZ"] : -5.0f; if (!isfinite(swFar)) swFar = -5.0f; if (swFar < -100.0f) swFar = -100.0f; if (swFar > 0.0f) swFar = 0.0f;
+                            float swEL = [dpUD objectForKey:@"px.ff3d.swayEdgeLock"] ? [dpUD floatForKey:@"px.ff3d.swayEdgeLock"] : 0.85f; if (!isfinite(swEL)) swEL = 0.85f; if (swEL < 0.0f) swEL = 0.0f; if (swEL > 1.0f) swEL = 1.0f;
+                            float swET = [dpUD objectForKey:@"px.ff3d.swayEdgeThr"] ? [dpUD floatForKey:@"px.ff3d.swayEdgeThr"] : 0.045f; if (!isfinite(swET) || swET < 0.005f) swET = 0.045f; if (swET > 0.5f) swET = 0.5f;
+                            double tnow = CACurrentMediaTime();
+                            float exmm = swAx * sinf((float)(2.0 * M_PI * tnow / (double)swTx));
+                            float eymm = swAy * sinf((float)(2.0 * M_PI * tnow / (double)swTy) + 0.9f);
+                            if ([dpUD objectForKey:@"px.ff3d.swayOverride"] ? [dpUD boolForKey:@"px.ff3d.swayOverride"] : NO) {
+                                exmm = [dpUD objectForKey:@"px.ff3d.swayExMM"] ? [dpUD floatForKey:@"px.ff3d.swayExMM"] : 0.0f; if (!isfinite(exmm)) exmm = 0.0f;
+                                eymm = [dpUD objectForKey:@"px.ff3d.swayEyMM"] ? [dpUD floatForKey:@"px.ff3d.swayEyMM"] : 0.0f; if (!isfinite(eymm)) eymm = 0.0f;
+                            }
+                            float exPx = exmm * (1920.0f / 262.9f);
+                            float eyPx = eymm * (1080.0f / 147.85f);
+                            if (ffNewDepth) {
+                                enc = [cb computeCommandEncoder];
+                                [enc setBuffer:_layerHistBuf offset:0 atIndex:0];
+                                [self dispatch:enc pipe:_layerHistClearPipe w:64 h:1]; [enc endEncoding];
+                                enc = [cb computeCommandEncoder];
+                                [enc setTexture:_depthRefinedTex atIndex:0]; [enc setBuffer:_layerHistBuf offset:0 atIndex:0];
+                                [enc setComputePipelineState:_layerHistPipe];
+                                [enc dispatchThreadgroups:MTLSizeMake(60, 34, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)]; [enc endEncoding];
+                                enc = [cb computeCommandEncoder];
+                                [enc setBuffer:_layerHistBuf offset:0 atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:1];
+                                [enc setComputePipelineState:_ff3dStatsPipe]; [enc dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [enc endEncoding];
+                                atomic_fetch_add(&g_ff3dSurfN, 1);
+                            }
+                            float hv0[4] = { exPx, eyPx, swD, 0.0f };
+                            float hv1[4] = { 1920.0f, 1080.0f, (float)gw, (float)gh };
+                            float hv2[4] = { swNear, swFar, swET, swEL };
+                            enc = [cb computeCommandEncoder];
+                            [enc setTexture:_depthRefinedTex atIndex:0]; [enc setBuffer:_meshVerts offset:0 atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:1];
+                            [enc setBytes:hv0 length:sizeof(hv0) atIndex:2]; [enc setBytes:hv1 length:sizeof(hv1) atIndex:3]; [enc setBytes:hv2 length:sizeof(hv2) atIndex:4];
+                            [self dispatch:enc pipe:_headVertPipe w:(NSUInteger)gw h:(NSUInteger)gh]; [enc endEncoding];
+                            float hi0[4] = { swET, 0.0f, 0.0f, 0.0f };
+                            float hi1[4] = { (float)gw, (float)gh, (float)gw, (float)gh };
+                            enc = [cb computeCommandEncoder];
+                            [enc setBuffer:_meshVerts offset:0 atIndex:0]; [enc setBuffer:_meshIndices offset:0 atIndex:1];
+                            [enc setBytes:hi0 length:sizeof(hi0) atIndex:2]; [enc setBytes:hi1 length:sizeof(hi1) atIndex:3];
+                            [self dispatch:enc pipe:_headIdxPipe w:(NSUInteger)(gw - 1) h:(NSUInteger)(gh - 1)]; [enc endEncoding];
+                            id<MTLBlitCommandEncoder> hb = [cb blitCommandEncoder];
+                            [hb copyFromTexture:srcOrig sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(1920, 1080, 1) toTexture:_headOutTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                            [hb endEncoding];
+                            MTLRenderPassDescriptor *hrp = [MTLRenderPassDescriptor renderPassDescriptor];
+                            hrp.colorAttachments[0].texture = _headOutTex; hrp.colorAttachments[0].loadAction = MTLLoadActionLoad; hrp.colorAttachments[0].storeAction = MTLStoreActionStore;
+                            hrp.depthAttachment.texture = _headDepthTex; hrp.depthAttachment.loadAction = MTLLoadActionClear; hrp.depthAttachment.clearDepth = 1.0; hrp.depthAttachment.storeAction = MTLStoreActionDontCare;
+                            id<MTLRenderCommandEncoder> hre = [cb renderCommandEncoderWithDescriptor:hrp];
+                            [hre setRenderPipelineState:_meshRenderPSO]; [hre setDepthStencilState:_meshDepthState];
+                            [hre setVertexBuffer:_meshVerts offset:0 atIndex:0];
+                            [hre setFragmentTexture:srcOrig atIndex:0];
+                            [hre setFragmentBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0]; [hre setFragmentBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1];
+                            [hre drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:(NSUInteger)((gw - 1) * (gh - 1) * 6) indexType:MTLIndexTypeUInt32 indexBuffer:_meshIndices indexBufferOffset:0];
+                            [hre endEncoding];
+                            g_ff3dPoseValid = 1; g_ff3dEx = exmm; g_ff3dEy = eymm; g_ff3dD = swD; g_ff3dAge = 0.0f; atomic_store(&g_ff3dBackend, 3);
+                            atomic_fetch_add(&g_ff3dCompN, 1);
+                            srcTex = _headOutTex; combinedOn = YES; atomic_fetch_add(&g_immN, 1);
+                        } else {
+                            // Fallback: reiner Original-RGB-Pass (HUD/Black-Guard), z.B. px.ff3d.sway=0
+                            atomic_store(&g_ff3dBackend, 0); g_ff3dPoseValid = 0; g_ff3dEx = 0; g_ff3dEy = 0; g_ff3dD = 644.0f; g_ff3dAge = 9999.0f;
+                            enc = [cb computeCommandEncoder];
+                            [enc setTexture:srcOrig atIndex:0]; [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:1]; [enc setTexture:_immOutTex atIndex:2];
+                            [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1];
+                            [self dispatch:enc pipe:_ff3dCompPipe w:sw h:sh]; [enc endEncoding];
+                            atomic_fetch_add(&g_ff3dCompN, 1);
+                            srcTex = _immOutTex; combinedOn = YES; atomic_fetch_add(&g_immN, 1);
+                        }
+                    }
                     } else if (head3dWanted && h3PoseOk) {
                         if (!_headOutTex || _headOutTex.width != 1920 || _headOutTex.height != 1080) {
                             MTLTextureDescriptor *hod = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:1920 height:1080 mipmapped:NO];
