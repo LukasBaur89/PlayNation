@@ -281,6 +281,8 @@ extern int32_t PXDepthParallaxCopyLatest(void * _Nullable dst, int32_t * _Nullab
 extern int32_t PXDepthParallaxSubmitV2(CVPixelBufferRef _Nonnull pb, uint64_t jobID); // IQ-031: Luma-Job-Zuordnung
 extern int32_t PXDepthParallaxCopyLatestV2(void * _Nullable dst, int32_t * _Nullable w, int32_t * _Nullable h, uint64_t * _Nullable gen, int32_t * _Nullable copied, float * _Nullable headX, float * _Nullable headY, int32_t * _Nullable trk, float * _Nullable headZ, uint64_t * _Nullable jobID);
 extern int32_t PXDepthMetaRead(uint64_t * _Nullable gen, uint64_t * _Nullable jobID, double * _Nullable startT, double * _Nullable readyT); // IQ-067
+extern void PXScreenRecStart(const char * _Nullable path); // IQ-071 (6729)
+extern void PXScreenRecStop(void);
 extern void PXDepthParallaxStats(float * _Nullable inferMsEma, float * _Nullable inferMsLast, int32_t * _Nullable inferN, int32_t * _Nullable errN, int32_t * _Nullable modelState, float * _Nullable loadMs, uint32_t * _Nullable outFmt, int32_t * _Nullable faces); // IQ-017: 8. Arg facesSeen
 #define PX_DP_W 518
 #define PX_DP_H 392
@@ -4549,7 +4551,7 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"ff3d.swayFarZ"] || [k isEqualToString:@"px.ff3d.swayFarZ"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = -5.0f; if (f < -100.0f) f = -100.0f; if (f > 0.0f) f = 0.0f; [ud2 setFloat:f forKey:@"px.ff3d.swayFarZ"];
         } else if ([k isEqualToString:@"ff3d.swayEdgeLock"] || [k isEqualToString:@"px.ff3d.swayEdgeLock"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 1.0f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.ff3d.swayEdgeLock"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.5f; if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.ff3d.swayEdgeLock"];
         } else if ([k isEqualToString:@"ff3d.swayEdgeThr"] || [k isEqualToString:@"px.ff3d.swayEdgeThr"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.045f; if (f < 0.005f) f = 0.005f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.ff3d.swayEdgeThr"];
         } else if ([k isEqualToString:@"ff3d.swayExMM"] || [k isEqualToString:@"px.ff3d.swayExMM"]) {
@@ -4570,6 +4572,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.ff3d.swayEllipse"];
         } else if ([k isEqualToString:@"ff3d.swayDeadband"] || [k isEqualToString:@"px.ff3d.swayDeadband"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.02f; if (f < 0.0f) f = 0.0f; if (f > 0.2f) f = 0.2f; [ud2 setFloat:f forKey:@"px.ff3d.swayDeadband"];
+        } else if ([k isEqualToString:@"recReq"] || [k isEqualToString:@"px.recReq"]) {
+            [ud2 setInteger:[v integerValue] forKey:@"px.recReq"];
         } else if ([k isEqualToString:@"ff3d.swayDiscard"] || [k isEqualToString:@"px.ff3d.swayDiscard"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.ff3d.swayDiscard"];
         } else if ([k isEqualToString:@"bgHistory"] || [k isEqualToString:@"px.bgHistory"]) {
@@ -9307,6 +9311,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
         CVPixelBufferRelease(_frozen);
         _frozen = NULL;
     }
+    { static int sRecReqLast = 0; int rq = [[NSUserDefaults standardUserDefaults] integerForKey:@"px.recReq"]; if (rq != sRecReqLast) { sRecReqLast = rq; if (rq == 1) { NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject]; NSString *rp = [docs stringByAppendingPathComponent:@"cap.mp4"]; PXScreenRecStart(rp.UTF8String); } else if (rq == 2) { PXScreenRecStop(); } } }
     if (CVPixelBufferGetPlaneCount(src) < 2) { if (completion) completion(nil); return nil; } // 6428
     @autoreleasepool { // 6369: Pool pro Frame (Leck-Hypothese)
     @synchronized (self) {
@@ -10547,7 +10552,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             float swD = [dpUD objectForKey:@"px.ff3d.swayD"] ? [dpUD floatForKey:@"px.ff3d.swayD"] : 450.0f; if (!isfinite(swD) || swD < 150.0f) swD = 450.0f; if (swD > 1500.0f) swD = 1500.0f;
                             float swNear = [dpUD objectForKey:@"px.ff3d.swayNearZ"] ? [dpUD floatForKey:@"px.ff3d.swayNearZ"] : 40.0f; if (!isfinite(swNear)) swNear = 40.0f; if (swNear < 0.0f) swNear = 0.0f; if (swNear > 150.0f) swNear = 150.0f;
                             float swFar = [dpUD objectForKey:@"px.ff3d.swayFarZ"] ? [dpUD floatForKey:@"px.ff3d.swayFarZ"] : -5.0f; if (!isfinite(swFar)) swFar = -5.0f; if (swFar < -100.0f) swFar = -100.0f; if (swFar > 0.0f) swFar = 0.0f;
-                            float swEL = [dpUD objectForKey:@"px.ff3d.swayEdgeLock"] ? [dpUD floatForKey:@"px.ff3d.swayEdgeLock"] : 1.0f; if (!isfinite(swEL)) swEL = 1.0f; if (swEL < 0.0f) swEL = 0.0f; if (swEL > 1.0f) swEL = 1.0f;
+                            float swEL = [dpUD objectForKey:@"px.ff3d.swayEdgeLock"] ? [dpUD floatForKey:@"px.ff3d.swayEdgeLock"] : 0.5f; if (!isfinite(swEL)) swEL = 0.5f; if (swEL < 0.0f) swEL = 0.0f; if (swEL > 1.0f) swEL = 1.0f;
                             float swET = [dpUD objectForKey:@"px.ff3d.swayEdgeThr"] ? [dpUD floatForKey:@"px.ff3d.swayEdgeThr"] : 0.045f; if (!isfinite(swET) || swET < 0.005f) swET = 0.045f; if (swET > 0.5f) swET = 0.5f;
                             float swAlpha = [dpUD objectForKey:@"px.ff3d.swayDepthAlpha"] ? [dpUD floatForKey:@"px.ff3d.swayDepthAlpha"] : 0.20f; if (!isfinite(swAlpha)) swAlpha = 0.20f; if (swAlpha < 0.02f) swAlpha = 0.02f; if (swAlpha > 0.75f) swAlpha = 0.75f;
                             BOOL swDiscard = [dpUD objectForKey:@"px.ff3d.swayDiscard"] ? [dpUD boolForKey:@"px.ff3d.swayDiscard"] : NO;
