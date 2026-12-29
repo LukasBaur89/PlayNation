@@ -3299,8 +3299,9 @@ kernel void px_o3d_dump(texture2d<float, access::sample> src [[texture(0)]],
     dst.write(float4(o, 1.0), gid);
 }
 
-// ===== IQ-081: Statischer Tiefen-Relief-Look (kein Bild-Warp, keine Bewegung) =====
-// px_o3d_gain: 960x540 Gain-Karte aus Tiefe: rgb = Relief-Licht-Gain, a = Schlagschatten
+
+// ===== IQ-081b: Statischer "Herausgeloest"-Look (kein Warp, keine Bewegung, kein Skalieren) =====
+// px_o3d_gain: 960x540 Gain-Karte aus Tiefe. r = Relief-Licht-Gain, g = Rim-Licht, b = Schatten/AO (0..1). EMA-geglaettet.
 inline float pxO3DdnAt(texture2d<float, access::read> t, int x, int y) {
     x = clamp(x, 0, 959); y = clamp(y, 0, 539);
     return clamp(t.read(uint2(uint(x), uint(y))).b, 0.0, 1.0);
@@ -3310,48 +3311,62 @@ inline float pxO3DmaskAt(texture2d<float, access::read> t, int x, int y) {
     return clamp(t.read(uint2(uint(x), uint(y))).g, 0.0, 1.0);
 }
 kernel void px_o3d_gain(texture2d<float, access::read> dbg [[texture(0)]],
-                        texture2d<float, access::write> gainOut [[texture(1)]],
+                        texture2d<float, access::sample> prevGain [[texture(1)]],
+                        texture2d<float, access::write> gainOut [[texture(2)]],
                         constant float4 &p0 [[buffer(0)]],
+                        constant float4 &p1 [[buffer(1)]],
                         uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 960u || gid.y >= 540u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
     int ix = int(gid.x); int iy = int(gid.y);
     float4 c0 = dbg.read(gid);
     float dn = clamp(c0.b, 0.0, 1.0);
     float mHere = clamp(c0.g, 0.0, 1.0);
+    // --- Relief-Licht (Normale aus Tiefengradient, Licht von oben-links)
     float dL = pxO3DdnAt(dbg, ix - 1, iy); float dR = pxO3DdnAt(dbg, ix + 1, iy);
     float dU = pxO3DdnAt(dbg, ix, iy - 1); float dD = pxO3DdnAt(dbg, ix, iy + 1);
     float dL2 = pxO3DdnAt(dbg, ix - 2, iy); float dR2 = pxO3DdnAt(dbg, ix + 2, iy);
     float dU2 = pxO3DdnAt(dbg, ix, iy - 2); float dD2 = pxO3DdnAt(dbg, ix, iy + 2);
     float gx = 0.25 * (dR - dL) + 0.125 * (dR2 - dL2);
     float gy = 0.25 * (dD - dU) + 0.125 * (dD2 - dU2);
-    // Kanten sperren: nahe Tiefenkanten kein Relief (sonst Doppelkanten)
     float mL = pxO3DmaskAt(dbg, ix - 3, iy); float mR = pxO3DmaskAt(dbg, ix + 3, iy);
     float mU = pxO3DmaskAt(dbg, ix, iy - 3); float mD = pxO3DmaskAt(dbg, ix, iy + 3);
     float edgeBlock = clamp(max(max(mL + mR, mU + mD), mHere), 0.0, 1.0);
-    float k = p0.y;
-    float lim = 0.02;
-    gx = clamp(gx, -lim, lim); gy = clamp(gy, -lim, lim);
-    float shade = (gx * 0.55 + gy * 0.60) * k;
-    shade = clamp(shade, -0.6, 0.6);
-    float relief = p0.x * (1.0 - edgeBlock);
-    float gain = clamp(1.0 + relief * shade, 0.70, 1.40);
-    // Schlagschatten (Licht von oben-links -> Schatten unten-rechts):
+    gx = clamp(gx, -0.02, 0.02); gy = clamp(gy, -0.02, 0.02);
+    float shade = clamp((gx * 0.55 + gy * 0.60) * p0.y, -0.6, 0.6);
+    float gain = clamp(1.0 + p0.x * (1.0 - edgeBlock) * shade, 0.70, 1.40);
+    // --- Rim-Licht: FG-Rand, dessen Licht-Nachbar (oben-links) deutlich ferner ist
+    float dLt1 = pxO3DdnAt(dbg, ix - 2, iy - 3); float dLt2 = pxO3DdnAt(dbg, ix - 4, iy - 5);
+    float rim = smoothstep(0.10, 0.32, dn - min(dLt1, dLt2)) * smoothstep(0.12, 0.30, dn);
+    // --- Schlagschatten (Licht oben-links -> Schatten unten-rechts): naeheres Objekt oben-links?
     float sh = 0.0;
-    float thr = max(p0.w, 0.05);
-    int ox[4] = { 2, 4, 6, 8 }; int oy[4] = { 3, 5, 8, 10 };
-    for (int oi = 0; oi < 4; ++oi) {
+    float thr = max(p0.w, 0.04);
+    int ox[6] = { 2, 4, 6, 8, 10, 12 }; int oy[6] = { 3, 5, 8, 10, 12, 15 };
+    for (int oi = 0; oi < 6; ++oi) {
         int sx = ix - ox[oi]; int sy = iy - oy[oi];
         if (sx < 0 || sy < 0) continue;
         float dS = pxO3DdnAt(dbg, sx, sy);
-        float v = smoothstep(thr, thr + 0.18, dS - dn) * (1.0 - 0.18 * float(oi));
+        float v = smoothstep(thr, thr + 0.20, dS - dn) * (1.0 - 0.13 * float(oi));
         sh = max(sh, v);
     }
     sh *= (1.0 - mHere);
-    float shadowAmt = clamp(sh * p0.z, 0.0, 0.7);
-    gainOut.write(float4(gain, gain, gain, shadowAmt), gid);
+    // --- Kontakt/AO: irgendein deutlich naeheres Objekt im Umkreis (Ring)
+    float dmax = 0.0;
+    int rx[8] = { 4, -4, 0, 0, 3, 3, -3, -3 };
+    int ry[8] = { 0, 0, 4, -4, 3, -3, 3, -3 };
+    for (int ri = 0; ri < 8; ++ri) dmax = max(dmax, pxO3DdnAt(dbg, ix + rx[ri], iy + ry[ri]));
+    float ao = smoothstep(thr, thr + 0.22, dmax - dn) * (1.0 - mHere);
+    float shadow = clamp(max(sh * p1.x, ao * p1.y), 0.0, 1.0);
+    float4 raw = float4(gain, clamp(rim, 0.0, 1.0), shadow, 1.0);
+    // --- Zeitliche Glaettung (EMA) gegen Flackern
+    float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);
+    float4 prev = prevGain.sample(lin, uv, level(0.0));
+    float a = clamp(p0.z, 0.0, 1.0);
+    float4 outv = (a >= 0.999) ? raw : mix(prev, raw, a);
+    gainOut.write(outv, gid);
 }
 
-// px_o3d_static: Vollbild (1920x1080) ohne Warp: Quelle * Gain, Schatten, Luftperspektive, FG-Pop
+// px_o3d_static: Vollbild (1920x1080) ohne Warp/Resampling: Quelle * Gain + Rim + Schatten + Luftperspektive + FG-Pop
 kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
                           texture2d<float, access::sample> dbg [[texture(1)]],
                           texture2d<float, access::sample> gainT [[texture(2)]],
@@ -3373,8 +3388,10 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     float4 gt = gainT.sample(lin, uv, level(0.0));
     float4 db = dbg.sample(lin, uv, level(0.0));
     float dn = clamp(db.b, 0.0, 1.0);
-    float3 rgb = c * clamp(gt.rgb, 0.5, 1.5);
-    rgb *= (1.0 - clamp(p0.z, 0.0, 1.0) * clamp(gt.a, 0.0, 1.0));
+    float3 rgb = c * clamp(gt.r, 0.5, 1.5);
+    float Y0 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+    rgb += clamp(p0.w, 0.0, 1.0) * clamp(gt.g, 0.0, 1.0) * (0.35 + 0.65 * clamp(Y0, 0.0, 1.2));
+    rgb *= (1.0 - clamp(p0.z, 0.0, 1.0) * clamp(gt.b, 0.0, 1.0));
     float hz = clamp(p0.x, 0.0, 0.5) * smoothstep(0.42, 0.06, dn);
     float Y = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     float3 farC = float3(Y) * float3(0.93, 0.97, 1.05);
