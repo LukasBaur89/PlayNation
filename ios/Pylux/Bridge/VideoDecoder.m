@@ -9134,7 +9134,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     BOOL _l3dHaveSourceMask; uint64_t _l3dMaskGenApplied; double _l3dLastMaskSubmitT; int _l3dMaskSubmitsLocal;
     BOOL _l3dDnReady;
     // IQ-080 Orbit-3D (O3D)
-    id<MTLComputePipelineState> _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe;
+    id<MTLComputePipelineState> _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe, _o3dGainPipe, _o3dStaticPipe;
     id<MTLRenderPipelineState> _o3dMeshPSO;
     id<MTLTexture> _o3dOutTex, _o3dDepthTex, _o3dMinA, _o3dMinB, _o3dDbgTex, _o3dPyr[5], _o3dUp[4];
     id<MTLBuffer> _o3dVerts, _o3dIdx, _o3dDnBuf;
