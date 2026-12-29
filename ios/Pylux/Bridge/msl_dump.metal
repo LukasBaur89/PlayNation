@@ -2752,7 +2752,7 @@ kernel void px_l3d_bg_dof(texture2d<float, access::sample> bgCur [[texture(0)]],
     float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);
     float4 c0 = bgCur.sample(lin, uv, level(0.0));
     float zf = inst[32];
-    float zbg = bgDepth.read(gid).r;
+    float zbg = p0.z + 0.5 * p0.w; // mittlere BG-Tiefe (starre Hintergrundebene, kein Per-Pixel-Warp)
     float4 m = matteTex.sample(lin, uv, level(0.0));
     float fgA = max(max(m.r, m.g), max(m.b, m.a));
     if (fgA > 0.02) {
@@ -2807,19 +2807,13 @@ kernel void px_l3d_composite(texture2d<float, access::sample> srcOrig [[texture(
     }
     if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(orig, gid); return; }
 
-    // BG invers projizieren (eine Abtastung; Shift ist nur wenige Pixel); Hole-Tiefe aus fillTex.a.
+    // Starre Hintergrundebene: nur perspektivischer Shift + Overscan-Scale, KEIN Per-Pixel-Tiefenwarp
+    // (verhindert Textur-Schwimmen/Drehen im Hintergrund).
     float D = max(p0.z, 1.0);
-    float zbg = p2.z;
-    float4 mC = matteTex.sample(lin, uv, level(0.0));
-    float fgC = max(max(mC.r, mC.g), max(mC.b, mC.a));
-    if (fgC > 0.02) {
-        float dnF = fillTex.sample(lin, uv, level(0.0)).a;
-        zbg = p2.z + p2.w * dnF;
-    } else {
-        zbg = bgDepth.sample(lin, uv, level(0.0)).r;
-    }
+    float zbg = p2.z + 0.5 * p2.w;
     float2 shiftBg = float2(pxL3dShiftX(p0.x, zbg, D, p1.z), pxL3dShiftY(p0.y, zbg, D, p1.w));
-    float2 uvBg = uv - shiftBg;
+    float bgScale = max(p3.z, 1.0);
+    float2 uvBg = 0.5 + (uv - shiftBg - 0.5) / bgScale;
     float2 bgUv = clamp(uvBg, float2(0.0), float2(1.0));
     // CoC nur einmal: bgDof traegt Filter/Hole-Fill bereits; bei dofMaxPx=0 scharfes Original.
     float4 bg;
@@ -2836,6 +2830,13 @@ kernel void px_l3d_composite(texture2d<float, access::sample> srcOrig [[texture(
     float luma = dot(bg.rgb, float3(0.2126, 0.7152, 0.0722));
     float3 atm = float3(luma * 0.92 + 0.04);
     bg.rgb = mix(bg.rgb, atm, haze);
+    // Kontaktschatten: weiche dunkle Silhouette schraeg unter/hinter der Vordergrundkarte.
+    float shadowK = clamp(p3.y, 0.0, 0.8);
+    if (shadowK > 0.001) {
+        float2 shUv = clamp(uv + float2(0.006, 0.010), float2(0.0), float2(1.0));
+        float sh = projAlphaTex.sample(lin, shUv, level(0.0)).r;
+        bg.rgb *= (1.0 - shadowK * sh);
+    }
     float3 outRgb = bg.rgb;
 
     uint2 pg = uint2(min(gid.x >> 1, 959u), min(gid.y >> 1, 539u));
