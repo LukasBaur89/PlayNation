@@ -476,7 +476,7 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     return sd;
 }
 static NSString *PXLayer3DShaderSource(void) {
-    return     "inline float pxL3dSampleMatteChannel(float4 m, uint slot) {\n"
+    return     @"inline float pxL3dSampleMatteChannel(float4 m, uint slot) {\n"
         "    return (slot == 0u) ? m.r : ((slot == 1u) ? m.g : ((slot == 2u) ? m.b : m.a));\n"
         "}\n"
         "\n"
