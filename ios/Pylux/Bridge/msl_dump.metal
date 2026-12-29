@@ -2380,65 +2380,77 @@ kernel void px_l3d_matte(texture2d<uint, access::read> idTex [[texture(0)]],
     matteOut.write(m, gid);
 }
 
-// RGB-/Depth-gefuehrte Kantennachbearbeitung der weichen Matte (3x3 bilateral, kanalweise, erhaelt 0/1-Interior und Instanzgrenzen).
+// RGB-/Depth-gefuehrte Kantennachbearbeitung der weichen Matte.
+// 6735: Early-out fuer 0/1-Interior (nur weiche Kantenpixel), 4-Nachbar-Kreuz, kanalweise.
 kernel void px_l3d_matte_refine(texture2d<float, access::read> raw [[texture(0)]],
                                 texture2d<float, access::sample> src [[texture(1)]],
                                 texture2d<float, access::read> depth [[texture(2)]],
                                 texture2d<float, access::write> outMatte [[texture(3)]],
                                 uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 960u || gid.y >= 540u) return;
+    float4 c0 = raw.read(gid);
+    float cmax = max(max(c0.r, c0.g), max(c0.b, c0.a));
+    float cmin = min(min(c0.r, c0.g), min(c0.b, c0.a));
+    if (cmax <= 0.004 || cmin >= 0.996) { outMatte.write(c0, gid); return; }
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 inv = float2(1.0 / 960.0, 1.0 / 540.0);
     float2 uv = (float2(gid) + 0.5) * inv;
     float3 w3 = float3(0.2126, 0.7152, 0.0722);
-    float4 c0 = raw.read(gid);
     float lc = dot(src.sample(lin, uv, level(0.0)).rgb, w3);
     float dc = clamp(depth.read(gid).r, 0.0, 1.0);
     float s0 = c0.r, s1 = c0.g, s2 = c0.b, s3 = c0.a;
     float w0 = 1.0, w1 = 1.0, w2 = 1.0, w3s = 1.0;
-    for (int dy = -1; dy <= 1; ++dy) {
-        int yy = int(gid.y) + dy; if (yy < 0 || yy >= 540) continue;
-        for (int dx = -1; dx <= 1; ++dx) {
-            if (dx == 0 && dy == 0) continue;
-            int xx = int(gid.x) + dx; if (xx < 0 || xx >= 960) continue;
-            uint2 q = uint2(uint(xx), uint(yy));
-            float4 cn = raw.read(q);
-            float csum = cn.r + cn.g + cn.b + cn.a;
-            float2 uvn = (float2(q) + 0.5) * inv;
-            float ln = dot(src.sample(lin, uvn, level(0.0)).rgb, w3);
-            float dn = clamp(depth.read(q).r, 0.0, 1.0);
-            float dl = ln - lc; float dd = dn - dc;
-            float wl = exp(-(dl * dl) * 900.0);
-            float wd = exp(-(dd * dd) * 1600.0);
-            float sp = (dx == 0 || dy == 0) ? 0.5 : 0.354;
-            float w = sp * wl * wd;
-            if (!(csum > 0.001 && cn.r <= 0.001)) { s0 += cn.r * w; w0 += w; }
-            if (!(csum > 0.001 && cn.g <= 0.001)) { s1 += cn.g * w; w1 += w; }
-            if (!(csum > 0.001 && cn.b <= 0.001)) { s2 += cn.b * w; w2 += w; }
-            if (!(csum > 0.001 && cn.a <= 0.001)) { s3 += cn.a * w; w3s += w; }
-        }
+    for (int k = 0; k < 4; ++k) {
+        int dx = (k == 0) ? -1 : ((k == 1) ? 1 : 0);
+        int dy = (k == 2) ? -1 : ((k == 3) ? 1 : 0);
+        int xx = int(gid.x) + dx; int yy = int(gid.y) + dy;
+        if (xx < 0 || xx >= 960 || yy < 0 || yy >= 540) continue;
+        uint2 q = uint2(uint(xx), uint(yy));
+        float4 cn = raw.read(q);
+        float csum = cn.r + cn.g + cn.b + cn.a;
+        float2 uvn = (float2(q) + 0.5) * inv;
+        float ln = dot(src.sample(lin, uvn, level(0.0)).rgb, w3);
+        float dn = clamp(depth.read(q).r, 0.0, 1.0);
+        float dl = ln - lc; float dd = dn - dc;
+        float w = 0.5 * exp(-(dl * dl) * 900.0) * exp(-(dd * dd) * 1600.0);
+        if (!(csum > 0.001 && cn.r <= 0.001)) { s0 += cn.r * w; w0 += w; }
+        if (!(csum > 0.001 && cn.g <= 0.001)) { s1 += cn.g * w; w1 += w; }
+        if (!(csum > 0.001 && cn.b <= 0.001)) { s2 += cn.b * w; w2 += w; }
+        if (!(csum > 0.001 && cn.a <= 0.001)) { s3 += cn.a * w; w3s += w; }
     }
     float4 outM = float4(s0 / max(w0, 1e-4), s1 / max(w1, 1e-4), s2 / max(w2, 1e-4), s3 / max(w3s, 1e-4));
     outMatte.write(outM, gid);
 }
 
-// Dilatierte Hole-Maske (FG-Bereiche, die im BG entfernt/gefuellt werden muessen).
-kernel void px_l3d_holemask(texture2d<float, access::read> aTex [[texture(0)]],
-                            texture2d<float, access::write> holeOut [[texture(1)]],
-                            constant float4 &p0 [[buffer(0)]],
-                            uint2 gid [[thread_position_in_grid]]) {
+// Dilatierte Hole-Maske: separabel (H 5 Reads + V 5 Reads statt 25).
+kernel void px_l3d_hole_h(texture2d<float, access::read> aTex [[texture(0)]],
+                          texture2d<float, access::write> tmpOut [[texture(1)]],
+                          constant float4 &p0 [[buffer(0)]],
+                          uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 960u || gid.y >= 540u) return;
     int r = int(clamp(p0.x, 0.0, 8.0) + 0.5);
     float hole = 0.0;
-    for (int dy = -r; dy <= r && hole < 0.5; ++dy) {
+    for (int dx = -r; dx <= r; ++dx) {
+        int xx = int(gid.x) + dx;
+        if (xx < 0 || xx >= 960) continue;
+        float a = aTex.read(uint2(uint(xx), gid.y)).r;
+        if (a > 0.02) { hole = 1.0; break; }
+    }
+    tmpOut.write(float4(hole, 0.0, 0.0, 1.0), gid);
+}
+
+kernel void px_l3d_hole_v(texture2d<float, access::read> tmpIn [[texture(0)]],
+                          texture2d<float, access::write> holeOut [[texture(1)]],
+                          constant float4 &p0 [[buffer(0)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    int r = int(clamp(p0.x, 0.0, 8.0) + 0.5);
+    float hole = 0.0;
+    for (int dy = -r; dy <= r; ++dy) {
         int yy = int(gid.y) + dy;
         if (yy < 0 || yy >= 540) continue;
-        for (int dx = -r; dx <= r; ++dx) {
-            int xx = int(gid.x) + dx;
-            if (xx < 0 || xx >= 960) continue;
-            float a = aTex.read(uint2(uint(xx), uint(yy))).r;
-            if (a > 0.02) { hole = 1.0; break; }
-        }
+        float h = tmpIn.read(uint2(gid.x, uint(yy))).r;
+        if (h > 0.5) { hole = 1.0; break; }
     }
     holeOut.write(float4(hole, 0.0, 0.0, 1.0), gid);
 }
@@ -2865,4 +2877,15 @@ kernel void px_l3d_composite(texture2d<float, access::sample> srcOrig [[texture(
         }
     }
     dst.write(float4(outRgb, orig.a), gid);
+}
+
+// Diagnose-Framedump: finaler Composite -> RGBA8 1280x720 (Shared-Textur fuer CPU-JPEG).
+kernel void px_l3d_cap8(texture2d<float, access::sample> src [[texture(0)]],
+                        texture2d<float, access::write> dst [[texture(1)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    uint w = dst.get_width(); uint h = dst.get_height();
+    if (gid.x >= w || gid.y >= h) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
+    dst.write(float4(src.sample(lin, uv, level(0.0)).rgb, 1.0), gid);
 }
