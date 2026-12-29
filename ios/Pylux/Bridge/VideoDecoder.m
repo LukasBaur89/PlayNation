@@ -11892,7 +11892,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         _l3dHaveSourceMask = NO; _l3dMaskGenApplied = 0; _l3dDnReady = NO; _l3dLastMaskSubmitT = 0.0;
                         atomic_store(&g_l3dOn, 0); atomic_store(&g_l3dBackend, 0); atomic_store(&g_l3dPoseValid, 0);
                     }
-                    BOOL o3dWanted = ([dpUD objectForKey:@"px.orbit3d"] ? [dpUD boolForKey:@"px.orbit3d"] : NO) && sw == 1920 && sh == 1080 && _depthRefinedTex && _o3dMeshPSO && _o3dMinHPipe && _o3dMinVPipe && _o3dPrepPipe && _o3dDownPipe && _o3dPpDownPipe && _o3dPpUpPipe && _o3dBgPipe && _o3dVertPipe && _o3dIdxPipe && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _layerHistBuf && _layerStatsBuf && _o3dHaveDn;
+                    BOOL o3dWanted = ([dpUD objectForKey:@"px.orbit3d"] ? [dpUD boolForKey:@"px.orbit3d"] : NO) && sw == 1920 && sh == 1080 && _depthRefinedTex && _o3dMeshPSO && _o3dMinHPipe && _o3dMinVPipe && _o3dPrepPipe && _o3dDownPipe && _o3dPpDownPipe && _o3dPpUpPipe && _o3dBgPipe && _o3dVertPipe && _o3dIdxPipe && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _layerHistBuf && _layerStatsBuf && !_lastCutFlag;
                     static BOOL sO3dWasOn = NO; static double sO3dPhase = 0.0, sO3dLastT = 0.0;
                     if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; atomic_store(&g_o3dOn, 0); }
                     if (o3dWanted) {
@@ -11992,6 +11992,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             _o3dHaveDn = YES;
                             atomic_fetch_add(&g_o3dPrepN, 1);
                         }
+                        if (_o3dHaveDn) {
                         float o3dD0[4] = { o3dFillOn ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_o3dDbgTex atIndex:1]; [enc setTexture:_o3dPyr[0] atIndex:2]; [enc setBytes:o3dD0 length:sizeof(o3dD0) atIndex:0];
@@ -12076,6 +12077,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     }
                                 }];
                             }
+                        }
                         }
                     } else if (l3dEnabled) {
                         if (!sL3dWasOn) {
