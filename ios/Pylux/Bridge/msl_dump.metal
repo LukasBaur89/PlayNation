@@ -1692,7 +1692,9 @@ kernel void px_head3d_prep(texture2d<float, access::sample> depth [[texture(0)]]
     float4 prev = lvl[vid];
     bool havePrev = prev.z > 0.5;
     float alpha = clamp(p1.x, 0.02, 0.75);
-    float dN = (havePrev && reset < 0.5) ? (prev.x * (1.0 - alpha) + dNraw * alpha) : dNraw;
+    float dead = max(p1.y, 0.0);
+    float dN = dNraw;
+    if (havePrev && reset < 0.5) { dN = (fabs(dNraw - prev.x) < dead) ? prev.x : (prev.x * (1.0 - alpha) + dNraw * alpha); }
     lvl[vid] = float4(clamp(dN, 0.0, 1.0), edgeGate, 1.0, 0.0);
 }
 kernel void px_head3d_vertices2(const device float4 *lvl [[buffer(0)]],
