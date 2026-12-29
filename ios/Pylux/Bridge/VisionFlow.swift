@@ -466,12 +466,16 @@ public func PXPiperInH() -> Int32 {
 }
 
 // IQ-072 (6730): Layered 3D Diorama - Vision-Instanzmaske (ohne Kamera/ARKit).
-// Liefert asynchron (latest-wins, busy-drop) eine auf 4 Slots remappte ID-Map + Union-Alpha
-// als OneComponent8-CVPixelBuffer (960x540, IOSurface/Metal-faehig).
-// 6733: unterscheidet Fehler/Nil (letzte gueltige Maske begrenzt behalten) von gueltiger leerer
-// Beobachtung (sofort Original) und nutzt Person-Segmentierung als Fallback, wenn die
-// Foreground-Instanzmaske keine Instanz liefert. Diagnosezaehler via PXFG3DMaskStats.
+// 6738: kombiniert Foreground-Instanzmaske + Person-Instanzmaske (mehrere Objekte/Personen),
+// persistente Slots (Overlap/Naehe-Matching), TTL-Hold gegen Flackern, weiches Alpha bleibt erhalten.
 final class ForegroundMaskBridge {
+    private struct Cand {
+        var src: Int      // 0 = foreground instance, 1 = person instance
+        var rawId: Int
+        var area: Int
+        var cx: Float
+        var cy: Float
+    }
     private let queue = DispatchQueue(label: "px.fgmask", qos: .userInitiated)
     private let stateLock = NSLock()
     private var busy = false
@@ -498,6 +502,16 @@ final class ForegroundMaskBridge {
     private var lastScaledW = 0
     private var lastScaledH = 0
     private var lastScaledFmt: UInt32 = 0
+    // Slot-Tracking (nur auf queue)
+    private let N = 960 * 540
+    private let holdTTL = 2
+    private var updateIdx = 0
+    private var prevId = [UInt8](repeating: 0, count: 960 * 540)
+    private var prevAlpha = [UInt8](repeating: 0, count: 960 * 540)
+    private var slotCx = [Float](repeating: 0, count: 4)
+    private var slotCy = [Float](repeating: 0, count: 4)
+    private var slotArea = [Float](repeating: 0, count: 4)
+    private var slotLastSeen = [Int](repeating: -1000, count: 4)
 
     private func makePB(width: Int, height: Int) -> CVPixelBuffer? {
         let attrs: [String: Any] = [
@@ -551,11 +565,7 @@ final class ForegroundMaskBridge {
                         v = Int(row.assumingMemoryBound(to: UInt8.self)[sx])
                     } else if fmt == kCVPixelFormatType_OneComponent32Float {
                         let f = row.assumingMemoryBound(to: Float.self)[sx]
-                        if isID {
-                            v = Int(f.rounded())
-                        } else {
-                            v = Int((max(0.0, min(1.0, f)) * 255.0).rounded())
-                        }
+                        if isID { v = Int(f.rounded()) } else { v = Int((max(0.0, min(1.0, f)) * 255.0).rounded()) }
                     } else if fmt == kCVPixelFormatType_32BGRA {
                         let p = row.assumingMemoryBound(to: UInt8.self)
                         v = Int(p[sx * 4 + 2])
@@ -570,40 +580,39 @@ final class ForegroundMaskBridge {
         return true
     }
 
-    private func makeSlotOutputs(idRaw: [UInt8], alphaOut: [UInt8], w: Int, h: Int, maxInst: Int) -> (CVPixelBuffer, CVPixelBuffer, Int, [Float])? {
-        var counts: [Int: Int] = [:]
-        for v in idRaw where v != 0 { counts[Int(v), default: 0] += 1 }
-        let minPx = max(1, Int(Double(w * h) * 0.003))
-        let sorted = counts.filter { $0.value >= minPx }.sorted { a, b in
-            if a.value != b.value { return a.value > b.value }
-            return a.key < b.key
+    private func collect(_ raw: [UInt8], src: Int, minPx: Int) -> [Cand] {
+        var cnt = [Int](repeating: 0, count: 256)
+        var sx = [Int](repeating: 0, count: 256)
+        var sy = [Int](repeating: 0, count: 256)
+        raw.withUnsafeBufferPointer { buf in
+            if let p = buf.baseAddress {
+                for y in 0..<540 {
+                    let base = y * 960
+                    for x in 0..<960 {
+                        let v = Int(p[base + x])
+                        if v != 0 { cnt[v] += 1; sx[v] += x; sy[v] += y }
+                    }
+                }
+            }
         }
-        let selected = Array(sorted.prefix(maxInst))
-        if selected.isEmpty { return nil }
-        var remap = [UInt8](repeating: 0, count: 256)
-        for (i, item) in selected.enumerated() where item.key >= 0 && item.key < 256 {
-            remap[item.key] = UInt8(i + 1)
+        var out: [Cand] = []
+        for id in 1..<256 where cnt[id] >= minPx {
+            let c = cnt[id]
+            out.append(Cand(src: src, rawId: id, area: c,
+                            cx: (Float(sx[id]) / Float(c) + 0.5) / 960.0,
+                            cy: (Float(sy[id]) / Float(c) + 0.5) / 540.0))
         }
-        guard let idPB = makePB(width: w, height: h), let alphaPB = makePB(width: w, height: h) else { return nil }
-        var idOut = [UInt8](repeating: 0, count: w * h)
-        for i in 0..<(w * h) { idOut[i] = remap[Int(idRaw[i])] }
-        var alpha = alphaOut
-        for i in 0..<(w * h) where idOut[i] == 0 { alpha[i] = 0 }
-        writePB(idPB, bytes: idOut, w: w, h: h)
-        writePB(alphaPB, bytes: alpha, w: w, h: h)
-        var areas = [Float](repeating: 0, count: 4)
-        for i in 0..<min(4, selected.count) {
-            areas[i] = Float(selected[i].value) / Float(w * h)
-        }
-        return (idPB, alphaPB, selected.count, areas)
+        return out
+    }
+
+    private func resetSlots() {
+        for i in 0..<N { prevId[i] = 0; prevAlpha[i] = 0 }
+        for s in 0..<4 { slotCx[s] = 0; slotCy[s] = 0; slotArea[s] = 0; slotLastSeen[s] = -1000 }
     }
 
     func submit(_ pixelBuffer: CVPixelBuffer, frameNo: Int32, maxInstances: Int) {
         stateLock.lock()
-        if busy {
-            stateLock.unlock()
-            return
-        }
+        if busy { stateLock.unlock(); return }
         busy = true
         gen &+= 1
         let myGen = gen
@@ -614,13 +623,15 @@ final class ForegroundMaskBridge {
         queue.async { [weak self] in
             guard let self else { return }
             let t0 = CACurrentMediaTime()
+            let w = 960, h = 540, n = 960 * 540
+            let minPx = max(1, Int(Double(n) * 0.003))
             var outId: CVPixelBuffer? = nil
             var outAlpha: CVPixelBuffer? = nil
             var count = 0
             var areas = [Float](repeating: 0, count: 4)
             var ok = false
             var publish = false
-            var kind = 0 // 1=foreground instances, 2=person fallback, 3=valid empty, 4=results nil, 5=error
+            var kind = 0 // 1=objects, 2=personInstances, 3=valid empty, 4=results nil, 5=error
             var unique = 0
             var rawFmt: UInt32 = 0
             var rawW = 0
@@ -629,121 +640,159 @@ final class ForegroundMaskBridge {
             var scaledH = 0
             var scaledFmt: UInt32 = 0
             do {
-                let request = VNGenerateForegroundInstanceMaskRequest()
+                let fgReq = VNGenerateForegroundInstanceMaskRequest()
+                let pReq = VNGeneratePersonInstanceMaskRequest()
                 let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
-                try handler.perform([request])
-                if let results = request.results, !results.isEmpty, let res = results.first {
-                    let rawMask = res.instanceMask
-                    rawFmt = CVPixelBufferGetPixelFormatType(rawMask)
-                    rawW = CVPixelBufferGetWidth(rawMask)
-                    rawH = CVPixelBufferGetHeight(rawMask)
-                    let w = 960
-                    let h = 540
-                    var idRaw = [UInt8](repeating: 0, count: w * h)
-                    if self.readNormalized(rawMask, dst: &idRaw, outW: w, outH: h, isID: true) {
-                        var counts: [Int: Int] = [:]
-                        for v in idRaw where v != 0 { counts[Int(v), default: 0] += 1 }
-                        let minPx = max(1, Int(Double(w * h) * 0.003))
-                        let sorted = counts.filter { $0.value >= minPx }.sorted { a, b in
-                            if a.value != b.value { return a.value > b.value }
-                            return a.key < b.key
+                try handler.perform([fgReq, pReq])
+                let fgResults = fgReq.results
+                let pResults = pReq.results
+                if fgResults == nil && pResults == nil {
+                    kind = 4
+                    publish = false
+                } else {
+                    self.updateIdx += 1
+                    var fgRaw = [UInt8](repeating: 0, count: n)
+                    var pRaw = [UInt8](repeating: 0, count: n)
+                    var fgObs: VNInstanceMaskObservation? = nil
+                    var pObs: VNInstanceMaskObservation? = nil
+                    if let rr = fgResults, !rr.isEmpty { fgObs = rr.first }
+                    if let rr = pResults, !rr.isEmpty { pObs = rr.first }
+                    if let o = fgObs {
+                        let m = o.instanceMask
+                        rawFmt = CVPixelBufferGetPixelFormatType(m); rawW = CVPixelBufferGetWidth(m); rawH = CVPixelBufferGetHeight(m)
+                        _ = self.readNormalized(m, dst: &fgRaw, outW: w, outH: h, isID: true)
+                    }
+                    if let o = pObs {
+                        let m = o.instanceMask
+                        if rawFmt == 0 { rawFmt = CVPixelBufferGetPixelFormatType(m); rawW = CVPixelBufferGetWidth(m); rawH = CVPixelBufferGetHeight(m) }
+                        _ = self.readNormalized(m, dst: &pRaw, outW: w, outH: h, isID: true)
+                    }
+                    let fgC = self.collect(fgRaw, src: 0, minPx: minPx)
+                    let pC = self.collect(pRaw, src: 1, minPx: minPx)
+                    // Person-Kandidaten zuerst; Foreground-Kandidaten, die eine Person duplizieren, verwerfen.
+                    var fFiltered: [Cand] = []
+                    for f in fgC {
+                        var dup = false
+                        for p in pC {
+                            let dx = p.cx - f.cx; let dy = p.cy - f.cy
+                            let ratio = Float(f.area) / Float(max(p.area, 1))
+                            if dx * dx + dy * dy < 0.05 * 0.05 && ratio > 0.3 && ratio < 3.3 { dup = true; break }
                         }
-                        let selected = Array(sorted.prefix(maxInst))
-                        if !selected.isEmpty {
-                            var remap = [UInt8](repeating: 0, count: 256)
-                            for (i, item) in selected.enumerated() where item.key >= 0 && item.key < 256 {
-                                remap[item.key] = UInt8(i + 1)
+                        if !dup { fFiltered.append(f) }
+                    }
+                    let all = (pC + fFiltered).sorted { $0.area > $1.area }
+                    let selected = Array(all.prefix(maxInst))
+                    var claimed = [Bool](repeating: false, count: 4)
+                    var fgMap = [UInt8](repeating: 0, count: 256)
+                    var pMap = [UInt8](repeating: 0, count: 256)
+                    var fgSel = IndexSet()
+                    var pSel = IndexSet()
+                    for c in selected {
+                        var best = -1
+                        var bestD = Float(1e9)
+                        for s in 0..<4 where !claimed[s] && self.slotArea[s] > 0.0001 {
+                            let dx = c.cx - self.slotCx[s]; let dy = c.cy - self.slotCy[s]
+                            let d = sqrt(dx * dx + dy * dy)
+                            let ratio = (Float(c.area) / Float(n)) / max(self.slotArea[s], 0.0001)
+                            if d < 0.25 && ratio > 0.3 && ratio < 3.3 && d < bestD { bestD = d; best = s }
+                        }
+                        if best < 0 {
+                            for s in 0..<4 where !claimed[s] {
+                                if best < 0 || self.slotLastSeen[s] < self.slotLastSeen[best] { best = s }
                             }
-                            var idOut = [UInt8](repeating: 0, count: w * h)
-                            for i in 0..<(w * h) { idOut[i] = remap[Int(idRaw[i])] }
-                            var selSet = IndexSet()
-                            for item in selected { selSet.insert(item.key) }
-                            let unionPB = try res.generateScaledMaskForImage(forInstances: selSet, from: handler)
-                            scaledFmt = CVPixelBufferGetPixelFormatType(unionPB)
-                            scaledW = CVPixelBufferGetWidth(unionPB)
-                            scaledH = CVPixelBufferGetHeight(unionPB)
-                            var alphaOut = [UInt8](repeating: 0, count: w * h)
-                            if !self.readNormalized(unionPB, dst: &alphaOut, outW: w, outH: h, isID: false) {
-                                for i in 0..<(w * h) { alphaOut[i] = idOut[i] != 0 ? 255 : 0 }
-                            }
-                            if let idPB = self.makePB(width: w, height: h), let alphaPB = self.makePB(width: w, height: h) {
-                                for i in 0..<(w * h) where idOut[i] == 0 { alphaOut[i] = 0 }
-                                self.writePB(idPB, bytes: idOut, w: w, h: h)
-                                self.writePB(alphaPB, bytes: alphaOut, w: w, h: h)
-                                outId = idPB
-                                outAlpha = alphaPB
-                                count = selected.count
-                                for i in 0..<min(4, selected.count) {
-                                    areas[i] = Float(selected[i].value) / Float(w * h)
-                                }
-                                ok = true
-                                publish = true
-                                kind = 1
-                                unique = selected.count
+                        }
+                        if best >= 0 {
+                            claimed[best] = true
+                            self.slotCx[best] = c.cx; self.slotCy[best] = c.cy
+                            self.slotArea[best] = Float(c.area) / Float(n)
+                            self.slotLastSeen[best] = self.updateIdx
+                            if c.rawId < 256 {
+                                if c.src == 1 { pMap[c.rawId] = UInt8(best + 1); pSel.insert(c.rawId) }
+                                else { fgMap[c.rawId] = UInt8(best + 1); fgSel.insert(c.rawId) }
                             }
                         }
                     }
-                    if !publish {
-                        // Fallback: Person-Segmentierung (zuverlaessiger fuer Personen; eine Instanz).
-                        let preq = VNGeneratePersonSegmentationRequest()
-                        preq.qualityLevel = .balanced
-                        preq.outputPixelFormat = kCVPixelFormatType_OneComponent8
-                        try handler.perform([preq])
-                        if let pobs = preq.results?.first {
-                            let ppb = pobs.pixelBuffer
-                            scaledFmt = CVPixelBufferGetPixelFormatType(ppb)
-                            scaledW = CVPixelBufferGetWidth(ppb)
-                            scaledH = CVPixelBufferGetHeight(ppb)
-                            var alphaOut = [UInt8](repeating: 0, count: w * h)
-                            if self.readNormalized(ppb, dst: &alphaOut, outW: w, outH: h, isID: false) {
-                                var idOut = [UInt8](repeating: 0, count: w * h)
-                                var cnt = 0
-                                for i in 0..<(w * h) {
-                                    if alphaOut[i] >= 128 { idOut[i] = 1; cnt += 1 }
-                                }
-                                let area = Float(cnt) / Float(w * h)
-                                if cnt > 0 && area >= 0.003,
-                                   let idPB = self.makePB(width: w, height: h),
-                                   let alphaPB = self.makePB(width: w, height: h) {
-                                    self.writePB(idPB, bytes: idOut, w: w, h: h)
-                                    self.writePB(alphaPB, bytes: alphaOut, w: w, h: h)
-                                    outId = idPB
-                                    outAlpha = alphaPB
-                                    count = 1
-                                    areas[0] = area
-                                    ok = true
-                                    publish = true
-                                    kind = 2
-                                    unique = 1
-                                }
+                    var alphaFg = [UInt8](repeating: 0, count: n)
+                    var alphaP = [UInt8](repeating: 0, count: n)
+                    if let o = fgObs, !fgSel.isEmpty {
+                        let upb = try o.generateScaledMaskForImage(forInstances: fgSel, from: handler)
+                        scaledFmt = CVPixelBufferGetPixelFormatType(upb); scaledW = CVPixelBufferGetWidth(upb); scaledH = CVPixelBufferGetHeight(upb)
+                        _ = self.readNormalized(upb, dst: &alphaFg, outW: w, outH: h, isID: false)
+                    }
+                    if let o = pObs, !pSel.isEmpty {
+                        let upb = try o.generateScaledMaskForImage(forInstances: pSel, from: handler)
+                        if scaledW == 0 { scaledFmt = CVPixelBufferGetPixelFormatType(upb); scaledW = CVPixelBufferGetWidth(upb); scaledH = CVPixelBufferGetHeight(upb) }
+                        _ = self.readNormalized(upb, dst: &alphaP, outW: w, outH: h, isID: false)
+                    }
+                    var idOut = [UInt8](repeating: 0, count: n)
+                    var alphaOut = [UInt8](repeating: 0, count: n)
+                    var any = false
+                    for i in 0..<n {
+                        let sp = pMap[Int(pRaw[i])]
+                        let sf = fgMap[Int(fgRaw[i])]
+                        let slot = (sp != 0) ? sp : sf
+                        if slot != 0 {
+                            idOut[i] = slot
+                            let ap = (sp != 0) ? alphaP[i] : 0
+                            let af = (sf != 0) ? alphaFg[i] : 0
+                            alphaOut[i] = max(ap, af)
+                            any = true
+                        } else {
+                            alphaOut[i] = max(alphaP[i], alphaFg[i])
+                        }
+                    }
+                    // TTL-Hold: kurzzeitig nicht erkannte Slots bleiben fuer holdTTL Updates stehen (kein Flackern).
+                    var held = [Bool](repeating: false, count: 5)
+                    for s in 0..<4 where !claimed[s] {
+                        let age = self.updateIdx - self.slotLastSeen[s]
+                        if self.slotArea[s] > 0.0001 && age <= self.holdTTL { held[s + 1] = true }
+                        else if age > 8 { self.slotArea[s] = 0; self.slotCx[s] = 0; self.slotCy[s] = 0 }
+                    }
+                    if held[1] || held[2] || held[3] || held[4] {
+                        for i in 0..<n where idOut[i] == 0 {
+                            let pv = Int(self.prevId[i])
+                            if pv >= 1 && pv <= 4 && held[pv] {
+                                idOut[i] = UInt8(pv)
+                                if self.prevAlpha[i] > alphaOut[i] { alphaOut[i] = self.prevAlpha[i] }
                             }
                         }
                     }
+                    any = idOut.contains { $0 != 0 }
+                    if any {
+                        var cnt = [Int](repeating: 0, count: 4)
+                        for v in idOut where v >= 1 && v <= 4 { cnt[Int(v) - 1] += 1 }
+                        var active = 0
+                        for s in 0..<4 {
+                            areas[s] = Float(cnt[s]) / Float(n)
+                            if areas[s] >= 0.003 { active += 1 }
+                        }
+                        if active > 0, let idPB = self.makePB(width: w, height: h), let alphaPB = self.makePB(width: w, height: h) {
+                            self.writePB(idPB, bytes: idOut, w: w, h: h)
+                            self.writePB(alphaPB, bytes: alphaOut, w: w, h: h)
+                            self.prevId = idOut
+                            self.prevAlpha = alphaOut
+                            outId = idPB
+                            outAlpha = alphaPB
+                            count = active
+                            ok = true
+                            publish = true
+                            unique = active
+                            kind = pC.isEmpty ? 1 : 2
+                        }
+                    }
                     if !publish {
-                        // Gueltige Beobachtung, aber keine verwertbare Instanz -> sofort Original.
+                        // Gueltige Beobachtung ohne (aktive) Instanz -> Original.
+                        for i in 0..<n { self.prevId[i] = 0; self.prevAlpha[i] = 0 }
                         ok = true
                         count = 0
-                        outId = nil
-                        outAlpha = nil
                         publish = true
                         kind = 3
                         unique = 0
                     }
-                } else if request.results != nil {
-                    // Gueltige leere Ergebnisliste -> erfolgreich nichts erkannt -> Original.
-                    ok = true
-                    count = 0
-                    publish = true
-                    kind = 3
-                    unique = 0
-                } else {
-                    // results == nil: kein verwertbares Ergebnis -> letzte gueltige Maske begrenzt behalten.
-                    publish = false
-                    kind = 4
                 }
             } catch {
-                publish = false
                 kind = 5
+                publish = false
                 ok = false
             }
             let ms = Float((CACurrentMediaTime() - t0) * 1000.0)
@@ -759,11 +808,7 @@ final class ForegroundMaskBridge {
             default: break
             }
             self.lastUnique = unique
-            if scaledW > 0 {
-                self.lastScaledW = scaledW
-                self.lastScaledH = scaledH
-                self.lastScaledFmt = scaledFmt
-            }
+            if scaledW > 0 { self.lastScaledW = scaledW; self.lastScaledH = scaledH; self.lastScaledFmt = scaledFmt }
             if self.session == mySession && publish {
                 oldId = self.latestId
                 oldAlpha = self.latestAlpha
@@ -800,21 +845,12 @@ final class ForegroundMaskBridge {
         session &+= 1
         let oldId = latestId
         let oldAlpha = latestAlpha
-        latestId = nil
-        latestAlpha = nil
-        latestGen = 0
-        latestFrameNo = 0
-        latestCount = 0
-        latestAreas = [Float](repeating: 0, count: 4)
-        latestMs = 0
-        latestAgeT = 0
-        latestOk = false
-        latestRawFmt = 0
-        latestRawW = 0
-        latestRawH = 0
+        latestId = nil; latestAlpha = nil; latestGen = 0; latestFrameNo = 0; latestCount = 0
+        latestAreas = [Float](repeating: 0, count: 4); latestMs = 0; latestAgeT = 0; latestOk = false
+        latestRawFmt = 0; latestRawW = 0; latestRawH = 0
         stateLock.unlock()
-        _ = oldId
-        _ = oldAlpha
+        _ = oldId; _ = oldAlpha
+        queue.async { [weak self] in self?.resetSlots() }
     }
 
     func snapshotRetain(gen: UnsafeMutablePointer<UInt64>?, frameNo: UnsafeMutablePointer<Int32>?,
@@ -832,18 +868,13 @@ final class ForegroundMaskBridge {
         valid?.pointee = 0
         idOut?.pointee = nil
         alphaOut?.pointee = nil
-        if let a = areas {
-            for i in 0..<4 { a[i] = latestAreas[i] }
-        }
+        if let a = areas { for i in 0..<4 { a[i] = latestAreas[i] } }
         ms?.pointee = latestMs
         ageMs?.pointee = latestAgeT > 0 ? Float(max(0.0, (CACurrentMediaTime() - latestAgeT) * 1000.0)) : 9999.0
         rawFmt?.pointee = latestRawFmt
         rawW?.pointee = latestRawW
         rawH?.pointee = latestRawH
-        if !latestOk || latestGen == 0 {
-            stateLock.unlock()
-            return 0
-        }
+        if !latestOk || latestGen == 0 { stateLock.unlock(); return 0 }
         let age = Int64(currentFrameNo) - Int64(latestFrameNo)
         if maxAgeFrames > 0 && !(age >= 0 && age <= Int64(maxAgeFrames)) {
             count?.pointee = 0
@@ -867,18 +898,10 @@ final class ForegroundMaskBridge {
     func copyStats(_ out: UnsafeMutablePointer<Float>?) {
         guard let out else { return }
         stateLock.lock()
-        out[0] = Float(cntErr)
-        out[1] = Float(cntNil)
-        out[2] = Float(cntEmpty)
-        out[3] = Float(cntObs)
-        out[4] = Float(cntPerson)
-        out[5] = Float(lastUnique)
-        out[6] = Float(lastScaledW)
-        out[7] = Float(lastScaledH)
-        out[8] = Float(lastScaledFmt)
-        out[9] = Float(latestRawW)
-        out[10] = Float(latestRawH)
-        out[11] = Float(latestRawFmt)
+        out[0] = Float(cntErr); out[1] = Float(cntNil); out[2] = Float(cntEmpty)
+        out[3] = Float(cntObs); out[4] = Float(cntPerson); out[5] = Float(lastUnique)
+        out[6] = Float(lastScaledW); out[7] = Float(lastScaledH); out[8] = Float(lastScaledFmt)
+        out[9] = Float(latestRawW); out[10] = Float(latestRawH); out[11] = Float(latestRawFmt)
         stateLock.unlock()
     }
 }

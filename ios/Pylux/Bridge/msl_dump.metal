@@ -2358,9 +2358,9 @@ kernel void px_l3d_matte(texture2d<uint, access::read> idTex [[texture(0)]],
     uint id = idTex.read(gid).r;
     if (id == 0u) {
         uint bestId = 0u; int bestD2 = 999;
-        for (int dy = -2; dy <= 2; ++dy) {
+        for (int dy = -4; dy <= 4; ++dy) {
             int yy = int(gid.y) + dy; if (yy < 0 || yy >= 540) continue;
-            for (int dx = -2; dx <= 2; ++dx) {
+            for (int dx = -4; dx <= 4; ++dx) {
                 if (dx == 0 && dy == 0) continue;
                 int xx = int(gid.x) + dx; if (xx < 0 || xx >= 960) continue;
                 uint nid = idTex.read(uint2(uint(xx), uint(yy))).r;
@@ -2571,6 +2571,7 @@ kernel void px_l3d_inst_final(device atomic_uint *hist [[buffer(0)]],
                               device float *out [[buffer(1)]],
                               constant float4 &p0 [[buffer(2)]],
                               constant float4 &p1 [[buffer(3)]],
+                              constant float4 &p2 [[buffer(4)]],
                               uint tid [[thread_position_in_grid]]) {
     if (tid >= 1u) return;
     float W = max(p0.x, 1.0); float H = max(p0.y, 1.0); float minArea = p0.z;
@@ -2605,6 +2606,18 @@ kernel void px_l3d_inst_final(device atomic_uint *hist [[buffer(0)]],
             float zi = fgBase + fgRange * dnmed;
             float halfW = (mxx >= mnx) ? 0.5 * (mxx - mnx + 1.0) : 0.0;
             float halfH = (mxy >= mny) ? 0.5 * (mxy - mny + 1.0) : 0.0;
+            // 6738: EMA-Glaettung gegen Parameter-Flackern (nur wenn Slot vorher aktiv war).
+            float prevArea = out[base + 3];
+            if (prevArea > 0.000001) {
+                float a = clamp(p2.x, 0.02, 1.0);
+                cx = out[base + 1] * (1.0 - a) + cx * a;
+                cy = out[base + 2] * (1.0 - a) + cy * a;
+                halfW = out[base + 6] * (1.0 - a) + halfW * a;
+                halfH = out[base + 7] * (1.0 - a) + halfH * a;
+                dnmed = out[base + 4] * (1.0 - a) + dnmed * a;
+                zi = fgBase + fgRange * dnmed;
+                area = prevArea * (1.0 - a) + area * a;
+            }
             out[base + 0] = zi; out[base + 1] = cx; out[base + 2] = cy; out[base + 3] = area;
             out[base + 4] = dnmed; out[base + 5] = cnt; out[base + 6] = halfW; out[base + 7] = halfH;
             zlist[zn] = zi; zn += 1;
@@ -2833,7 +2846,7 @@ kernel void px_l3d_composite(texture2d<float, access::sample> srcOrig [[texture(
     // Kontaktschatten: weiche dunkle Silhouette schraeg unter/hinter der Vordergrundkarte.
     float shadowK = clamp(p3.y, 0.0, 0.8);
     if (shadowK > 0.001) {
-        float2 shUv = clamp(uv + float2(0.006, 0.010), float2(0.0), float2(1.0));
+        float2 shUv = clamp(uv - float2(0.006, 0.010), float2(0.0), float2(1.0));
         float sh = projAlphaTex.sample(lin, shUv, level(0.0)).r;
         bg.rgb *= (1.0 - shadowK * sh);
     }
@@ -2888,5 +2901,6 @@ kernel void px_l3d_cap8(texture2d<float, access::sample> src [[texture(0)]],
     if (gid.x >= w || gid.y >= h) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
-    dst.write(float4(src.sample(lin, uv, level(0.0)).rgb, 1.0), gid);
+    float3 lin = clamp(src.sample(lin, uv, level(0.0)).rgb, 0.0, 1.0);
+    dst.write(float4(pow(lin, float3(1.0 / 2.2)), 1.0), gid);
 }

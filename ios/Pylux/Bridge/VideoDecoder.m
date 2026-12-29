@@ -564,9 +564,9 @@ static NSString *PXLayer3DShaderSource(void) {
         "    uint id = idTex.read(gid).r;\n"
         "    if (id == 0u) {\n"
         "        uint bestId = 0u; int bestD2 = 999;\n"
-        "        for (int dy = -2; dy <= 2; ++dy) {\n"
+        "        for (int dy = -4; dy <= 4; ++dy) {\n"
         "            int yy = int(gid.y) + dy; if (yy < 0 || yy >= 540) continue;\n"
-        "            for (int dx = -2; dx <= 2; ++dx) {\n"
+        "            for (int dx = -4; dx <= 4; ++dx) {\n"
         "                if (dx == 0 && dy == 0) continue;\n"
         "                int xx = int(gid.x) + dx; if (xx < 0 || xx >= 960) continue;\n"
         "                uint nid = idTex.read(uint2(uint(xx), uint(yy))).r;\n"
@@ -777,6 +777,7 @@ static NSString *PXLayer3DShaderSource(void) {
         "                              device float *out [[buffer(1)]],\n"
         "                              constant float4 &p0 [[buffer(2)]],\n"
         "                              constant float4 &p1 [[buffer(3)]],\n"
+        "                              constant float4 &p2 [[buffer(4)]],\n"
         "                              uint tid [[thread_position_in_grid]]) {\n"
         "    if (tid >= 1u) return;\n"
         "    float W = max(p0.x, 1.0); float H = max(p0.y, 1.0); float minArea = p0.z;\n"
@@ -811,6 +812,18 @@ static NSString *PXLayer3DShaderSource(void) {
         "            float zi = fgBase + fgRange * dnmed;\n"
         "            float halfW = (mxx >= mnx) ? 0.5 * (mxx - mnx + 1.0) : 0.0;\n"
         "            float halfH = (mxy >= mny) ? 0.5 * (mxy - mny + 1.0) : 0.0;\n"
+        "            // 6738: EMA-Glaettung gegen Parameter-Flackern (nur wenn Slot vorher aktiv war).\n"
+        "            float prevArea = out[base + 3];\n"
+        "            if (prevArea > 0.000001) {\n"
+        "                float a = clamp(p2.x, 0.02, 1.0);\n"
+        "                cx = out[base + 1] * (1.0 - a) + cx * a;\n"
+        "                cy = out[base + 2] * (1.0 - a) + cy * a;\n"
+        "                halfW = out[base + 6] * (1.0 - a) + halfW * a;\n"
+        "                halfH = out[base + 7] * (1.0 - a) + halfH * a;\n"
+        "                dnmed = out[base + 4] * (1.0 - a) + dnmed * a;\n"
+        "                zi = fgBase + fgRange * dnmed;\n"
+        "                area = prevArea * (1.0 - a) + area * a;\n"
+        "            }\n"
         "            out[base + 0] = zi; out[base + 1] = cx; out[base + 2] = cy; out[base + 3] = area;\n"
         "            out[base + 4] = dnmed; out[base + 5] = cnt; out[base + 6] = halfW; out[base + 7] = halfH;\n"
         "            zlist[zn] = zi; zn += 1;\n"
@@ -1039,7 +1052,7 @@ static NSString *PXLayer3DShaderSource(void) {
         "    // Kontaktschatten: weiche dunkle Silhouette schraeg unter/hinter der Vordergrundkarte.\n"
         "    float shadowK = clamp(p3.y, 0.0, 0.8);\n"
         "    if (shadowK > 0.001) {\n"
-        "        float2 shUv = clamp(uv + float2(0.006, 0.010), float2(0.0), float2(1.0));\n"
+        "        float2 shUv = clamp(uv - float2(0.006, 0.010), float2(0.0), float2(1.0));\n"
         "        float sh = projAlphaTex.sample(lin, shUv, level(0.0)).r;\n"
         "        bg.rgb *= (1.0 - shadowK * sh);\n"
         "    }\n"
@@ -1094,7 +1107,8 @@ static NSString *PXLayer3DShaderSource(void) {
         "    if (gid.x >= w || gid.y >= h) return;\n"
         "    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
         "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
-        "    dst.write(float4(src.sample(lin, uv, level(0.0)).rgb, 1.0), gid);\n"
+        "    float3 lin = clamp(src.sample(lin, uv, level(0.0)).rgb, 0.0, 1.0);\n"
+        "    dst.write(float4(pow(lin, float3(1.0 / 2.2)), 1.0), gid);\n"
         "}\n";
 }
 static NSString *PXDepthParallaxShaderSource(void) {
@@ -5211,7 +5225,7 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"head3d.hazeMax"] || [k isEqualToString:@"px.head3d.hazeMax"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.03f; if (f < 0.0f) f = 0.0f; if (f > 0.15f) f = 0.15f; [ud2 setFloat:f forKey:@"px.head3d.hazeMax"];
         } else if ([k isEqualToString:@"head3d.maxMaskAgeFrames"] || [k isEqualToString:@"px.head3d.maxMaskAgeFrames"]) {
-            int iv = (int)[v integerValue]; if (iv < 1) iv = 2; if (iv > 15) iv = 15; [ud2 setInteger:iv forKey:@"px.head3d.maxMaskAgeFrames"];
+            int iv = (int)[v integerValue]; if (iv < 1) iv = 6; if (iv > 15) iv = 15; [ud2 setInteger:iv forKey:@"px.head3d.maxMaskAgeFrames"];
         } else if ([k isEqualToString:@"head3d.shadow"] || [k isEqualToString:@"px.head3d.shadow"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.5f; if (f < 0.0f) f = 0.0f; if (f > 0.8f) f = 0.8f; [ud2 setFloat:f forKey:@"px.head3d.shadow"];
         } else if ([k isEqualToString:@"head3d.bgScale"] || [k isEqualToString:@"px.head3d.bgScale"]) {
@@ -11349,7 +11363,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (l3dMaxInst < 1) l3dMaxInst = 1; if (l3dMaxInst > 4) l3dMaxInst = 4;
                         int l3dMaskHz = [dpUD objectForKey:@"px.head3d.maskHz"] ? (int)[dpUD integerForKey:@"px.head3d.maskHz"] : 30;
                         if (l3dMaskHz < 5) l3dMaskHz = 30; if (l3dMaskHz > 60) l3dMaskHz = 60;
-                        int l3dMaxMaskAge = [dpUD objectForKey:@"px.head3d.maxMaskAgeFrames"] ? (int)[dpUD integerForKey:@"px.head3d.maxMaskAgeFrames"] : 2;
+                        int l3dMaxMaskAge = [dpUD objectForKey:@"px.head3d.maxMaskAgeFrames"] ? (int)[dpUD integerForKey:@"px.head3d.maxMaskAgeFrames"] : 6;
                         if (l3dMaxMaskAge < 1) l3dMaxMaskAge = 2; if (l3dMaxMaskAge > 15) l3dMaxMaskAge = 15;
                         float l3dLocal = [dpUD objectForKey:@"px.head3d.localDepthStrength"] ? [dpUD floatForKey:@"px.head3d.localDepthStrength"] : 0.0f;
                         if (!isfinite(l3dLocal)) l3dLocal = 0.0f; if (l3dLocal < 0.0f) l3dLocal = 0.0f; if (l3dLocal > 0.2f) l3dLocal = 0.2f;
@@ -11539,9 +11553,11 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [enc dispatchThreadgroups:MTLSizeMake(30, 17, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)]; [enc endEncoding];
                                 float l3dIf0[4] = { 960.0f, 540.0f, 0.003f, 4.0f };
                                 float l3dIf1[4] = { l3dFgBase, l3dFgRange, 0.0f, 0.0f };
+                                float l3dIf2[4] = { 0.35f, 0.0f, 0.0f, 0.0f };
                                 enc = [cb computeCommandEncoder];
                                 [enc setBuffer:_l3dInstHistBuf offset:0 atIndex:0]; [enc setBuffer:_l3dInstParamsBuf offset:0 atIndex:1];
                                 [enc setBytes:l3dIf0 length:sizeof(l3dIf0) atIndex:2]; [enc setBytes:l3dIf1 length:sizeof(l3dIf1) atIndex:3];
+                                [enc setBytes:l3dIf2 length:sizeof(l3dIf2) atIndex:4];
                                 [enc setComputePipelineState:_l3dInstFinalPipe];
                                 [enc dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [enc endEncoding];
                             }
