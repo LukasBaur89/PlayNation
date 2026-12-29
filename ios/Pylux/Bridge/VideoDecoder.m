@@ -925,7 +925,7 @@ static NSString *PXLayer3DShaderSource(void) {
         "        float cx = inst[base + 1]; float cy = inst[base + 2];\n"
         "        float halfW = inst[base + 6]; float halfH = inst[base + 7];\n"
         "        float g = pxL3dGain(p0.x, p0.y, D, zi, cx, cy, halfW, halfH, p0.w, p1.x,\n"
-        "                            p1.y, p1.z, p1.w, p2.z);\n"
+        "                            p1.y, p1.z, p1.w, p2.z + 0.5 * p2.w);\n"
         "        float sRaw = 1.0 + p0.w * (D / max(D - zi, 1.0) - 1.0);\n"
         "        sRaw = clamp(sRaw, 1.0, max(p1.x, 1.0));\n"
         "        float si = 1.0 + (sRaw - 1.0) * g;\n"
@@ -1004,6 +1004,7 @@ static NSString *PXLayer3DShaderSource(void) {
         "                             texture2d<float, access::sample> dnTex [[texture(8)]],\n"
         "                             texture2d<float, access::sample> blackTex [[texture(9)]],\n"
         "                             texture2d<float, access::write> dst [[texture(10)]],\n"
+        "                             texture2d<float, access::sample> layerMask [[texture(11)]],\n"
         "                             constant float4 *hudRects [[buffer(0)]],\n"
         "                             constant float4 &hudMask [[buffer(1)]],\n"
         "                             constant float4 &p0 [[buffer(2)]],\n"
@@ -1014,6 +1015,7 @@ static NSString *PXLayer3DShaderSource(void) {
         "                             uint2 gid [[thread_position_in_grid]]) {\n"
         "    if (gid.x >= 1920u || gid.y >= 1080u) return;\n"
         "    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+        "    constexpr sampler nearS(coord::normalized, filter::nearest, address::clamp_to_edge);\n"
         "    float2 uv = (float2(gid) + 0.5) / float2(1920.0, 1080.0);\n"
         "    int hm = int(hudMask.x + 0.5);\n"
         "    for (int hi = 0; hi < 4; ++hi) {\n"
@@ -1026,22 +1028,41 @@ static NSString *PXLayer3DShaderSource(void) {
         "    }\n"
         "    if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(srcOrig.sample(lin, uv, level(0.0)), gid); return; }\n"
         "\n"
-        "    // Starre Hintergrundebene: nur perspektivischer Shift + Overscan-Scale, KEIN Per-Pixel-Tiefenwarp\n"
-        "    // (verhindert Textur-Schwimmen/Drehen im Hintergrund).\n"
+        "    // 6740: Hintergrund = 3 starre Tiefenbaender (fern/mittel/nah), jedes nur mit eigenem Shift.\n"
+        "    // Kein Per-Pixel-Warp innerhalb eines Bandes -> kein Texturschwimmen; Bänder erzeugen Diorama-Tiefe.\n"
         "    float D = max(p0.z, 1.0);\n"
         "    float zbg = p2.z + 0.5 * p2.w;\n"
         "    float2 shiftBg = float2(pxL3dShiftX(p0.x, zbg, D, p1.z), pxL3dShiftY(p0.y, zbg, D, p1.w));\n"
         "    float bgScale = max(p3.z, 1.0);\n"
         "    float2 uvBg = 0.5 + (uv - shiftBg - 0.5) / bgScale;\n"
         "    float2 bgUv = clamp(uvBg, float2(0.0), float2(1.0));\n"
-        "    // CoC nur einmal: bgDof traegt Filter/Hole-Fill bereits; bei dofMaxPx=0 scharfes Original.\n"
         "    float4 bg;\n"
         "    if (p2.x > 0.01) {\n"
         "        bg = bgDofTex.sample(lin, bgUv, level(0.0));\n"
         "    } else {\n"
-        "        float4 mBg = matteTex.sample(lin, bgUv, level(0.0));\n"
-        "        float fgBg = max(max(mBg.r, mBg.g), max(mBg.b, mBg.a));\n"
-        "        bg = (fgBg > 0.02) ? fillTex.sample(lin, bgUv, level(0.0)) : srcOrig.sample(lin, bgUv, level(0.0));\n"
+        "        bool gotBg = false;\n"
+        "        for (int lk = 2; lk >= 0; --lk) {\n"
+        "            float dnk = (float(lk) + 0.5) / 3.0;\n"
+        "            float zk = p2.z + p2.w * dnk;\n"
+        "            float2 shk = float2(pxL3dShiftX(p0.x, zk, D, p1.z), pxL3dShiftY(p0.y, zk, D, p1.w));\n"
+        "            float2 uvk = uv - shk;\n"
+        "            if (uvk.x < 0.0 || uvk.x > 1.0 || uvk.y < 0.0 || uvk.y > 1.0) continue;\n"
+        "            float4 mk = layerMask.sample(nearS, uvk, level(0.0));\n"
+        "            float has = (lk == 0) ? mk.r : ((lk == 1) ? mk.g : mk.b);\n"
+        "            if (has > 0.5) {\n"
+        "                float2 cuv = clamp(uvk, float2(0.0), float2(1.0));\n"
+        "                float4 mm = matteTex.sample(lin, cuv, level(0.0));\n"
+        "                float fgA = max(max(mm.r, mm.g), max(mm.b, mm.a));\n"
+        "                bg = (fgA > 0.02) ? fillTex.sample(lin, cuv, level(0.0)) : srcOrig.sample(lin, cuv, level(0.0));\n"
+        "                gotBg = true;\n"
+        "                break;\n"
+        "            }\n"
+        "        }\n"
+        "        if (!gotBg) {\n"
+        "            float4 mm = matteTex.sample(lin, bgUv, level(0.0));\n"
+        "            float fgA = max(max(mm.r, mm.g), max(mm.b, mm.a));\n"
+        "            bg = (fgA > 0.02) ? fillTex.sample(lin, bgUv, level(0.0)) : srcOrig.sample(lin, bgUv, level(0.0));\n"
+        "        }\n"
         "    }\n"
         "    bg.a = 1.0;\n"
         "    float zf = inst[32];\n"
@@ -1072,7 +1093,7 @@ static NSString *PXLayer3DShaderSource(void) {
         "            float halfW = inst[base + 6];\n"
         "            float halfH = inst[base + 7];\n"
         "            float g = pxL3dGain(p0.x, p0.y, D, zi, cx, cy, halfW, halfH, p0.w, p1.x,\n"
-        "                                p1.y, p1.z, p1.w, p2.z);\n"
+        "                                p1.y, p1.z, p1.w, p2.z + 0.5 * p2.w);\n"
         "            float sRaw = 1.0 + p0.w * (D / max(D - zi, 1.0) - 1.0);\n"
         "            sRaw = clamp(sRaw, 1.0, max(p1.x, 1.0));\n"
         "            float si = 1.0 + (sRaw - 1.0) * g;\n"
@@ -1109,6 +1130,43 @@ static NSString *PXLayer3DShaderSource(void) {
         "    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
         "    float3 col = clamp(src.sample(lin, uv, level(0.0)).rgb, 0.0, 1.0);\n"
         "    dst.write(float4(pow(col, float3(1.0 / 2.2)), 1.0), gid);\n"
+        "}\n"
+        "\n"
+        "// 6740: Hintergrund in 3 Tiefenbaender (RGBA8: R=fern, G=mittel, B=nah) aus dN.\n"
+        "kernel void px_l3d_layers(texture2d<float, access::read> dnTex [[texture(0)]],\n"
+        "                          texture2d<float, access::write> layerOut [[texture(1)]],\n"
+        "                          uint2 gid [[thread_position_in_grid]]) {\n"
+        "    if (gid.x >= 960u || gid.y >= 540u) return;\n"
+        "    float dn = clamp(dnTex.read(gid).r, 0.0, 1.0);\n"
+        "    float4 m = float4(0.0);\n"
+        "    if (dn < 0.3333) m.r = 1.0;\n"
+        "    else if (dn < 0.6667) m.g = 1.0;\n"
+        "    else m.b = 1.0;\n"
+        "    layerOut.write(m, gid);\n"
+        "}\n"
+        "\n"
+        "// 6740: globale Hintergrund-Durchschnittsfarbe aus der groebsten Push-Pull-Stufe (16x16 Grid).\n"
+        "kernel void px_l3d_pp_avg(texture2d<float, access::read> colorIn [[texture(0)]],\n"
+        "                          texture2d<float, access::read> weightIn [[texture(1)]],\n"
+        "                          texture2d<float, access::write> avgOut [[texture(2)]],\n"
+        "                          constant float4 &p0 [[buffer(0)]],\n"
+        "                          uint tid [[thread_position_in_grid]]) {\n"
+        "    if (tid >= 1u) return;\n"
+        "    uint w = uint(max(p0.x, 1.0)); uint h = uint(max(p0.y, 1.0));\n"
+        "    int gn = int(clamp(p0.z, 1.0, 32.0));\n"
+        "    float4 sumC = float4(0.0); float sumW = 0.0;\n"
+        "    for (int gy = 0; gy < gn; ++gy) {\n"
+        "        uint y = uint((float(gy) + 0.5) / float(gn) * float(h));\n"
+        "        if (y >= h) y = h - 1u;\n"
+        "        for (int gx = 0; gx < gn; ++gx) {\n"
+        "            uint x = uint((float(gx) + 0.5) / float(gn) * float(w));\n"
+        "            if (x >= w) x = w - 1u;\n"
+        "            float wgt = weightIn.read(uint2(x, y)).r;\n"
+        "            if (wgt > 0.0) { sumC += colorIn.read(uint2(x, y)) * wgt; sumW += wgt; }\n"
+        "        }\n"
+        "    }\n"
+        "    float4 avg = (sumW > 1e-4) ? (sumC / sumW) : float4(0.35, 0.35, 0.35, 0.0);\n"
+        "    avgOut.write(avg, uint2(0, 0));\n"
         "}\n";
 }
 static NSString *PXDepthParallaxShaderSource(void) {
@@ -5219,7 +5277,7 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"head3d.maxHolePx"] || [k isEqualToString:@"px.head3d.maxHolePx"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 44.0f; if (f < 1.0f) f = 1.0f; if (f > 120.0f) f = 120.0f; [ud2 setFloat:f forKey:@"px.head3d.maxHolePx"];
         } else if ([k isEqualToString:@"head3d.dofMaxPx"] || [k isEqualToString:@"px.head3d.dofMaxPx"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 4.0f; if (f < 0.0f) f = 0.0f; if (f > 8.0f) f = 8.0f; [ud2 setFloat:f forKey:@"px.head3d.dofMaxPx"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.0f; if (f < 0.0f) f = 0.0f; if (f > 8.0f) f = 8.0f; [ud2 setFloat:f forKey:@"px.head3d.dofMaxPx"];
         } else if ([k isEqualToString:@"head3d.bokehRadius"] || [k isEqualToString:@"px.head3d.bokehRadius"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 3.0f; if (f < 0.0f) f = 0.0f; if (f > 5.0f) f = 5.0f; [ud2 setFloat:f forKey:@"px.head3d.bokehRadius"];
         } else if ([k isEqualToString:@"head3d.hazeMax"] || [k isEqualToString:@"px.head3d.hazeMax"]) {
@@ -8497,10 +8555,11 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     // IQ-072 (6730) Layered 3D Diorama (Vision-Instanzen + Layer-Compositor, ohne ARKit/Kamera)
     id<MTLComputePipelineState> _l3dDownPipe, _l3dImportPipe, _l3dMattePipe, _l3dMatteRefinePipe, _l3dHolePipe, _l3dHoleHPipe, _l3dHoleVPipe, _l3dDnPipe, _l3dBgDepthPipe, _l3dCapPipe;
     id<MTLComputePipelineState> _l3dInstClearPipe, _l3dInstAccumPipe, _l3dInstFinalPipe;
-    id<MTLComputePipelineState> _l3dPpSeedPipe, _l3dPpDownPipe, _l3dPpUpPipe, _l3dProjPipe, _l3dBgCurPipe, _l3dBgDofPipe, _l3dCompPipe;
+    id<MTLComputePipelineState> _l3dPpSeedPipe, _l3dPpDownPipe, _l3dPpUpPipe, _l3dPpAvgPipe, _l3dProjPipe, _l3dBgCurPipe, _l3dBgDofPipe, _l3dCompPipe, _l3dLayerMaskPipe;
     id<MTLTexture> _l3dIdTex, _l3dAlphaTex, _l3dMatteRawTex, _l3dMatteTex, _l3dHoleTex, _l3dHoleTmpTex, _l3dDnTex, _l3dBgDepthTex, _l3dProjIdTex, _l3dProjAlphaTex;
-    id<MTLTexture> _l3dBgCurTex, _l3dBgDofTex;
+    id<MTLTexture> _l3dBgCurTex, _l3dBgDofTex, _l3dLayerMaskTex;
     id<MTLTexture> _l3dPyrColor[5], _l3dPyrWeight[5], _l3dPyrFill[5];
+    id<MTLTexture> _l3dPyrBaseTex;
     id<MTLBuffer> _l3dInstHistBuf, _l3dInstParamsBuf;
     BOOL _l3dHaveSourceMask; uint64_t _l3dMaskGenApplied; double _l3dLastMaskSubmitT; int _l3dMaskSubmitsLocal;
     BOOL _l3dDnReady;
@@ -8955,10 +9014,12 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _l3dPpSeedPipe = [self pipeline:dpLib name:@"px_l3d_pp_seed"];
             _l3dPpDownPipe = [self pipeline:dpLib name:@"px_l3d_pp_down"];
             _l3dPpUpPipe = [self pipeline:dpLib name:@"px_l3d_pp_up"];
+            _l3dPpAvgPipe = [self pipeline:dpLib name:@"px_l3d_pp_avg"];
             _l3dProjPipe = [self pipeline:dpLib name:@"px_l3d_project"];
             _l3dBgCurPipe = [self pipeline:dpLib name:@"px_l3d_bg_cur"];
             _l3dBgDofPipe = [self pipeline:dpLib name:@"px_l3d_bg_dof"];
             _l3dCompPipe = [self pipeline:dpLib name:@"px_l3d_composite"];
+            _l3dLayerMaskPipe = [self pipeline:dpLib name:@"px_l3d_layers"];
             _blockStructPipe = [self pipeline:dpLib name:@"px_dp_block_struct"]; // IQ-040
             _fillGuidePipe = [self pipeline:dpLib name:@"px_dp_guide_full"];
             _fillMaskPipe = [self pipeline:dpLib name:@"px_dp_fill_mask"];
@@ -9155,12 +9216,16 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             l3dRGBA8.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; l3dRGBA8.storageMode = MTLStorageModePrivate;
             _l3dMatteRawTex = [_device newTextureWithDescriptor:l3dRGBA8];
             _l3dMatteTex = [_device newTextureWithDescriptor:l3dRGBA8];
+            _l3dLayerMaskTex = [_device newTextureWithDescriptor:l3dRGBA8];
             MTLTextureDescriptor *l3dRGBA16 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:960 height:540 mipmapped:NO];
             l3dRGBA16.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; l3dRGBA16.storageMode = MTLStorageModePrivate;
             _l3dBgCurTex = [_device newTextureWithDescriptor:l3dRGBA16];
             _l3dBgDofTex = [_device newTextureWithDescriptor:l3dRGBA16];
             const int l3dPyW[5] = { 960, 480, 240, 120, 60 };
             const int l3dPyH[5] = { 540, 270, 135, 68, 34 };
+            MTLTextureDescriptor *bavg = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:1 height:1 mipmapped:NO];
+            bavg.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; bavg.storageMode = MTLStorageModePrivate;
+            _l3dPyrBaseTex = [_device newTextureWithDescriptor:bavg];
             for (int li = 0; li < 5; ++li) {
                 MTLTextureDescriptor *pc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:(NSUInteger)l3dPyW[li] height:(NSUInteger)l3dPyH[li] mipmapped:NO];
                 pc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; pc.storageMode = MTLStorageModePrivate;
@@ -11385,8 +11450,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (l3dDilate < 0) l3dDilate = 0; if (l3dDilate > 8) l3dDilate = 8;
                         float l3dMaxHole = [dpUD objectForKey:@"px.head3d.maxHolePx"] ? [dpUD floatForKey:@"px.head3d.maxHolePx"] : 44.0f;
                         if (!isfinite(l3dMaxHole)) l3dMaxHole = 44.0f; if (l3dMaxHole < 1.0f) l3dMaxHole = 1.0f; if (l3dMaxHole > 120.0f) l3dMaxHole = 120.0f;
-                        float l3dDofMax = [dpUD objectForKey:@"px.head3d.dofMaxPx"] ? [dpUD floatForKey:@"px.head3d.dofMaxPx"] : 4.0f;
-                        if (!isfinite(l3dDofMax)) l3dDofMax = 4.0f; if (l3dDofMax < 0.0f) l3dDofMax = 0.0f; if (l3dDofMax > 8.0f) l3dDofMax = 8.0f;
+                        float l3dDofMax = [dpUD objectForKey:@"px.head3d.dofMaxPx"] ? [dpUD floatForKey:@"px.head3d.dofMaxPx"] : 0.0f;
+                        if (!isfinite(l3dDofMax)) l3dDofMax = 0.0f; if (l3dDofMax < 0.0f) l3dDofMax = 0.0f; if (l3dDofMax > 8.0f) l3dDofMax = 8.0f;
                         float l3dBokeh = [dpUD objectForKey:@"px.head3d.bokehRadius"] ? [dpUD floatForKey:@"px.head3d.bokehRadius"] : 3.0f;
                         if (!isfinite(l3dBokeh)) l3dBokeh = 3.0f; if (l3dBokeh < 0.0f) l3dBokeh = 0.0f; if (l3dBokeh > 5.0f) l3dBokeh = 5.0f;
                         float l3dHaze = [dpUD objectForKey:@"px.head3d.hazeMax"] ? [dpUD floatForKey:@"px.head3d.hazeMax"] : 0.03f;
@@ -11398,13 +11463,13 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (!isfinite(l3dBgScale)) l3dBgScale = 1.02f; if (l3dBgScale < 1.0f) l3dBgScale = 1.0f; if (l3dBgScale > 1.15f) l3dBgScale = 1.15f;
                         const float l3dScreenWmm = 262.9f;
                         const float l3dScreenHmm = 147.85f;
-                        const float l3dFgBase = 34.0f, l3dFgRange = 18.0f, l3dBgFar = -16.0f, l3dBgRange = 10.0f;
+                        const float l3dFgBase = 34.0f, l3dFgRange = 18.0f, l3dBgFar = -45.0f, l3dBgRange = 45.0f;
                         BOOL l3dPipesOk = (_l3dDownPipe && _l3dImportPipe && _l3dMattePipe && _l3dMatteRefinePipe && _l3dHoleHPipe && _l3dHoleVPipe && _l3dCapPipe && _l3dDnPipe && _l3dBgDepthPipe &&
                                            _l3dInstClearPipe && _l3dInstAccumPipe && _l3dInstFinalPipe && _l3dPpSeedPipe && _l3dPpDownPipe &&
-                                           _l3dPpUpPipe && _l3dProjPipe && _l3dBgCurPipe && _l3dBgDofPipe && _l3dCompPipe &&
+                                           _l3dPpUpPipe && _l3dPpAvgPipe && _l3dProjPipe && _l3dBgCurPipe && _l3dBgDofPipe && _l3dCompPipe && _l3dLayerMaskPipe &&
                                            _l3dIdTex && _l3dAlphaTex && _l3dMatteRawTex && _l3dMatteTex && _l3dHoleTex && _l3dHoleTmpTex && _l3dDnTex && _l3dBgDepthTex &&
-                                           _l3dProjIdTex && _l3dProjAlphaTex && _l3dBgCurTex && _l3dBgDofTex &&
-                                           _l3dPyrColor[0] && _l3dPyrFill[0] && _l3dPyrWeight[0] && _l3dInstHistBuf && _l3dInstParamsBuf &&
+                                           _l3dProjIdTex && _l3dProjAlphaTex && _l3dBgCurTex && _l3dBgDofTex && _l3dLayerMaskTex &&
+                                           _l3dPyrColor[0] && _l3dPyrFill[0] && _l3dPyrWeight[0] && _l3dPyrBaseTex && _l3dInstHistBuf && _l3dInstParamsBuf &&
                                            _depthRefinedTex && _layerHistClearPipe && _layerHistPipe && _layerStatsPipe && _layerHistBuf && _layerStatsBuf &&
                                            _immOutTex && _ff3dCompPipe && srcOrig);
                         double l3dNow = CACurrentMediaTime();
@@ -11525,6 +11590,11 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [self dispatch:enc pipe:_l3dDnPipe w:960 h:540]; [enc endEncoding];
                                 _l3dDnReady = YES;
                             }
+                            if (l3dNeedDepthPrep || l3dMaskNew) {
+                                enc = [cb computeCommandEncoder];
+                                [enc setTexture:_l3dDnTex atIndex:0]; [enc setTexture:_l3dLayerMaskTex atIndex:1];
+                                [self dispatch:enc pipe:_l3dLayerMaskPipe w:960 h:540]; [enc endEncoding];
+                            }
                             if (l3dMaskNew) {
                                 enc = [cb computeCommandEncoder];
                                 [enc setTexture:_l3dIdTex atIndex:0]; [enc setTexture:_l3dAlphaTex atIndex:1]; [enc setTexture:_l3dMatteRawTex atIndex:2];
@@ -11581,8 +11651,14 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     [enc setBytes:l3dDp0 length:sizeof(l3dDp0) atIndex:0];
                                     [self dispatch:enc pipe:_l3dPpDownPipe w:(NSUInteger)l3dPyW2[li + 1] h:(NSUInteger)l3dPyH2[li + 1]]; [enc endEncoding];
                                 }
-                                for (int li = l3dLevels - 2; li >= 0; --li) {
-                                    id<MTLTexture> l3dUpSrc = (li == l3dLevels - 2) ? _l3dPyrColor[li + 1] : _l3dPyrFill[li + 1];
+                                int l3dLast = l3dLevels - 1;
+                                float l3dAvg0[4] = { (float)l3dPyW2[l3dLast], (float)l3dPyH2[l3dLast], 16.0f, 0.0f };
+                                enc = [cb computeCommandEncoder];
+                                [enc setTexture:_l3dPyrColor[l3dLast] atIndex:0]; [enc setTexture:_l3dPyrWeight[l3dLast] atIndex:1]; [enc setTexture:_l3dPyrBaseTex atIndex:2];
+                                [enc setBytes:l3dAvg0 length:sizeof(l3dAvg0) atIndex:0];
+                                [self dispatch:enc pipe:_l3dPpAvgPipe w:1 h:1]; [enc endEncoding];
+                                for (int li = l3dLast; li >= 0; --li) {
+                                    id<MTLTexture> l3dUpSrc = (li == l3dLast) ? _l3dPyrBaseTex : _l3dPyrFill[li + 1];
                                     float l3dUp0[4] = { (float)l3dPyW2[li], (float)l3dPyH2[li], 0.0f, 0.0f };
                                     enc = [cb computeCommandEncoder];
                                     [enc setTexture:_l3dPyrColor[li] atIndex:0]; [enc setTexture:_l3dPyrWeight[li] atIndex:1];
@@ -11636,6 +11712,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [enc setTexture:_l3dDnTex atIndex:8];
                                 [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:9];
                                 [enc setTexture:_headOutTex atIndex:10];
+                                [enc setTexture:_l3dLayerMaskTex atIndex:11];
                                 [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:0];
                                 [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:1];
                                 [enc setBytes:l3dP0 length:sizeof(l3dP0) atIndex:2];

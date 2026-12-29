@@ -2719,7 +2719,7 @@ kernel void px_l3d_project(texture2d<float, access::sample> matte [[texture(0)]]
         float cx = inst[base + 1]; float cy = inst[base + 2];
         float halfW = inst[base + 6]; float halfH = inst[base + 7];
         float g = pxL3dGain(p0.x, p0.y, D, zi, cx, cy, halfW, halfH, p0.w, p1.x,
-                            p1.y, p1.z, p1.w, p2.z);
+                            p1.y, p1.z, p1.w, p2.z + 0.5 * p2.w);
         float sRaw = 1.0 + p0.w * (D / max(D - zi, 1.0) - 1.0);
         sRaw = clamp(sRaw, 1.0, max(p1.x, 1.0));
         float si = 1.0 + (sRaw - 1.0) * g;
@@ -2798,6 +2798,7 @@ kernel void px_l3d_composite(texture2d<float, access::sample> srcOrig [[texture(
                              texture2d<float, access::sample> dnTex [[texture(8)]],
                              texture2d<float, access::sample> blackTex [[texture(9)]],
                              texture2d<float, access::write> dst [[texture(10)]],
+                             texture2d<float, access::sample> layerMask [[texture(11)]],
                              constant float4 *hudRects [[buffer(0)]],
                              constant float4 &hudMask [[buffer(1)]],
                              constant float4 &p0 [[buffer(2)]],
@@ -2808,6 +2809,7 @@ kernel void px_l3d_composite(texture2d<float, access::sample> srcOrig [[texture(
                              uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 1920u || gid.y >= 1080u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    constexpr sampler nearS(coord::normalized, filter::nearest, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5) / float2(1920.0, 1080.0);
     int hm = int(hudMask.x + 0.5);
     for (int hi = 0; hi < 4; ++hi) {
@@ -2820,22 +2822,41 @@ kernel void px_l3d_composite(texture2d<float, access::sample> srcOrig [[texture(
     }
     if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(srcOrig.sample(lin, uv, level(0.0)), gid); return; }
 
-    // Starre Hintergrundebene: nur perspektivischer Shift + Overscan-Scale, KEIN Per-Pixel-Tiefenwarp
-    // (verhindert Textur-Schwimmen/Drehen im Hintergrund).
+    // 6740: Hintergrund = 3 starre Tiefenbaender (fern/mittel/nah), jedes nur mit eigenem Shift.
+    // Kein Per-Pixel-Warp innerhalb eines Bandes -> kein Texturschwimmen; Bänder erzeugen Diorama-Tiefe.
     float D = max(p0.z, 1.0);
     float zbg = p2.z + 0.5 * p2.w;
     float2 shiftBg = float2(pxL3dShiftX(p0.x, zbg, D, p1.z), pxL3dShiftY(p0.y, zbg, D, p1.w));
     float bgScale = max(p3.z, 1.0);
     float2 uvBg = 0.5 + (uv - shiftBg - 0.5) / bgScale;
     float2 bgUv = clamp(uvBg, float2(0.0), float2(1.0));
-    // CoC nur einmal: bgDof traegt Filter/Hole-Fill bereits; bei dofMaxPx=0 scharfes Original.
     float4 bg;
     if (p2.x > 0.01) {
         bg = bgDofTex.sample(lin, bgUv, level(0.0));
     } else {
-        float4 mBg = matteTex.sample(lin, bgUv, level(0.0));
-        float fgBg = max(max(mBg.r, mBg.g), max(mBg.b, mBg.a));
-        bg = (fgBg > 0.02) ? fillTex.sample(lin, bgUv, level(0.0)) : srcOrig.sample(lin, bgUv, level(0.0));
+        bool gotBg = false;
+        for (int lk = 2; lk >= 0; --lk) {
+            float dnk = (float(lk) + 0.5) / 3.0;
+            float zk = p2.z + p2.w * dnk;
+            float2 shk = float2(pxL3dShiftX(p0.x, zk, D, p1.z), pxL3dShiftY(p0.y, zk, D, p1.w));
+            float2 uvk = uv - shk;
+            if (uvk.x < 0.0 || uvk.x > 1.0 || uvk.y < 0.0 || uvk.y > 1.0) continue;
+            float4 mk = layerMask.sample(nearS, uvk, level(0.0));
+            float has = (lk == 0) ? mk.r : ((lk == 1) ? mk.g : mk.b);
+            if (has > 0.5) {
+                float2 cuv = clamp(uvk, float2(0.0), float2(1.0));
+                float4 mm = matteTex.sample(lin, cuv, level(0.0));
+                float fgA = max(max(mm.r, mm.g), max(mm.b, mm.a));
+                bg = (fgA > 0.02) ? fillTex.sample(lin, cuv, level(0.0)) : srcOrig.sample(lin, cuv, level(0.0));
+                gotBg = true;
+                break;
+            }
+        }
+        if (!gotBg) {
+            float4 mm = matteTex.sample(lin, bgUv, level(0.0));
+            float fgA = max(max(mm.r, mm.g), max(mm.b, mm.a));
+            bg = (fgA > 0.02) ? fillTex.sample(lin, bgUv, level(0.0)) : srcOrig.sample(lin, bgUv, level(0.0));
+        }
     }
     bg.a = 1.0;
     float zf = inst[32];
@@ -2866,7 +2887,7 @@ kernel void px_l3d_composite(texture2d<float, access::sample> srcOrig [[texture(
             float halfW = inst[base + 6];
             float halfH = inst[base + 7];
             float g = pxL3dGain(p0.x, p0.y, D, zi, cx, cy, halfW, halfH, p0.w, p1.x,
-                                p1.y, p1.z, p1.w, p2.z);
+                                p1.y, p1.z, p1.w, p2.z + 0.5 * p2.w);
             float sRaw = 1.0 + p0.w * (D / max(D - zi, 1.0) - 1.0);
             sRaw = clamp(sRaw, 1.0, max(p1.x, 1.0));
             float si = 1.0 + (sRaw - 1.0) * g;
@@ -2903,4 +2924,41 @@ kernel void px_l3d_cap8(texture2d<float, access::sample> src [[texture(0)]],
     float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
     float3 col = clamp(src.sample(lin, uv, level(0.0)).rgb, 0.0, 1.0);
     dst.write(float4(pow(col, float3(1.0 / 2.2)), 1.0), gid);
+}
+
+// 6740: Hintergrund in 3 Tiefenbaender (RGBA8: R=fern, G=mittel, B=nah) aus dN.
+kernel void px_l3d_layers(texture2d<float, access::read> dnTex [[texture(0)]],
+                          texture2d<float, access::write> layerOut [[texture(1)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    float dn = clamp(dnTex.read(gid).r, 0.0, 1.0);
+    float4 m = float4(0.0);
+    if (dn < 0.3333) m.r = 1.0;
+    else if (dn < 0.6667) m.g = 1.0;
+    else m.b = 1.0;
+    layerOut.write(m, gid);
+}
+
+// 6740: globale Hintergrund-Durchschnittsfarbe aus der groebsten Push-Pull-Stufe (16x16 Grid).
+kernel void px_l3d_pp_avg(texture2d<float, access::read> colorIn [[texture(0)]],
+                          texture2d<float, access::read> weightIn [[texture(1)]],
+                          texture2d<float, access::write> avgOut [[texture(2)]],
+                          constant float4 &p0 [[buffer(0)]],
+                          uint tid [[thread_position_in_grid]]) {
+    if (tid >= 1u) return;
+    uint w = uint(max(p0.x, 1.0)); uint h = uint(max(p0.y, 1.0));
+    int gn = int(clamp(p0.z, 1.0, 32.0));
+    float4 sumC = float4(0.0); float sumW = 0.0;
+    for (int gy = 0; gy < gn; ++gy) {
+        uint y = uint((float(gy) + 0.5) / float(gn) * float(h));
+        if (y >= h) y = h - 1u;
+        for (int gx = 0; gx < gn; ++gx) {
+            uint x = uint((float(gx) + 0.5) / float(gn) * float(w));
+            if (x >= w) x = w - 1u;
+            float wgt = weightIn.read(uint2(x, y)).r;
+            if (wgt > 0.0) { sumC += colorIn.read(uint2(x, y)) * wgt; sumW += wgt; }
+        }
+    }
+    float4 avg = (sumW > 1e-4) ? (sumC / sumW) : float4(0.35, 0.35, 0.35, 0.0);
+    avgOut.write(avg, uint2(0, 0));
 }
