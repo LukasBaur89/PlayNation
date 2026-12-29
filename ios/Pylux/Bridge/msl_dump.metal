@@ -3294,7 +3294,95 @@ kernel void px_o3d_dump(texture2d<float, access::sample> src [[texture(0)]],
     float3 o;
     if (mode == 1) { float d = clamp(c.r, 0.0, 1.0); o = float3(d, d, d); }
     else if (mode == 2) { o = clamp(c.rgb, 0.0, 1.0); }
-    else if (mode == 3) { o = clamp(c.rgb / max(c.a, 0.05), 0.0, 1.0); }
-    else { o = clamp(c.rgb, 0.0, 1.0); }
+    else if (mode == 3) { o = pow(clamp(c.rgb / max(c.a, 0.05), 0.0, 1.0), float3(1.0 / 2.2)); }
+    else { o = pow(clamp(c.rgb, 0.0, 1.0), float3(1.0 / 2.2)); }
     dst.write(float4(o, 1.0), gid);
+}
+
+// ===== IQ-081: Statischer Tiefen-Relief-Look (kein Bild-Warp, keine Bewegung) =====
+// px_o3d_gain: 960x540 Gain-Karte aus Tiefe: rgb = Relief-Licht-Gain, a = Schlagschatten
+inline float pxO3DdnAt(texture2d<float, access::read> t, int x, int y) {
+    x = clamp(x, 0, 959); y = clamp(y, 0, 539);
+    return clamp(t.read(uint2(uint(x), uint(y))).b, 0.0, 1.0);
+}
+inline float pxO3DmaskAt(texture2d<float, access::read> t, int x, int y) {
+    x = clamp(x, 0, 959); y = clamp(y, 0, 539);
+    return clamp(t.read(uint2(uint(x), uint(y))).g, 0.0, 1.0);
+}
+kernel void px_o3d_gain(texture2d<float, access::read> dbg [[texture(0)]],
+                        texture2d<float, access::write> gainOut [[texture(1)]],
+                        constant float4 &p0 [[buffer(0)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    int ix = int(gid.x); int iy = int(gid.y);
+    float4 c0 = dbg.read(gid);
+    float dn = clamp(c0.b, 0.0, 1.0);
+    float mHere = clamp(c0.g, 0.0, 1.0);
+    float dL = pxO3DdnAt(dbg, ix - 1, iy); float dR = pxO3DdnAt(dbg, ix + 1, iy);
+    float dU = pxO3DdnAt(dbg, ix, iy - 1); float dD = pxO3DdnAt(dbg, ix, iy + 1);
+    float dL2 = pxO3DdnAt(dbg, ix - 2, iy); float dR2 = pxO3DdnAt(dbg, ix + 2, iy);
+    float dU2 = pxO3DdnAt(dbg, ix, iy - 2); float dD2 = pxO3DdnAt(dbg, ix, iy + 2);
+    float gx = 0.25 * (dR - dL) + 0.125 * (dR2 - dL2);
+    float gy = 0.25 * (dD - dU) + 0.125 * (dD2 - dU2);
+    // Kanten sperren: nahe Tiefenkanten kein Relief (sonst Doppelkanten)
+    float mL = pxO3DmaskAt(dbg, ix - 3, iy); float mR = pxO3DmaskAt(dbg, ix + 3, iy);
+    float mU = pxO3DmaskAt(dbg, ix, iy - 3); float mD = pxO3DmaskAt(dbg, ix, iy + 3);
+    float edgeBlock = clamp(max(max(mL + mR, mU + mD), mHere), 0.0, 1.0);
+    float k = p0.y;
+    float lim = 0.02;
+    gx = clamp(gx, -lim, lim); gy = clamp(gy, -lim, lim);
+    float shade = (gx * 0.55 + gy * 0.60) * k;
+    shade = clamp(shade, -0.6, 0.6);
+    float relief = p0.x * (1.0 - edgeBlock);
+    float gain = clamp(1.0 + relief * shade, 0.70, 1.40);
+    // Schlagschatten (Licht von oben-links -> Schatten unten-rechts):
+    float sh = 0.0;
+    float thr = max(p0.w, 0.05);
+    int ox[4] = { 2, 4, 6, 8 }; int oy[4] = { 3, 5, 8, 10 };
+    for (int oi = 0; oi < 4; ++oi) {
+        int sx = ix - ox[oi]; int sy = iy - oy[oi];
+        if (sx < 0 || sy < 0) continue;
+        float dS = pxO3DdnAt(dbg, sx, sy);
+        float v = smoothstep(thr, thr + 0.18, dS - dn) * (1.0 - 0.18 * float(oi));
+        sh = max(sh, v);
+    }
+    sh *= (1.0 - mHere);
+    float shadowAmt = clamp(sh * p0.z, 0.0, 0.7);
+    gainOut.write(float4(gain, gain, gain, shadowAmt), gid);
+}
+
+// px_o3d_static: Vollbild (1920x1080) ohne Warp: Quelle * Gain, Schatten, Luftperspektive, FG-Pop
+kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
+                          texture2d<float, access::sample> dbg [[texture(1)]],
+                          texture2d<float, access::sample> gainT [[texture(2)]],
+                          texture2d<float, access::write> dst [[texture(3)]],
+                          texture2d<float, access::sample> blackTex [[texture(4)]],
+                          constant float4 &p0 [[buffer(0)]],
+                          constant float4 *hudRects [[buffer(1)]],
+                          constant float4 &hudMask [[buffer(2)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 1920u || gid.y >= 1080u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(1920.0, 1080.0);
+    int hm = int(hudMask.x + 0.5);
+    for (int hi = 0; hi < 4; ++hi) {
+        if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(src.sample(lin, uv, level(0.0)), gid); return; } }
+    }
+    if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(src.sample(lin, uv, level(0.0)), gid); return; }
+    float3 c = src.sample(lin, uv, level(0.0)).rgb;
+    float4 gt = gainT.sample(lin, uv, level(0.0));
+    float4 db = dbg.sample(lin, uv, level(0.0));
+    float dn = clamp(db.b, 0.0, 1.0);
+    float3 rgb = c * clamp(gt.rgb, 0.5, 1.5);
+    rgb *= (1.0 - clamp(p0.z, 0.0, 1.0) * clamp(gt.a, 0.0, 1.0));
+    float hz = clamp(p0.x, 0.0, 0.5) * smoothstep(0.42, 0.06, dn);
+    float Y = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+    float3 farC = float3(Y) * float3(0.93, 0.97, 1.05);
+    rgb = mix(rgb, mix(rgb, farC, 0.55), hz);
+    float fg = smoothstep(0.55, 0.82, dn) * clamp(p0.y, 0.0, 1.0);
+    float Y2 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+    rgb = float3(Y2) + (rgb - float3(Y2)) * (1.0 + 0.35 * fg);
+    rgb = (rgb - 0.5) * (1.0 + 0.25 * fg) + 0.5;
+    rgb = clamp(rgb, 0.0, 1.0);
+    dst.write(float4(rgb, 1.0), gid);
 }
