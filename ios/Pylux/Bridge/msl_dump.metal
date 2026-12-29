@@ -2275,3 +2275,596 @@ kernel void px_dp_oldr_composite(texture2d<float, access::sample> srcOrig [[text
     float2 suv = float2((x1920 + 0.5) / 1920.0, (y1080 + 0.5) / 1080.0);
     outT.write(srcOrig.sample(lin, suv, level(0.0)), gid);
 }
+
+// IQ-072 (6730): Layered 3D Diorama kernels
+inline float pxL3dSampleMatteChannel(float4 m, uint slot) {
+    return (slot == 0u) ? m.r : ((slot == 1u) ? m.g : ((slot == 2u) ? m.b : m.a));
+}
+
+// Perspektivisch genaue uv-Verschiebung: dx_uv = Cx * z/(D-z) / Bildschirmbreite_mm
+inline float pxL3dShiftX(float orbitCx, float z, float D, float screenWmm) {
+    return orbitCx * (z / max(D - z, 1.0)) / screenWmm;
+}
+inline float pxL3dShiftY(float orbitCy, float z, float D, float screenHmm) {
+    return orbitCy * (z / max(D - z, 1.0)) / screenHmm;
+}
+
+// Gemeinsamer Bewegungs-Faktor 0..1 je Instanz:
+// - begrenzt relative FG/BG-Verschiebung inkl. Pop-Scale auf maxHolePx (960x540-Pixel)
+// - reduziert Orbit+Pop-out, wenn die transformierte BBox sonst aus dem Bild ragen wuerde
+inline float pxL3dGain(float orbitCx, float orbitCy, float D, float zi, float cx, float cy,
+                       float halfW, float halfH, float popS, float popMax,
+                       float maxHole, float screenW, float screenH, float bgFar) {
+    float Ds = max(D, 1.0);
+    float s = 1.0 + popS * (Ds / max(Ds - zi, 1.0) - 1.0);
+    s = clamp(s, 1.0, max(popMax, 1.0));
+    float shX = pxL3dShiftX(orbitCx, zi, Ds, screenW) * 960.0;
+    float shY = pxL3dShiftY(orbitCy, zi, Ds, screenH) * 540.0;
+    float bgX = pxL3dShiftX(orbitCx, bgFar, Ds, screenW) * 960.0;
+    float bgY = pxL3dShiftY(orbitCy, bgFar, Ds, screenH) * 540.0;
+    float rel = max(fabs(shX - bgX), fabs(shY - bgY)) + (s - 1.0) * max(halfW, halfH);
+    float g = 1.0;
+    float cap = max(maxHole, 0.5);
+    if (rel > cap) g = cap / max(rel, 1e-4);
+    for (int it = 0; it < 4; ++it) {
+        float se = 1.0 + (s - 1.0) * g;
+        float dx = shX * g; float dy = shY * g;
+        float x0 = cx * 960.0 + dx - se * halfW;
+        float x1 = cx * 960.0 + dx + se * halfW;
+        float y0 = cy * 540.0 + dy - se * halfH;
+        float y1 = cy * 540.0 + dy + se * halfH;
+        if (x0 >= 0.0 && x1 <= 960.0 && y0 >= 0.0 && y1 <= 540.0) break;
+        g *= 0.5;
+    }
+    return clamp(g, 0.0, 1.0);
+}
+
+// srcOrig RGBA16F 1920x1080 -> CVPixelBuffer BGRA8 960x540 (SDR, gamma 1/2.2) fuer Vision.
+kernel void px_l3d_downsample(texture2d<float, access::sample> src [[texture(0)]],
+                              texture2d<float, access::write> dst [[texture(1)]],
+                              uint2 gid [[thread_position_in_grid]]) {
+    uint w = dst.get_width(); uint h = dst.get_height();
+    if (gid.x >= w || gid.y >= h) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
+    float3 c = clamp(src.sample(s, uv, level(0.0)).rgb, 0.0, 1.0);
+    float3 g = pow(c, float3(1.0 / 2.2));
+    dst.write(float4(g, 1.0), gid);
+}
+
+// Vision-Ausgaben (R8Unorm-Views auf OneComponent8) -> R8Uint ID 0..4 + R8Unorm Union-Alpha.
+kernel void px_l3d_import(texture2d<float, access::read> idIn [[texture(0)]],
+                          texture2d<float, access::read> aIn [[texture(1)]],
+                          texture2d<uint, access::write> idOut [[texture(2)]],
+                          texture2d<float, access::write> aOut [[texture(3)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    float idf = idIn.read(gid).r * 255.0;
+    uint id = uint(clamp(round(idf), 0.0, 4.0));
+    float a = clamp(aIn.read(gid).r, 0.0, 1.0);
+    idOut.write(uint4(id, 0u, 0u, 1u), gid);
+    aOut.write(float4(a, 0.0, 0.0, 1.0), gid);
+}
+
+// Union-Alpha + ID -> vier getrennte Alpha-Kanaele (RGBA8Unorm).
+// ID-Zuordnung per Nearest-ID (Randpixel mit ID=0 erben die naechste gueltige Instanz-ID).
+kernel void px_l3d_matte(texture2d<uint, access::read> idTex [[texture(0)]],
+                         texture2d<float, access::read> aTex [[texture(1)]],
+                         texture2d<float, access::write> matteOut [[texture(2)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    float a = clamp(aTex.read(gid).r, 0.0, 1.0);
+    if (a <= 0.001) { matteOut.write(float4(0.0), gid); return; }
+    uint id = idTex.read(gid).r;
+    if (id == 0u) {
+        uint bestId = 0u; int bestD2 = 999;
+        for (int dy = -2; dy <= 2; ++dy) {
+            int yy = int(gid.y) + dy; if (yy < 0 || yy >= 540) continue;
+            for (int dx = -2; dx <= 2; ++dx) {
+                if (dx == 0 && dy == 0) continue;
+                int xx = int(gid.x) + dx; if (xx < 0 || xx >= 960) continue;
+                uint nid = idTex.read(uint2(uint(xx), uint(yy))).r;
+                if (nid >= 1u && nid <= 4u) {
+                    int d2 = dx * dx + dy * dy;
+                    if (d2 < bestD2 || (d2 == bestD2 && nid < bestId)) { bestD2 = d2; bestId = nid; }
+                }
+            }
+        }
+        id = bestId;
+    }
+    float4 m = float4(0.0);
+    if (id == 1u) m.r = a;
+    else if (id == 2u) m.g = a;
+    else if (id == 3u) m.b = a;
+    else if (id == 4u) m.a = a;
+    matteOut.write(m, gid);
+}
+
+// RGB-/Depth-gefuehrte Kantennachbearbeitung der weichen Matte (3x3 bilateral, kanalweise, erhaelt 0/1-Interior und Instanzgrenzen).
+kernel void px_l3d_matte_refine(texture2d<float, access::read> raw [[texture(0)]],
+                                texture2d<float, access::sample> src [[texture(1)]],
+                                texture2d<float, access::read> depth [[texture(2)]],
+                                texture2d<float, access::write> outMatte [[texture(3)]],
+                                uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 inv = float2(1.0 / 960.0, 1.0 / 540.0);
+    float2 uv = (float2(gid) + 0.5) * inv;
+    float3 w3 = float3(0.2126, 0.7152, 0.0722);
+    float4 c0 = raw.read(gid);
+    float lc = dot(src.sample(lin, uv, level(0.0)).rgb, w3);
+    float dc = clamp(depth.read(gid).r, 0.0, 1.0);
+    float s0 = c0.r, s1 = c0.g, s2 = c0.b, s3 = c0.a;
+    float w0 = 1.0, w1 = 1.0, w2 = 1.0, w3s = 1.0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        int yy = int(gid.y) + dy; if (yy < 0 || yy >= 540) continue;
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            int xx = int(gid.x) + dx; if (xx < 0 || xx >= 960) continue;
+            uint2 q = uint2(uint(xx), uint(yy));
+            float4 cn = raw.read(q);
+            float csum = cn.r + cn.g + cn.b + cn.a;
+            float2 uvn = (float2(q) + 0.5) * inv;
+            float ln = dot(src.sample(lin, uvn, level(0.0)).rgb, w3);
+            float dn = clamp(depth.read(q).r, 0.0, 1.0);
+            float dl = ln - lc; float dd = dn - dc;
+            float wl = exp(-(dl * dl) * 900.0);
+            float wd = exp(-(dd * dd) * 1600.0);
+            float sp = (dx == 0 || dy == 0) ? 0.5 : 0.354;
+            float w = sp * wl * wd;
+            if (!(csum > 0.001 && cn.r <= 0.001)) { s0 += cn.r * w; w0 += w; }
+            if (!(csum > 0.001 && cn.g <= 0.001)) { s1 += cn.g * w; w1 += w; }
+            if (!(csum > 0.001 && cn.b <= 0.001)) { s2 += cn.b * w; w2 += w; }
+            if (!(csum > 0.001 && cn.a <= 0.001)) { s3 += cn.a * w; w3s += w; }
+        }
+    }
+    float4 outM = float4(s0 / max(w0, 1e-4), s1 / max(w1, 1e-4), s2 / max(w2, 1e-4), s3 / max(w3s, 1e-4));
+    outMatte.write(outM, gid);
+}
+
+// Dilatierte Hole-Maske (FG-Bereiche, die im BG entfernt/gefuellt werden muessen).
+kernel void px_l3d_holemask(texture2d<float, access::read> aTex [[texture(0)]],
+                            texture2d<float, access::write> holeOut [[texture(1)]],
+                            constant float4 &p0 [[buffer(0)]],
+                            uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    int r = int(clamp(p0.x, 0.0, 8.0) + 0.5);
+    float hole = 0.0;
+    for (int dy = -r; dy <= r && hole < 0.5; ++dy) {
+        int yy = int(gid.y) + dy;
+        if (yy < 0 || yy >= 540) continue;
+        for (int dx = -r; dx <= r; ++dx) {
+            int xx = int(gid.x) + dx;
+            if (xx < 0 || xx >= 960) continue;
+            float a = aTex.read(uint2(uint(xx), uint(yy))).r;
+            if (a > 0.02) { hole = 1.0; break; }
+        }
+    }
+    holeOut.write(float4(hole, 0.0, 0.0, 1.0), gid);
+}
+
+// Normalisierte Tiefe dN = clamp((d - q10) / (q90 - q10), 0, 1); 0=weit, 1=nah.
+kernel void px_l3d_make_dn(texture2d<float, access::read> depthRef [[texture(0)]],
+                           device float *st [[buffer(0)]],
+                           texture2d<float, access::write> dnOut [[texture(1)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    float d = depthRef.read(gid).r;
+    if (!isfinite(d)) d = 0.0;
+    float lo = st[14]; float hi = st[15];
+    if (!(hi > lo + 0.02)) { lo = st[8]; hi = st[9]; }
+    if (!(hi > lo + 0.02)) { lo = 0.0; hi = 1.0; }
+    float dn = clamp((d - lo) / (hi - lo), 0.0, 1.0);
+    dnOut.write(float4(dn, 0.0, 0.0, 1.0), gid);
+}
+
+// BG-Tiefe z_bg in mm = bgFarZ + bgRange * dN_bg ( lokal gemittelt, Hole-Pixel ignoriert ).
+// Innerhalb der Hole-Maske wird stattdessen der gefuellte dN aus fillTex.a (Push-Pull) verwendet.
+kernel void px_l3d_bg_depth(texture2d<float, access::read> dnTex [[texture(0)]],
+                            texture2d<float, access::read> holeTex [[texture(1)]],
+                            texture2d<float, access::write> zOut [[texture(2)]],
+                            constant float4 &p0 [[buffer(0)]],
+                            uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    bool centerHole = holeTex.read(gid).r > 0.5;
+    int rad = centerHole ? 2 : 1;
+    float sum = 0.0; float cnt = 0.0;
+    for (int dy = -rad; dy <= rad; ++dy) {
+        int yy = int(gid.y) + dy;
+        if (yy < 0 || yy >= 540) continue;
+        for (int dx = -rad; dx <= rad; ++dx) {
+            int xx = int(gid.x) + dx;
+            if (xx < 0 || xx >= 960) continue;
+            uint2 q = uint2(uint(xx), uint(yy));
+            if (holeTex.read(q).r > 0.5) continue;
+            sum += dnTex.read(q).r; cnt += 1.0;
+        }
+    }
+    float dn = (cnt > 0.5) ? (sum / cnt) : 0.0;
+    float z = p0.z + p0.w * dn;
+    zOut.write(float4(z, 0.0, 0.0, 1.0), gid);
+}
+
+kernel void px_l3d_inst_clear(device atomic_uint *hist [[buffer(0)]],
+                              uint tid [[thread_position_in_grid]]) {
+    if (tid < 92u) {
+        uint v = (tid >= 76u && tid < 84u) ? 0xFFFFFFFFu : 0u;
+        atomic_store_explicit(&hist[tid], v, memory_order_relaxed);
+    }
+}
+
+// Histogramm (16 Bins) + Summen + BBox je Instanz-Slot (0..3), threadgroup-reduziert.
+kernel void px_l3d_inst_accum(texture2d<uint, access::read> idTex [[texture(0)]],
+                              texture2d<float, access::read> dnTex [[texture(1)]],
+                              device atomic_uint *hist [[buffer(0)]],
+                              uint2 gid [[thread_position_in_grid]],
+                              uint tid [[thread_index_in_threadgroup]]) {
+    threadgroup atomic_uint lh[64];
+    threadgroup atomic_uint lc[4];
+    threadgroup atomic_uint lx[4];
+    threadgroup atomic_uint ly[4];
+    threadgroup atomic_uint lmnx[4];
+    threadgroup atomic_uint lmny[4];
+    threadgroup atomic_uint lmxx[4];
+    threadgroup atomic_uint lmxy[4];
+    if (tid < 64u) atomic_store_explicit(&lh[tid], 0u, memory_order_relaxed);
+    if (tid < 4u) {
+        atomic_store_explicit(&lc[tid], 0u, memory_order_relaxed);
+        atomic_store_explicit(&lx[tid], 0u, memory_order_relaxed);
+        atomic_store_explicit(&ly[tid], 0u, memory_order_relaxed);
+        atomic_store_explicit(&lmnx[tid], 0xFFFFFFFFu, memory_order_relaxed);
+        atomic_store_explicit(&lmny[tid], 0xFFFFFFFFu, memory_order_relaxed);
+        atomic_store_explicit(&lmxx[tid], 0u, memory_order_relaxed);
+        atomic_store_explicit(&lmxy[tid], 0u, memory_order_relaxed);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (gid.x < 960u && gid.y < 540u) {
+        uint id = idTex.read(gid).r;
+        if (id >= 1u && id <= 4u) {
+            float dn = clamp(dnTex.read(gid).r, 0.0, 1.0);
+            uint bin = min(uint(dn * 16.0), 15u);
+            uint slot = id - 1u;
+            atomic_fetch_add_explicit(&lh[slot * 16u + bin], 1u, memory_order_relaxed);
+            atomic_fetch_add_explicit(&lc[slot], 1u, memory_order_relaxed);
+            atomic_fetch_add_explicit(&lx[slot], gid.x, memory_order_relaxed);
+            atomic_fetch_add_explicit(&ly[slot], gid.y, memory_order_relaxed);
+            atomic_fetch_min_explicit(&lmnx[slot], gid.x, memory_order_relaxed);
+            atomic_fetch_min_explicit(&lmny[slot], gid.y, memory_order_relaxed);
+            atomic_fetch_max_explicit(&lmxx[slot], gid.x, memory_order_relaxed);
+            atomic_fetch_max_explicit(&lmxy[slot], gid.y, memory_order_relaxed);
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid < 64u) {
+        uint v = atomic_load_explicit(&lh[tid], memory_order_relaxed);
+        if (v > 0u) atomic_fetch_add_explicit(&hist[tid], v, memory_order_relaxed);
+    }
+    if (tid < 4u) {
+        uint vc = atomic_load_explicit(&lc[tid], memory_order_relaxed);
+        if (vc > 0u) {
+            atomic_fetch_add_explicit(&hist[64u + tid], vc, memory_order_relaxed);
+            atomic_fetch_add_explicit(&hist[68u + tid], atomic_load_explicit(&lx[tid], memory_order_relaxed), memory_order_relaxed);
+            atomic_fetch_add_explicit(&hist[72u + tid], atomic_load_explicit(&ly[tid], memory_order_relaxed), memory_order_relaxed);
+            atomic_fetch_min_explicit(&hist[76u + tid], atomic_load_explicit(&lmnx[tid], memory_order_relaxed), memory_order_relaxed);
+            atomic_fetch_min_explicit(&hist[80u + tid], atomic_load_explicit(&lmny[tid], memory_order_relaxed), memory_order_relaxed);
+            atomic_fetch_max_explicit(&hist[84u + tid], atomic_load_explicit(&lmxx[tid], memory_order_relaxed), memory_order_relaxed);
+            atomic_fetch_max_explicit(&hist[88u + tid], atomic_load_explicit(&lmxy[tid], memory_order_relaxed), memory_order_relaxed);
+        }
+    }
+}
+
+// out[slot*8 + {z_i, cx, cy, areaFrac, dNmed, count, halfWpx960, halfHpx960}], out[32]=zFokus, out[33]=aktive Instanzen.
+kernel void px_l3d_inst_final(device atomic_uint *hist [[buffer(0)]],
+                              device float *out [[buffer(1)]],
+                              constant float4 &p0 [[buffer(2)]],
+                              constant float4 &p1 [[buffer(3)]],
+                              uint tid [[thread_position_in_grid]]) {
+    if (tid >= 1u) return;
+    float W = max(p0.x, 1.0); float H = max(p0.y, 1.0); float minArea = p0.z;
+    float fgBase = p1.x; float fgRange = p1.y;
+    float zlist[4];
+    int zn = 0;
+    for (int s = 0; s < 4; ++s) {
+        float cnt = float(atomic_load_explicit(&hist[64 + s], memory_order_relaxed));
+        float area = cnt / max(W * H, 1.0);
+        float dnmed = 0.0;
+        if (cnt >= 1.0) {
+            float target = 0.5 * (cnt - 1.0);
+            float cum = 0.0;
+            for (int b = 0; b < 16; ++b) {
+                float hb = float(atomic_load_explicit(&hist[s * 16 + b], memory_order_relaxed));
+                if (hb <= 0.0) continue;
+                if (cum + hb > target) { float al = (target - cum) / hb; dnmed = (float(b) + clamp(al, 0.0, 1.0)) / 16.0; break; }
+                cum += hb;
+            }
+        }
+        int base = s * 8;
+        if (cnt >= 1.0 && area >= minArea) {
+            float sx = float(atomic_load_explicit(&hist[68 + s], memory_order_relaxed));
+            float sy = float(atomic_load_explicit(&hist[72 + s], memory_order_relaxed));
+            float cx = clamp((sx / cnt + 0.5) / W, 0.0, 1.0);
+            float cy = clamp((sy / cnt + 0.5) / H, 0.0, 1.0);
+            float zi = fgBase + fgRange * dnmed;
+            float mnx = float(atomic_load_explicit(&hist[76 + s], memory_order_relaxed));
+            float mny = float(atomic_load_explicit(&hist[80 + s], memory_order_relaxed));
+            float mxx = float(atomic_load_explicit(&hist[84 + s], memory_order_relaxed));
+            float mxy = float(atomic_load_explicit(&hist[88 + s], memory_order_relaxed));
+            float halfW = (mxx >= mnx) ? 0.5 * (mxx - mnx + 1.0) : 0.0;
+            float halfH = (mxy >= mny) ? 0.5 * (mxy - mny + 1.0) : 0.0;
+            out[base + 0] = zi; out[base + 1] = cx; out[base + 2] = cy; out[base + 3] = area;
+            out[base + 4] = dnmed; out[base + 5] = cnt; out[base + 6] = halfW; out[base + 7] = halfH;
+            zlist[zn] = zi; zn += 1;
+        } else {
+            for (int k = 0; k < 8; ++k) out[base + k] = 0.0;
+        }
+    }
+    for (int a = 0; a < zn; ++a) {
+        for (int b = a + 1; b < zn; ++b) {
+            if (zlist[b] < zlist[a]) { float t = zlist[a]; zlist[a] = zlist[b]; zlist[b] = t; }
+        }
+    }
+    float zf = 0.0;
+    if (zn > 0) zf = (zn % 2 == 1) ? zlist[zn / 2] : 0.5 * (zlist[zn / 2 - 1] + zlist[zn / 2]);
+    out[32] = zf; out[33] = float(zn); out[34] = 0.0; out[35] = 0.0;
+}
+
+// Single-Frame Push-Pull-Inpainting: Seed (L0), Down (Lk -> Lk+1), Up/Combine (Lk+1 -> Lk).
+// RGB + dN (in Alpha) werden gemeinsam propagiert -> bgDepthFill fuer Hole-Bereiche.
+kernel void px_l3d_pp_seed(texture2d<float, access::sample> src [[texture(0)]],
+                           texture2d<float, access::read> holeTex [[texture(1)]],
+                           texture2d<float, access::read> dnTex [[texture(2)]],
+                           texture2d<float, access::write> colorOut [[texture(3)]],
+                           texture2d<float, access::write> weightOut [[texture(4)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);
+    float hole = holeTex.read(gid).r;
+    float w = (hole > 0.5) ? 0.0 : 1.0;
+    float4 c = float4(0.0);
+    if (w > 0.5) {
+        float3 rgb = src.sample(lin, uv, level(0.0)).rgb;
+        float dn = clamp(dnTex.read(gid).r, 0.0, 1.0);
+        c = float4(rgb, dn);
+    }
+    colorOut.write(c, gid);
+    weightOut.write(float4(w, 0.0, 0.0, 1.0), gid);
+}
+
+kernel void px_l3d_pp_down(texture2d<float, access::read> colorIn [[texture(0)]],
+                           texture2d<float, access::read> weightIn [[texture(1)]],
+                           texture2d<float, access::write> colorOut [[texture(2)]],
+                           texture2d<float, access::write> weightOut [[texture(3)]],
+                           constant float4 &p0 [[buffer(0)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    uint sw = uint(max(p0.x, 1.0)); uint sh = uint(max(p0.y, 1.0));
+    uint dw = uint(max(p0.z, 1.0)); uint dh = uint(max(p0.w, 1.0));
+    if (gid.x >= dw || gid.y >= dh) return;
+    float4 sumC = float4(0.0); float sumW = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        uint sx = min(gid.x * 2u + uint(k & 1), sw - 1u);
+        uint sy = min(gid.y * 2u + uint(k >> 1), sh - 1u);
+        float w = weightIn.read(uint2(sx, sy)).r;
+        float4 c = colorIn.read(uint2(sx, sy));
+        sumC += c * w; sumW += w;
+    }
+    float4 oc = (sumW > 1e-5) ? (sumC / sumW) : float4(0.0);
+    float ow = sumW * 0.25;
+    colorOut.write(oc, gid);
+    weightOut.write(float4(ow, 0.0, 0.0, 1.0), gid);
+}
+
+kernel void px_l3d_pp_up(texture2d<float, access::read> curColor [[texture(0)]],
+                         texture2d<float, access::read> curWeight [[texture(1)]],
+                         texture2d<float, access::sample> upFill [[texture(2)]],
+                         texture2d<float, access::write> fillOut [[texture(3)]],
+                         constant float4 &p0 [[buffer(0)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+    uint dw = uint(max(p0.x, 1.0)); uint dh = uint(max(p0.y, 1.0));
+    if (gid.x >= dw || gid.y >= dh) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(float(dw), float(dh));
+    float4 up = upFill.sample(lin, uv, level(0.0));
+    float4 cur = curColor.read(gid);
+    float w = clamp(curWeight.read(gid).r, 0.0, 1.0);
+    fillOut.write(mix(up, cur, w), gid);
+}
+
+// Projizierte Instanz-ID/Alpha-Karte 960x540. Naehere Instanz (groesseres z) gewinnt.
+kernel void px_l3d_project(texture2d<float, access::sample> matte [[texture(0)]],
+                           texture2d<uint, access::write> idOut [[texture(1)]],
+                           texture2d<float, access::write> alphaOut [[texture(2)]],
+                           device float *inst [[buffer(0)]],
+                           constant float4 &p0 [[buffer(1)]],
+                           constant float4 &p1 [[buffer(2)]],
+                           constant float4 &p2 [[buffer(3)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);
+    uint bestId = 0u; float bestA = 0.0; float bestZ = -1e9;
+    float D = max(p0.z, 1.0);
+    for (uint s = 0u; s < 4u; ++s) {
+        int base = int(s) * 8;
+        float area = inst[base + 3];
+        if (!(area > 1e-6)) continue;
+        float zi = inst[base + 0];
+        float cx = inst[base + 1]; float cy = inst[base + 2];
+        float halfW = inst[base + 6]; float halfH = inst[base + 7];
+        float g = pxL3dGain(p0.x, p0.y, D, zi, cx, cy, halfW, halfH, p0.w, p1.x,
+                            p1.y, p1.z, p1.w, p2.z);
+        float sRaw = 1.0 + p0.w * (D / max(D - zi, 1.0) - 1.0);
+        sRaw = clamp(sRaw, 1.0, max(p1.x, 1.0));
+        float si = 1.0 + (sRaw - 1.0) * g;
+        float2 shiftI = float2(pxL3dShiftX(p0.x, zi, D, p1.z), pxL3dShiftY(p0.y, zi, D, p1.w)) * g;
+        float2 ctr = float2(cx, cy);
+        float2 uvS = ctr + (uv - shiftI - ctr) / max(si, 1e-3);
+        if (uvS.x < 0.0 || uvS.x > 1.0 || uvS.y < 0.0 || uvS.y > 1.0) continue;
+        float4 m = matte.sample(lin, uvS, level(0.0));
+        float a = pxL3dSampleMatteChannel(m, s);
+        if (a > 0.02 && zi > bestZ) { bestZ = zi; bestId = s + 1u; bestA = a; }
+    }
+    idOut.write(uint4(bestId, 0u, 0u, 1u), gid);
+    alphaOut.write(float4(bestA, 0.0, 0.0, 1.0), gid);
+}
+
+// Aktueller BG an 960x540: srcOrig ausserhalb FG-Matte, Fill auf FG-Bereichen (weiche Matte statt dilatierter Hole-Ring).
+kernel void px_l3d_bg_cur(texture2d<float, access::sample> src [[texture(0)]],
+                          texture2d<float, access::sample> matteTex [[texture(1)]],
+                          texture2d<float, access::sample> fillTex [[texture(2)]],
+                          texture2d<float, access::write> outTex [[texture(3)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);
+    float4 m = matteTex.sample(lin, uv, level(0.0));
+    float fgA = max(max(m.r, m.g), max(m.b, m.a));
+    float4 c = (fgA > 0.02) ? fillTex.sample(lin, uv, level(0.0)) : src.sample(lin, uv, level(0.0));
+    c.a = 1.0;
+    outTex.write(c, gid);
+}
+
+// 9-Tap-Apertur-DOF nur fuer Hintergrund (960x540); keine FG-Farben, keine Doppelmischung.
+kernel void px_l3d_bg_dof(texture2d<float, access::sample> bgCur [[texture(0)]],
+                          texture2d<float, access::read> bgDepth [[texture(1)]],
+                          texture2d<float, access::write> dofOut [[texture(2)]],
+                          texture2d<float, access::sample> matteTex [[texture(3)]],
+                          texture2d<float, access::sample> fillTex [[texture(4)]],
+                          device float *inst [[buffer(0)]],
+                          constant float4 &p0 [[buffer(1)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);
+    float4 c0 = bgCur.sample(lin, uv, level(0.0));
+    float zf = inst[32];
+    float zbg = bgDepth.read(gid).r;
+    float4 m = matteTex.sample(lin, uv, level(0.0));
+    float fgA = max(max(m.r, m.g), max(m.b, m.a));
+    if (fgA > 0.02) {
+        float dn = fillTex.sample(lin, uv, level(0.0)).a;
+        zbg = p0.z + p0.w * dn;
+    }
+    float cocFull = clamp((zf - zbg - 10.0) * 0.045, 0.0, max(p0.x, 0.0));
+    float rHalf = min(cocFull * 0.5, max(p0.y, 0.0));
+    if (rHalf < 0.05 || zf <= 0.0) { dofOut.write(c0, gid); return; }
+    float2 px = float2(1.0 / 960.0, 1.0 / 540.0);
+    float4 sum = c0 * 0.2;
+    for (int i = 0; i < 8; ++i) {
+        float ang = float(i) * 0.78539816339 + 0.3926990817;
+        float2 off = float2(cos(ang), sin(ang)) * rHalf * px;
+        sum += bgCur.sample(lin, uv + off, level(0.0)) * 0.1;
+    }
+    dofOut.write(sum, gid);
+}
+
+// Finaler 1920x1080-Compositor: BG-Warp + BG-DOF/Haze, FG-Layer(uhr) scharf, HUD/Black-Guard.
+kernel void px_l3d_composite(texture2d<float, access::sample> srcOrig [[texture(0)]],
+                             texture2d<float, access::sample> bgDepth [[texture(1)]],
+                             texture2d<float, access::sample> holeTex [[texture(2)]],
+                             texture2d<float, access::sample> fillTex [[texture(3)]],
+                             texture2d<float, access::sample> matteTex [[texture(4)]],
+                             texture2d<float, access::sample> bgDofTex [[texture(5)]],
+                             texture2d<uint, access::read> projIdTex [[texture(6)]],
+                             texture2d<float, access::sample> projAlphaTex [[texture(7)]],
+                             texture2d<float, access::sample> dnTex [[texture(8)]],
+                             texture2d<float, access::sample> blackTex [[texture(9)]],
+                             texture2d<float, access::write> dst [[texture(10)]],
+                             constant float4 *hudRects [[buffer(0)]],
+                             constant float4 &hudMask [[buffer(1)]],
+                             constant float4 &p0 [[buffer(2)]],
+                             constant float4 &p1 [[buffer(3)]],
+                             constant float4 &p2 [[buffer(4)]],
+                             constant float4 &p3 [[buffer(5)]],
+                             device float *inst [[buffer(6)]],
+                             uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 1920u || gid.y >= 1080u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(1920.0, 1080.0);
+    float4 orig = srcOrig.sample(lin, uv, level(0.0));
+    int hm = int(hudMask.x + 0.5);
+    for (int hi = 0; hi < 4; ++hi) {
+        if (((hm >> hi) & 1) != 0) {
+            float4 r = hudRects[hi];
+            if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) {
+                dst.write(orig, gid); return;
+            }
+        }
+    }
+    if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(orig, gid); return; }
+
+    // BG invers projizieren (2 Fixpunkt-Iterationen); Hole-Tiefe aus gefuelltem dN (fillTex.a).
+    float D = max(p0.z, 1.0);
+    float zbg = p2.z;
+    float2 uvBg = uv;
+    for (int it = 0; it < 2; ++it) {
+        float2 cUv = clamp(uvBg, float2(0.0), float2(1.0));
+        float4 mC = matteTex.sample(lin, cUv, level(0.0));
+        float fgC = max(max(mC.r, mC.g), max(mC.b, mC.a));
+        if (fgC > 0.02) {
+            float dnF = fillTex.sample(lin, cUv, level(0.0)).a;
+            zbg = p2.z + p2.w * dnF;
+        } else {
+            zbg = bgDepth.sample(lin, cUv, level(0.0)).r;
+        }
+        float2 shiftBg = float2(pxL3dShiftX(p0.x, zbg, D, p1.z), pxL3dShiftY(p0.y, zbg, D, p1.w));
+        uvBg = uv - shiftBg;
+    }
+    float2 bgUv = clamp(uvBg, float2(0.0), float2(1.0));
+    // CoC nur einmal: bgDof traegt Filter/Hole-Fill bereits; bei dofMaxPx=0 scharfes Original.
+    float4 bg;
+    if (p2.x > 0.01) {
+        bg = bgDofTex.sample(lin, bgUv, level(0.0));
+    } else {
+        float4 mBg = matteTex.sample(lin, bgUv, level(0.0));
+        float fgBg = max(max(mBg.r, mBg.g), max(mBg.b, mBg.a));
+        bg = (fgBg > 0.02) ? fillTex.sample(lin, bgUv, level(0.0)) : srcOrig.sample(lin, bgUv, level(0.0));
+    }
+    bg.a = 1.0;
+    float zf = inst[32];
+    float haze = clamp(max(p2.y, 0.0) * smoothstep(20.0, 65.0, zf - zbg), 0.0, 0.1);
+    float luma = dot(bg.rgb, float3(0.2126, 0.7152, 0.0722));
+    float3 atm = float3(luma * 0.92 + 0.04);
+    bg.rgb = mix(bg.rgb, atm, haze);
+    float3 outRgb = bg.rgb;
+
+    uint2 pg = uint2(min(gid.x >> 1, 959u), min(gid.y >> 1, 539u));
+    uint pid = projIdTex.read(pg).r;
+    if (pid >= 1u && pid <= 4u) {
+        uint slot = pid - 1u;
+        int base = int(slot) * 8;
+        float area = inst[base + 3];
+        if (area > 1e-6) {
+            float zi = inst[base + 0];
+            float cx = inst[base + 1];
+            float cy = inst[base + 2];
+            float dnmed = inst[base + 4];
+            float halfW = inst[base + 6];
+            float halfH = inst[base + 7];
+            float g = pxL3dGain(p0.x, p0.y, D, zi, cx, cy, halfW, halfH, p0.w, p1.x,
+                                p1.y, p1.z, p1.w, p2.z);
+            float sRaw = 1.0 + p0.w * (D / max(D - zi, 1.0) - 1.0);
+            sRaw = clamp(sRaw, 1.0, max(p1.x, 1.0));
+            float si = 1.0 + (sRaw - 1.0) * g;
+            float2 shiftI = float2(pxL3dShiftX(p0.x, zi, D, p1.z), pxL3dShiftY(p0.y, zi, D, p1.w)) * g;
+            float2 ctr = float2(cx, cy);
+            float2 uvS = ctr + (uv - shiftI - ctr) / max(si, 1e-3);
+            if (uvS.x >= 0.0 && uvS.x <= 1.0 && uvS.y >= 0.0 && uvS.y <= 1.0) {
+                float4 m = matteTex.sample(lin, uvS, level(0.0));
+                float a = clamp(pxL3dSampleMatteChannel(m, slot), 0.0, 1.0);
+                float2 uvC = uvS;
+                if (p3.x > 0.0) {
+                    float dn = dnTex.sample(lin, uvS, level(0.0)).r;
+                    float rel = clamp((dn - dnmed) * 40.0, -40.0, 40.0);
+                    float zp = zi + p3.x * rel;
+                    float2 shiftP = float2(pxL3dShiftX(p0.x, zp, D, p1.z), pxL3dShiftY(p0.y, zp, D, p1.w)) * g;
+                    uvC = ctr + (uv - shiftP - ctr) / max(si, 1e-3);
+                    if (uvC.x < 0.0 || uvC.x > 1.0 || uvC.y < 0.0 || uvC.y > 1.0) uvC = uvS;
+                }
+                float4 fg = srcOrig.sample(lin, clamp(uvC, float2(0.0), float2(1.0)), level(0.0));
+                outRgb = mix(bg.rgb, fg.rgb, a);
+            }
+        }
+    }
+    dst.write(float4(outRgb, orig.a), gid);
+}

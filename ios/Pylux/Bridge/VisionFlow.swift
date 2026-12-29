@@ -3,6 +3,7 @@ import Vision
 import CoreVideo
 import CoreImage
 import CoreML
+import QuartzCore
 import Accelerate // 6403: vImage-Konvertierungen
 
 // 6396: Apple Vision Dense Optical Flow (iOS 18+).
@@ -462,4 +463,322 @@ public func PXPiperInH() -> Int32 {
         stateLock.lock(); defer { stateLock.unlock() }
         return chosenFormat
     }
+}
+
+// IQ-072 (6730): Layered 3D Diorama - Vision-Instanzmaske (ohne Kamera/ARKit).
+// Liefert asynchron (latest-wins, busy-drop) eine auf 4 Slots remappte ID-Map + Union-Alpha
+// als OneComponent8-CVPixelBuffer (960x540, IOSurface/Metal-faehig).
+final class ForegroundMaskBridge {
+    private let queue = DispatchQueue(label: "px.fgmask", qos: .userInitiated)
+    private let stateLock = NSLock()
+    private var busy = false
+    private var gen: UInt64 = 0
+    private var session: UInt64 = 0
+    private var latestId: CVPixelBuffer? = nil
+    private var latestAlpha: CVPixelBuffer? = nil
+    private var latestGen: UInt64 = 0
+    private var latestFrameNo: Int32 = 0
+    private var latestCount: Int32 = 0
+    private var latestAreas = [Float](repeating: 0, count: 4)
+    private var latestMs: Float = 0
+    private var latestAgeT: Double = 0
+    private var latestOk = false
+    private var latestRawFmt: UInt32 = 0
+    private var latestRawW: Int32 = 0
+    private var latestRawH: Int32 = 0
+
+    private func makePB(width: Int, height: Int) -> CVPixelBuffer? {
+        let attrs: [String: Any] = [
+            kCVPixelBufferMetalCompatibilityKey as String: true,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any],
+        ]
+        var pb: CVPixelBuffer?
+        let st = CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_OneComponent8, attrs as CFDictionary, &pb)
+        return (st == kCVReturnSuccess) ? pb : nil
+    }
+
+    private func writePB(_ pb: CVPixelBuffer, bytes: [UInt8], w: Int, h: Int) {
+        CVPixelBufferLockBaseAddress(pb, [])
+        if let base = CVPixelBufferGetBaseAddress(pb) {
+            let bpr = CVPixelBufferGetBytesPerRow(pb)
+            bytes.withUnsafeBytes { raw in
+                if let src = raw.baseAddress {
+                    for y in 0..<h {
+                        memcpy(base.advanced(by: y * bpr), src.advanced(by: y * w), w)
+                    }
+                }
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(pb, [])
+    }
+
+    private func readNormalized(_ pb: CVPixelBuffer, dst: inout [UInt8], outW: Int, outH: Int, isID: Bool) -> Bool {
+        let fmt = CVPixelBufferGetPixelFormatType(pb)
+        let supported = (fmt == kCVPixelFormatType_OneComponent8) ||
+                        (fmt == kCVPixelFormatType_OneComponent32Float) ||
+                        (fmt == kCVPixelFormatType_32BGRA) ||
+                        (fmt == kCVPixelFormatType_32ARGB)
+        if !supported { return false }
+        let w = CVPixelBufferGetWidth(pb)
+        let h = CVPixelBufferGetHeight(pb)
+        if w <= 0 || h <= 0 { return false }
+        CVPixelBufferLockBaseAddress(pb, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pb) else { return false }
+        let bpr = CVPixelBufferGetBytesPerRow(pb)
+        dst.withUnsafeMutableBufferPointer { out in
+            guard let outBase = out.baseAddress else { return }
+            for y in 0..<outH {
+                let sy = min(h - 1, y * h / outH)
+                let row = base.advanced(by: sy * bpr)
+                let outRow = outBase.advanced(by: y * outW)
+                for x in 0..<outW {
+                    let sx = min(w - 1, x * w / outW)
+                    var v = 0
+                    if fmt == kCVPixelFormatType_OneComponent8 {
+                        v = Int(row.assumingMemoryBound(to: UInt8.self)[sx])
+                    } else if fmt == kCVPixelFormatType_OneComponent32Float {
+                        let f = row.assumingMemoryBound(to: Float.self)[sx]
+                        if isID {
+                            v = Int(f.rounded())
+                        } else {
+                            v = Int((max(0.0, min(1.0, f)) * 255.0).rounded())
+                        }
+                    } else if fmt == kCVPixelFormatType_32BGRA {
+                        let p = row.assumingMemoryBound(to: UInt8.self)
+                        v = Int(p[sx * 4 + 2])
+                    } else if fmt == kCVPixelFormatType_32ARGB {
+                        let p = row.assumingMemoryBound(to: UInt8.self)
+                        v = Int(p[sx * 4 + 1])
+                    }
+                    outRow[x] = UInt8(max(0, min(255, v)))
+                }
+            }
+        }
+        return true
+    }
+
+    func submit(_ pixelBuffer: CVPixelBuffer, frameNo: Int32, maxInstances: Int) {
+        stateLock.lock()
+        if busy {
+            stateLock.unlock()
+            return
+        }
+        busy = true
+        gen &+= 1
+        let myGen = gen
+        let mySession = session
+        let maxInst = max(1, min(4, maxInstances))
+        stateLock.unlock()
+
+        queue.async { [weak self] in
+            guard let self else { return }
+            let t0 = CACurrentMediaTime()
+            var outId: CVPixelBuffer? = nil
+            var outAlpha: CVPixelBuffer? = nil
+            var count = 0
+            var areas = [Float](repeating: 0, count: 4)
+            var ok = false
+            var rawFmt: UInt32 = 0
+            var rawW = 0
+            var rawH = 0
+            do {
+                let request = VNGenerateForegroundInstanceMaskRequest()
+                let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
+                try handler.perform([request])
+                if let res = request.results?.first {
+                    let rawMask = res.instanceMask
+                    rawFmt = CVPixelBufferGetPixelFormatType(rawMask)
+                    rawW = CVPixelBufferGetWidth(rawMask)
+                    rawH = CVPixelBufferGetHeight(rawMask)
+                    let w = 960
+                    let h = 540
+                    var idRaw = [UInt8](repeating: 0, count: w * h)
+                    if self.readNormalized(rawMask, dst: &idRaw, outW: w, outH: h, isID: true) {
+                        var counts: [Int: Int] = [:]
+                        for v in idRaw where v != 0 { counts[Int(v), default: 0] += 1 }
+                        let minPx = max(1, Int(Double(w * h) * 0.003))
+                        let sorted = counts.filter { $0.value >= minPx }.sorted { a, b in
+                            if a.value != b.value { return a.value > b.value }
+                            return a.key < b.key
+                        }
+                        let selected = Array(sorted.prefix(maxInst))
+                        if selected.isEmpty {
+                            ok = true
+                            count = 0
+                        } else {
+                            var remap = [UInt8](repeating: 0, count: 256)
+                            for (i, item) in selected.enumerated() where item.key >= 0 && item.key < 256 {
+                                remap[item.key] = UInt8(i + 1)
+                            }
+                            if let idPB = self.makePB(width: w, height: h),
+                               let alphaPB = self.makePB(width: w, height: h) {
+                                var idOut = [UInt8](repeating: 0, count: w * h)
+                                for i in 0..<(w * h) { idOut[i] = remap[Int(idRaw[i])] }
+                                self.writePB(idPB, bytes: idOut, w: w, h: h)
+                                var alphaOut = [UInt8](repeating: 0, count: w * h)
+                                var selSet = IndexSet()
+                                for item in selected { selSet.insert(item.key) }
+                                let unionPB = try res.generateScaledMaskForImage(forInstances: selSet, from: pixelBuffer)
+                                if !self.readNormalized(unionPB, dst: &alphaOut, outW: w, outH: h, isID: false) {
+                                    for i in 0..<(w * h) { alphaOut[i] = idOut[i] != 0 ? 255 : 0 }
+                                }
+                                for i in 0..<(w * h) where idOut[i] == 0 { alphaOut[i] = 0 }
+                                self.writePB(alphaPB, bytes: alphaOut, w: w, h: h)
+                                count = selected.count
+                                for i in 0..<min(4, selected.count) {
+                                    areas[i] = Float(selected[i].value) / Float(w * h)
+                                }
+                                outId = idPB
+                                outAlpha = alphaPB
+                                ok = true
+                            }
+                        }
+                    }
+                } else {
+                    ok = true // gueltige Antwort: aktuell keine Vordergrundinstanz
+                    count = 0
+                }
+            } catch {
+                ok = false
+                count = 0
+                outId = nil
+                outAlpha = nil
+            }
+            let ms = Float((CACurrentMediaTime() - t0) * 1000.0)
+            var oldId: CVPixelBuffer? = nil
+            var oldAlpha: CVPixelBuffer? = nil
+            self.stateLock.lock()
+            if self.session == mySession {
+                oldId = self.latestId
+                oldAlpha = self.latestAlpha
+                self.latestId = outId
+                self.latestAlpha = outAlpha
+                self.latestGen = myGen
+                self.latestFrameNo = frameNo
+                self.latestCount = Int32(count)
+                self.latestAreas = areas
+                self.latestMs = ms
+                self.latestAgeT = CACurrentMediaTime()
+                self.latestOk = ok
+                self.latestRawFmt = rawFmt
+                self.latestRawW = Int32(rawW)
+                self.latestRawH = Int32(rawH)
+            } else {
+                oldId = outId
+                oldAlpha = outAlpha
+            }
+            self.busy = false
+            self.stateLock.unlock()
+            _ = oldId
+            _ = oldAlpha
+        }
+    }
+
+    func isBusy() -> Bool {
+        stateLock.lock(); defer { stateLock.unlock() }
+        return busy
+    }
+
+    func invalidate() {
+        stateLock.lock()
+        session &+= 1
+        let oldId = latestId
+        let oldAlpha = latestAlpha
+        latestId = nil
+        latestAlpha = nil
+        latestGen = 0
+        latestFrameNo = 0
+        latestCount = 0
+        latestAreas = [Float](repeating: 0, count: 4)
+        latestMs = 0
+        latestAgeT = 0
+        latestOk = false
+        latestRawFmt = 0
+        latestRawW = 0
+        latestRawH = 0
+        stateLock.unlock()
+        _ = oldId
+        _ = oldAlpha
+    }
+
+    func snapshotRetain(gen: UnsafeMutablePointer<UInt64>?, frameNo: UnsafeMutablePointer<Int32>?,
+                        valid: UnsafeMutablePointer<Int32>?, count: UnsafeMutablePointer<Int32>?,
+                        areas: UnsafeMutablePointer<Float>?, ms: UnsafeMutablePointer<Float>?,
+                        ageMs: UnsafeMutablePointer<Float>?, rawFmt: UnsafeMutablePointer<UInt32>?,
+                        rawW: UnsafeMutablePointer<Int32>?, rawH: UnsafeMutablePointer<Int32>?,
+                        idOut: UnsafeMutablePointer<UnsafeMutableRawPointer?>?,
+                        alphaOut: UnsafeMutablePointer<UnsafeMutableRawPointer?>?,
+                        currentFrameNo: Int32, maxAgeFrames: Int32) -> Int32 {
+        stateLock.lock()
+        gen?.pointee = latestGen
+        frameNo?.pointee = latestFrameNo
+        count?.pointee = latestCount
+        valid?.pointee = 0
+        idOut?.pointee = nil
+        alphaOut?.pointee = nil
+        if let a = areas {
+            for i in 0..<4 { a[i] = latestAreas[i] }
+        }
+        ms?.pointee = latestMs
+        ageMs?.pointee = latestAgeT > 0 ? Float(max(0.0, (CACurrentMediaTime() - latestAgeT) * 1000.0)) : 9999.0
+        rawFmt?.pointee = latestRawFmt
+        rawW?.pointee = latestRawW
+        rawH?.pointee = latestRawH
+        if !latestOk || latestGen == 0 {
+            stateLock.unlock()
+            return 0
+        }
+        let age = Int64(currentFrameNo) - Int64(latestFrameNo)
+        if maxAgeFrames > 0 && !(age >= 0 && age <= Int64(maxAgeFrames)) {
+            count?.pointee = 0
+            stateLock.unlock()
+            return 0
+        }
+        if latestCount > 0 {
+            guard let id = latestId, let a = latestAlpha, let idOut, let alphaOut else {
+                count?.pointee = 0
+                stateLock.unlock()
+                return 0
+            }
+            idOut.pointee = Unmanaged.passRetained(id).toOpaque()
+            alphaOut.pointee = Unmanaged.passRetained(a).toOpaque()
+        }
+        valid?.pointee = 1
+        stateLock.unlock()
+        return 1
+    }
+}
+
+private let sharedFG3DMask = ForegroundMaskBridge()
+
+@_cdecl("PXFG3DMaskSubmit")
+public func PXFG3DMaskSubmit(_ pb: CVPixelBuffer?, _ frameNo: Int32, _ maxInstances: Int32) {
+    guard let pb else { return }
+    sharedFG3DMask.submit(pb, frameNo: frameNo, maxInstances: Int(maxInstances))
+}
+
+@_cdecl("PXFG3DMaskBusy")
+public func PXFG3DMaskBusy() -> Int32 {
+    return sharedFG3DMask.isBusy() ? 1 : 0
+}
+
+@_cdecl("PXFG3DMaskInvalidate")
+public func PXFG3DMaskInvalidate() {
+    sharedFG3DMask.invalidate()
+}
+
+@_cdecl("PXFG3DMaskSnapshotRetain")
+public func PXFG3DMaskSnapshotRetain(_ gen: UnsafeMutablePointer<UInt64>?, _ frameNo: UnsafeMutablePointer<Int32>?,
+                                    _ valid: UnsafeMutablePointer<Int32>?, _ count: UnsafeMutablePointer<Int32>?,
+                                    _ areas: UnsafeMutablePointer<Float>?, _ ms: UnsafeMutablePointer<Float>?,
+                                    _ ageMs: UnsafeMutablePointer<Float>?, _ rawFmt: UnsafeMutablePointer<UInt32>?,
+                                    _ rawW: UnsafeMutablePointer<Int32>?, _ rawH: UnsafeMutablePointer<Int32>?,
+                                    _ idOut: UnsafeMutablePointer<UnsafeMutableRawPointer?>?,
+                                    _ alphaOut: UnsafeMutablePointer<UnsafeMutableRawPointer?>?,
+                                    _ currentFrameNo: Int32, _ maxAgeFrames: Int32) -> Int32 {
+    return sharedFG3DMask.snapshotRetain(gen: gen, frameNo: frameNo, valid: valid, count: count,
+                                         areas: areas, ms: ms, ageMs: ageMs, rawFmt: rawFmt,
+                                         rawW: rawW, rawH: rawH, idOut: idOut, alphaOut: alphaOut,
+                                         currentFrameNo: currentFrameNo, maxAgeFrames: maxAgeFrames)
 }
