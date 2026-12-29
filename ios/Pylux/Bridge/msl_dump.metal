@@ -2596,13 +2596,13 @@ kernel void px_l3d_inst_final(device atomic_uint *hist [[buffer(0)]],
         if (cnt >= 1.0 && area >= minArea) {
             float sx = float(atomic_load_explicit(&hist[68 + s], memory_order_relaxed));
             float sy = float(atomic_load_explicit(&hist[72 + s], memory_order_relaxed));
-            float cx = clamp((sx / cnt + 0.5) / W, 0.0, 1.0);
-            float cy = clamp((sy / cnt + 0.5) / H, 0.0, 1.0);
-            float zi = fgBase + fgRange * dnmed;
             float mnx = float(atomic_load_explicit(&hist[76 + s], memory_order_relaxed));
             float mny = float(atomic_load_explicit(&hist[80 + s], memory_order_relaxed));
             float mxx = float(atomic_load_explicit(&hist[84 + s], memory_order_relaxed));
             float mxy = float(atomic_load_explicit(&hist[88 + s], memory_order_relaxed));
+            float cx = (mxx >= mnx) ? clamp((0.5 * (mnx + mxx) + 0.5) / W, 0.0, 1.0) : clamp((sx / cnt + 0.5) / W, 0.0, 1.0);
+            float cy = (mxy >= mny) ? clamp((0.5 * (mny + mxy) + 0.5) / H, 0.0, 1.0) : clamp((sy / cnt + 0.5) / H, 0.0, 1.0);
+            float zi = fgBase + fgRange * dnmed;
             float halfW = (mxx >= mnx) ? 0.5 * (mxx - mnx + 1.0) : 0.0;
             float halfH = (mxy >= mny) ? 0.5 * (mxy - mny + 1.0) : 0.0;
             out[base + 0] = zi; out[base + 1] = cx; out[base + 2] = cy; out[base + 3] = area;
@@ -2714,6 +2714,7 @@ kernel void px_l3d_project(texture2d<float, access::sample> matte [[texture(0)]]
         float2 ctr = float2(cx, cy);
         float2 uvS = ctr + (uv - shiftI - ctr) / max(si, 1e-3);
         if (uvS.x < 0.0 || uvS.x > 1.0 || uvS.y < 0.0 || uvS.y > 1.0) continue;
+        if (fabs(uvS.x - cx) > halfW / 960.0 + 0.002 || fabs(uvS.y - cy) > halfH / 540.0 + 0.002) continue;
         float4 m = matte.sample(lin, uvS, level(0.0));
         float a = pxL3dSampleMatteChannel(m, s);
         if (a > 0.02 && zi > bestZ) { bestZ = zi; bestId = s + 1u; bestA = a; }
@@ -2759,7 +2760,7 @@ kernel void px_l3d_bg_dof(texture2d<float, access::sample> bgCur [[texture(0)]],
         float dn = fillTex.sample(lin, uv, level(0.0)).a;
         zbg = p0.z + p0.w * dn;
     }
-    float cocFull = clamp((zf - zbg - 10.0) * 0.045, 0.0, max(p0.x, 0.0));
+    float cocFull = clamp((zf - zbg - 10.0) * 0.08, 0.0, max(p0.x, 0.0));
     float rHalf = min(cocFull * 0.5, max(p0.y, 0.0));
     if (rHalf < 0.05 || zf <= 0.0) { dofOut.write(c0, gid); return; }
     float2 px = float2(1.0 / 960.0, 1.0 / 540.0);
@@ -2795,17 +2796,16 @@ kernel void px_l3d_composite(texture2d<float, access::sample> srcOrig [[texture(
     if (gid.x >= 1920u || gid.y >= 1080u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5) / float2(1920.0, 1080.0);
-    float4 orig = srcOrig.sample(lin, uv, level(0.0));
     int hm = int(hudMask.x + 0.5);
     for (int hi = 0; hi < 4; ++hi) {
         if (((hm >> hi) & 1) != 0) {
             float4 r = hudRects[hi];
             if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) {
-                dst.write(orig, gid); return;
+                dst.write(srcOrig.sample(lin, uv, level(0.0)), gid); return;
             }
         }
     }
-    if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(orig, gid); return; }
+    if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(srcOrig.sample(lin, uv, level(0.0)), gid); return; }
 
     // Starre Hintergrundebene: nur perspektivischer Shift + Overscan-Scale, KEIN Per-Pixel-Tiefenwarp
     // (verhindert Textur-Schwimmen/Drehen im Hintergrund).
@@ -2877,7 +2877,7 @@ kernel void px_l3d_composite(texture2d<float, access::sample> srcOrig [[texture(
             }
         }
     }
-    dst.write(float4(outRgb, orig.a), gid);
+    dst.write(float4(outRgb, 1.0), gid);
 }
 
 // Diagnose-Framedump: finaler Composite -> RGBA8 1280x720 (Shared-Textur fuer CPU-JPEG).

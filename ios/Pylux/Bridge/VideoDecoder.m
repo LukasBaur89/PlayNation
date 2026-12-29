@@ -802,13 +802,13 @@ static NSString *PXLayer3DShaderSource(void) {
         "        if (cnt >= 1.0 && area >= minArea) {\n"
         "            float sx = float(atomic_load_explicit(&hist[68 + s], memory_order_relaxed));\n"
         "            float sy = float(atomic_load_explicit(&hist[72 + s], memory_order_relaxed));\n"
-        "            float cx = clamp((sx / cnt + 0.5) / W, 0.0, 1.0);\n"
-        "            float cy = clamp((sy / cnt + 0.5) / H, 0.0, 1.0);\n"
-        "            float zi = fgBase + fgRange * dnmed;\n"
         "            float mnx = float(atomic_load_explicit(&hist[76 + s], memory_order_relaxed));\n"
         "            float mny = float(atomic_load_explicit(&hist[80 + s], memory_order_relaxed));\n"
         "            float mxx = float(atomic_load_explicit(&hist[84 + s], memory_order_relaxed));\n"
         "            float mxy = float(atomic_load_explicit(&hist[88 + s], memory_order_relaxed));\n"
+        "            float cx = (mxx >= mnx) ? clamp((0.5 * (mnx + mxx) + 0.5) / W, 0.0, 1.0) : clamp((sx / cnt + 0.5) / W, 0.0, 1.0);\n"
+        "            float cy = (mxy >= mny) ? clamp((0.5 * (mny + mxy) + 0.5) / H, 0.0, 1.0) : clamp((sy / cnt + 0.5) / H, 0.0, 1.0);\n"
+        "            float zi = fgBase + fgRange * dnmed;\n"
         "            float halfW = (mxx >= mnx) ? 0.5 * (mxx - mnx + 1.0) : 0.0;\n"
         "            float halfH = (mxy >= mny) ? 0.5 * (mxy - mny + 1.0) : 0.0;\n"
         "            out[base + 0] = zi; out[base + 1] = cx; out[base + 2] = cy; out[base + 3] = area;\n"
@@ -920,6 +920,7 @@ static NSString *PXLayer3DShaderSource(void) {
         "        float2 ctr = float2(cx, cy);\n"
         "        float2 uvS = ctr + (uv - shiftI - ctr) / max(si, 1e-3);\n"
         "        if (uvS.x < 0.0 || uvS.x > 1.0 || uvS.y < 0.0 || uvS.y > 1.0) continue;\n"
+        "        if (fabs(uvS.x - cx) > halfW / 960.0 + 0.002 || fabs(uvS.y - cy) > halfH / 540.0 + 0.002) continue;\n"
         "        float4 m = matte.sample(lin, uvS, level(0.0));\n"
         "        float a = pxL3dSampleMatteChannel(m, s);\n"
         "        if (a > 0.02 && zi > bestZ) { bestZ = zi; bestId = s + 1u; bestA = a; }\n"
@@ -965,7 +966,7 @@ static NSString *PXLayer3DShaderSource(void) {
         "        float dn = fillTex.sample(lin, uv, level(0.0)).a;\n"
         "        zbg = p0.z + p0.w * dn;\n"
         "    }\n"
-        "    float cocFull = clamp((zf - zbg - 10.0) * 0.045, 0.0, max(p0.x, 0.0));\n"
+        "    float cocFull = clamp((zf - zbg - 10.0) * 0.08, 0.0, max(p0.x, 0.0));\n"
         "    float rHalf = min(cocFull * 0.5, max(p0.y, 0.0));\n"
         "    if (rHalf < 0.05 || zf <= 0.0) { dofOut.write(c0, gid); return; }\n"
         "    float2 px = float2(1.0 / 960.0, 1.0 / 540.0);\n"
@@ -1001,17 +1002,16 @@ static NSString *PXLayer3DShaderSource(void) {
         "    if (gid.x >= 1920u || gid.y >= 1080u) return;\n"
         "    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
         "    float2 uv = (float2(gid) + 0.5) / float2(1920.0, 1080.0);\n"
-        "    float4 orig = srcOrig.sample(lin, uv, level(0.0));\n"
         "    int hm = int(hudMask.x + 0.5);\n"
         "    for (int hi = 0; hi < 4; ++hi) {\n"
         "        if (((hm >> hi) & 1) != 0) {\n"
         "            float4 r = hudRects[hi];\n"
         "            if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) {\n"
-        "                dst.write(orig, gid); return;\n"
+        "                dst.write(srcOrig.sample(lin, uv, level(0.0)), gid); return;\n"
         "            }\n"
         "        }\n"
         "    }\n"
-        "    if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(orig, gid); return; }\n"
+        "    if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(srcOrig.sample(lin, uv, level(0.0)), gid); return; }\n"
         "\n"
         "    // Starre Hintergrundebene: nur perspektivischer Shift + Overscan-Scale, KEIN Per-Pixel-Tiefenwarp\n"
         "    // (verhindert Textur-Schwimmen/Drehen im Hintergrund).\n"
@@ -1083,7 +1083,7 @@ static NSString *PXLayer3DShaderSource(void) {
         "            }\n"
         "        }\n"
         "    }\n"
-        "    dst.write(float4(outRgb, orig.a), gid);\n"
+        "    dst.write(float4(outRgb, 1.0), gid);\n"
         "}\n"
         "\n"
         "// Diagnose-Framedump: finaler Composite -> RGBA8 1280x720 (Shared-Textur fuer CPU-JPEG).\n"
@@ -5187,33 +5187,33 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"head3d.localDepthStrength"] || [k isEqualToString:@"px.head3d.localDepthStrength"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.0f; if (f < 0.0f) f = 0.0f; if (f > 0.2f) f = 0.2f; [ud2 setFloat:f forKey:@"px.head3d.localDepthStrength"];
         } else if ([k isEqualToString:@"head3d.orbitX"] || [k isEqualToString:@"px.head3d.orbitX"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 30.0f; if (f < 0.0f) f = 0.0f; if (f > 60.0f) f = 60.0f; [ud2 setFloat:f forKey:@"px.head3d.orbitX"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 40.0f; if (f < 0.0f) f = 0.0f; if (f > 80.0f) f = 80.0f; [ud2 setFloat:f forKey:@"px.head3d.orbitX"];
         } else if ([k isEqualToString:@"head3d.orbitY"] || [k isEqualToString:@"px.head3d.orbitY"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 12.0f; if (f < 0.0f) f = 0.0f; if (f > 30.0f) f = 30.0f; [ud2 setFloat:f forKey:@"px.head3d.orbitY"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 14.0f; if (f < 0.0f) f = 0.0f; if (f > 35.0f) f = 35.0f; [ud2 setFloat:f forKey:@"px.head3d.orbitY"];
         } else if ([k isEqualToString:@"head3d.orbitPeriod"] || [k isEqualToString:@"px.head3d.orbitPeriod"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 2.0f) f = 8.0f; if (f > 30.0f) f = 30.0f; [ud2 setFloat:f forKey:@"px.head3d.orbitPeriod"];
         } else if ([k isEqualToString:@"head3d.projectionDistance"] || [k isEqualToString:@"px.head3d.projectionDistance"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 150.0f) f = 450.0f; if (f > 1500.0f) f = 1500.0f; [ud2 setFloat:f forKey:@"px.head3d.projectionDistance"];
         } else if ([k isEqualToString:@"head3d.popScaleStrength"] || [k isEqualToString:@"px.head3d.popScaleStrength"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 0.95f; if (f < 0.0f) f = 0.0f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.head3d.popScaleStrength"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 2.6f; if (f < 0.0f) f = 0.0f; if (f > 4.0f) f = 4.0f; [ud2 setFloat:f forKey:@"px.head3d.popScaleStrength"];
         } else if ([k isEqualToString:@"head3d.popScaleMax"] || [k isEqualToString:@"px.head3d.popScaleMax"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 1.18f; if (f < 1.0f) f = 1.0f; if (f > 1.5f) f = 1.5f; [ud2 setFloat:f forKey:@"px.head3d.popScaleMax"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 1.32f; if (f < 1.0f) f = 1.0f; if (f > 1.6f) f = 1.6f; [ud2 setFloat:f forKey:@"px.head3d.popScaleMax"];
         } else if ([k isEqualToString:@"head3d.bgPushPullLevels"] || [k isEqualToString:@"px.head3d.bgPushPullLevels"]) {
             int iv = (int)[v integerValue]; if (iv < 3) iv = 3; if (iv > 5) iv = 5; [ud2 setInteger:iv forKey:@"px.head3d.bgPushPullLevels"];
         } else if ([k isEqualToString:@"head3d.bgDilatePx"] || [k isEqualToString:@"px.head3d.bgDilatePx"]) {
             int iv = (int)[v integerValue]; if (iv < 0) iv = 0; if (iv > 8) iv = 8; [ud2 setInteger:iv forKey:@"px.head3d.bgDilatePx"];
         } else if ([k isEqualToString:@"head3d.maxHolePx"] || [k isEqualToString:@"px.head3d.maxHolePx"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 28.0f; if (f < 1.0f) f = 1.0f; if (f > 96.0f) f = 96.0f; [ud2 setFloat:f forKey:@"px.head3d.maxHolePx"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 44.0f; if (f < 1.0f) f = 1.0f; if (f > 120.0f) f = 120.0f; [ud2 setFloat:f forKey:@"px.head3d.maxHolePx"];
         } else if ([k isEqualToString:@"head3d.dofMaxPx"] || [k isEqualToString:@"px.head3d.dofMaxPx"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 0.0f; if (f < 0.0f) f = 0.0f; if (f > 8.0f) f = 8.0f; [ud2 setFloat:f forKey:@"px.head3d.dofMaxPx"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 4.0f; if (f < 0.0f) f = 0.0f; if (f > 8.0f) f = 8.0f; [ud2 setFloat:f forKey:@"px.head3d.dofMaxPx"];
         } else if ([k isEqualToString:@"head3d.bokehRadius"] || [k isEqualToString:@"px.head3d.bokehRadius"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 1.5f; if (f < 0.0f) f = 0.0f; if (f > 4.0f) f = 4.0f; [ud2 setFloat:f forKey:@"px.head3d.bokehRadius"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 3.0f; if (f < 0.0f) f = 0.0f; if (f > 5.0f) f = 5.0f; [ud2 setFloat:f forKey:@"px.head3d.bokehRadius"];
         } else if ([k isEqualToString:@"head3d.hazeMax"] || [k isEqualToString:@"px.head3d.hazeMax"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 0.025f; if (f < 0.0f) f = 0.0f; if (f > 0.1f) f = 0.1f; [ud2 setFloat:f forKey:@"px.head3d.hazeMax"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.03f; if (f < 0.0f) f = 0.0f; if (f > 0.15f) f = 0.15f; [ud2 setFloat:f forKey:@"px.head3d.hazeMax"];
         } else if ([k isEqualToString:@"head3d.maxMaskAgeFrames"] || [k isEqualToString:@"px.head3d.maxMaskAgeFrames"]) {
             int iv = (int)[v integerValue]; if (iv < 1) iv = 2; if (iv > 15) iv = 15; [ud2 setInteger:iv forKey:@"px.head3d.maxMaskAgeFrames"];
         } else if ([k isEqualToString:@"head3d.shadow"] || [k isEqualToString:@"px.head3d.shadow"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 0.35f; if (f < 0.0f) f = 0.0f; if (f > 0.8f) f = 0.8f; [ud2 setFloat:f forKey:@"px.head3d.shadow"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.5f; if (f < 0.0f) f = 0.0f; if (f > 0.8f) f = 0.8f; [ud2 setFloat:f forKey:@"px.head3d.shadow"];
         } else if ([k isEqualToString:@"head3d.bgScale"] || [k isEqualToString:@"px.head3d.bgScale"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 1.02f; if (f < 1.0f) f = 1.0f; if (f > 1.15f) f = 1.15f; [ud2 setFloat:f forKey:@"px.head3d.bgScale"];
         } else if ([k isEqualToString:@"head3d.capFrames"] || [k isEqualToString:@"px.head3d.capFrames"]) {
@@ -11353,38 +11353,38 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (l3dMaxMaskAge < 1) l3dMaxMaskAge = 2; if (l3dMaxMaskAge > 15) l3dMaxMaskAge = 15;
                         float l3dLocal = [dpUD objectForKey:@"px.head3d.localDepthStrength"] ? [dpUD floatForKey:@"px.head3d.localDepthStrength"] : 0.0f;
                         if (!isfinite(l3dLocal)) l3dLocal = 0.0f; if (l3dLocal < 0.0f) l3dLocal = 0.0f; if (l3dLocal > 0.2f) l3dLocal = 0.2f;
-                        float l3dOrbitX = [dpUD objectForKey:@"px.head3d.orbitX"] ? [dpUD floatForKey:@"px.head3d.orbitX"] : 30.0f;
-                        if (!isfinite(l3dOrbitX)) l3dOrbitX = 30.0f; if (l3dOrbitX < 0.0f) l3dOrbitX = 0.0f; if (l3dOrbitX > 60.0f) l3dOrbitX = 60.0f;
-                        float l3dOrbitY = [dpUD objectForKey:@"px.head3d.orbitY"] ? [dpUD floatForKey:@"px.head3d.orbitY"] : 12.0f;
-                        if (!isfinite(l3dOrbitY)) l3dOrbitY = 12.0f; if (l3dOrbitY < 0.0f) l3dOrbitY = 0.0f; if (l3dOrbitY > 30.0f) l3dOrbitY = 30.0f;
+                        float l3dOrbitX = [dpUD objectForKey:@"px.head3d.orbitX"] ? [dpUD floatForKey:@"px.head3d.orbitX"] : 40.0f;
+                        if (!isfinite(l3dOrbitX)) l3dOrbitX = 40.0f; if (l3dOrbitX < 0.0f) l3dOrbitX = 0.0f; if (l3dOrbitX > 80.0f) l3dOrbitX = 80.0f;
+                        float l3dOrbitY = [dpUD objectForKey:@"px.head3d.orbitY"] ? [dpUD floatForKey:@"px.head3d.orbitY"] : 14.0f;
+                        if (!isfinite(l3dOrbitY)) l3dOrbitY = 14.0f; if (l3dOrbitY < 0.0f) l3dOrbitY = 0.0f; if (l3dOrbitY > 35.0f) l3dOrbitY = 35.0f;
                         float l3dPeriod = [dpUD objectForKey:@"px.head3d.orbitPeriod"] ? [dpUD floatForKey:@"px.head3d.orbitPeriod"] : 8.0f;
                         if (!isfinite(l3dPeriod) || l3dPeriod < 2.0f) l3dPeriod = 8.0f; if (l3dPeriod > 30.0f) l3dPeriod = 30.0f;
                         float l3dD = [dpUD objectForKey:@"px.head3d.projectionDistance"] ? [dpUD floatForKey:@"px.head3d.projectionDistance"] : 450.0f;
                         if (!isfinite(l3dD) || l3dD < 150.0f) l3dD = 450.0f; if (l3dD > 1500.0f) l3dD = 1500.0f;
-                        float l3dPopS = [dpUD objectForKey:@"px.head3d.popScaleStrength"] ? [dpUD floatForKey:@"px.head3d.popScaleStrength"] : 0.95f;
-                        if (!isfinite(l3dPopS)) l3dPopS = 0.95f; if (l3dPopS < 0.0f) l3dPopS = 0.0f; if (l3dPopS > 2.0f) l3dPopS = 2.0f;
-                        float l3dPopMax = [dpUD objectForKey:@"px.head3d.popScaleMax"] ? [dpUD floatForKey:@"px.head3d.popScaleMax"] : 1.18f;
-                        if (!isfinite(l3dPopMax)) l3dPopMax = 1.18f; if (l3dPopMax < 1.0f) l3dPopMax = 1.0f; if (l3dPopMax > 1.5f) l3dPopMax = 1.5f;
+                        float l3dPopS = [dpUD objectForKey:@"px.head3d.popScaleStrength"] ? [dpUD floatForKey:@"px.head3d.popScaleStrength"] : 2.6f;
+                        if (!isfinite(l3dPopS)) l3dPopS = 2.6f; if (l3dPopS < 0.0f) l3dPopS = 0.0f; if (l3dPopS > 4.0f) l3dPopS = 4.0f;
+                        float l3dPopMax = [dpUD objectForKey:@"px.head3d.popScaleMax"] ? [dpUD floatForKey:@"px.head3d.popScaleMax"] : 1.32f;
+                        if (!isfinite(l3dPopMax)) l3dPopMax = 1.32f; if (l3dPopMax < 1.0f) l3dPopMax = 1.0f; if (l3dPopMax > 1.6f) l3dPopMax = 1.6f;
                         int l3dLevels = [dpUD objectForKey:@"px.head3d.bgPushPullLevels"] ? (int)[dpUD integerForKey:@"px.head3d.bgPushPullLevels"] : 3;
                         if (l3dLevels < 3) l3dLevels = 3; if (l3dLevels > 5) l3dLevels = 5;
                         int l3dDilate = [dpUD objectForKey:@"px.head3d.bgDilatePx"] ? (int)[dpUD integerForKey:@"px.head3d.bgDilatePx"] : 2;
                         if (l3dDilate < 0) l3dDilate = 0; if (l3dDilate > 8) l3dDilate = 8;
-                        float l3dMaxHole = [dpUD objectForKey:@"px.head3d.maxHolePx"] ? [dpUD floatForKey:@"px.head3d.maxHolePx"] : 28.0f;
-                        if (!isfinite(l3dMaxHole)) l3dMaxHole = 28.0f; if (l3dMaxHole < 1.0f) l3dMaxHole = 1.0f; if (l3dMaxHole > 96.0f) l3dMaxHole = 96.0f;
-                        float l3dDofMax = [dpUD objectForKey:@"px.head3d.dofMaxPx"] ? [dpUD floatForKey:@"px.head3d.dofMaxPx"] : 0.0f;
-                        if (!isfinite(l3dDofMax)) l3dDofMax = 0.0f; if (l3dDofMax < 0.0f) l3dDofMax = 0.0f; if (l3dDofMax > 8.0f) l3dDofMax = 8.0f;
-                        float l3dBokeh = [dpUD objectForKey:@"px.head3d.bokehRadius"] ? [dpUD floatForKey:@"px.head3d.bokehRadius"] : 1.5f;
-                        if (!isfinite(l3dBokeh)) l3dBokeh = 1.5f; if (l3dBokeh < 0.0f) l3dBokeh = 0.0f; if (l3dBokeh > 4.0f) l3dBokeh = 4.0f;
-                        float l3dHaze = [dpUD objectForKey:@"px.head3d.hazeMax"] ? [dpUD floatForKey:@"px.head3d.hazeMax"] : 0.025f;
-                        if (!isfinite(l3dHaze)) l3dHaze = 0.025f; if (l3dHaze < 0.0f) l3dHaze = 0.0f; if (l3dHaze > 0.1f) l3dHaze = 0.1f;
+                        float l3dMaxHole = [dpUD objectForKey:@"px.head3d.maxHolePx"] ? [dpUD floatForKey:@"px.head3d.maxHolePx"] : 44.0f;
+                        if (!isfinite(l3dMaxHole)) l3dMaxHole = 44.0f; if (l3dMaxHole < 1.0f) l3dMaxHole = 1.0f; if (l3dMaxHole > 120.0f) l3dMaxHole = 120.0f;
+                        float l3dDofMax = [dpUD objectForKey:@"px.head3d.dofMaxPx"] ? [dpUD floatForKey:@"px.head3d.dofMaxPx"] : 4.0f;
+                        if (!isfinite(l3dDofMax)) l3dDofMax = 4.0f; if (l3dDofMax < 0.0f) l3dDofMax = 0.0f; if (l3dDofMax > 8.0f) l3dDofMax = 8.0f;
+                        float l3dBokeh = [dpUD objectForKey:@"px.head3d.bokehRadius"] ? [dpUD floatForKey:@"px.head3d.bokehRadius"] : 3.0f;
+                        if (!isfinite(l3dBokeh)) l3dBokeh = 3.0f; if (l3dBokeh < 0.0f) l3dBokeh = 0.0f; if (l3dBokeh > 5.0f) l3dBokeh = 5.0f;
+                        float l3dHaze = [dpUD objectForKey:@"px.head3d.hazeMax"] ? [dpUD floatForKey:@"px.head3d.hazeMax"] : 0.03f;
+                        if (!isfinite(l3dHaze)) l3dHaze = 0.03f; if (l3dHaze < 0.0f) l3dHaze = 0.0f; if (l3dHaze > 0.15f) l3dHaze = 0.15f;
                         BOOL l3dFlickerOn = [dpUD objectForKey:@"px.head3d.flicker"] ? [dpUD boolForKey:@"px.head3d.flicker"] : NO;
-                        float l3dShadow = [dpUD objectForKey:@"px.head3d.shadow"] ? [dpUD floatForKey:@"px.head3d.shadow"] : 0.35f;
-                        if (!isfinite(l3dShadow)) l3dShadow = 0.35f; if (l3dShadow < 0.0f) l3dShadow = 0.0f; if (l3dShadow > 0.8f) l3dShadow = 0.8f;
+                        float l3dShadow = [dpUD objectForKey:@"px.head3d.shadow"] ? [dpUD floatForKey:@"px.head3d.shadow"] : 0.5f;
+                        if (!isfinite(l3dShadow)) l3dShadow = 0.5f; if (l3dShadow < 0.0f) l3dShadow = 0.0f; if (l3dShadow > 0.8f) l3dShadow = 0.8f;
                         float l3dBgScale = [dpUD objectForKey:@"px.head3d.bgScale"] ? [dpUD floatForKey:@"px.head3d.bgScale"] : 1.02f;
                         if (!isfinite(l3dBgScale)) l3dBgScale = 1.02f; if (l3dBgScale < 1.0f) l3dBgScale = 1.0f; if (l3dBgScale > 1.15f) l3dBgScale = 1.15f;
                         const float l3dScreenWmm = 262.9f;
                         const float l3dScreenHmm = 147.85f;
-                        const float l3dFgBase = 28.0f, l3dFgRange = 14.0f, l3dBgFar = -16.0f, l3dBgRange = 10.0f;
+                        const float l3dFgBase = 34.0f, l3dFgRange = 18.0f, l3dBgFar = -16.0f, l3dBgRange = 10.0f;
                         BOOL l3dPipesOk = (_l3dDownPipe && _l3dImportPipe && _l3dMattePipe && _l3dMatteRefinePipe && _l3dHoleHPipe && _l3dHoleVPipe && _l3dCapPipe && _l3dDnPipe && _l3dBgDepthPipe &&
                                            _l3dInstClearPipe && _l3dInstAccumPipe && _l3dInstFinalPipe && _l3dPpSeedPipe && _l3dPpDownPipe &&
                                            _l3dPpUpPipe && _l3dProjPipe && _l3dBgCurPipe && _l3dBgDofPipe && _l3dCompPipe &&
