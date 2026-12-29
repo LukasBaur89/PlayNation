@@ -2901,6 +2901,6 @@ kernel void px_l3d_cap8(texture2d<float, access::sample> src [[texture(0)]],
     if (gid.x >= w || gid.y >= h) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
-    float3 lin = clamp(src.sample(lin, uv, level(0.0)).rgb, 0.0, 1.0);
-    dst.write(float4(pow(lin, float3(1.0 / 2.2)), 1.0), gid);
+    float3 col = clamp(src.sample(lin, uv, level(0.0)).rgb, 0.0, 1.0);
+    dst.write(float4(pow(col, float3(1.0 / 2.2)), 1.0), gid);
 }
