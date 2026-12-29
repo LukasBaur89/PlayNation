@@ -10644,6 +10644,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             memset(outBuf.contents, 0, 16);
                             float fp0[4] = { 96.0f, 54.0f, 0.0f, (_flickerFrames > 0) ? 1.0f : 0.0f };
                             enc = [cb computeCommandEncoder];
+                            [enc setComputePipelineState:_flickerPipe];
                             [enc setTexture:srcTex atIndex:0];
                             [enc setBuffer:prevBuf offset:0 atIndex:0];
                             [enc setBuffer:curBuf offset:0 atIndex:1];
