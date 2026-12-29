@@ -10627,7 +10627,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [self dispatch:enc pipe:_ff3dCompPipe w:sw h:sh]; [enc endEncoding];
                             atomic_fetch_add(&g_ff3dCompN, 1);
                             srcTex = _immOutTex; combinedOn = YES; atomic_fetch_add(&g_immN, 1);
-                        if (_flickerPipe && _flickerBufA && _flickerBufB && _flickerOutA && _flickerOutB && srcTex == _headOutTex) {
+                        }
+                        if (_flickerPipe && _flickerBufA && _flickerBufB && _flickerOutA && _flickerOutB && (srcTex == _headOutTex || srcTex == _immOutTex)) {
                             int tog = _flickerToggle & 1;
                             id<MTLBuffer> prevBuf = tog ? _flickerBufB : _flickerBufA;
                             id<MTLBuffer> curBuf = tog ? _flickerBufA : _flickerBufB;
@@ -10652,7 +10653,6 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc endEncoding];
                             _flickerToggle++; _flickerFrames++;
                             atomic_store(&g_ff3dFlickerOn, 1);
-                        }
                         }
                     } else if (head3dWanted && h3PoseOk) {
                         if (!_headOutTex || _headOutTex.width != 1920 || _headOutTex.height != 1080) {
