@@ -1584,7 +1584,31 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    gainOut.write(outv, gid);\n"
         @"}\n"
         @"\n"
-        @"// px_o3d_static: Vollbild (1920x1080) ohne Warp/Resampling: Quelle * Gain + Rim + Schatten + Luftperspektive + FG-Pop\n"
+        @"// OKLab (fuer Chromostereopsis-Farbtiefe, IQ-082)\n"
+        @"inline float3 pxO3dLinearToOKLab(float3 c) {\n"
+        @"    float3 lms = float3(\n"
+        @"        0.4122214708*c.r + 0.5363325363*c.g + 0.0514459929*c.b,\n"
+        @"        0.2119034982*c.r + 0.6806995451*c.g + 0.1073969566*c.b,\n"
+        @"        0.0883024619*c.r + 0.2817188376*c.g + 0.6299787005*c.b);\n"
+        @"    lms = pow(max(lms, float3(0.0)), float3(1.0 / 3.0));\n"
+        @"    return float3(\n"
+        @"        0.2104542553*lms.x + 0.7936177850*lms.y - 0.0040720468*lms.z,\n"
+        @"        1.9779984951*lms.x - 2.4285922050*lms.y + 0.4505937099*lms.z,\n"
+        @"        0.0259040371*lms.x + 0.7827717662*lms.y - 0.8086757660*lms.z);\n"
+        @"}\n"
+        @"inline float3 pxO3dOKLabToLinear(float3 lab) {\n"
+        @"    float3 p = float3(\n"
+        @"        lab.x + 0.3963377774*lab.y + 0.2158037573*lab.z,\n"
+        @"        lab.x - 0.1055613458*lab.y - 0.0638541728*lab.z,\n"
+        @"        lab.x - 0.0894841775*lab.y - 1.2914855480*lab.z);\n"
+        @"    p = p * p * p;\n"
+        @"    return float3(\n"
+        @"         4.0767416621*p.x - 3.3077115913*p.y + 0.2309699292*p.z,\n"
+        @"        -1.2684380046*p.x + 2.6097574011*p.y - 0.3413193965*p.z,\n"
+        @"        -0.0041960863*p.x - 0.7034186147*p.y + 1.7076147010*p.z);\n"
+        @"}\n"
+        @"\n"
+        @"// px_o3d_static: Vollbild (1920x1080) ohne Warp/Resampling: Quelle * Gain + Rim + Schatten + Luftperspektive + Chromostereopsis\n"
         @"kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],\n"
         @"                          texture2d<float, access::sample> dbg [[texture(1)]],\n"
         @"                          texture2d<float, access::sample> gainT [[texture(2)]],\n"
@@ -1593,6 +1617,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                          constant float4 &p0 [[buffer(0)]],\n"
         @"                          constant float4 *hudRects [[buffer(1)]],\n"
         @"                          constant float4 &hudMask [[buffer(2)]],\n"
+        @"                          constant float4 &p1 [[buffer(3)]],\n"
         @"                          uint2 gid [[thread_position_in_grid]]) {\n"
         @"    if (gid.x >= 1920u || gid.y >= 1080u) return;\n"
         @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -1614,10 +1639,21 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float Y = dot(rgb, float3(0.2126, 0.7152, 0.0722));\n"
         @"    float3 farC = float3(Y) * float3(0.93, 0.97, 1.05);\n"
         @"    rgb = mix(rgb, mix(rgb, farC, 0.55), hz);\n"
-        @"    float fg = smoothstep(0.55, 0.82, dn) * clamp(p0.y, 0.0, 1.0);\n"
         @"    float Y2 = dot(rgb, float3(0.2126, 0.7152, 0.0722));\n"
-        @"    rgb = float3(Y2) + (rgb - float3(Y2)) * (1.0 + 0.35 * fg);\n"
-        @"    rgb = (rgb - 0.5) * (1.0 + 0.25 * fg) + 0.5;\n"
+        @"    float fg = smoothstep(0.55, 0.82, dn) * clamp(p0.y, 0.0, 1.0);\n"
+        @"    float fgk = 0.04 * fg;   // linear-RGB-taugliche, sanfte Saettigungsanhebung (FG)\n"
+        @"    rgb = float3(Y2) + (rgb - float3(Y2)) * (1.0 + fgk);\n"
+        @"    // IQ-082: Depth-conditioned Chromostereopsis (nur Farbkomponenten a/b, L bleibt; Vorschlag ChatGPT)\n"
+        @"    float ck = clamp(p1.x, 0.0, 1.0);\n"
+        @"    if (ck > 0.001) {\n"
+        @"        float z = smoothstep(p1.y, p1.z, dn);\n"
+        @"        float3 lab = pxO3dLinearToOKLab(clamp(rgb, 0.0, 1.0));\n"
+        @"        float2 farC = float2(-0.03, -0.16);\n"
+        @"        float2 nearC = float2(0.18, 0.08);\n"
+        @"        float2 dc = mix(farC, nearC, z);\n"
+        @"        lab.yz = mix(lab.yz, dc, ck);\n"
+        @"        rgb = pxO3dOKLabToLinear(lab);\n"
+        @"    }\n"
         @"    rgb = clamp(rgb, 0.0, 1.0);\n"
         @"    dst.write(float4(rgb, 1.0), gid);\n"
         @"}\n"
@@ -5934,6 +5970,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.12f; if (f > 0.6f) f = 0.6f; [ud2 setFloat:f forKey:@"px.o3d.rim"];
         } else if ([k isEqualToString:@"o3d.gainAlpha"] || [k isEqualToString:@"px.o3d.gainAlpha"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.05f) f = 0.35f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.gainAlpha"];
+        } else if ([k isEqualToString:@"o3d.chroma"] || [k isEqualToString:@"px.o3d.chroma"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.chroma"];
         }
     }
     [[NSFileManager defaultManager] removeItemAtPath:pp error:nil];
@@ -12050,6 +12088,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dAo = [dpUD objectForKey:@"px.o3d.ao"] ? [dpUD floatForKey:@"px.o3d.ao"] : 0.25f;
                         float o3dRim = [dpUD objectForKey:@"px.o3d.rim"] ? [dpUD floatForKey:@"px.o3d.rim"] : 0.12f;
                         float o3dGainAlpha = [dpUD objectForKey:@"px.o3d.gainAlpha"] ? [dpUD floatForKey:@"px.o3d.gainAlpha"] : 0.35f;
+                        float o3dChroma = [dpUD objectForKey:@"px.o3d.chroma"] ? [dpUD floatForKey:@"px.o3d.chroma"] : 0.0f;
+                        if (!isfinite(o3dChroma) || o3dChroma < 0.0f) o3dChroma = 0.0f; if (o3dChroma > 1.0f) o3dChroma = 1.0f;
                         if (!isfinite(o3dAo) || o3dAo < 0.0f) o3dAo = 0.25f; if (o3dAo > 0.6f) o3dAo = 0.6f;
                         if (!isfinite(o3dRim) || o3dRim < 0.0f) o3dRim = 0.12f; if (o3dRim > 0.6f) o3dRim = 0.6f;
                         if (!isfinite(o3dGainAlpha) || o3dGainAlpha < 0.05f) o3dGainAlpha = 0.35f; if (o3dGainAlpha > 1.0f) o3dGainAlpha = 1.0f;
@@ -12164,6 +12204,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:4];
                             [enc setBytes:o3s0 length:sizeof(o3s0) atIndex:0];
                             [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:1]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:2];
+                            float o3p1[4] = { o3dChroma, 0.02f, 0.98f, 0.0f };
+                            [enc setBytes:o3p1 length:sizeof(o3p1) atIndex:3];
                             [self dispatch:enc pipe:_o3dStaticPipe w:1920 h:1080]; [enc endEncoding];
                             srcTex = _o3dOutTex; combinedOn = YES;
                             atomic_store(&g_o3dOn, 1); atomic_fetch_add(&g_o3dN, 1);

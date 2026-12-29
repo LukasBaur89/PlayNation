@@ -3366,7 +3366,31 @@ kernel void px_o3d_gain(texture2d<float, access::read> dbg [[texture(0)]],
     gainOut.write(outv, gid);
 }
 
-// px_o3d_static: Vollbild (1920x1080) ohne Warp/Resampling: Quelle * Gain + Rim + Schatten + Luftperspektive + FG-Pop
+// OKLab (fuer Chromostereopsis-Farbtiefe, IQ-082)
+inline float3 pxO3dLinearToOKLab(float3 c) {
+    float3 lms = float3(
+        0.4122214708*c.r + 0.5363325363*c.g + 0.0514459929*c.b,
+        0.2119034982*c.r + 0.6806995451*c.g + 0.1073969566*c.b,
+        0.0883024619*c.r + 0.2817188376*c.g + 0.6299787005*c.b);
+    lms = pow(max(lms, float3(0.0)), float3(1.0 / 3.0));
+    return float3(
+        0.2104542553*lms.x + 0.7936177850*lms.y - 0.0040720468*lms.z,
+        1.9779984951*lms.x - 2.4285922050*lms.y + 0.4505937099*lms.z,
+        0.0259040371*lms.x + 0.7827717662*lms.y - 0.8086757660*lms.z);
+}
+inline float3 pxO3dOKLabToLinear(float3 lab) {
+    float3 p = float3(
+        lab.x + 0.3963377774*lab.y + 0.2158037573*lab.z,
+        lab.x - 0.1055613458*lab.y - 0.0638541728*lab.z,
+        lab.x - 0.0894841775*lab.y - 1.2914855480*lab.z);
+    p = p * p * p;
+    return float3(
+         4.0767416621*p.x - 3.3077115913*p.y + 0.2309699292*p.z,
+        -1.2684380046*p.x + 2.6097574011*p.y - 0.3413193965*p.z,
+        -0.0041960863*p.x - 0.7034186147*p.y + 1.7076147010*p.z);
+}
+
+// px_o3d_static: Vollbild (1920x1080) ohne Warp/Resampling: Quelle * Gain + Rim + Schatten + Luftperspektive + Chromostereopsis
 kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
                           texture2d<float, access::sample> dbg [[texture(1)]],
                           texture2d<float, access::sample> gainT [[texture(2)]],
@@ -3375,6 +3399,7 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
                           constant float4 &p0 [[buffer(0)]],
                           constant float4 *hudRects [[buffer(1)]],
                           constant float4 &hudMask [[buffer(2)]],
+                          constant float4 &p1 [[buffer(3)]],
                           uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 1920u || gid.y >= 1080u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
@@ -3396,10 +3421,21 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     float Y = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     float3 farC = float3(Y) * float3(0.93, 0.97, 1.05);
     rgb = mix(rgb, mix(rgb, farC, 0.55), hz);
-    float fg = smoothstep(0.55, 0.82, dn) * clamp(p0.y, 0.0, 1.0);
     float Y2 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-    rgb = float3(Y2) + (rgb - float3(Y2)) * (1.0 + 0.35 * fg);
-    rgb = (rgb - 0.5) * (1.0 + 0.25 * fg) + 0.5;
+    float fg = smoothstep(0.55, 0.82, dn) * clamp(p0.y, 0.0, 1.0);
+    float fgk = 0.04 * fg;   // linear-RGB-taugliche, sanfte Saettigungsanhebung (FG)
+    rgb = float3(Y2) + (rgb - float3(Y2)) * (1.0 + fgk);
+    // IQ-082: Depth-conditioned Chromostereopsis (nur Farbkomponenten a/b, L bleibt; Vorschlag ChatGPT)
+    float ck = clamp(p1.x, 0.0, 1.0);
+    if (ck > 0.001) {
+        float z = smoothstep(p1.y, p1.z, dn);
+        float3 lab = pxO3dLinearToOKLab(clamp(rgb, 0.0, 1.0));
+        float2 farC = float2(-0.03, -0.16);
+        float2 nearC = float2(0.18, 0.08);
+        float2 dc = mix(farC, nearC, z);
+        lab.yz = mix(lab.yz, dc, ck);
+        rgb = pxO3dOKLabToLinear(lab);
+    }
     rgb = clamp(rgb, 0.0, 1.0);
     dst.write(float4(rgb, 1.0), gid);
 }
