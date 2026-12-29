@@ -333,6 +333,7 @@ static _Atomic int g_ff3dPoseValid = 0; static float g_ff3dEx = 0, g_ff3dEy = 0,
 static _Atomic int g_ff3dDepthAgeFrames = -1, g_ff3dDepthAgeMs10 = -10; static _Atomic uint64_t g_ff3dDepthGen = 0, g_ff3dDepthSrcId = 0, g_ff3dRgbFrameId = 0; // IQ-065
 static _Atomic int g_ff3dCutFlag = 0, g_ff3dCutResetCount = 0; // IQ-065
 static _Atomic int g_ff3dSrcAgeMs10 = -10, g_ff3dQueueAgeMs10 = -10, g_ff3dInferLatMs10 = -10, g_ff3dSrcFrameDelta = -1, g_ff3dScaleJump = 0; static _Atomic uint64_t g_ff3dRenderFrameId = 0; // IQ-067
+static _Atomic int g_ff3dFlickerMean10k = 0, g_ff3dFlickerMax10k = 0, g_ff3dFlickerOn = 0; // IQ-070
 static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     float inferEma = 0.0f, inferLast = 0.0f, loadMs = -1.0f; int32_t infN = 0, errN = 0, mstate = 0; uint32_t outFmt = 0; int32_t facesN = 0;
     PXDepthParallaxStats(&inferEma, &inferLast, &infN, &errN, &mstate, &loadMs, &outFmt, &facesN);
@@ -399,7 +400,7 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"headTrackOn": @([[NSUserDefaults standardUserDefaults] boolForKey:@"px.head3dTracking"] ? 1 : 0), @"headPoseValid": @((double)hp[7]), @"headState": @((double)hp[8]),
              @"headEyeXMM": @((double)hp[0]), @"headEyeYMM": @((double)hp[1]), @"headEyeZMM": @((double)hp[2]), @"headPoseAgeMS": @((double)hp[3]),
              @"headTrackerFPS": @((double)hp[4]), @"headLostCount": @((double)hp[5]), @"headRecenterCount": @((double)hp[6]), @"headOverride": @(h3Over ? 1 : 0), @"ff3dSurfFrames": @(atomic_load(&g_ff3dSurfN)), @"ff3dCompFrames": @(atomic_load(&g_ff3dCompN)), @"ff3dWarpFrames": @(atomic_load(&g_ff3dWarpN)),
-             @"ff3dPoseValid": @((double)g_ff3dPoseValid), @"ff3dExMM": @((double)g_ff3dEx), @"ff3dEyMM": @((double)g_ff3dEy), @"ff3dOrbitRadiusMM": @(sqrt((double)g_ff3dEx * (double)g_ff3dEx + (double)g_ff3dEy * (double)g_ff3dEy)), @"ff3dSwayEllipse": @(([[NSUserDefaults standardUserDefaults] objectForKey:@"px.ff3d.swayEllipse"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.ff3d.swayEllipse"] : YES) ? 1 : 0), @"ff3dDMM": @((double)g_ff3dD), @"ff3dPoseAgeMS": @((double)g_ff3dAge), @"ff3dBackend": @(atomic_load(&g_ff3dBackend)), @"ff3dEdgeLock": @((double)atomic_load(&g_ff3dEdgeLockMilli) / 1000.0), @"ff3dGridW": @(atomic_load(&g_ff3dGridW)), @"ff3dGridH": @(atomic_load(&g_ff3dGridH)), @"ff3dQ05Raw": @((double)(g_layerStatsPtr ? g_layerStatsPtr[8] : 0.0)), @"ff3dQ95Raw": @((double)(g_layerStatsPtr ? g_layerStatsPtr[9] : 0.0)), @"ff3dQ05Smooth": @((double)(g_layerStatsPtr ? g_layerStatsPtr[10] : 0.0)), @"ff3dQ95Smooth": @((double)(g_layerStatsPtr ? g_layerStatsPtr[11] : 0.0)), @"ff3dDepthAgeFrames": @(atomic_load(&g_ff3dDepthAgeFrames)), @"ff3dDepthAgeMs": @((double)atomic_load(&g_ff3dDepthAgeMs10) / 10.0), @"ff3dCutFlag": @(atomic_load(&g_ff3dCutFlag)), @"ff3dCutResetCount": @(atomic_load(&g_ff3dCutResetCount)), @"ff3dDepthInferMsEma": @((double)inferEma), @"ff3dDepthInferMsLast": @((double)inferLast), @"ff3dSourceToRenderAgeMs": @((double)atomic_load(&g_ff3dSrcAgeMs10) / 10.0), @"ff3dDepthQueueAgeMs": @((double)atomic_load(&g_ff3dQueueAgeMs10) / 10.0), @"ff3dInferenceLatencyMs": @((double)atomic_load(&g_ff3dInferLatMs10) / 10.0), @"ff3dSourceFrameDelta": @(atomic_load(&g_ff3dSrcFrameDelta)), @"ff3dRenderFrameId": @((double)atomic_load(&g_ff3dRenderFrameId)), @"ff3dDepthScaleJump": @(atomic_load(&g_ff3dScaleJump)), @"ff3dSceneCut": @(0), @"ff3dDepthGen": @((double)atomic_load(&g_ff3dDepthGen)), @"ff3dDepthSourceFrameId": @((double)atomic_load(&g_ff3dDepthSrcId)), @"ff3dRgbFrameId": @((double)atomic_load(&g_ff3dRgbFrameId)),
+             @"ff3dPoseValid": @((double)g_ff3dPoseValid), @"ff3dExMM": @((double)g_ff3dEx), @"ff3dEyMM": @((double)g_ff3dEy), @"ff3dOrbitRadiusMM": @(sqrt((double)g_ff3dEx * (double)g_ff3dEx + (double)g_ff3dEy * (double)g_ff3dEy)), @"ff3dSwayEllipse": @(([[NSUserDefaults standardUserDefaults] objectForKey:@"px.ff3d.swayEllipse"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.ff3d.swayEllipse"] : YES) ? 1 : 0), @"ff3dDMM": @((double)g_ff3dD), @"ff3dPoseAgeMS": @((double)g_ff3dAge), @"ff3dBackend": @(atomic_load(&g_ff3dBackend)), @"ff3dEdgeLock": @((double)atomic_load(&g_ff3dEdgeLockMilli) / 1000.0), @"ff3dGridW": @(atomic_load(&g_ff3dGridW)), @"ff3dGridH": @(atomic_load(&g_ff3dGridH)), @"ff3dQ05Raw": @((double)(g_layerStatsPtr ? g_layerStatsPtr[8] : 0.0)), @"ff3dQ95Raw": @((double)(g_layerStatsPtr ? g_layerStatsPtr[9] : 0.0)), @"ff3dQ05Smooth": @((double)(g_layerStatsPtr ? g_layerStatsPtr[10] : 0.0)), @"ff3dQ95Smooth": @((double)(g_layerStatsPtr ? g_layerStatsPtr[11] : 0.0)), @"ff3dDepthAgeFrames": @(atomic_load(&g_ff3dDepthAgeFrames)), @"ff3dDepthAgeMs": @((double)atomic_load(&g_ff3dDepthAgeMs10) / 10.0), @"ff3dCutFlag": @(atomic_load(&g_ff3dCutFlag)), @"ff3dCutResetCount": @(atomic_load(&g_ff3dCutResetCount)), @"ff3dDepthInferMsEma": @((double)inferEma), @"ff3dDepthInferMsLast": @((double)inferLast), @"ff3dSourceToRenderAgeMs": @((double)atomic_load(&g_ff3dSrcAgeMs10) / 10.0), @"ff3dDepthQueueAgeMs": @((double)atomic_load(&g_ff3dQueueAgeMs10) / 10.0), @"ff3dInferenceLatencyMs": @((double)atomic_load(&g_ff3dInferLatMs10) / 10.0), @"ff3dSourceFrameDelta": @(atomic_load(&g_ff3dSrcFrameDelta)), @"ff3dRenderFrameId": @((double)atomic_load(&g_ff3dRenderFrameId)), @"ff3dDepthScaleJump": @(atomic_load(&g_ff3dScaleJump)), @"ff3dSceneCut": @(0), @"ff3dDepthGen": @((double)atomic_load(&g_ff3dDepthGen)), @"ff3dDepthSourceFrameId": @((double)atomic_load(&g_ff3dDepthSrcId)), @"ff3dRgbFrameId": @((double)atomic_load(&g_ff3dRgbFrameId)), @"ff3dFlickerMean": @((double)atomic_load(&g_ff3dFlickerMean10k) / 10000.0), @"ff3dFlickerMax": @((double)atomic_load(&g_ff3dFlickerMax10k) / 10000.0), @"ff3dFlickerOn": @(atomic_load(&g_ff3dFlickerOn)),
              @"bgHistCarryAttempt": @((double)bghCarryAttempt), @"bgHistFailCut": @((double)bghFailCut), @"bgHistFailBounds": @((double)bghFailBounds), @"bgHistFailConf": @((double)bghFailConf), @"bgHistFailPrevValid": @((double)bghFailPrevValid), @"bgHistFailDepth": @((double)bghFailDepth),
              @"bgHistSkip": @([[NSUserDefaults standardUserDefaults] integerForKey:@"px.bghSkip"]),
              @"bgHistCutFlag": @(g_bghMotionPtr ? (double)g_bghMotionPtr[0] : 0.0), @"bgHistValidBlockFrac": @(g_bghMotionPtr ? (double)g_bghMotionPtr[1] : 0.0), @"bgHistValidConfFrac": @(g_bghMotionPtr ? (double)g_bghMotionPtr[2] : 0.0),
@@ -1052,6 +1053,28 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    for (int hi = 0; hi < 4; ++hi) { if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(c0, gid); return; } } }\n"
     "    if (black.sample(s, float2(0.5, 0.5)).r > 0.5) { dst.write(c0, gid); return; }\n"
     "    dst.write(c0, gid);\n"
+    "}\n"
+    "kernel void px_flicker_acc(texture2d<float, access::sample> tex [[texture(0)]],\n"
+    "                           device float *prev [[buffer(0)]],\n"
+    "                           device float *cur [[buffer(1)]],\n"
+    "                           device atomic_uint *out [[buffer(2)]],\n"
+    "                           constant float4 &p0 [[buffer(3)]],\n"
+    "                           uint2 gid [[thread_position_in_grid]]) {\n"
+    "    uint gw = uint(max(p0.x, 2.0)); uint gh = uint(max(p0.y, 2.0));\n"
+    "    if (gid.x >= gw || gid.y >= gh) return;\n"
+    "    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+    "    float2 uv = (float2(gid) + 0.5) / float2(float(gw), float(gh));\n"
+    "    float3 c = tex.sample(s, uv).rgb;\n"
+    "    float l = dot(c, float3(0.2126, 0.7152, 0.0722));\n"
+    "    uint idx = gid.y * gw + gid.x;\n"
+    "    float p = prev[idx];\n"
+    "    cur[idx] = l;\n"
+    "    if (p0.w > 0.5) {\n"
+    "        float d = fabs(l - p);\n"
+    "        uint di = (uint)min(round(d * 4000.0), 60000.0);\n"
+    "        atomic_fetch_add_explicit(&out[0], di, memory_order_relaxed);\n"
+    "        atomic_fetch_max_explicit(&out[1], di, memory_order_relaxed);\n"
+    "    }\n"
     "}\n"
     "kernel void px_layer_hist_clear(device atomic_uint *hist [[buffer(0)]], uint tid [[thread_position_in_grid]]) {\n"
     "    if (tid < 64u) atomic_store_explicit(&hist[tid], 0u, memory_order_relaxed);\n"
@@ -7719,6 +7742,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLComputePipelineState> _headVertPipe, _headIdxPipe; // IQ-056 Head3D
     id<MTLComputePipelineState> _headPrepPipe, _headVert2Pipe; // IQ-066 (6722)
     id<MTLBuffer> _headLevelBuf;
+    id<MTLComputePipelineState> _flickerPipe; id<MTLBuffer> _flickerBufA, _flickerBufB, _flickerOutA, _flickerOutB; int _flickerToggle; uint64_t _flickerFrames; // IQ-070
     id<MTLComputePipelineState> _ff3dSurfacePipe, _ff3dCompPipe; // IQ-057 FullFrame3D
     id<MTLComputePipelineState> _ff3dStatsPipe; // IQ-057c
     BOOL _ff3dNormalValid; // IQ-057b
@@ -8152,6 +8176,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _ff3dSurfacePipe = [self pipeline:dpLib name:@"px_ff3d_surface"];
             _ff3dStatsPipe = [self pipeline:dpLib name:@"px_ff3d_stats"];
             _ff3dCompPipe = [self pipeline:dpLib name:@"px_ff3d_comp"];
+            _flickerPipe = [self pipeline:dpLib name:@"px_flicker_acc"];
             _blockStructPipe = [self pipeline:dpLib name:@"px_dp_block_struct"]; // IQ-040
             _fillGuidePipe = [self pipeline:dpLib name:@"px_dp_guide_full"];
             _fillMaskPipe = [self pipeline:dpLib name:@"px_dp_fill_mask"];
@@ -8322,6 +8347,11 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
         _meshVerts = [_device newBufferWithLength:(NSUInteger)(640 * 360 * 32) options:MTLResourceStorageModePrivate];
         _meshIndices = [_device newBufferWithLength:(NSUInteger)(639 * 359 * 6 * 4) options:MTLResourceStorageModePrivate];
         _headLevelBuf = [_device newBufferWithLength:(NSUInteger)(640 * 360 * 16) options:MTLResourceStorageModePrivate];
+        _flickerBufA = [_device newBufferWithLength:(NSUInteger)(96 * 54 * 4) options:MTLResourceStorageModePrivate];
+        _flickerBufB = [_device newBufferWithLength:(NSUInteger)(96 * 54 * 4) options:MTLResourceStorageModePrivate];
+        _flickerOutA = [_device newBufferWithLength:16 options:MTLResourceStorageModeShared];
+        _flickerOutB = [_device newBufferWithLength:16 options:MTLResourceStorageModeShared];
+        _flickerToggle = 0; _flickerFrames = 0;
         _meshOutTex = nil; _meshDepthTex = nil; _meshW = 0; _meshH = 0;
         // IQ-041 OLDR-001: Arbeits-Texturen 960x540 + Buffer
         MTLTextureDescriptor *or8u = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Uint width:960 height:540 mipmapped:NO];
@@ -10597,6 +10627,32 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [self dispatch:enc pipe:_ff3dCompPipe w:sw h:sh]; [enc endEncoding];
                             atomic_fetch_add(&g_ff3dCompN, 1);
                             srcTex = _immOutTex; combinedOn = YES; atomic_fetch_add(&g_immN, 1);
+                        if (_flickerPipe && _flickerBufA && _flickerBufB && _flickerOutA && _flickerOutB && srcTex == _headOutTex) {
+                            int tog = _flickerToggle & 1;
+                            id<MTLBuffer> prevBuf = tog ? _flickerBufB : _flickerBufA;
+                            id<MTLBuffer> curBuf = tog ? _flickerBufA : _flickerBufB;
+                            id<MTLBuffer> outBuf = tog ? _flickerOutB : _flickerOutA;
+                            id<MTLBuffer> prevOut = tog ? _flickerOutA : _flickerOutB;
+                            if (_flickerFrames > 1) {
+                                uint32_t *po = (uint32_t *)prevOut.contents;
+                                float mean = (float)po[0] / 4000.0f / (float)(96 * 54);
+                                float maxv = (float)po[1] / 4000.0f;
+                                atomic_store(&g_ff3dFlickerMean10k, (int)lrintf(mean * 10000.0f));
+                                atomic_store(&g_ff3dFlickerMax10k, (int)lrintf(maxv * 10000.0f));
+                            }
+                            memset(outBuf.contents, 0, 16);
+                            float fp0[4] = { 96.0f, 54.0f, 0.0f, (_flickerFrames > 0) ? 1.0f : 0.0f };
+                            enc = [cb computeCommandEncoder];
+                            [enc setTexture:srcTex atIndex:0];
+                            [enc setBuffer:prevBuf offset:0 atIndex:0];
+                            [enc setBuffer:curBuf offset:0 atIndex:1];
+                            [enc setBuffer:outBuf offset:0 atIndex:2];
+                            [enc setBytes:fp0 length:sizeof(fp0) atIndex:3];
+                            [enc dispatchThreads:MTLSizeMake(96, 54, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+                            [enc endEncoding];
+                            _flickerToggle++; _flickerFrames++;
+                            atomic_store(&g_ff3dFlickerOn, 1);
+                        }
                         }
                     } else if (head3dWanted && h3PoseOk) {
                         if (!_headOutTex || _headOutTex.width != 1920 || _headOutTex.height != 1080) {

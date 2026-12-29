@@ -610,6 +610,28 @@ kernel void px_ff3d_comp(texture2d<float, access::sample> src [[texture(0)]],
     if (black.sample(s, float2(0.5, 0.5)).r > 0.5) { dst.write(c0, gid); return; }
     dst.write(c0, gid);
 }
+kernel void px_flicker_acc(texture2d<float, access::sample> tex [[texture(0)]],
+                           device float *prev [[buffer(0)]],
+                           device float *cur [[buffer(1)]],
+                           device atomic_uint *out [[buffer(2)]],
+                           constant float4 &p0 [[buffer(3)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    uint gw = uint(max(p0.x, 2.0)); uint gh = uint(max(p0.y, 2.0));
+    if (gid.x >= gw || gid.y >= gh) return;
+    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(float(gw), float(gh));
+    float3 c = tex.sample(s, uv).rgb;
+    float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+    uint idx = gid.y * gw + gid.x;
+    float p = prev[idx];
+    cur[idx] = l;
+    if (p0.w > 0.5) {
+        float d = fabs(l - p);
+        uint di = (uint)min(round(d * 4000.0), 60000.0);
+        atomic_fetch_add_explicit(&out[0], di, memory_order_relaxed);
+        atomic_fetch_max_explicit(&out[1], di, memory_order_relaxed);
+    }
+}
 kernel void px_layer_hist_clear(device atomic_uint *hist [[buffer(0)]], uint tid [[thread_position_in_grid]]) {
     if (tid < 64u) atomic_store_explicit(&hist[tid], 0u, memory_order_relaxed);
 }
