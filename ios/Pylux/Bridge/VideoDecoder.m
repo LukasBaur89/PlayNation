@@ -2103,6 +2103,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                           device float *stats [[buffer(0)]],\n"
     "                           device float4 *lvl [[buffer(1)]],\n"
     "                           constant float4 &p0 [[buffer(2)]],\n"
+    "                           constant float4 &p1 [[buffer(3)]],\n"
     "                           uint2 gid [[thread_position_in_grid]]) {\n"
     "    uint gw = uint(max(p0.x, 2.0)); uint gh = uint(max(p0.y, 2.0));\n"
     "    if (gid.x >= gw || gid.y >= gh) return;\n"
@@ -2115,23 +2116,26 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    float d = depth.sample(s, uv, level(0.0)).r;\n"
     "    if (!isfinite(d)) { lvl[vid] = float4(0.0, 0.0, 0.0, 0.0); return; }\n"
     "    float span = max(q95 - q05, 0.05);\n"
-    "    float dNraw = clamp((d - q05) / span, 0.0, 1.0);\n"
     "    float stepx = 1.0 / float(gw - 1u); float stepy = 1.0 / float(gh - 1u);\n"
-    "    float dMin = d; float dMax = d;\n"
+    "    float dMin = d; float dMax = d; float dAcc = d; float dCnt = 1.0;\n"
     "    for (int j = -1; j <= 1; ++j) { for (int i = -1; i <= 1; ++i) {\n"
     "        if (i == 0 && j == 0) continue;\n"
     "        float2 u2 = clamp(uv + float2(float(i) * stepx, float(j) * stepy), float2(0.0), float2(1.0));\n"
     "        float dn = depth.sample(s, u2, level(0.0)).r;\n"
     "        if (!isfinite(dn)) dn = d;\n"
     "        dMin = min(dMin, dn); dMax = max(dMax, dn);\n"
+    "        if (fabs(dn - d) <= 0.025) { dAcc += dn; dCnt += 1.0; }\n"
     "    } }\n"
     "    float dRange = dMax - dMin;\n"
+    "    float dFilt = dAcc / dCnt;\n"
+    "    float dNraw = clamp((dFilt - q05) / span, 0.0, 1.0);\n"
     "    float edgeThr = max(p0.z, 0.001);\n"
     "    float edgeGate = 1.0 - clamp(p0.w, 0.0, 1.0) * smoothstep(edgeThr, edgeThr * 2.0, dRange);\n"
     "    float reset = stats[12];\n"
     "    float4 prev = lvl[vid];\n"
     "    bool havePrev = prev.z > 0.5;\n"
-    "    float dN = (havePrev && reset < 0.5) ? (prev.x * 0.72 + dNraw * 0.28) : dNraw;\n"
+    "    float alpha = clamp(p1.x, 0.02, 0.75);\n"
+    "    float dN = (havePrev && reset < 0.5) ? (prev.x * (1.0 - alpha) + dNraw * alpha) : dNraw;\n"
     "    lvl[vid] = float4(clamp(dN, 0.0, 1.0), edgeGate, 1.0, 0.0);\n"
     "}\n"
     "kernel void px_head3d_vertices2(const device float4 *lvl [[buffer(0)]],\n"
@@ -2217,6 +2221,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "    uint a = gid.y * gw + gid.x; uint b = a + 1u; uint c = a + gw; uint d = c + 1u;\n"
     "    float da = verts[a].depth; float db = verts[b].depth; float dc = verts[c].depth; float dd = verts[d].depth;\n"
     "    float thr = p0.x;\n"
+    "    bool discardOn = p0.y > 0.5;\n"
     "    bool okA = da >= 0.0 && db >= 0.0 && dc >= 0.0 && dd >= 0.0;\n"
     "    if (!okA) { uint base = (gid.y * (gw - 1u) + gid.x) * 6u; idx[base] = a; idx[base+1] = a; idx[base+2] = a; idx[base+3] = a; idx[base+4] = a; idx[base+5] = a; return; }\n"
     "    float dA = fabs(da - dd); float dB = fabs(db - dc);\n"
@@ -2231,6 +2236,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "        v1 = (fabs(da - dc) <= thr) && (fabs(dc - db) <= thr) && (fabs(db - da) <= thr);\n"
     "        v2 = (fabs(db - dc) <= thr) && (fabs(dc - dd) <= thr) && (fabs(dd - db) <= thr);\n"
     "    }\n"
+    "    if (!discardOn) { v1 = true; v2 = true; }\n"
     "    uint base = (gid.y * (gw - 1u) + gid.x) * 6u;\n"
     "    idx[base + 0] = t1a; idx[base + 1] = v1 ? t1b : t1a; idx[base + 2] = v1 ? t1c : t1a;\n"
     "    idx[base + 3] = t2a; idx[base + 4] = v2 ? t2b : t2a; idx[base + 5] = v2 ? t2c : t2a;\n"
@@ -4533,6 +4539,10 @@ static void PXApplyLiveParams(void) {
             int iv = (int)[v integerValue]; if (iv < 90) iv = 90; if (iv > 640) iv = 640; [ud2 setInteger:iv forKey:@"px.ff3d.swayGridW"];
         } else if ([k isEqualToString:@"ff3d.swayGridH"] || [k isEqualToString:@"px.ff3d.swayGridH"]) {
             int iv = (int)[v integerValue]; if (iv < 90) iv = 90; if (iv > 640) iv = 640; [ud2 setInteger:iv forKey:@"px.ff3d.swayGridH"];
+        } else if ([k isEqualToString:@"ff3d.swayDepthAlpha"] || [k isEqualToString:@"px.ff3d.swayDepthAlpha"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.20f; if (f < 0.02f) f = 0.02f; if (f > 0.75f) f = 0.75f; [ud2 setFloat:f forKey:@"px.ff3d.swayDepthAlpha"];
+        } else if ([k isEqualToString:@"ff3d.swayDiscard"] || [k isEqualToString:@"px.ff3d.swayDiscard"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.ff3d.swayDiscard"];
         } else if ([k isEqualToString:@"bgHistory"] || [k isEqualToString:@"px.bgHistory"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.bgHistory"];
         } else if ([k isEqualToString:@"bgHistConfMin"] || [k isEqualToString:@"px.bgHistConfMin"]) {
@@ -10503,6 +10513,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             float swFar = [dpUD objectForKey:@"px.ff3d.swayFarZ"] ? [dpUD floatForKey:@"px.ff3d.swayFarZ"] : -5.0f; if (!isfinite(swFar)) swFar = -5.0f; if (swFar < -100.0f) swFar = -100.0f; if (swFar > 0.0f) swFar = 0.0f;
                             float swEL = [dpUD objectForKey:@"px.ff3d.swayEdgeLock"] ? [dpUD floatForKey:@"px.ff3d.swayEdgeLock"] : 1.0f; if (!isfinite(swEL)) swEL = 1.0f; if (swEL < 0.0f) swEL = 0.0f; if (swEL > 1.0f) swEL = 1.0f;
                             float swET = [dpUD objectForKey:@"px.ff3d.swayEdgeThr"] ? [dpUD floatForKey:@"px.ff3d.swayEdgeThr"] : 0.045f; if (!isfinite(swET) || swET < 0.005f) swET = 0.045f; if (swET > 0.5f) swET = 0.5f;
+                            float swAlpha = [dpUD objectForKey:@"px.ff3d.swayDepthAlpha"] ? [dpUD floatForKey:@"px.ff3d.swayDepthAlpha"] : 0.20f; if (!isfinite(swAlpha)) swAlpha = 0.20f; if (swAlpha < 0.02f) swAlpha = 0.02f; if (swAlpha > 0.75f) swAlpha = 0.75f;
+                            BOOL swDiscard = [dpUD objectForKey:@"px.ff3d.swayDiscard"] ? [dpUD boolForKey:@"px.ff3d.swayDiscard"] : NO;
                             double tnow = CACurrentMediaTime();
                             float exmm = swAx * sinf((float)(2.0 * M_PI * tnow / (double)swTx));
                             float eymm = swAy * sinf((float)(2.0 * M_PI * tnow / (double)swTy) + 0.9f);
@@ -10525,9 +10537,10 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [enc setBuffer:_layerHistBuf offset:0 atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:1];
                                 [enc setComputePipelineState:_ff3dStatsPipe]; [enc dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [enc endEncoding];
                                 float hpp0[4] = { (float)gw, (float)gh, swET, swEL };
+                                float hpp1[4] = { swAlpha, 0.0f, 0.0f, 0.0f };
                                 enc = [cb computeCommandEncoder];
                                 [enc setTexture:_depthRefinedTex atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:0]; [enc setBuffer:_headLevelBuf offset:0 atIndex:1];
-                                [enc setBytes:hpp0 length:sizeof(hpp0) atIndex:2];
+                                [enc setBytes:hpp0 length:sizeof(hpp0) atIndex:2]; [enc setBytes:hpp1 length:sizeof(hpp1) atIndex:3];
                                 [self dispatch:enc pipe:_headPrepPipe w:(NSUInteger)gw h:(NSUInteger)gh]; [enc endEncoding];
                                 atomic_fetch_add(&g_ff3dSurfN, 1);
                             }
@@ -10538,15 +10551,16 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setBuffer:_headLevelBuf offset:0 atIndex:0]; [enc setBuffer:_meshVerts offset:0 atIndex:1];
                             [enc setBytes:hv0 length:sizeof(hv0) atIndex:2]; [enc setBytes:hv1 length:sizeof(hv1) atIndex:3]; [enc setBytes:hv2 length:sizeof(hv2) atIndex:4];
                             [self dispatch:enc pipe:_headVert2Pipe w:(NSUInteger)gw h:(NSUInteger)gh]; [enc endEncoding];
-                            static int sSwIdxGw = 0, sSwIdxGh = 0; static float sSwIdxThr = -1.0f;
-                            if (ffNewDepth || gw != sSwIdxGw || gh != sSwIdxGh || fabsf(swET - sSwIdxThr) > 1e-6f) {
-                                float hi0[4] = { swET, 0.0f, 0.0f, 0.0f };
+                            static int sSwIdxGw = 0, sSwIdxGh = 0; static float sSwIdxThr = -1.0f; static int sSwIdxDisc = -1;
+                            int discI = swDiscard ? 1 : 0;
+                            if (ffNewDepth || gw != sSwIdxGw || gh != sSwIdxGh || fabsf(swET - sSwIdxThr) > 1e-6f || discI != sSwIdxDisc) {
+                                float hi0[4] = { swET, swDiscard ? 1.0f : 0.0f, 0.0f, 0.0f };
                                 float hi1[4] = { (float)gw, (float)gh, (float)gw, (float)gh };
                                 enc = [cb computeCommandEncoder];
                                 [enc setBuffer:_meshVerts offset:0 atIndex:0]; [enc setBuffer:_meshIndices offset:0 atIndex:1];
                                 [enc setBytes:hi0 length:sizeof(hi0) atIndex:2]; [enc setBytes:hi1 length:sizeof(hi1) atIndex:3];
                                 [self dispatch:enc pipe:_headIdxPipe w:(NSUInteger)(gw - 1) h:(NSUInteger)(gh - 1)]; [enc endEncoding];
-                                sSwIdxGw = gw; sSwIdxGh = gh; sSwIdxThr = swET;
+                                sSwIdxGw = gw; sSwIdxGh = gh; sSwIdxThr = swET; sSwIdxDisc = discI;
                             }
                             id<MTLBlitCommandEncoder> hb = [cb blitCommandEncoder];
                             [hb copyFromTexture:srcOrig sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(1920, 1080, 1) toTexture:_headOutTex destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];

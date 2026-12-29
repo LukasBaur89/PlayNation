@@ -1660,6 +1660,7 @@ kernel void px_head3d_prep(texture2d<float, access::sample> depth [[texture(0)]]
                            device float *stats [[buffer(0)]],
                            device float4 *lvl [[buffer(1)]],
                            constant float4 &p0 [[buffer(2)]],
+                           constant float4 &p1 [[buffer(3)]],
                            uint2 gid [[thread_position_in_grid]]) {
     uint gw = uint(max(p0.x, 2.0)); uint gh = uint(max(p0.y, 2.0));
     if (gid.x >= gw || gid.y >= gh) return;
@@ -1672,23 +1673,26 @@ kernel void px_head3d_prep(texture2d<float, access::sample> depth [[texture(0)]]
     float d = depth.sample(s, uv, level(0.0)).r;
     if (!isfinite(d)) { lvl[vid] = float4(0.0, 0.0, 0.0, 0.0); return; }
     float span = max(q95 - q05, 0.05);
-    float dNraw = clamp((d - q05) / span, 0.0, 1.0);
     float stepx = 1.0 / float(gw - 1u); float stepy = 1.0 / float(gh - 1u);
-    float dMin = d; float dMax = d;
+    float dMin = d; float dMax = d; float dAcc = d; float dCnt = 1.0;
     for (int j = -1; j <= 1; ++j) { for (int i = -1; i <= 1; ++i) {
         if (i == 0 && j == 0) continue;
         float2 u2 = clamp(uv + float2(float(i) * stepx, float(j) * stepy), float2(0.0), float2(1.0));
         float dn = depth.sample(s, u2, level(0.0)).r;
         if (!isfinite(dn)) dn = d;
         dMin = min(dMin, dn); dMax = max(dMax, dn);
+        if (fabs(dn - d) <= 0.025) { dAcc += dn; dCnt += 1.0; }
     } }
     float dRange = dMax - dMin;
+    float dFilt = dAcc / dCnt;
+    float dNraw = clamp((dFilt - q05) / span, 0.0, 1.0);
     float edgeThr = max(p0.z, 0.001);
     float edgeGate = 1.0 - clamp(p0.w, 0.0, 1.0) * smoothstep(edgeThr, edgeThr * 2.0, dRange);
     float reset = stats[12];
     float4 prev = lvl[vid];
     bool havePrev = prev.z > 0.5;
-    float dN = (havePrev && reset < 0.5) ? (prev.x * 0.72 + dNraw * 0.28) : dNraw;
+    float alpha = clamp(p1.x, 0.02, 0.75);
+    float dN = (havePrev && reset < 0.5) ? (prev.x * (1.0 - alpha) + dNraw * alpha) : dNraw;
     lvl[vid] = float4(clamp(dN, 0.0, 1.0), edgeGate, 1.0, 0.0);
 }
 kernel void px_head3d_vertices2(const device float4 *lvl [[buffer(0)]],
@@ -1774,6 +1778,7 @@ kernel void px_head3d_indices(const device PXMeshVert *verts [[buffer(0)]],
     uint a = gid.y * gw + gid.x; uint b = a + 1u; uint c = a + gw; uint d = c + 1u;
     float da = verts[a].depth; float db = verts[b].depth; float dc = verts[c].depth; float dd = verts[d].depth;
     float thr = p0.x;
+    bool discardOn = p0.y > 0.5;
     bool okA = da >= 0.0 && db >= 0.0 && dc >= 0.0 && dd >= 0.0;
     if (!okA) { uint base = (gid.y * (gw - 1u) + gid.x) * 6u; idx[base] = a; idx[base+1] = a; idx[base+2] = a; idx[base+3] = a; idx[base+4] = a; idx[base+5] = a; return; }
     float dA = fabs(da - dd); float dB = fabs(db - dc);
@@ -1788,6 +1793,7 @@ kernel void px_head3d_indices(const device PXMeshVert *verts [[buffer(0)]],
         v1 = (fabs(da - dc) <= thr) && (fabs(dc - db) <= thr) && (fabs(db - da) <= thr);
         v2 = (fabs(db - dc) <= thr) && (fabs(dc - dd) <= thr) && (fabs(dd - db) <= thr);
     }
+    if (!discardOn) { v1 = true; v2 = true; }
     uint base = (gid.y * (gw - 1u) + gid.x) * 6u;
     idx[base + 0] = t1a; idx[base + 1] = v1 ? t1b : t1a; idx[base + 2] = v1 ? t1c : t1a;
     idx[base + 3] = t2a; idx[base + 4] = v2 ? t2b : t2a; idx[base + 5] = v2 ? t2c : t2a;
