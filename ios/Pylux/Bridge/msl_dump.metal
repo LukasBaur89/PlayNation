@@ -2995,7 +2995,7 @@ kernel void px_l3d_pp_avg(texture2d<float, access::read> colorIn [[texture(0)]],
 
 // 6741: Depth-Layer Particle Field (24 Partikel: prep berechnet 24 Positionen, splat zeichnet weiche Punkte).
 inline float pxL3dHash(float n) {
-    return fract(sinf(n * 12.9898 + 78.233) * 43758.5453);
+    return fract(sin(n * 12.9898 + 78.233) * 43758.5453);
 }
 kernel void px_l3d_part_prep(device float4 *parts [[buffer(0)]],
                              constant float4 &p0 [[buffer(1)]],

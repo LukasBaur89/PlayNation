@@ -1210,7 +1210,7 @@ static NSString *PXLayer3DShaderSource(void) {
         "\n"
         "// 6741: Depth-Layer Particle Field (24 Partikel: prep berechnet 24 Positionen, splat zeichnet weiche Punkte).\n"
         "inline float pxL3dHash(float n) {\n"
-        "    return fract(sinf(n * 12.9898 + 78.233) * 43758.5453);\n"
+        "    return fract(sin(n * 12.9898 + 78.233) * 43758.5453);\n"
         "}\n"
         "kernel void px_l3d_part_prep(device float4 *parts [[buffer(0)]],\n"
         "                             constant float4 &p0 [[buffer(1)]],\n"
@@ -9013,6 +9013,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLRenderPipelineState> _o3dMeshPSO;
     id<MTLTexture> _o3dOutTex, _o3dDepthTex, _o3dMinA, _o3dMinB, _o3dDbgTex, _o3dPyr[5], _o3dUp[4];
     id<MTLBuffer> _o3dVerts, _o3dIdx, _o3dDnBuf;
+    BOOL _o3dHaveDn;
     id<MTLComputePipelineState> _ff3dSurfacePipe, _ff3dCompPipe; // IQ-057 FullFrame3D
     id<MTLComputePipelineState> _ff3dStatsPipe; // IQ-057c
     BOOL _ff3dNormalValid; // IQ-057b
@@ -11891,9 +11892,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         _l3dHaveSourceMask = NO; _l3dMaskGenApplied = 0; _l3dDnReady = NO; _l3dLastMaskSubmitT = 0.0;
                         atomic_store(&g_l3dOn, 0); atomic_store(&g_l3dBackend, 0); atomic_store(&g_l3dPoseValid, 0);
                     }
-                    BOOL o3dWanted = ([dpUD objectForKey:@"px.orbit3d"] ? [dpUD boolForKey:@"px.orbit3d"] : NO) && sw == 1920 && sh == 1080 && _depthRefinedTex && _o3dMeshPSO && _o3dMinHPipe && _o3dMinVPipe && _o3dPrepPipe && _o3dDownPipe && _o3dPpDownPipe && _o3dPpUpPipe && _o3dBgPipe && _o3dVertPipe && _o3dIdxPipe && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _layerHistBuf && _layerStatsBuf;
+                    BOOL o3dWanted = ([dpUD objectForKey:@"px.orbit3d"] ? [dpUD boolForKey:@"px.orbit3d"] : NO) && sw == 1920 && sh == 1080 && _depthRefinedTex && _o3dMeshPSO && _o3dMinHPipe && _o3dMinVPipe && _o3dPrepPipe && _o3dDownPipe && _o3dPpDownPipe && _o3dPpUpPipe && _o3dBgPipe && _o3dVertPipe && _o3dIdxPipe && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _layerHistBuf && _layerStatsBuf && _o3dHaveDn;
                     static BOOL sO3dWasOn = NO; static double sO3dPhase = 0.0, sO3dLastT = 0.0;
-                    if (!o3dWanted) { sO3dWasOn = NO; atomic_store(&g_o3dOn, 0); }
+                    if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; atomic_store(&g_o3dOn, 0); }
                     if (o3dWanted) {
                         float o3dAx = [dpUD objectForKey:@"px.o3d.orbitX"] ? [dpUD floatForKey:@"px.o3d.orbitX"] : 14.0f;
                         float o3dAy = [dpUD objectForKey:@"px.o3d.orbitY"] ? [dpUD floatForKey:@"px.o3d.orbitY"] : 5.0f;
@@ -11988,6 +11989,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             enc = [cb computeCommandEncoder];
                             [enc setBuffer:_o3dDnBuf offset:0 atIndex:0]; [enc setBuffer:_o3dIdx offset:0 atIndex:1]; [enc setBytes:o3i0 length:sizeof(o3i0) atIndex:0];
                             [self dispatch:enc pipe:_o3dIdxPipe w:959 h:539]; [enc endEncoding];
+                            _o3dHaveDn = YES;
                             atomic_fetch_add(&g_o3dPrepN, 1);
                         }
                         float o3dD0[4] = { o3dFillOn ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
