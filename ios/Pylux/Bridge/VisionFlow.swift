@@ -619,7 +619,7 @@ final class ForegroundMaskBridge {
                                 var alphaOut = [UInt8](repeating: 0, count: w * h)
                                 var selSet = IndexSet()
                                 for item in selected { selSet.insert(item.key) }
-                                let unionPB = try res.generateScaledMaskForImage(forInstances: selSet, from: pixelBuffer)
+                                let unionPB = try res.generateScaledMaskForImage(forInstances: selSet, from: handler)
                                 if !self.readNormalized(unionPB, dst: &alphaOut, outW: w, outH: h, isID: false) {
                                     for i in 0..<(w * h) { alphaOut[i] = idOut[i] != 0 ? 255 : 0 }
                                 }
