@@ -281,8 +281,6 @@ extern int32_t PXDepthParallaxCopyLatest(void * _Nullable dst, int32_t * _Nullab
 extern int32_t PXDepthParallaxSubmitV2(CVPixelBufferRef _Nonnull pb, uint64_t jobID); // IQ-031: Luma-Job-Zuordnung
 extern int32_t PXDepthParallaxCopyLatestV2(void * _Nullable dst, int32_t * _Nullable w, int32_t * _Nullable h, uint64_t * _Nullable gen, int32_t * _Nullable copied, float * _Nullable headX, float * _Nullable headY, int32_t * _Nullable trk, float * _Nullable headZ, uint64_t * _Nullable jobID);
 extern int32_t PXDepthMetaRead(uint64_t * _Nullable gen, uint64_t * _Nullable jobID, double * _Nullable startT, double * _Nullable readyT); // IQ-067
-extern void PXScreenRecStart(const char * _Nullable path); // IQ-071 (6729)
-extern void PXScreenRecStop(void);
 extern void PXDepthParallaxStats(float * _Nullable inferMsEma, float * _Nullable inferMsLast, int32_t * _Nullable inferN, int32_t * _Nullable errN, int32_t * _Nullable modelState, float * _Nullable loadMs, uint32_t * _Nullable outFmt, int32_t * _Nullable faces); // IQ-017: 8. Arg facesSeen
 #define PX_DP_W 518
 #define PX_DP_H 392
@@ -4572,8 +4570,6 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.ff3d.swayEllipse"];
         } else if ([k isEqualToString:@"ff3d.swayDeadband"] || [k isEqualToString:@"px.ff3d.swayDeadband"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.02f; if (f < 0.0f) f = 0.0f; if (f > 0.2f) f = 0.2f; [ud2 setFloat:f forKey:@"px.ff3d.swayDeadband"];
-        } else if ([k isEqualToString:@"recReq"] || [k isEqualToString:@"px.recReq"]) {
-            [ud2 setInteger:[v integerValue] forKey:@"px.recReq"];
         } else if ([k isEqualToString:@"ff3d.swayDiscard"] || [k isEqualToString:@"px.ff3d.swayDiscard"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.ff3d.swayDiscard"];
         } else if ([k isEqualToString:@"bgHistory"] || [k isEqualToString:@"px.bgHistory"]) {
@@ -9311,7 +9307,6 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
         CVPixelBufferRelease(_frozen);
         _frozen = NULL;
     }
-    { static int sRecReqLast = 0; int rq = [[NSUserDefaults standardUserDefaults] integerForKey:@"px.recReq"]; if (rq != sRecReqLast) { sRecReqLast = rq; if (rq == 1) { NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject]; NSString *rp = [docs stringByAppendingPathComponent:@"cap.mp4"]; PXScreenRecStart(rp.UTF8String); } else if (rq == 2) { PXScreenRecStop(); } } }
     if (CVPixelBufferGetPlaneCount(src) < 2) { if (completion) completion(nil); return nil; } // 6428
     @autoreleasepool { // 6369: Pool pro Frame (Leck-Hypothese)
     @synchronized (self) {

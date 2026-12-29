@@ -10,7 +10,6 @@ import UIKit
 import AVFoundation
 import Vision
 import CoreMedia
-import ReplayKit
 import CoreML
 import CoreImage
 import CoreVideo
@@ -710,130 +709,6 @@ final class DepthParallaxEngine: NSObject, AVCaptureVideoDataOutputSampleBufferD
 
 // MARK: - C-Bridge fuer VideoDecoder.m
 
-
-// IQ-071 (6729): In-App-Screen-Recorder (ReplayKit startCapture -> AVAssetWriter MP4) fuer eigene Live-Bildanalyse.
-final class PXScreenRecorder {
-    static let shared = PXScreenRecorder()
-    private let q = DispatchQueue(label: "px.screenrec.queue", qos: .userInitiated)
-    private let ci = CIContext(options: nil)
-    private var writer: AVAssetWriter?
-    private var vInput: AVAssetWriterInput?
-    private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
-    private var pool: CVPixelBufferPool?
-    private var recording = false
-    private var started = false
-    private var lastAppendT: Double = 0
-    private var outURL: URL?
-    private var frameCount = 0
-    private var dropCount = 0
-    private var vw = 0
-    private var vh = 0
-
-    func start(_ path: String) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.q.async {
-                self.writer = nil; self.vInput = nil; self.adaptor = nil; self.pool = nil
-                self.started = false; self.lastAppendT = 0; self.frameCount = 0; self.dropCount = 0; self.vw = 0; self.vh = 0
-                let url = URL(fileURLWithPath: path)
-                try? FileManager.default.removeItem(at: url)
-                self.outURL = url
-                self.recording = true
-            }
-            let rec = RPScreenRecorder.shared()
-            rec.isMicrophoneEnabled = false
-            rec.startCapture(handler: { [weak self] sampleType, sampleBuffer, _ in
-                guard sampleType == .video, let self else { return }
-                self.q.async { self.handleVideo(sampleBuffer) }
-            }, completionHandler: { _ in })
-        }
-    }
-
-    func stop() {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            RPScreenRecorder.shared().stopCapture { _ in }
-            self.q.async {
-                self.recording = false
-                guard let wr = self.writer, let inp = self.vInput, self.started else { return }
-                inp.markAsFinished()
-                let sem = DispatchSemaphore(value: 0)
-                wr.finishWriting { sem.signal() }
-                _ = sem.wait(timeout: .now() + 8)
-                self.writer = nil; self.vInput = nil; self.adaptor = nil; self.pool = nil; self.started = false
-            }
-        }
-    }
-
-    private func handleVideo(_ sb: CMSampleBuffer) {
-        guard recording, let outURL else { return }
-        let pts = CMSampleBufferGetPresentationTimeStamp(sb)
-        let t = CMTimeGetSeconds(pts)
-        if !t.isFinite { return }
-        if lastAppendT > 0 && (t - lastAppendT) < 0.028 { dropCount += 1; return }
-        if writer == nil {
-            guard let fmt = CMSampleBufferGetFormatDescription(sb) else { return }
-            let dims = CMVideoFormatDescriptionGetDimensions(fmt)
-            let w = Int(dims.width), h = Int(dims.height)
-            guard w > 0, h > 0 else { return }
-            guard let wr = try? AVAssetWriter(outputURL: outURL, fileType: .mp4) else { recording = false; return }
-            let settings: [String: Any] = [
-                AVVideoCodecKey: AVVideoCodecType.h264,
-                AVVideoWidthKey: w,
-                AVVideoHeightKey: h,
-                AVVideoCompressionPropertiesKey: [
-                    AVVideoAverageBitRateKey: 10_000_000,
-                    AVVideoMaxKeyFrameIntervalKey: 30,
-                    AVVideoExpectedSourceFrameRateKey: 30
-                ]
-            ]
-            let inp = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-            inp.expectsMediaDataInRealTime = true
-            let attrs: [String: Any] = [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: w,
-                kCVPixelBufferHeightKey as String: h
-            ]
-            let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: inp, sourcePixelBufferAttributes: attrs)
-            if wr.canAdd(inp) { wr.add(inp) } else { recording = false; return }
-            guard wr.startWriting() else { recording = false; return }
-            var pl: CVPixelBufferPool?
-            var poolAttrs: [String: Any] = attrs
-            poolAttrs[kCVPixelBufferMetalCompatibilityKey as String] = true
-            CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, poolAttrs as CFDictionary, &pl)
-            writer = wr; vInput = inp; adaptor = ad; pool = pl; vw = w; vh = h
-        }
-        guard let wr = writer, let inp = vInput, let ad = adaptor, let pl = pool else { return }
-        if !started {
-            wr.startSession(atSourceTime: pts)
-            started = true
-        }
-        if !inp.isReadyForMoreMediaData { dropCount += 1; return }
-        guard let src = CMSampleBufferGetImageBuffer(sb) else { return }
-        var dst: CVPixelBuffer?
-        CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pl, &dst)
-        guard let dstBuf = dst else { dropCount += 1; return }
-        let ciImg = CIImage(cvPixelBuffer: src)
-        ci.render(ciImg, to: dstBuf, bounds: CGRect(x: 0, y: 0, width: vw, height: vh), colorSpace: CGColorSpaceCreateDeviceRGB())
-        if ad.append(dstBuf, withPresentationTime: pts) {
-            lastAppendT = t
-            frameCount += 1
-        } else {
-            dropCount += 1
-        }
-    }
-}
-
-@_cdecl("PXScreenRecStart")
-public func PXScreenRecStart(_ path: UnsafePointer<CChar>?) {
-    guard let path else { return }
-    PXScreenRecorder.shared.start(String(cString: path))
-}
-
-@_cdecl("PXScreenRecStop")
-public func PXScreenRecStop() {
-    PXScreenRecorder.shared.stop()
-}
 
 @_cdecl("PXDepthParallaxSetActive")
 public func PXDepthParallaxSetActive(_ on: Int32) {
