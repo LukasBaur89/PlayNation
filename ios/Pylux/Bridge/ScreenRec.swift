@@ -84,7 +84,7 @@ final class PXRec2 {
             UserDefaults.standard.set("starting", forKey: "px.rec2State")
             let rec = RPScreenRecorder.shared()
             rec.isMicrophoneEnabled = false
-            rec.startCapture(handler: { [weak self] (sampleType: RPSampleBufferType, sampleBuffer: CMSampleBuffer, error: Error?) in
+            rec.startCapture(handler: { [weak self] (sampleBuffer: CMSampleBuffer, sampleType: RPSampleBufferType, error: Error?) in
                 guard let self else { return }
                 if sampleType == RPSampleBufferType.video {
                     self.q.async { self.append(sampleBuffer) }
