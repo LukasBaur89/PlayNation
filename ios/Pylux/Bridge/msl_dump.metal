@@ -2518,20 +2518,21 @@ kernel void px_l3d_inst_accum(texture2d<uint, access::read> idTex [[texture(0)]]
         atomic_store_explicit(&lmxy[tid], 0u, memory_order_relaxed);
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (gid.x < 960u && gid.y < 540u) {
-        uint id = idTex.read(gid).r;
+    uint2 q = gid * 2u;
+    if (q.x < 960u && q.y < 540u) {
+        uint id = idTex.read(q).r;
         if (id >= 1u && id <= 4u) {
-            float dn = clamp(dnTex.read(gid).r, 0.0, 1.0);
+            float dn = clamp(dnTex.read(q).r, 0.0, 1.0);
             uint bin = min(uint(dn * 16.0), 15u);
             uint slot = id - 1u;
             atomic_fetch_add_explicit(&lh[slot * 16u + bin], 1u, memory_order_relaxed);
             atomic_fetch_add_explicit(&lc[slot], 1u, memory_order_relaxed);
-            atomic_fetch_add_explicit(&lx[slot], gid.x, memory_order_relaxed);
-            atomic_fetch_add_explicit(&ly[slot], gid.y, memory_order_relaxed);
-            atomic_fetch_min_explicit(&lmnx[slot], gid.x, memory_order_relaxed);
-            atomic_fetch_min_explicit(&lmny[slot], gid.y, memory_order_relaxed);
-            atomic_fetch_max_explicit(&lmxx[slot], gid.x, memory_order_relaxed);
-            atomic_fetch_max_explicit(&lmxy[slot], gid.y, memory_order_relaxed);
+            atomic_fetch_add_explicit(&lx[slot], q.x, memory_order_relaxed);
+            atomic_fetch_add_explicit(&ly[slot], q.y, memory_order_relaxed);
+            atomic_fetch_min_explicit(&lmnx[slot], q.x, memory_order_relaxed);
+            atomic_fetch_min_explicit(&lmny[slot], q.y, memory_order_relaxed);
+            atomic_fetch_max_explicit(&lmxx[slot], q.x, memory_order_relaxed);
+            atomic_fetch_max_explicit(&lmxy[slot], q.y, memory_order_relaxed);
         }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -2561,12 +2562,13 @@ kernel void px_l3d_inst_final(device atomic_uint *hist [[buffer(0)]],
                               uint tid [[thread_position_in_grid]]) {
     if (tid >= 1u) return;
     float W = max(p0.x, 1.0); float H = max(p0.y, 1.0); float minArea = p0.z;
+    float strideSamples = max(p0.w, 1.0);
     float fgBase = p1.x; float fgRange = p1.y;
     float zlist[4];
     int zn = 0;
     for (int s = 0; s < 4; ++s) {
         float cnt = float(atomic_load_explicit(&hist[64 + s], memory_order_relaxed));
-        float area = cnt / max(W * H, 1.0);
+        float area = (cnt * strideSamples) / max(W * H, 1.0);
         float dnmed = 0.0;
         if (cnt >= 1.0) {
             float target = 0.5 * (cnt - 1.0);
@@ -2793,23 +2795,19 @@ kernel void px_l3d_composite(texture2d<float, access::sample> srcOrig [[texture(
     }
     if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(orig, gid); return; }
 
-    // BG invers projizieren (2 Fixpunkt-Iterationen); Hole-Tiefe aus gefuelltem dN (fillTex.a).
+    // BG invers projizieren (eine Abtastung; Shift ist nur wenige Pixel); Hole-Tiefe aus fillTex.a.
     float D = max(p0.z, 1.0);
     float zbg = p2.z;
-    float2 uvBg = uv;
-    for (int it = 0; it < 2; ++it) {
-        float2 cUv = clamp(uvBg, float2(0.0), float2(1.0));
-        float4 mC = matteTex.sample(lin, cUv, level(0.0));
-        float fgC = max(max(mC.r, mC.g), max(mC.b, mC.a));
-        if (fgC > 0.02) {
-            float dnF = fillTex.sample(lin, cUv, level(0.0)).a;
-            zbg = p2.z + p2.w * dnF;
-        } else {
-            zbg = bgDepth.sample(lin, cUv, level(0.0)).r;
-        }
-        float2 shiftBg = float2(pxL3dShiftX(p0.x, zbg, D, p1.z), pxL3dShiftY(p0.y, zbg, D, p1.w));
-        uvBg = uv - shiftBg;
+    float4 mC = matteTex.sample(lin, uv, level(0.0));
+    float fgC = max(max(mC.r, mC.g), max(mC.b, mC.a));
+    if (fgC > 0.02) {
+        float dnF = fillTex.sample(lin, uv, level(0.0)).a;
+        zbg = p2.z + p2.w * dnF;
+    } else {
+        zbg = bgDepth.sample(lin, uv, level(0.0)).r;
     }
+    float2 shiftBg = float2(pxL3dShiftX(p0.x, zbg, D, p1.z), pxL3dShiftY(p0.y, zbg, D, p1.w));
+    float2 uvBg = uv - shiftBg;
     float2 bgUv = clamp(uvBg, float2(0.0), float2(1.0));
     // CoC nur einmal: bgDof traegt Filter/Hole-Fill bereits; bei dofMaxPx=0 scharfes Original.
     float4 bg;

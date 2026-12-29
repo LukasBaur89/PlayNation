@@ -285,6 +285,9 @@ extern int32_t PXDepthMetaRead(uint64_t * _Nullable gen, uint64_t * _Nullable jo
 extern void PXFG3DMaskSubmit(CVPixelBufferRef _Nonnull pb, int32_t frameNo, int32_t maxInstances);
 extern int32_t PXFG3DMaskBusy(void);
 extern void PXFG3DMaskInvalidate(void);
+extern void PXFG3DMaskStats(float * _Nullable out);
+extern void PXRec2Start(void);
+extern void PXRec2Stop(void);
 extern int32_t PXFG3DMaskSnapshotRetain(uint64_t * _Nullable gen, int32_t * _Nullable frameNo, int32_t * _Nullable valid,
                                         int32_t * _Nullable count, float * _Nullable areas, float * _Nullable ms,
                                         float * _Nullable ageMs, uint32_t * _Nullable rawFmt, int32_t * _Nullable rawW,
@@ -401,6 +404,7 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
     } else {
         PXHeadTrackingRead(hp);
     }
+    float l3dV[12] = {0}; PXFG3DMaskStats(l3dV);
     NSMutableDictionary *sd = [NSMutableDictionary dictionaryWithDictionary:@{@"warp": @(atomic_load(&g_dpWarpN)), @"skip": @(atomic_load(&g_dpSkipN)), @"sub": @(atomic_load(&g_dpSubN)),
              @"have": @(atomic_load(&g_dpHave)), @"trk": @(atomic_load(&g_dpTrk)),
              @"hx": @((double)atomic_load(&g_dpHeadXm) / 1000.0), @"hy": @((double)atomic_load(&g_dpHeadYm) / 1000.0),
@@ -456,6 +460,9 @@ static NSDictionary *PXDepthParallaxPerfSnapshot(void) {
              @"l3dPoseValid": @(atomic_load(&g_l3dPoseValid)), @"l3dZFMM": @((double)atomic_load(&g_l3dZFgm) / 10.0),
              @"l3dDofOn": @(atomic_load(&g_l3dDofOn)), @"l3dHazeOn": @(atomic_load(&g_l3dHazeOn)), @"l3dParallaxPx": @((double)atomic_load(&g_l3dParallaxMilliPx) / 1000.0),
              @"l3dBgValidPct": @((double)atomic_load(&g_l3dBgValidPct10) / 10.0),
+             @"l3dVisionErr": @((double)l3dV[0]), @"l3dVisionNil": @((double)l3dV[1]), @"l3dVisionEmpty": @((double)l3dV[2]),
+             @"l3dVisionObs": @((double)l3dV[3]), @"l3dVisionPerson": @((double)l3dV[4]), @"l3dVisionUnique": @((double)l3dV[5]),
+             @"l3dScaledW": @((double)l3dV[6]), @"l3dScaledH": @((double)l3dV[7]), @"l3dScaledFmt": @((double)l3dV[8]),
              @"inferN": @(infN), @"errN": @(errN), @"inferMsEma": @((double)inferEma), @"inferMsLast": @((double)inferLast),
              @"model": @(mstate), @"loadMs": @((double)loadMs), @"fmt": @(outFmt)}];
     if (g_bghMotionPtr) {
@@ -717,20 +724,21 @@ static NSString *PXLayer3DShaderSource(void) {
         "        atomic_store_explicit(&lmxy[tid], 0u, memory_order_relaxed);\n"
         "    }\n"
         "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
-        "    if (gid.x < 960u && gid.y < 540u) {\n"
-        "        uint id = idTex.read(gid).r;\n"
+        "    uint2 q = gid * 2u;\n"
+        "    if (q.x < 960u && q.y < 540u) {\n"
+        "        uint id = idTex.read(q).r;\n"
         "        if (id >= 1u && id <= 4u) {\n"
-        "            float dn = clamp(dnTex.read(gid).r, 0.0, 1.0);\n"
+        "            float dn = clamp(dnTex.read(q).r, 0.0, 1.0);\n"
         "            uint bin = min(uint(dn * 16.0), 15u);\n"
         "            uint slot = id - 1u;\n"
         "            atomic_fetch_add_explicit(&lh[slot * 16u + bin], 1u, memory_order_relaxed);\n"
         "            atomic_fetch_add_explicit(&lc[slot], 1u, memory_order_relaxed);\n"
-        "            atomic_fetch_add_explicit(&lx[slot], gid.x, memory_order_relaxed);\n"
-        "            atomic_fetch_add_explicit(&ly[slot], gid.y, memory_order_relaxed);\n"
-        "            atomic_fetch_min_explicit(&lmnx[slot], gid.x, memory_order_relaxed);\n"
-        "            atomic_fetch_min_explicit(&lmny[slot], gid.y, memory_order_relaxed);\n"
-        "            atomic_fetch_max_explicit(&lmxx[slot], gid.x, memory_order_relaxed);\n"
-        "            atomic_fetch_max_explicit(&lmxy[slot], gid.y, memory_order_relaxed);\n"
+        "            atomic_fetch_add_explicit(&lx[slot], q.x, memory_order_relaxed);\n"
+        "            atomic_fetch_add_explicit(&ly[slot], q.y, memory_order_relaxed);\n"
+        "            atomic_fetch_min_explicit(&lmnx[slot], q.x, memory_order_relaxed);\n"
+        "            atomic_fetch_min_explicit(&lmny[slot], q.y, memory_order_relaxed);\n"
+        "            atomic_fetch_max_explicit(&lmxx[slot], q.x, memory_order_relaxed);\n"
+        "            atomic_fetch_max_explicit(&lmxy[slot], q.y, memory_order_relaxed);\n"
         "        }\n"
         "    }\n"
         "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
@@ -760,12 +768,13 @@ static NSString *PXLayer3DShaderSource(void) {
         "                              uint tid [[thread_position_in_grid]]) {\n"
         "    if (tid >= 1u) return;\n"
         "    float W = max(p0.x, 1.0); float H = max(p0.y, 1.0); float minArea = p0.z;\n"
+        "    float strideSamples = max(p0.w, 1.0);\n"
         "    float fgBase = p1.x; float fgRange = p1.y;\n"
         "    float zlist[4];\n"
         "    int zn = 0;\n"
         "    for (int s = 0; s < 4; ++s) {\n"
         "        float cnt = float(atomic_load_explicit(&hist[64 + s], memory_order_relaxed));\n"
-        "        float area = cnt / max(W * H, 1.0);\n"
+        "        float area = (cnt * strideSamples) / max(W * H, 1.0);\n"
         "        float dnmed = 0.0;\n"
         "        if (cnt >= 1.0) {\n"
         "            float target = 0.5 * (cnt - 1.0);\n"
@@ -992,23 +1001,19 @@ static NSString *PXLayer3DShaderSource(void) {
         "    }\n"
         "    if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(orig, gid); return; }\n"
         "\n"
-        "    // BG invers projizieren (2 Fixpunkt-Iterationen); Hole-Tiefe aus gefuelltem dN (fillTex.a).\n"
+        "    // BG invers projizieren (eine Abtastung; Shift ist nur wenige Pixel); Hole-Tiefe aus fillTex.a.\n"
         "    float D = max(p0.z, 1.0);\n"
         "    float zbg = p2.z;\n"
-        "    float2 uvBg = uv;\n"
-        "    for (int it = 0; it < 2; ++it) {\n"
-        "        float2 cUv = clamp(uvBg, float2(0.0), float2(1.0));\n"
-        "        float4 mC = matteTex.sample(lin, cUv, level(0.0));\n"
-        "        float fgC = max(max(mC.r, mC.g), max(mC.b, mC.a));\n"
-        "        if (fgC > 0.02) {\n"
-        "            float dnF = fillTex.sample(lin, cUv, level(0.0)).a;\n"
-        "            zbg = p2.z + p2.w * dnF;\n"
-        "        } else {\n"
-        "            zbg = bgDepth.sample(lin, cUv, level(0.0)).r;\n"
-        "        }\n"
-        "        float2 shiftBg = float2(pxL3dShiftX(p0.x, zbg, D, p1.z), pxL3dShiftY(p0.y, zbg, D, p1.w));\n"
-        "        uvBg = uv - shiftBg;\n"
+        "    float4 mC = matteTex.sample(lin, uv, level(0.0));\n"
+        "    float fgC = max(max(mC.r, mC.g), max(mC.b, mC.a));\n"
+        "    if (fgC > 0.02) {\n"
+        "        float dnF = fillTex.sample(lin, uv, level(0.0)).a;\n"
+        "        zbg = p2.z + p2.w * dnF;\n"
+        "    } else {\n"
+        "        zbg = bgDepth.sample(lin, uv, level(0.0)).r;\n"
         "    }\n"
+        "    float2 shiftBg = float2(pxL3dShiftX(p0.x, zbg, D, p1.z), pxL3dShiftY(p0.y, zbg, D, p1.w));\n"
+        "    float2 uvBg = uv - shiftBg;\n"
         "    float2 bgUv = clamp(uvBg, float2(0.0), float2(1.0));\n"
         "    // CoC nur einmal: bgDof traegt Filter/Hole-Fill bereits; bei dofMaxPx=0 scharfes Original.\n"
         "    float4 bg;\n"
@@ -5170,7 +5175,7 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"head3d.popScaleMax"] || [k isEqualToString:@"px.head3d.popScaleMax"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 1.06f; if (f < 1.0f) f = 1.0f; if (f > 1.3f) f = 1.3f; [ud2 setFloat:f forKey:@"px.head3d.popScaleMax"];
         } else if ([k isEqualToString:@"head3d.bgPushPullLevels"] || [k isEqualToString:@"px.head3d.bgPushPullLevels"]) {
-            int iv = (int)[v integerValue]; if (iv < 3) iv = 5; if (iv > 5) iv = 5; [ud2 setInteger:iv forKey:@"px.head3d.bgPushPullLevels"];
+            int iv = (int)[v integerValue]; if (iv < 3) iv = 3; if (iv > 5) iv = 5; [ud2 setInteger:iv forKey:@"px.head3d.bgPushPullLevels"];
         } else if ([k isEqualToString:@"head3d.bgDilatePx"] || [k isEqualToString:@"px.head3d.bgDilatePx"]) {
             int iv = (int)[v integerValue]; if (iv < 0) iv = 0; if (iv > 8) iv = 8; [ud2 setInteger:iv forKey:@"px.head3d.bgDilatePx"];
         } else if ([k isEqualToString:@"head3d.maxHolePx"] || [k isEqualToString:@"px.head3d.maxHolePx"]) {
@@ -5183,6 +5188,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.025f; if (f < 0.0f) f = 0.0f; if (f > 0.1f) f = 0.1f; [ud2 setFloat:f forKey:@"px.head3d.hazeMax"];
         } else if ([k isEqualToString:@"head3d.maxMaskAgeFrames"] || [k isEqualToString:@"px.head3d.maxMaskAgeFrames"]) {
             int iv = (int)[v integerValue]; if (iv < 1) iv = 2; if (iv > 15) iv = 15; [ud2 setInteger:iv forKey:@"px.head3d.maxMaskAgeFrames"];
+        } else if ([k isEqualToString:@"head3d.flicker"] || [k isEqualToString:@"px.head3d.flicker"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.head3d.flicker"];
         } else if ([k isEqualToString:@"head3d.debugOverlay"] || [k isEqualToString:@"px.head3d.debugOverlay"]) {
             [ud2 setInteger:(int)[v integerValue] forKey:@"px.head3d.debugOverlay"];
         } else if ([k isEqualToString:@"head3d"] || [k isEqualToString:@"px.head3d"]) {
@@ -11156,6 +11163,12 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 }
                 float anchorOnF = (anchorCfg && _anchorValid) ? 1.0f : 0.0f;
                 id<MTLTexture> srcOrig = srcTex;
+                { // IQ-072 6733: ReplayKit startCapture-Recorder (Documents/rec2.mp4) an px.screenRec
+                    static BOOL sRec2On = NO;
+                    BOOL wantRec2 = [dpUD objectForKey:@"px.screenRec"] ? [dpUD boolForKey:@"px.screenRec"] : NO;
+                    if (wantRec2 && !sRec2On) { sRec2On = YES; PXRec2Start(); }
+                    else if (!wantRec2 && sRec2On) { sRec2On = NO; PXRec2Stop(); }
+                }
                 float flatK = 1.0f;
                 {
                     float sdv = (float)atomic_load(&g_dpStdM) / 1000.0f;
@@ -11285,8 +11298,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (!isfinite(l3dPopS)) l3dPopS = 0.55f; if (l3dPopS < 0.0f) l3dPopS = 0.0f; if (l3dPopS > 1.0f) l3dPopS = 1.0f;
                         float l3dPopMax = [dpUD objectForKey:@"px.head3d.popScaleMax"] ? [dpUD floatForKey:@"px.head3d.popScaleMax"] : 1.06f;
                         if (!isfinite(l3dPopMax)) l3dPopMax = 1.06f; if (l3dPopMax < 1.0f) l3dPopMax = 1.0f; if (l3dPopMax > 1.3f) l3dPopMax = 1.3f;
-                        int l3dLevels = [dpUD objectForKey:@"px.head3d.bgPushPullLevels"] ? (int)[dpUD integerForKey:@"px.head3d.bgPushPullLevels"] : 5;
-                        if (l3dLevels < 3) l3dLevels = 5; if (l3dLevels > 5) l3dLevels = 5;
+                        int l3dLevels = [dpUD objectForKey:@"px.head3d.bgPushPullLevels"] ? (int)[dpUD integerForKey:@"px.head3d.bgPushPullLevels"] : 3;
+                        if (l3dLevels < 3) l3dLevels = 3; if (l3dLevels > 5) l3dLevels = 5;
                         int l3dDilate = [dpUD objectForKey:@"px.head3d.bgDilatePx"] ? (int)[dpUD integerForKey:@"px.head3d.bgDilatePx"] : 2;
                         if (l3dDilate < 0) l3dDilate = 0; if (l3dDilate > 8) l3dDilate = 8;
                         float l3dMaxHole = [dpUD objectForKey:@"px.head3d.maxHolePx"] ? [dpUD floatForKey:@"px.head3d.maxHolePx"] : 16.0f;
@@ -11297,6 +11310,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (!isfinite(l3dBokeh)) l3dBokeh = 1.5f; if (l3dBokeh < 0.0f) l3dBokeh = 0.0f; if (l3dBokeh > 4.0f) l3dBokeh = 4.0f;
                         float l3dHaze = [dpUD objectForKey:@"px.head3d.hazeMax"] ? [dpUD floatForKey:@"px.head3d.hazeMax"] : 0.025f;
                         if (!isfinite(l3dHaze)) l3dHaze = 0.025f; if (l3dHaze < 0.0f) l3dHaze = 0.0f; if (l3dHaze > 0.1f) l3dHaze = 0.1f;
+                        BOOL l3dFlickerOn = [dpUD objectForKey:@"px.head3d.flicker"] ? [dpUD boolForKey:@"px.head3d.flicker"] : NO;
                         const float l3dScreenWmm = 262.9f;
                         const float l3dScreenHmm = 147.85f;
                         const float l3dFgBase = 28.0f, l3dFgRange = 14.0f, l3dBgFar = -16.0f, l3dBgRange = 10.0f;
@@ -11367,6 +11381,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             atomic_store(&g_l3dMaskRawH, l3dSnapRawH);
                         }
                         BOOL l3dMaskUsable = (l3dSnapOk && l3dSnapCount > 0 && l3dMaskIdPB && l3dMaskAlphaPB);
+                        if (l3dSnapOk && l3dSnapCount == 0) { _l3dHaveSourceMask = NO; _l3dMaskGenApplied = 0; }
                         BOOL l3dMaskNew = NO;
                         if (l3dMaskUsable && l3dSnapGen != _l3dMaskGenApplied) l3dMaskNew = YES;
                         if (l3dMaskNew) {
@@ -11404,7 +11419,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         }
 
                         BOOL l3dHaveMask = (l3dMaskUsable && _l3dHaveSourceMask && _l3dDnReady);
-                        if (l3dPipesOk) {
+                        if (l3dPipesOk && l3dMaskUsable) {
                             BOOL l3dNewDepth = (dpCopied != 0);
                             BOOL l3dNeedDepthPrep = l3dNewDepth || (l3dMaskNew && !_l3dDnReady);
                             if (l3dNeedDepthPrep) {
@@ -11451,8 +11466,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 enc = [cb computeCommandEncoder];
                                 [enc setTexture:_l3dIdTex atIndex:0]; [enc setTexture:_l3dDnTex atIndex:1]; [enc setBuffer:_l3dInstHistBuf offset:0 atIndex:0];
                                 [enc setComputePipelineState:_l3dInstAccumPipe];
-                                [enc dispatchThreadgroups:MTLSizeMake(60, 34, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)]; [enc endEncoding];
-                                float l3dIf0[4] = { 960.0f, 540.0f, 0.003f, 0.0f };
+                                [enc dispatchThreadgroups:MTLSizeMake(30, 17, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)]; [enc endEncoding];
+                                float l3dIf0[4] = { 960.0f, 540.0f, 0.003f, 4.0f };
                                 float l3dIf1[4] = { l3dFgBase, l3dFgRange, 0.0f, 0.0f };
                                 enc = [cb computeCommandEncoder];
                                 [enc setBuffer:_l3dInstHistBuf offset:0 atIndex:0]; [enc setBuffer:_l3dInstParamsBuf offset:0 atIndex:1];
@@ -11581,7 +11596,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             atomic_fetch_add(&g_ff3dCompN, 1);
                             srcTex = _immOutTex; combinedOn = YES; atomic_fetch_add(&g_immN, 1);
                         }
-                        if (_flickerPipe && _flickerBufA && _flickerBufB && _flickerOutA && _flickerOutB && (srcTex == _headOutTex || srcTex == _immOutTex)) {
+                        if (l3dFlickerOn && _flickerPipe && _flickerBufA && _flickerBufB && _flickerOutA && _flickerOutB && (srcTex == _headOutTex || srcTex == _immOutTex)) {
                             int l3dTog = _flickerToggle & 1;
                             id<MTLBuffer> l3dPrevBuf = l3dTog ? _flickerBufB : _flickerBufA;
                             id<MTLBuffer> l3dCurBuf = l3dTog ? _flickerBufA : _flickerBufB;
@@ -16572,7 +16587,7 @@ void PXPlaceboTick(void) {
     PXPerfTickSample();
     { // 6423/6425 ReplayKit-Aufnahme via Swift-Helper (async API)
         static BOOL recOn6425 = NO;
-        BOOL wantRec = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.screenRec"];
+        BOOL wantRec = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.screenRecLegacy"];
         if (wantRec && !recOn6425) {
             recOn6425 = YES;
             PXScreenRecStart(); // 6426 C-Bridge direkt (kein Klassen-Lookup)
