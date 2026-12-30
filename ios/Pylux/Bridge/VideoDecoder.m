@@ -1710,6 +1710,13 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float aC = clamp(p2.x, 0.0, 0.9) * clamp(es.r, 0.0, 1.0);\n"
         @"    float aS = clamp(p2.y, 0.0, 0.9) * clamp(es.g, 0.0, 1.0);\n"
         @"    rgb *= (1.0 - aC) * (1.0 - aS);\n"
+        @"    // IQ-088: Interreflexion - Farbe des Vordergrunds auf angrenzenden Hintergrund (minimal)\n"
+        @"    float ik = clamp(p3.w, 0.0, 0.3);\n"
+        @"    if (ik > 0.001 && aC > 0.001) {\n"
+        @"        float2 sdir = normalize(float2(0.25, 0.97));\n"
+        @"        float3 fgC = src.sample(lin, clamp(uv + sdir * float2(1.3 / 1920.0, 1.3 / 1080.0), float2(0.0), float2(1.0)), level(0.0)).rgb;\n"
+        @"        rgb += ik * (aC / max(clamp(p2.x, 0.05, 1.0), 0.05)) * fgC;\n"
+        @"    }\n"
         @"    // IQ-087: Hintergrund-Tonung + Vignette (Saito et al. 2024: geringere Luminanz/Kontrast im Hintergrund -> staerkerer Pseudo-3D-Eindruck)\n"
         @"    float bgW = smoothstep(0.55, 0.25, dn);\n"
         @"    float bgDes = clamp(p3.y, 0.0, 1.0) * bgW;\n"
@@ -1797,6 +1804,24 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"        cast = max(cast, e * rv * att);\n"
         @"    }\n"
         @"    outT.write(float4(clamp(contact, 0.0, 1.0), clamp(cast, 0.0, 1.0), 0.0, 1.0), gid);\n"
+        @"}\n"
+        @"\n"
+        @"// ===== IQ-088: Contact-Hardening (Cast weichzeichnen, Contact scharf) =====\n"
+        @"kernel void px_o3d_eshblur(texture2d<float, access::sample> inT [[texture(0)]],\n"
+        @"                           texture2d<float, access::write> outT [[texture(1)]],\n"
+        @"                           uint2 gid [[thread_position_in_grid]]) {\n"
+        @"    if (gid.x >= 960u || gid.y >= 540u) return;\n"
+        @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+        @"    float2 W = float2(960.0, 540.0);\n"
+        @"    float2 uv = (float2(gid) + 0.5) / W;\n"
+        @"    float2 tx = 1.0 / W;\n"
+        @"    float4 c0 = inT.sample(lin, uv, level(0.0));\n"
+        @"    float4 cL = inT.sample(lin, uv - float2(tx.x, 0.0), level(0.0));\n"
+        @"    float4 cR = inT.sample(lin, uv + float2(tx.x, 0.0), level(0.0));\n"
+        @"    float4 cU = inT.sample(lin, uv - float2(0.0, tx.y), level(0.0));\n"
+        @"    float4 cD = inT.sample(lin, uv + float2(0.0, tx.y), level(0.0));\n"
+        @"    float castBlur = (4.0 * c0.g + cL.g + cR.g + cU.g + cD.g) / 8.0;\n"
+        @"    outT.write(float4(clamp(c0.r, 0.0, 1.0), clamp(castBlur, 0.0, 1.0), 0.0, 1.0), gid);\n"
         @"}\n"
         @"";
 }
@@ -6155,6 +6180,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.1f) f = 0.7f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.o3d.castStep"];
         } else if ([k isEqualToString:@"o3d.castAttK"] || [k isEqualToString:@"px.o3d.castAttK"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 1.0f) f = 5.0f; if (f > 20.0f) f = 20.0f; [ud2 setFloat:f forKey:@"px.o3d.castAttK"];
+        } else if ([k isEqualToString:@"o3d.inter"] || [k isEqualToString:@"px.o3d.inter"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.04f; if (f > 0.3f) f = 0.3f; [ud2 setFloat:f forKey:@"px.o3d.inter"];
         }
     }
     [[NSFileManager defaultManager] removeItemAtPath:pp error:nil];
@@ -9355,12 +9382,13 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     BOOL _l3dHaveSourceMask; uint64_t _l3dMaskGenApplied; double _l3dLastMaskSubmitT; int _l3dMaskSubmitsLocal;
     BOOL _l3dDnReady;
     // IQ-080 Orbit-3D (O3D)
-    id<MTLComputePipelineState> _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe, _o3dGainPipe, _o3dStaticPipe, _o3dShadowSeedPipe, _o3dBlurHPipe, _o3dBlurVPipe, _o3dEdgePipe, _o3dEdgeShadowPipe;
+    id<MTLComputePipelineState> _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe, _o3dGainPipe, _o3dStaticPipe, _o3dShadowSeedPipe, _o3dBlurHPipe, _o3dBlurVPipe, _o3dEdgePipe, _o3dEdgeShadowPipe, _o3dEshBlurPipe;
     id<MTLRenderPipelineState> _o3dMeshPSO;
     id<MTLTexture> _o3dOutTex, _o3dDepthTex, _o3dMinA, _o3dMinB, _o3dDbgTex, _o3dPyr[5], _o3dUp[4];
     id<MTLBuffer> _o3dVerts, _o3dIdx, _o3dDnBuf;
     id<MTLTexture> _o3dGainA, _o3dGainB, _o3dGainCur;
     id<MTLTexture> _o3dShA, _o3dShB, _o3dShCur;
+    id<MTLTexture> _o3dShadowCur;
     BOOL _o3dShFlip, _o3dShPrimed;
     BOOL _o3dGainPrimed, _o3dGainFlip;
     BOOL _o3dHaveDn;
@@ -9821,7 +9849,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
             _o3dBlurVPipe = [self pipeline:dpLib name:@"px_o3d_blur_v"];
             _o3dEdgePipe = [self pipeline:dpLib name:@"px_o3d_edge"];
             _o3dEdgeShadowPipe = [self pipeline:dpLib name:@"px_o3d_edgeshadow"];
-            { int o3pn = (_o3dMinHPipe ? 1 : 0) + (_o3dMinVPipe ? 1 : 0) + (_o3dPrepPipe ? 1 : 0) + (_o3dDownPipe ? 1 : 0) + (_o3dPpDownPipe ? 1 : 0) + (_o3dPpUpPipe ? 1 : 0) + (_o3dBgPipe ? 1 : 0) + (_o3dVertPipe ? 1 : 0) + (_o3dIdxPipe ? 1 : 0) + (_o3dDumpPipe ? 1 : 0) + (_o3dGainPipe ? 1 : 0) + (_o3dStaticPipe ? 1 : 0) + (_o3dShadowSeedPipe ? 1 : 0) + (_o3dBlurHPipe ? 1 : 0) + (_o3dBlurVPipe ? 1 : 0) + (_o3dEdgePipe ? 1 : 0) + (_o3dEdgeShadowPipe ? 1 : 0);
+            _o3dEshBlurPipe = [self pipeline:dpLib name:@"px_o3d_eshblur"];
+            { int o3pn = (_o3dMinHPipe ? 1 : 0) + (_o3dMinVPipe ? 1 : 0) + (_o3dPrepPipe ? 1 : 0) + (_o3dDownPipe ? 1 : 0) + (_o3dPpDownPipe ? 1 : 0) + (_o3dPpUpPipe ? 1 : 0) + (_o3dBgPipe ? 1 : 0) + (_o3dVertPipe ? 1 : 0) + (_o3dIdxPipe ? 1 : 0) + (_o3dDumpPipe ? 1 : 0) + (_o3dGainPipe ? 1 : 0) + (_o3dStaticPipe ? 1 : 0) + (_o3dShadowSeedPipe ? 1 : 0) + (_o3dBlurHPipe ? 1 : 0) + (_o3dBlurVPipe ? 1 : 0) + (_o3dEdgePipe ? 1 : 0) + (_o3dEdgeShadowPipe ? 1 : 0) + (_o3dEshBlurPipe ? 1 : 0);
               atomic_store(&g_o3dPipeN, o3pn); }
             id<MTLFunction> o3vs = [dpLib newFunctionWithName:@"px_o3d_vs"];
             id<MTLFunction> o3fs = [dpLib newFunctionWithName:@"px_o3d_fs"];
@@ -12249,7 +12278,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         _l3dHaveSourceMask = NO; _l3dMaskGenApplied = 0; _l3dDnReady = NO; _l3dLastMaskSubmitT = 0.0;
                         atomic_store(&g_l3dOn, 0); atomic_store(&g_l3dBackend, 0); atomic_store(&g_l3dPoseValid, 0);
                     }
-                    BOOL o3dWanted = ([dpUD objectForKey:@"px.orbit3d"] ? [dpUD boolForKey:@"px.orbit3d"] : NO) && sw == 1920 && sh == 1080 && _depthRefinedTex && _o3dMeshPSO && _o3dMinHPipe && _o3dMinVPipe && _o3dPrepPipe && _o3dDownPipe && _o3dPpDownPipe && _o3dPpUpPipe && _o3dBgPipe && _o3dVertPipe && _o3dIdxPipe && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _layerHistBuf && _layerStatsBuf && _o3dGainPipe && _o3dStaticPipe && _o3dShadowSeedPipe && _o3dBlurHPipe && _o3dBlurVPipe && _o3dEdgePipe && _o3dEdgeShadowPipe && !_lastCutFlag;
+                    BOOL o3dWanted = ([dpUD objectForKey:@"px.orbit3d"] ? [dpUD boolForKey:@"px.orbit3d"] : NO) && sw == 1920 && sh == 1080 && _depthRefinedTex && _o3dMeshPSO && _o3dMinHPipe && _o3dMinVPipe && _o3dPrepPipe && _o3dDownPipe && _o3dPpDownPipe && _o3dPpUpPipe && _o3dBgPipe && _o3dVertPipe && _o3dIdxPipe && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _layerHistBuf && _layerStatsBuf && _o3dGainPipe && _o3dStaticPipe && _o3dShadowSeedPipe && _o3dBlurHPipe && _o3dBlurVPipe && _o3dEdgePipe && _o3dEdgeShadowPipe && _o3dEshBlurPipe && !_lastCutFlag;
                     static BOOL sO3dWasOn = NO; static double sO3dPhase = 0.0, sO3dLastT = 0.0;
                     if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; _o3dGainPrimed = NO; _o3dShPrimed = NO; atomic_store(&g_o3dOn, 0); }
                     if (o3dWanted) {
@@ -12300,6 +12329,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dCastStart = [dpUD objectForKey:@"px.o3d.castStart"] ? [dpUD floatForKey:@"px.o3d.castStart"] : 0.5f;
                         float o3dCastStep = [dpUD objectForKey:@"px.o3d.castStep"] ? [dpUD floatForKey:@"px.o3d.castStep"] : 0.7f;
                         float o3dCastAttK = [dpUD objectForKey:@"px.o3d.castAttK"] ? [dpUD floatForKey:@"px.o3d.castAttK"] : 5.0f;
+                        float o3dInter = [dpUD objectForKey:@"px.o3d.inter"] ? [dpUD floatForKey:@"px.o3d.inter"] : 0.04f;
+                        if (!isfinite(o3dInter) || o3dInter < 0.0f) o3dInter = 0.04f; if (o3dInter > 0.3f) o3dInter = 0.3f;
                         if (!isfinite(o3dBgDim) || o3dBgDim < 0.0f) o3dBgDim = 0.0f; if (o3dBgDim > 0.4f) o3dBgDim = 0.4f;
                         if (!isfinite(o3dBgDesat) || o3dBgDesat < 0.0f) o3dBgDesat = 0.0f; if (o3dBgDesat > 1.0f) o3dBgDesat = 1.0f;
                         if (!isfinite(o3dVignette) || o3dVignette < 0.0f) o3dVignette = 0.0f; if (o3dVignette > 0.6f) o3dVignette = 0.6f;
@@ -12440,6 +12471,11 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [enc setTexture:_o3dDbgTex atIndex:0]; [enc setTexture:_o3dUp[0] atIndex:1]; [enc setTexture:_o3dPyr[0] atIndex:2];
                                 [enc setBytes:o3e2 length:sizeof(o3e2) atIndex:0]; [enc setBytes:o3e1 length:sizeof(o3e1) atIndex:1];
                                 [self dispatch:enc pipe:_o3dEdgeShadowPipe w:960 h:540]; [enc endEncoding];
+                                id<MTLTexture> o3blDst = (_o3dGainCur == _o3dGainA) ? _o3dGainB : _o3dGainA;
+                                enc = [cb computeCommandEncoder];
+                                [enc setTexture:_o3dPyr[0] atIndex:0]; [enc setTexture:o3blDst atIndex:1];
+                                [self dispatch:enc pipe:_o3dEshBlurPipe w:960 h:540]; [enc endEncoding];
+                                _o3dShadowCur = o3blDst;
                             }
                             _o3dHaveDn = YES;
                             atomic_fetch_add(&g_o3dPrepN, 1);
@@ -12449,14 +12485,14 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             float o3s0[4] = { o3dHaze, o3dFgBoost, o3dShadowMul, o3dRim };
                             enc = [cb computeCommandEncoder];
                             [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_o3dDbgTex atIndex:1]; [enc setTexture:_o3dGainCur atIndex:2]; [enc setTexture:_o3dOutTex atIndex:3];
-                            [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:4]; [enc setTexture:_o3dPyr[0] atIndex:5];
+                            [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:4]; [enc setTexture:_o3dShadowCur atIndex:5];
                             [enc setBytes:o3s0 length:sizeof(o3s0) atIndex:0];
                             [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:1]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:2];
                             float o3p1[4] = { o3dChroma, 0.02f, 0.98f, 0.0f };
                             [enc setBytes:o3p1 length:sizeof(o3p1) atIndex:3];
                             float o3sm2[4] = { o3dContactAmt, o3dCastAmt, o3dSharp, 0.0f };
                             [enc setBytes:o3sm2 length:sizeof(o3sm2) atIndex:4];
-                            float o3s3[4] = { o3dBgDim, o3dBgDesat, o3dVignette, 0.0f };
+                            float o3s3[4] = { o3dBgDim, o3dBgDesat, o3dVignette, o3dInter };
                             [enc setBytes:o3s3 length:sizeof(o3s3) atIndex:5];
                             [self dispatch:enc pipe:_o3dStaticPipe w:1920 h:1080]; [enc endEncoding];
                             srcTex = _o3dOutTex; combinedOn = YES;

@@ -3492,6 +3492,13 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     float aC = clamp(p2.x, 0.0, 0.9) * clamp(es.r, 0.0, 1.0);
     float aS = clamp(p2.y, 0.0, 0.9) * clamp(es.g, 0.0, 1.0);
     rgb *= (1.0 - aC) * (1.0 - aS);
+    // IQ-088: Interreflexion - Farbe des Vordergrunds auf angrenzenden Hintergrund (minimal)
+    float ik = clamp(p3.w, 0.0, 0.3);
+    if (ik > 0.001 && aC > 0.001) {
+        float2 sdir = normalize(float2(0.25, 0.97));
+        float3 fgC = src.sample(lin, clamp(uv + sdir * float2(1.3 / 1920.0, 1.3 / 1080.0), float2(0.0), float2(1.0)), level(0.0)).rgb;
+        rgb += ik * (aC / max(clamp(p2.x, 0.05, 1.0), 0.05)) * fgC;
+    }
     // IQ-087: Hintergrund-Tonung + Vignette (Saito et al. 2024: geringere Luminanz/Kontrast im Hintergrund -> staerkerer Pseudo-3D-Eindruck)
     float bgW = smoothstep(0.55, 0.25, dn);
     float bgDes = clamp(p3.y, 0.0, 1.0) * bgW;
@@ -3579,4 +3586,22 @@ kernel void px_o3d_edgeshadow(texture2d<float, access::sample> dbg [[texture(0)]
         cast = max(cast, e * rv * att);
     }
     outT.write(float4(clamp(contact, 0.0, 1.0), clamp(cast, 0.0, 1.0), 0.0, 1.0), gid);
+}
+
+// ===== IQ-088: Contact-Hardening (Cast weichzeichnen, Contact scharf) =====
+kernel void px_o3d_eshblur(texture2d<float, access::sample> inT [[texture(0)]],
+                           texture2d<float, access::write> outT [[texture(1)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 W = float2(960.0, 540.0);
+    float2 uv = (float2(gid) + 0.5) / W;
+    float2 tx = 1.0 / W;
+    float4 c0 = inT.sample(lin, uv, level(0.0));
+    float4 cL = inT.sample(lin, uv - float2(tx.x, 0.0), level(0.0));
+    float4 cR = inT.sample(lin, uv + float2(tx.x, 0.0), level(0.0));
+    float4 cU = inT.sample(lin, uv - float2(0.0, tx.y), level(0.0));
+    float4 cD = inT.sample(lin, uv + float2(0.0, tx.y), level(0.0));
+    float castBlur = (4.0 * c0.g + cL.g + cR.g + cU.g + cD.g) / 8.0;
+    outT.write(float4(clamp(c0.r, 0.0, 1.0), clamp(castBlur, 0.0, 1.0), 0.0, 1.0), gid);
 }
