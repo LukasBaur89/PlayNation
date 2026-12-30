@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
 # PlayNation - nativer HDR-Renderer + PXPlay-Qualitaets-Patches (97 Mbit, 10-bit PQ)
+#
+# ACHTUNG (fuer zukuenftige Agenten): Dieses Skript ist der macOS-CI-Full-Build (GitHub-Runner).
+# Fuer Aenderungen NUR in ios/Pylux/Bridge/VideoDecoder.m (O3D-Shader, Renderpfad, Parser) gibt es
+# einen lokalen macOS-freien Weg OHNE GitHub-Runner:  python ios/hotpatch/hot_ios.py --install
+# (siehe ios/hotpatch/README.md). Der Hot-Build wendet die PATCH_HDR-Ersetzungen aus diesem Skript
+# auf eine Kopie von VideoDecoder.m an.
 set -euo pipefail
 if [ -z "${DEVELOPER_DIR:-}" ]; then
   if [ -d /Applications/Xcode_26.3.app ]; then

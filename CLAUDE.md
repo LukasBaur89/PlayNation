@@ -63,3 +63,13 @@ without that config, so struct offsets differ between the two sides.
   dialogs overriding `seedFocus()`; don't add competing `forceActiveFocus` calls.
 - iOS binds the Create/PS controller buttons to system gestures by default;
   `StreamInput.attachController` claims them with `preferredSystemGestureState = .disabled`.
+
+## iOS-Build OHNE Mac / OHNE GitHub-Runner (nur Aenderungen in VideoDecoder.m)
+- Fuer Aenderungen an `ios/Pylux/Bridge/VideoDecoder.m` (O3D-Shader-Strings, Render-Pipeline, Parser,
+  Defaults) gibt es einen lokalen Weg auf Windows: **`python ios/hotpatch/hot_ios.py --install`**
+  (clang/ld64.lld aus MSYS2 + iPhoneOS-SDK + Hot-Patch-Dylib `libpxhot.dylib` + zsign). Kein Xcode,
+  kein macOS-Runner, kein gemieteter Mac. Details, Voraussetzungen und Fallstricke: `ios/hotpatch/README.md`.
+- Verifikation: `Documents/pxhot.txt` auf dem iPad (Laufzeit-Trace der injizierten Klasse), Screenshots,
+  Strong-Preset-Test. `perf.json`-Felder `o3d*` sind im Hot-Modus 0 (alte Binary schreibt sie).
+- Swift-/andere-Datei-Aenderungen brauchen weiterhin den Full-Build (`.github/workflows/playnation.yml`
+  bzw. `ci/build_playnation.sh`).

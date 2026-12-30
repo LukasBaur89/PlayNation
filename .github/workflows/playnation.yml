@@ -1,3 +1,6 @@
+# HINWEIS: Aenderungen nur in ios/Pylux/Bridge/VideoDecoder.m koennen lokal OHNE macOS-Runner
+# und ohne diesen Workflow gebaut/installiert werden:  python ios/hotpatch/hot_ios.py --install
+# (siehe ios/hotpatch/README.md). Dieser Workflow ist fuer Full-Builds (Swift/andere Dateien).
 name: PlayNation Build
 
 on:
