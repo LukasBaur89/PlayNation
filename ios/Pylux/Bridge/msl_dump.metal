@@ -3539,13 +3539,13 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     float aoS = clamp(aoT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);
     rgb *= (1.0 - clamp(p4.x, 0.0, 0.7) * aoS);
     // IQ-089 D: Clarity - grossflaechiger Mitteltone-Kontrast, begrenzt (keine Halos)
-    float ck = clamp(p4.z, 0.0, 1.5);
-    if (ck > 0.001) {
+    float cly = clamp(p4.z, 0.0, 1.5);
+    if (cly > 0.001) {
         float Yc0 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
         float Yb0 = lumaBlurT.sample(lin, uv, level(0.0)).r;
         float dY0 = clamp(Yc0 - Yb0, -0.10, 0.10);
         float midW = smoothstep(0.015, 0.12, Yc0) * (1.0 - smoothstep(0.70, 0.98, Yc0));
-        rgb += ck * dY0 * midW;
+        rgb += cly * dY0 * midW;
     }
     // IQ-089 B: Bloom (Highlights glowen, additiv)
     float bk = clamp(p4.y, 0.0, 1.5);
