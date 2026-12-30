@@ -3156,15 +3156,34 @@ kernel void px_o3d_pop(texture2d<float, access::sample> dbg [[texture(0)]],
         }
     }
     float dn = s / 9.0;
-    float tgt = smoothstep(p0.x, p0.y, dn);
-    float o = tgt;
-    if (p1.x > 0.5) {
-        float prev = clamp(prevPop.sample(lin, uv, level(0.0)).r, 0.0, 1.0);
-        o = prev;
-        if (fabs(tgt - prev) > 0.004) {
-            float a = (tgt > prev) ? p0.z : p0.w;
-            o = prev + (tgt - prev) * clamp(a, 0.001, 1.0);
+    // IQ-091 6761: BINAERE Pop-Maske mit Hysterese statt kontinuierlichem EMA-Feld.
+    // Kontinuierliche Werte erzeugten ein wanderndes Skalierungsfeld (Subpixel-Resampling ->
+    // Text-/Kantenflimmern, "Atmen"). Binaer ist der Pop innerhalb eines Objekts ein KONSTANTER
+    // radialer Offset; nur an der Silhouette wechselt der Zustand (2-Texel-Rampe durch Bilinear).
+    float lo = p0.x; float hi = p0.y;
+    float onThr = mix(lo, hi, 0.72);
+    float offThr = mix(lo, hi, 0.30);
+    // Kanten-Guard: an harten Tiefenkanten (lokale Streuung) Zustand einfrieren -> kein Flackern der Silhouette
+    float mn = 1.0; float mx = 0.0;
+    for (int j2 = -1; j2 <= 1; ++j2) {
+        for (int i2 = -1; i2 <= 1; ++i2) {
+            float v2 = clamp(dbg.sample(lin, uv + float2(float(i2), float(j2)) * tx, level(0.0)).b, 0.0, 1.0);
+            mn = min(mn, v2); mx = max(mx, v2);
         }
+    }
+    float edgeHard = smoothstep(0.10, 0.26, mx - mn);
+    float prev = (p1.x > 0.5) ? clamp(prevPop.sample(lin, uv, level(0.0)).r, 0.0, 1.0) : 0.0;
+    float o;
+    if (p1.x < 0.5) {
+        o = (dn > onThr) ? 1.0 : 0.0;
+    } else if (edgeHard > 0.5) {
+        o = prev;                       // Silhouette: Zustand halten
+    } else if (dn > onThr) {
+        o = 1.0;
+    } else if (dn < offThr) {
+        o = 0.0;
+    } else {
+        o = prev;                       // Hysterese-Band: Zustand halten
     }
     outPop.write(float4(clamp(o, 0.0, 1.0), 0.0, 0.0, 1.0), gid);
 }
