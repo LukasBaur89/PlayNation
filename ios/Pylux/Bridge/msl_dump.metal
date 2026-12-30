@@ -3450,9 +3450,13 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
                           constant float4 &p0 [[buffer(0)]],
                           constant float4 *hudRects [[buffer(1)]],
                           constant float4 &hudMask [[buffer(2)]],
+                          texture2d<float, access::sample> bloomT [[texture(6)]],
+                          texture2d<float, access::sample> lumaBlurT [[texture(7)]],
+                          texture2d<float, access::sample> aoT [[texture(8)]],
                           constant float4 &p1 [[buffer(3)]],
                           constant float4 &p2 [[buffer(4)]],
                           constant float4 &p3 [[buffer(5)]],
+                          constant float4 &p4 [[buffer(6)]],
                           uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 1920u || gid.y >= 1080u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
@@ -3510,10 +3514,12 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
         float vig = clamp(p3.z, 0.0, 0.6) * smoothstep(0.10, 0.42, dot(vv, vv));
         rgb *= (1.0 - 0.6 * vig);
     }
-    float hz = clamp(p0.x, 0.0, 0.5) * smoothstep(0.42, 0.06, dn);
+    // IQ-089 C: Atmosphaeren-Fog (Tiefe^2-Kurve, kuehler Dunst mit leichtem Lift)
+    float fw = smoothstep(0.50, 0.04, dn);
+    float hz = clamp(p0.x, 0.0, 0.5) * fw * fw;
     float Y = dot(rgb, float3(0.2126, 0.7152, 0.0722));
-    float3 farC = float3(Y) * float3(0.93, 0.97, 1.05);
-    rgb = mix(rgb, mix(rgb, farC, 0.55), hz);
+    float3 fogC = float3(Y) * float3(0.90, 0.95, 1.04) + 0.012;
+    rgb = mix(rgb, fogC, hz);
     float Y2 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     float fg = smoothstep(0.55, 0.82, dn) * clamp(p0.y, 0.0, 1.0);
     float fgk = 0.04 * fg;   // linear-RGB-taugliche, sanfte Saettigungsanhebung (FG)
@@ -3529,8 +3535,104 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
         lab.yz = mix(lab.yz, dc, ck);
         rgb = pxO3dOKLabToLinear(lab);
     }
+    // IQ-089 A: SSAO (Tiefen-Okklusion: Falten/Kontakte/Unterseiten abdunkeln)
+    float aoS = clamp(aoT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);
+    rgb *= (1.0 - clamp(p4.x, 0.0, 0.7) * aoS);
+    // IQ-089 D: Clarity - grossflaechiger Mitteltone-Kontrast, begrenzt (keine Halos)
+    float ck = clamp(p4.z, 0.0, 1.5);
+    if (ck > 0.001) {
+        float Yc0 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+        float Yb0 = lumaBlurT.sample(lin, uv, level(0.0)).r;
+        float dY0 = clamp(Yc0 - Yb0, -0.10, 0.10);
+        float midW = smoothstep(0.015, 0.12, Yc0) * (1.0 - smoothstep(0.70, 0.98, Yc0));
+        rgb += ck * dY0 * midW;
+    }
+    // IQ-089 B: Bloom (Highlights glowen, additiv)
+    float bk = clamp(p4.y, 0.0, 1.5);
+    if (bk > 0.001) {
+        float3 bl = bloomT.sample(lin, uv, level(0.0)).rgb;
+        rgb += bk * bl;
+    }
+    // IQ-089 E: filmische S-Kurve + Split-Tone-Grading (kuehle Schatten, warme Lichter)
+    float gk = clamp(p4.w, 0.0, 0.8);
+    if (gk > 0.001) {
+        float3 cc = clamp(rgb, 0.0, 1.0);
+        rgb = mix(rgb, cc * cc * (3.0 - 2.0 * cc), 0.22 * gk / 0.25);
+        float Yg = clamp(dot(rgb, float3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+        float3 tint = mix(float3(0.97, 0.99, 1.04), float3(1.035, 1.01, 0.965), smoothstep(0.15, 0.85, Yg));
+        rgb *= mix(float3(1.0), tint, clamp(gk * 1.6, 0.0, 1.0));
+    }
     rgb = clamp(rgb, 0.0, 1.0);
     dst.write(float4(rgb, 1.0), gid);
+}
+
+// ===== IQ-089: Realismus-Kernel (SSAO, Bloom, Luma-Blur) =====
+kernel void px_o3d_ao(texture2d<float, access::read> dbg [[texture(0)]],
+                      texture2d<float, access::write> aoOut [[texture(1)]],
+                      uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    float dn = clamp(dbg.read(gid).b, 0.0, 1.0);
+    int ox[16] = { 2, -2, 0, 0, 2, -2, 2, -2, 4, -4, 0, 0, 4, -4, 4, -4 };
+    int oy[16] = { 0, 0, 2, -2, 2, 2, -2, -2, 0, 0, 4, -4, 4, 4, -4, -4 };
+    float occ = 0.0; float wsum = 0.0;
+    for (int k = 0; k < 16; ++k) {
+        int x = clamp(int(gid.x) + ox[k], 0, 959);
+        int y = clamp(int(gid.y) + oy[k], 0, 539);
+        float dS = clamp(dbg.read(uint2(uint(x), uint(y))).b, 0.0, 1.0);
+        float w = (k < 8) ? 1.0 : 0.6;
+        occ += w * max(0.0, dS - dn - 0.025);
+        wsum += w;
+    }
+    float ao = clamp(occ / max(wsum, 1.0) * 4.0, 0.0, 1.0);
+    aoOut.write(float4(ao, 0.0, 0.0, 1.0), gid);
+}
+kernel void px_o3d_bloom_pre(texture2d<float, access::sample> src [[texture(0)]],
+                             texture2d<float, access::write> dst [[texture(1)]],
+                             constant float4 &p0 [[buffer(0)]],
+                             uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 480u || gid.y >= 270u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(480.0, 270.0);
+    float2 tx = float2(0.5 / 1920.0, 0.5 / 1080.0);
+    float3 c = 0.25 * (src.sample(lin, uv + float2(-tx.x, -tx.y), level(0.0)).rgb + src.sample(lin, uv + float2(tx.x, -tx.y), level(0.0)).rgb + src.sample(lin, uv + float2(-tx.x, tx.y), level(0.0)).rgb + src.sample(lin, uv + float2(tx.x, tx.y), level(0.0)).rgb);
+    float Y = dot(c, float3(0.2126, 0.7152, 0.0722));
+    float thr = clamp(p0.x, 0.3, 0.98);
+    float k = clamp((Y - thr) / max(1.0 - thr, 0.02), 0.0, 1.0);
+    dst.write(float4(c * k, 1.0), gid);
+}
+kernel void px_o3d_bloom_blur(texture2d<float, access::sample> inT [[texture(0)]],
+                              texture2d<float, access::write> outT [[texture(1)]],
+                              constant float4 &p0 [[buffer(0)]],
+                              uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 480u || gid.y >= 270u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(480.0, 270.0);
+    float2 dir = float2(p0.x, p0.y) / float2(480.0, 270.0);
+    float3 acc = float3(0.0); float wsum = 0.0;
+    for (int i = -4; i <= 4; ++i) {
+        float w = exp(-float(i * i) / 8.0);
+        acc += w * inT.sample(lin, uv + dir * float(i), level(0.0)).rgb;
+        wsum += w;
+    }
+    outT.write(float4(acc / max(wsum, 1e-3), 1.0), gid);
+}
+kernel void px_o3d_lumblur(texture2d<float, access::sample> src [[texture(0)]],
+                           texture2d<float, access::write> dst [[texture(1)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 480u || gid.y >= 270u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(480.0, 270.0);
+    float2 tx = float2(1.0 / 480.0, 1.0 / 270.0);
+    float s = 0.0; float ws = 0.0;
+    for (int j = -3; j <= 3; ++j) {
+        for (int i = -3; i <= 3; ++i) {
+            float w = exp(-float(i * i + j * j) / 8.0);
+            float3 c = src.sample(lin, uv + float2(float(i) * 1.5 * tx.x, float(j) * 1.5 * tx.y), level(0.0)).rgb;
+            s += w * dot(c, float3(0.2126, 0.7152, 0.0722));
+            ws += w;
+        }
+    }
+    dst.write(float4(s / max(ws, 1e-3), 0.0, 0.0, 1.0), gid);
 }
 
 // ===== IQ-085: Edge-Anchored Layered Shadow (Contact Shadow + Directional Cast Shadow) =====
