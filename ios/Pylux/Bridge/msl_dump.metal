@@ -3110,8 +3110,8 @@ kernel void px_o3d_prep(texture2d<float, access::read> depthIn [[texture(0)]],
     float dn = clamp((dRaw - q05) / span, 0.0, 1.0);
     float dnMin = clamp((mRaw - q05) / span, 0.0, 1.0);
     float thr = max(p0.x, 0.0);
-    float mask = ((dn - dnMin) > thr) ? 1.0 : 0.0;
-    float dbg = (mask > 0.5) ? dnMin : dn;
+    float mask = smoothstep(thr * 0.6, thr * 1.4, dn - dnMin);   // IQ-084: weiche Maske (kein 15-Hz-Hartschalten)
+    float dbg = dnMin;
     dnOut[vid] = dn;
     dbgOut.write(float4(dbg, mask, dn, 1.0), gid);
 }
@@ -3417,7 +3417,9 @@ kernel void px_o3d_blur_h(texture2d<float, access::read> inT [[texture(0)]],
 }
 kernel void px_o3d_blur_v(texture2d<float, access::read> inT [[texture(0)]],
                           texture2d<float, access::write> outT [[texture(1)]],
+                          texture2d<float, access::sample> prevSh [[texture(2)]],
                           constant float4 &p0 [[buffer(0)]],
+                          constant float4 &p1 [[buffer(1)]],
                           uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 960u || gid.y >= 540u) return;
     int r = int(clamp(p0.x, 1.0, 12.0) + 0.5);
@@ -3426,7 +3428,16 @@ kernel void px_o3d_blur_v(texture2d<float, access::read> inT [[texture(0)]],
         int yy = clamp(int(gid.y) + d, 0, 539);
         s += inT.read(uint2(gid.x, uint(yy))).r; n += 1.0;
     }
-    outT.write(float4(s / n, 0.0, 0.0, 1.0), gid);
+    float raw = s / max(n, 1.0);
+    float a = clamp(p1.x, 0.0, 1.0);
+    float outv = raw;
+    if (a < 0.999) {
+        constexpr sampler lin2(coord::normalized, filter::linear, address::clamp_to_edge);
+        float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);
+        float prev = prevSh.sample(lin2, uv, level(0.0)).r;
+        outv = mix(prev, raw, a);
+    }
+    outT.write(float4(outv, 0.0, 0.0, 1.0), gid);
 }
 
 // px_o3d_static: Vollbild (1920x1080) ohne Warp/Resampling: Quelle * Gain + Rim + Schatten + Luftperspektive + Chromostereopsis

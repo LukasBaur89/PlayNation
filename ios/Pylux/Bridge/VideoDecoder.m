@@ -1328,8 +1328,8 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float dn = clamp((dRaw - q05) / span, 0.0, 1.0);\n"
         @"    float dnMin = clamp((mRaw - q05) / span, 0.0, 1.0);\n"
         @"    float thr = max(p0.x, 0.0);\n"
-        @"    float mask = ((dn - dnMin) > thr) ? 1.0 : 0.0;\n"
-        @"    float dbg = (mask > 0.5) ? dnMin : dn;\n"
+        @"    float mask = smoothstep(thr * 0.6, thr * 1.4, dn - dnMin);   // IQ-084: weiche Maske (kein 15-Hz-Hartschalten)\n"
+        @"    float dbg = dnMin;\n"
         @"    dnOut[vid] = dn;\n"
         @"    dbgOut.write(float4(dbg, mask, dn, 1.0), gid);\n"
         @"}\n"
@@ -1635,7 +1635,9 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"}\n"
         @"kernel void px_o3d_blur_v(texture2d<float, access::read> inT [[texture(0)]],\n"
         @"                          texture2d<float, access::write> outT [[texture(1)]],\n"
+        @"                          texture2d<float, access::sample> prevSh [[texture(2)]],\n"
         @"                          constant float4 &p0 [[buffer(0)]],\n"
+        @"                          constant float4 &p1 [[buffer(1)]],\n"
         @"                          uint2 gid [[thread_position_in_grid]]) {\n"
         @"    if (gid.x >= 960u || gid.y >= 540u) return;\n"
         @"    int r = int(clamp(p0.x, 1.0, 12.0) + 0.5);\n"
@@ -1644,7 +1646,16 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"        int yy = clamp(int(gid.y) + d, 0, 539);\n"
         @"        s += inT.read(uint2(gid.x, uint(yy))).r; n += 1.0;\n"
         @"    }\n"
-        @"    outT.write(float4(s / n, 0.0, 0.0, 1.0), gid);\n"
+        @"    float raw = s / max(n, 1.0);\n"
+        @"    float a = clamp(p1.x, 0.0, 1.0);\n"
+        @"    float outv = raw;\n"
+        @"    if (a < 0.999) {\n"
+        @"        constexpr sampler lin2(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+        @"        float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);\n"
+        @"        float prev = prevSh.sample(lin2, uv, level(0.0)).r;\n"
+        @"        outv = mix(prev, raw, a);\n"
+        @"    }\n"
+        @"    outT.write(float4(outv, 0.0, 0.0, 1.0), gid);\n"
         @"}\n"
         @"\n"
         @"// px_o3d_static: Vollbild (1920x1080) ohne Warp/Resampling: Quelle * Gain + Rim + Schatten + Luftperspektive + Chromostereopsis\n"
@@ -6024,6 +6035,8 @@ static void PXApplyLiveParams(void) {
             int iv = (int)[v integerValue]; if (iv < 0) iv = 6; if (iv > 16) iv = 16; [ud2 setInteger:iv forKey:@"px.o3d.shadowOffY"];
         } else if ([k isEqualToString:@"o3d.shadowBlur"] || [k isEqualToString:@"px.o3d.shadowBlur"]) {
             int iv = (int)[v integerValue]; if (iv < 1) iv = 5; if (iv > 12) iv = 12; [ud2 setInteger:iv forKey:@"px.o3d.shadowBlur"];
+        } else if ([k isEqualToString:@"o3d.shadowAlpha"] || [k isEqualToString:@"px.o3d.shadowAlpha"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.05f) f = 0.5f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.shadowAlpha"];
         }
     }
     [[NSFileManager defaultManager] removeItemAtPath:pp error:nil];
@@ -9229,6 +9242,8 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLTexture> _o3dOutTex, _o3dDepthTex, _o3dMinA, _o3dMinB, _o3dDbgTex, _o3dPyr[5], _o3dUp[4];
     id<MTLBuffer> _o3dVerts, _o3dIdx, _o3dDnBuf;
     id<MTLTexture> _o3dGainA, _o3dGainB, _o3dGainCur;
+    id<MTLTexture> _o3dShA, _o3dShB, _o3dShCur;
+    BOOL _o3dShFlip, _o3dShPrimed;
     BOOL _o3dGainPrimed, _o3dGainFlip;
     BOOL _o3dHaveDn;
     id<MTLComputePipelineState> _ff3dSurfacePipe, _ff3dCompPipe; // IQ-057 FullFrame3D
@@ -12116,7 +12131,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     }
                     BOOL o3dWanted = ([dpUD objectForKey:@"px.orbit3d"] ? [dpUD boolForKey:@"px.orbit3d"] : NO) && sw == 1920 && sh == 1080 && _depthRefinedTex && _o3dMeshPSO && _o3dMinHPipe && _o3dMinVPipe && _o3dPrepPipe && _o3dDownPipe && _o3dPpDownPipe && _o3dPpUpPipe && _o3dBgPipe && _o3dVertPipe && _o3dIdxPipe && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _layerHistBuf && _layerStatsBuf && _o3dGainPipe && _o3dStaticPipe && _o3dShadowSeedPipe && _o3dBlurHPipe && _o3dBlurVPipe && !_lastCutFlag;
                     static BOOL sO3dWasOn = NO; static double sO3dPhase = 0.0, sO3dLastT = 0.0;
-                    if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; _o3dGainPrimed = NO; atomic_store(&g_o3dOn, 0); }
+                    if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; _o3dGainPrimed = NO; _o3dShPrimed = NO; atomic_store(&g_o3dOn, 0); }
                     if (o3dWanted) {
                         float o3dAx = [dpUD objectForKey:@"px.o3d.orbitX"] ? [dpUD floatForKey:@"px.o3d.orbitX"] : 14.0f;
                         float o3dAy = [dpUD objectForKey:@"px.o3d.orbitY"] ? [dpUD floatForKey:@"px.o3d.orbitY"] : 5.0f;
@@ -12148,6 +12163,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dShadowDX = [dpUD objectForKey:@"px.o3d.shadowOffX"] ? (float)[dpUD integerForKey:@"px.o3d.shadowOffX"] : 4.0f;
                         float o3dShadowDY = [dpUD objectForKey:@"px.o3d.shadowOffY"] ? (float)[dpUD integerForKey:@"px.o3d.shadowOffY"] : 6.0f;
                         float o3dShadowBlur = [dpUD objectForKey:@"px.o3d.shadowBlur"] ? (float)[dpUD integerForKey:@"px.o3d.shadowBlur"] : 5.0f;
+                        float o3dShadowAlpha = [dpUD objectForKey:@"px.o3d.shadowAlpha"] ? [dpUD floatForKey:@"px.o3d.shadowAlpha"] : 0.5f;
+                        if (!isfinite(o3dShadowAlpha) || o3dShadowAlpha < 0.05f) o3dShadowAlpha = 0.5f; if (o3dShadowAlpha > 1.0f) o3dShadowAlpha = 1.0f;
                         if (!isfinite(o3dShadowMask) || o3dShadowMask < 0.0f) o3dShadowMask = 0.0f; if (o3dShadowMask > 0.9f) o3dShadowMask = 0.9f;
                         if (!isfinite(o3dShadowDX) || o3dShadowDX < 0.0f) o3dShadowDX = 4.0f; if (o3dShadowDX > 12.0f) o3dShadowDX = 12.0f;
                         if (!isfinite(o3dShadowDY) || o3dShadowDY < 0.0f) o3dShadowDY = 6.0f; if (o3dShadowDY > 16.0f) o3dShadowDY = 16.0f;
@@ -12214,8 +12231,12 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             o3gn.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; o3gn.storageMode = MTLStorageModePrivate;
                             _o3dGainA = [_device newTextureWithDescriptor:o3gn];
                             _o3dGainB = [_device newTextureWithDescriptor:o3gn];
+                            MTLTextureDescriptor *o3sn = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:960 height:540 mipmapped:NO];
+                            o3sn.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; o3sn.storageMode = MTLStorageModePrivate;
+                            _o3dShA = [_device newTextureWithDescriptor:o3sn];
+                            _o3dShB = [_device newTextureWithDescriptor:o3sn];
                         }
-                        BOOL o3dNewDepth = (dpCopied != 0);
+                        BOOL o3dNewDepth = (dpCopied != 0) || tdpRan;
                         if (o3dNewDepth) {
                             enc = [cb computeCommandEncoder];
                             [enc setBuffer:_layerHistBuf offset:0 atIndex:0];
@@ -12263,9 +12284,14 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 enc = [cb computeCommandEncoder];
                                 [enc setTexture:_o3dMinA atIndex:0]; [enc setTexture:_o3dMinB atIndex:1]; [enc setBytes:o3shB length:sizeof(o3shB) atIndex:0];
                                 [self dispatch:enc pipe:_o3dBlurHPipe w:960 h:540]; [enc endEncoding];
+                                id<MTLTexture> o3shPrev = _o3dShFlip ? _o3dShB : _o3dShA;
+                                id<MTLTexture> o3shDst = _o3dShFlip ? _o3dShA : _o3dShB;
+                                float o3shA[4] = { _o3dShPrimed ? o3dShadowAlpha : 1.0f, 0.0f, 0.0f, 0.0f };
                                 enc = [cb computeCommandEncoder];
-                                [enc setTexture:_o3dMinB atIndex:0]; [enc setTexture:_o3dMinA atIndex:1]; [enc setBytes:o3shB length:sizeof(o3shB) atIndex:0];
+                                [enc setTexture:_o3dMinB atIndex:0]; [enc setTexture:o3shDst atIndex:1]; [enc setTexture:o3shPrev atIndex:2];
+                                [enc setBytes:o3shB length:sizeof(o3shB) atIndex:0]; [enc setBytes:o3shA length:sizeof(o3shA) atIndex:1];
                                 [self dispatch:enc pipe:_o3dBlurVPipe w:960 h:540]; [enc endEncoding];
+                                _o3dShFlip = !_o3dShFlip; _o3dShCur = o3shDst; _o3dShPrimed = YES;
                             }
                             _o3dHaveDn = YES;
                             atomic_fetch_add(&g_o3dPrepN, 1);
@@ -12275,7 +12301,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             float o3s0[4] = { o3dHaze, o3dFgBoost, o3dShadowMul, o3dRim };
                             enc = [cb computeCommandEncoder];
                             [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_o3dDbgTex atIndex:1]; [enc setTexture:_o3dGainCur atIndex:2]; [enc setTexture:_o3dOutTex atIndex:3];
-                            [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:4]; [enc setTexture:_o3dMinA atIndex:5];
+                            [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:4]; [enc setTexture:_o3dShCur atIndex:5];
                             [enc setBytes:o3s0 length:sizeof(o3s0) atIndex:0];
                             [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:1]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:2];
                             float o3p1[4] = { o3dChroma, 0.02f, 0.98f, 0.0f };
