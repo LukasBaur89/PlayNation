@@ -9668,6 +9668,9 @@ static _Atomic int gFsLastScoreM = 0;
 static uint8_t gFsPrevMask[64 * 48];
 static uint8_t gFsCandBest[64 * 48];
 static _Atomic int gFsPrevValid = 0;
+static _Atomic int gFsMaskClear = 0;
+static float gFsSeedX = 0.50f, gFsSeedY = 0.65f;
+static int gFsMissCount = 0, gFsPendBest = -1, gFsPendCount = 0;
 
 static void pxFsLog(NSString *line) {
     @try {
@@ -9792,8 +9795,10 @@ static void pxFsRun(CVPixelBufferRef pb) {
 
             // ---- Kandidatenwahl v3 (ChatGPT-Regeln): harte Filter, Seed (0.5,0.65), Tracking per IoU
             int best = -1; float bestPri = 0.0f; float bestSc = 0.0f; float bestArea = 0.0f; float bestCx = 0.5f, bestCy = 0.5f; float bestTrk = 0.0f; int bestSeed = 0;
+            int bestNew = -1; float bestNewPri = 0.0f, bestNewSc = 0.0f, bestNewArea = 0.0f, bestNewCx = 0.5f, bestNewCy = 0.5f, bestNewTrk = 0.0f; int bestNewSeed = 0;
+            uint8_t candNew[64 * 48];
             const int GW = 64, GH = 48;
-            const float seedX = 0.50f, seedY = 0.65f;
+            const float seedX = gFsSeedX, seedY = gFsSeedY;
             int prevOk = atomic_load(&gFsPrevValid);
             uint8_t cand[GW * GH];
             for (int i = 0; i < N; ++i) {
@@ -9811,7 +9816,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 float bottom = ny + nh * 0.5f;
                 if (bottom < 0.65f) continue;
                 float ratio = (bw > 1.0f) ? (bh / bw) : 0.0f;
-                if (ratio < 1.25f || ratio > 3.5f) continue;
+                if (ratio < 1.5f || ratio > 3.5f) continue;
                 float coefT[32];
                 for (int c = 0; c < C; ++c) coefT[c] = pxFsRead(pco, dco, (size_t)c * N + (size_t)i);
                 float sumA = 0.0f, sumX = 0.0f, sumY = 0.0f;
@@ -9847,18 +9852,40 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 } else {
                     sTrack = seedOn ? 1.0f : 0.0f;
                 }
-                // Gating: ohne Vorspur muss der Seed (0.5,0.65) in der Maske liegen; mit Vorspur entweder IoU>=0.15 oder Seed-Treffer
-                int allow = prevOk ? ((sTrack >= 0.15f) || (seedOn != 0)) : (seedOn != 0);
-                if (!allow) continue;
+                // Gating/Lock (ChatGPT): Vorspur-Kandidat (IoU>=0.15) direkt; anderer Kandidat nur mit Seed-Treffer und 2x Bestaetigung
                 float pri = 0.25f * sModel + 0.15f * sShape + 0.15f * sArea + 0.10f * sPos + 0.35f * sTrack + (seedOn ? 0.08f : 0.0f);
-                if (pri > bestPri) {
-                    bestPri = pri; best = i; bestSc = sc; bestArea = areaFrac; bestCx = mcx; bestCy = mcy; bestTrk = sTrack; bestSeed = seedOn;
-                    memcpy(gFsCandBest, cand, sizeof(cand));
+                int isCont = (prevOk && sTrack >= 0.15f);
+                if (isCont) {
+                    if (pri > bestPri) { bestPri = pri; best = i; bestSc = sc; bestArea = areaFrac; bestCx = mcx; bestCy = mcy; bestTrk = sTrack; bestSeed = seedOn; memcpy(gFsCandBest, cand, sizeof(cand)); }
+                } else if ((!prevOk && seedOn) || (prevOk && seedOn)) {
+                    if (pri > bestNewPri) { bestNewPri = pri; bestNew = i; bestNewSc = sc; bestNewArea = areaFrac; bestNewCx = mcx; bestNewCy = mcy; bestNewTrk = sTrack; bestNewSeed = seedOn; memcpy(candNew, cand, sizeof(candNew)); }
                 }
             }
-            if (best < 0) { atomic_store(&gFsPrevValid, 0); atomic_store(&gFsLastScoreM, 0); pxFsLog(@"no candidate"); return; }
+            if (best < 0 && bestNew >= 0) {
+                if (gFsPendBest == bestNew) gFsPendCount++; else { gFsPendBest = bestNew; gFsPendCount = 1; }
+                if (gFsPendCount >= 2 || !prevOk) {
+                    best = bestNew; bestPri = bestNewPri; bestSc = bestNewSc; bestArea = bestNewArea; bestCx = bestNewCx; bestCy = bestNewCy; bestTrk = bestNewTrk; bestSeed = bestNewSeed;
+                    memcpy(gFsCandBest, candNew, sizeof(gFsCandBest));
+                    gFsPendCount = 0; gFsPendBest = -1;
+                } else {
+                    gFsMissCount++;
+                    if (gFsMissCount >= 2) atomic_store(&gFsMaskClear, 1);
+                    pxFsLog([NSString stringWithFormat:@"pending new=%d pri=%.2f cnt=%d", bestNew, bestNewPri, gFsPendCount]);
+                    return;
+                }
+            }
+            if (best < 0) {
+                gFsMissCount++;
+                if (gFsMissCount == 2) atomic_store(&gFsMaskClear, 1);
+                if (gFsMissCount >= 3) atomic_store(&gFsPrevValid, 0);
+                atomic_store(&gFsLastScoreM, 0);
+                pxFsLog([NSString stringWithFormat:@"no candidate miss=%d", gFsMissCount]);
+                return;
+            }
+            gFsMissCount = 0; gFsPendCount = 0; gFsPendBest = -1;
             memcpy(gFsPrevMask, gFsCandBest, sizeof(gFsPrevMask));
             atomic_store(&gFsPrevValid, 1);
+            gFsSeedX = fminf(0.85f, fmaxf(0.15f, bestCx)); gFsSeedY = fminf(0.92f, fmaxf(0.30f, bestCy));
             float coef[32];
             for (int c = 0; c < C; ++c) coef[c] = pxFsRead(pco, dco, (size_t)c * N + (size_t)best);
 
@@ -13395,6 +13422,11 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             atomic_fetch_add(&g_o3dPrepN, 1);
                         }
                         if (_o3dHaveDn) {
+                        if (_o3dSegTex && atomic_exchange(&gFsMaskClear, 0) == 1) {
+                            static uint8_t *sZeroSeg = NULL;
+                            if (!sZeroSeg) sZeroSeg = (uint8_t *)calloc((size_t)960 * 540 * 4, 1);
+                            if (sZeroSeg) [_o3dSegTex replaceRegion:MTLRegionMake2D(0, 0, 960, 540) mipmapLevel:0 withBytes:sZeroSeg bytesPerRow:(960 * 4)];
+                        }
                         if (_o3dSegTex && atomic_exchange(&gFsMaskNew, 0) == 1) {
                             uintptr_t bpFs = atomic_exchange(&gFsMaskPending, (uintptr_t)0);
                             if (bpFs) { uint8_t *bFs = (uint8_t *)bpFs; [_o3dSegTex replaceRegion:MTLRegionMake2D(0, 0, 960, 540) mipmapLevel:0 withBytes:bFs bytesPerRow:(960 * 4)]; free(bFs); }
