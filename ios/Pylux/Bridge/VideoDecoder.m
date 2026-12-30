@@ -1442,9 +1442,28 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"}\n"
         @"\n"
         @"// (6) Push-Pull Push: eigene Farbe + (1-alpha) * groebere Fuellung\n"
+        @"// IQ-091 6766c: mittlere Hintergrundfarbe (1 Thread) fuer Platten-Fallback (nie schwarze Loecher)\n"
+        @"kernel void px_o3d_mean(texture2d<float, access::read> src [[texture(0)]],\n"
+        @"                        texture2d<float, access::write> dst [[texture(1)]],\n"
+        @"                        uint tid [[thread_position_in_grid]]) {\n"
+        @"    if (tid >= 1u) return;\n"
+        @"    uint w = src.get_width(); uint h = src.get_height();\n"
+        @"    float3 sum = float3(0.0); float sa = 0.0;\n"
+        @"    for (uint y = 0; y < h; ++y) {\n"
+        @"        for (uint x = 0; x < w; ++x) {\n"
+        @"            float4 c = src.read(uint2(x, y));\n"
+        @"            sum += c.rgb; sa += c.a;\n"
+        @"        }\n"
+        @"    }\n"
+        @"    float3 mean = sum / max(sa, 1e-4);\n"
+        @"    dst.write(float4(mean, 0.0), uint2(0));\n"
+        @"}\n"
+        @"\n"
+        @"// (6b) Push-Pull Push: eigene Farbe + (1-alpha) * groebere Fuellung; bei leerer Fuellung globale mittlere BG-Farbe\n"
         @"kernel void px_o3d_pp_up(texture2d<float, access::sample> coarse [[texture(0)]],\n"
         @"                         texture2d<float, access::read> own [[texture(1)]],\n"
         @"                         texture2d<float, access::write> dst [[texture(2)]],\n"
+        @"                         texture2d<float, access::sample> meanT [[texture(3)]],\n"
         @"                         constant float4 &p0 [[buffer(0)]],\n"
         @"                         uint2 gid [[thread_position_in_grid]]) {\n"
         @"    uint w = dst.get_width(); uint h = dst.get_height();\n"
@@ -1453,6 +1472,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float4 o = own.read(gid);\n"
         @"    float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));\n"
         @"    float4 c = coarse.sample(s, uv);\n"
+        @"    if (c.a < 0.02) { float4 mc = meanT.sample(s, float2(0.5, 0.5)); c = float4(mc.rgb, 0.0); }\n"
         @"    float a = clamp(o.a, 0.0, 1.0);\n"
         @"    float4 r;\n"
         @"    r.rgb = o.rgb + (1.0 - a) * c.rgb;\n"
@@ -9589,7 +9609,6 @@ static inline float pxFsRead(const void *p, MLMultiArrayDataType dt, size_t idx)
     return ((const float *)p)[idx];
 }
 
-// Liefert Alpha (0..1) fuer einen FastSAM-Kandidaten an Proto-Position (px,py) - Bilinear ueber 32 Protos.
 static inline float pxFsMaskAt(const void *pr, MLMultiArrayDataType prDt, const float *coeff, int C,
                                int PW, int PH, float px, float py) {
     if (px < -1.0f || py < -1.0f || px > (float)(PW - 1) + 1.0f || py > (float)(PH - 1) + 1.0f) return 0.0f;
@@ -9601,17 +9620,15 @@ static inline float pxFsMaskAt(const void *pr, MLMultiArrayDataType prDt, const 
     size_t plane = (size_t)PW * (size_t)PH;
     float acc = 0.0f;
     for (int c = 0; c < C; ++c) {
-        const void *base = (const uint8_t *)pr + (size_t)c * plane * (prDt == MLMultiArrayDataTypeFloat16 ? 2 : 4);
-        // Direktzugriff ueber Index-Helfer ist fuer Float16/Float32 unterschiedlich breit -> ueber Index rechnen:
         float cc = coeff[c];
         if (cc == 0.0f) continue;
         float v00, v10, v01, v11;
         if (prDt == MLMultiArrayDataTypeFloat16) {
-            const _Float16 *pl = (const _Float16 *)base;
+            const _Float16 *pl = (const _Float16 *)pr + (size_t)c * plane;
             v00 = (float)pl[(size_t)y0 * PW + x0]; v10 = (float)pl[(size_t)y0 * PW + x1];
             v01 = (float)pl[(size_t)y1 * PW + x0]; v11 = (float)pl[(size_t)y1 * PW + x1];
         } else {
-            const float *pl = (const float *)base;
+            const float *pl = (const float *)pr + (size_t)c * plane;
             v00 = pl[(size_t)y0 * PW + x0]; v10 = pl[(size_t)y0 * PW + x1];
             v01 = pl[(size_t)y1 * PW + x0]; v11 = pl[(size_t)y1 * PW + x1];
         }
@@ -9635,11 +9652,9 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 cfg.computeUnits = MLComputeUnitsAll;
                 gFsModel = [MLModel modelWithContentsOfURL:compiled configuration:cfg error:NULL];
                 if (!gFsModel) { atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"ERR modelWithContents"); return; }
-                { NSMutableString *md = [NSMutableString stringWithString:@"model loaded; in:"]; for (NSString *k in gFsModel.modelDescription.inputDescriptionsByName) { MLFeatureDescription *fd = gFsModel.modelDescription.inputDescriptionsByName[k]; [md appendFormat:@" %@(%ld", k, (long)fd.type]; if (fd.imageConstraint) [md appendFormat:@" %ldx%ld", (long)fd.imageConstraint.pixelsWide, (long)fd.imageConstraint.pixelsHigh]; [md appendString:@")"]; } [md appendString:@" out:"]; for (NSString *k in gFsModel.modelDescription.outputDescriptionsByName) { [md appendFormat:@" %@(%ld)", k, (long)gFsModel.modelDescription.outputDescriptionsByName[k].type]; } pxFsLog(md); }
                 if (!gFsCI) gFsCI = [CIContext contextWithOptions:@{ kCIContextUseSoftwareRenderer: @NO }];
                 if (!gFsCS) gFsCS = CGColorSpaceCreateDeviceRGB();
             }
-            // Eingabe: 640x640 BGRA, Bild 1920x1080 -> 640x360, y-Padding 140 (Buchstabe 114)
             CVPixelBufferRef inPB = NULL;
             NSDictionary *attrs = @{ (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
                                      (id)kCVPixelBufferWidthKey: @640, (id)kCVPixelBufferHeightKey: @640,
@@ -9648,17 +9663,16 @@ static void pxFsRun(CVPixelBufferRef pb) {
             CIImage *ci = [CIImage imageWithCVPixelBuffer:pb];
             CGFloat sw = ci.extent.size.width, sh = ci.extent.size.height;
             if (sw < 8.0 || sh < 8.0) { CVPixelBufferRelease(inPB); atomic_fetch_add(&gFsErrN, 1); return; }
-            // Ziel: 640 breit, 16:9 Inhalt zentriert in 640x640 (Y unten: Inhalt von y=140..500)
             CGFloat sx = 640.0 / sw, sy = sx;
-            CGFloat ox = 0.0, oy = (640.0 - sh * sy) * 0.5;
+            CGFloat oy = (640.0 - sh * sy) * 0.5;
             CGAffineTransform tf = CGAffineTransformMakeScale(sx, sy);
-            tf.tx = ox; tf.ty = oy;
+            tf.tx = 0.0; tf.ty = oy;
             CIImage *ciT = [ci imageByApplyingTransform:tf];
             CIImage *bg = [[CIImage imageWithColor:[CIColor colorWithRed:114.0/255.0 green:114.0/255.0 blue:114.0/255.0]] imageByCroppingToRect:CGRectMake(0, 0, 640, 640)];
             CIImage *comp = [ciT imageByCompositingOverImage:bg];
             [gFsCI render:comp toCVPixelBuffer:inPB bounds:CGRectMake(0, 0, 640, 640) colorSpace:gFsCS];
             NSError *err = nil;
-            // Modell-Eingabe ist ein Tensor [1,3,640,640] (multiArray), keine ImageType-Eingabe -> NCHW RGB 0..1
+            // Modell-Eingabe ist ein Tensor [1,3,640,640] (multiArray) -> NCHW RGB 0..1
             MLMultiArray *inArr = [[MLMultiArray alloc] initWithShape:@[@1, @3, @640, @640] dataType:MLMultiArrayDataTypeFloat32 error:&err];
             if (!inArr) { CVPixelBufferRelease(inPB); atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"ERR multiarray"); return; }
             float *dstA = (float *)inArr.dataPointer;
@@ -9680,10 +9694,9 @@ static void pxFsRun(CVPixelBufferRef pb) {
             CVPixelBufferUnlockBaseAddress(inPB, kCVPixelBufferLock_ReadOnly);
             MLDictionaryFeatureProvider *fp = [[MLDictionaryFeatureProvider alloc] initWithDictionary:@{ @"image": [MLFeatureValue featureValueWithMultiArray:inArr] } error:&err];
             if (!fp) { CVPixelBufferRelease(inPB); atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"ERR provider"); return; }
-            MLFeatureDescription *fd0 = gFsModel.modelDescription.inputDescriptionsByName[@"image"]; MLFeatureValue *fv0 = [fp featureValueForName:@"image"]; pxFsLog([NSString stringWithFormat:@"dbg fdType=%ld fvType=%ld fvIsNil=%d imgc=%dx%d", (long)(fd0 ? fd0.type : -1), (long)(fv0 ? fv0.type : -1), fv0 == nil ? 1 : 0, (int)(fd0.imageConstraint ? fd0.imageConstraint.pixelsWide : -1), (int)(fd0.imageConstraint ? fd0.imageConstraint.pixelsHigh : -1)]);
             id<MLFeatureProvider> outF = [gFsModel predictionFromFeatures:fp options:[[MLPredictionOptions alloc] init] error:&err];
             CVPixelBufferRelease(inPB);
-            if (!outF) { atomic_fetch_add(&gFsErrN, 1); pxFsLog([NSString stringWithFormat:@"ERR predict: %@ fdType=%ld fvType=%ld fvNil=%d imgc=%dx%d", err ? (err.localizedDescription ?: @"?") : @"nil", (long)(fd0 ? fd0.type : -1), (long)(fv0 ? fv0.type : -1), fv0 == nil ? 1 : 0, (int)(fd0.imageConstraint ? fd0.imageConstraint.pixelsWide : -1), (int)(fd0.imageConstraint ? fd0.imageConstraint.pixelsHigh : -1)]); return; }
+            if (!outF) { atomic_fetch_add(&gFsErrN, 1); pxFsLog([NSString stringWithFormat:@"ERR predict: %@", err ? (err.localizedDescription ?: @"?") : @"nil"]); return; }
             MLMultiArray *aSc = [[outF featureValueForName:@"scores"] multiArrayValue];
             MLMultiArray *aBx = [[outF featureValueForName:@"boxes"] multiArrayValue];
             MLMultiArray *aCo = [[outF featureValueForName:@"mask_coeffs"] multiArrayValue];
@@ -9695,8 +9708,10 @@ static void pxFsRun(CVPixelBufferRef pb) {
             const void *pbx = aBx.dataPointer; MLMultiArrayDataType dbx = aBx.dataType;
             const void *pco = aCo.dataPointer; MLMultiArrayDataType dco = aCo.dataType;
             const void *ppr = aPr.dataPointer; MLMultiArrayDataType dpr = aPr.dataType;
-            // Kandidat waehlen: Score-Schwelle + Naehe zum Bildzentrum (Spielfigur) + plausible Groesse
-            int best = -1; float bestPri = 0.0f; float bestSc = 0.0f;
+
+            // ---- Kandidatenwahl (Schritt 1): Box-Plausibilitaet + grobe Masken-Auswertung (Flaeche/Schwerpunkt)
+            int best = -1; float bestPri = 0.0f; float bestSc = 0.0f; float bestArea = 0.0f; float bestCx = 0.5f, bestCy = 0.5f;
+            const int GW = 64, GH = 48;
             for (int i = 0; i < N; ++i) {
                 float sc = pxFsRead(psc, dsc, (size_t)i);
                 if (sc < 0.30f) continue;
@@ -9705,20 +9720,41 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 float bw = pxFsRead(pbx, dbx, (size_t)2 * N + (size_t)i);
                 float bh = pxFsRead(pbx, dbx, (size_t)3 * N + (size_t)i);
                 float nx = cx / 640.0f;
-                float ny = (cy - 140.0f) / 640.0f;
-                float nw = bw / 640.0f, nh = bh / 640.0f;
-                float area = nw * nh;
-                if (area < 0.01f || area > 0.75f) continue;
-                if (ny < -0.05f || ny > 1.05f) continue;
-                float dx = nx - 0.50f, dy = ny - 0.55f;
-                float g = expf(-(dx * dx + dy * dy) / (2.0f * 0.20f * 0.20f));
-                float pri = sc * (0.30f + area) * (0.15f + g);
-                if (pri > bestPri) { bestPri = pri; best = i; bestSc = sc; }
+                float ny = (cy - 140.0f) / 360.0f;
+                float nw = bw / 640.0f, nh = bh / 360.0f;
+                float boxArea = nw * nh;
+                if (boxArea < 0.008f || boxArea > 0.5f) continue;
+                if (ny < 0.0f || ny > 1.0f) continue;
+                float dxb = nx - 0.50f, dyb = ny - 0.55f;
+                if (dxb * dxb + dyb * dyb > 0.16f) continue;
+                float coefT[32];
+                for (int c = 0; c < C; ++c) coefT[c] = pxFsRead(pco, dco, (size_t)c * N + (size_t)i);
+                float sumA = 0.0f, sumX = 0.0f, sumY = 0.0f;
+                for (int gy = 0; gy < GH; ++gy) {
+                    float bpv = ((float)gy + 0.5f) / (float)GH;
+                    float py = bpv * 90.0f + 34.5f;
+                    for (int gx = 0; gx < GW; ++gx) {
+                        float apx = ((float)gx + 0.5f) / (float)GW;
+                        float a = pxFsMaskAt(ppr, dpr, coefT, C, PW, PH, apx * 160.0f - 0.5f, py);
+                        if (a > 0.5f) { sumA += 1.0f; sumX += apx; sumY += bpv; }
+                    }
+                }
+                float areaFrac = sumA / (float)(GW * GH);
+                if (areaFrac < 0.012f || areaFrac > 0.40f) continue;
+                float mcx = sumX / fmaxf(sumA, 1.0f), mcy = sumY / fmaxf(sumA, 1.0f);
+                float dx = mcx - 0.50f, dy = mcy - 0.55f;
+                if (fabsf(dx) > 0.15f || fabsf(dy) > 0.22f) continue;
+                float g = expf(-(dx * dx + dy * dy) / (2.0f * 0.13f * 0.13f));
+                float fill = areaFrac / fmaxf(boxArea, 0.005f);
+                if (fill < 0.20f || fill > 2.5f) continue;
+                float pri = sc * (0.25f + fminf(areaFrac, 0.25f)) * (0.10f + g);
+                if (pri > bestPri) { bestPri = pri; best = i; bestSc = sc; bestArea = areaFrac; bestCx = mcx; bestCy = mcy; }
             }
-            if (best < 0) { atomic_store(&gFsLastScoreM, 0); pxFsLog(@"no candidate >=0.30"); return; }
+            if (best < 0) { atomic_store(&gFsLastScoreM, 0); pxFsLog(@"no candidate"); return; }
             float coef[32];
             for (int c = 0; c < C; ++c) coef[c] = pxFsRead(pco, dco, (size_t)c * N + (size_t)best);
-            // Maske in 480x270 rechnen (Proto-Bilinear), dann 2x2 auf 960x540 + 3x3-Box
+
+            // ---- Maske 480x270 (Proto-Bilinear)
             const int MW = 480, MH = 270;
             uint8_t *mLo = (uint8_t *)malloc((size_t)MW * MH);
             if (!mLo) { atomic_fetch_add(&gFsErrN, 1); return; }
@@ -9730,9 +9766,45 @@ static void pxFsRun(CVPixelBufferRef pb) {
                     mLo[y * MW + x] = (uint8_t)(a * 255.0f + 0.5f);
                 }
             }
+            // ---- Nur groesste zusammenhaengende Komponente behalten (entfernt verstreute Flecken)
+            {
+                uint8_t *seen = (uint8_t *)calloc((size_t)MW * MH, 1);
+                int *stack = (int *)malloc(sizeof(int) * (size_t)MW * MH);
+                if (seen && stack) {
+                    int bestSize = 0; int bestStart = -1;
+                    for (int s0 = 0; s0 < MW * MH; ++s0) {
+                        if (seen[s0] || mLo[s0] < 128) continue;
+                        int sp = 0; stack[sp++] = s0; seen[s0] = 1; int sz = 0;
+                        while (sp > 0) {
+                            int p = stack[--sp]; ++sz;
+                            int px = p % MW, py = p / MW;
+                            if (px > 0) { int q = p - 1; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
+                            if (px < MW - 1) { int q = p + 1; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
+                            if (py > 0) { int q = p - MW; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
+                            if (py < MH - 1) { int q = p + MW; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
+                        }
+                        if (sz > bestSize) { bestSize = sz; bestStart = s0; }
+                    }
+                    memset(seen, 0, (size_t)MW * MH);
+                    if (bestStart >= 0) {
+                        int sp = 0; stack[sp++] = bestStart; seen[bestStart] = 1;
+                        while (sp > 0) {
+                            int p = stack[--sp];
+                            int px = p % MW, py = p / MW;
+                            if (px > 0) { int q = p - 1; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
+                            if (px < MW - 1) { int q = p + 1; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
+                            if (py > 0) { int q = p - MW; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
+                            if (py < MH - 1) { int q = p + MW; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
+                        }
+                    }
+                    for (int k2 = 0; k2 < MW * MH; ++k2) if (!seen[k2]) mLo[k2] = 0;
+                    atomic_store(&gFsLastScoreM, bestSize * 100);
+                }
+                if (seen) free(seen);
+                if (stack) free(stack);
+            }
             uint8_t *buf = (uint8_t *)calloc((size_t)960 * 540 * 4, 1);
             if (!buf) { free(mLo); atomic_fetch_add(&gFsErrN, 1); return; }
-            // 2x2 hochskalieren + 3x3 Box (alpha in RGB, A=255)
             for (int y = 0; y < 540; ++y) {
                 int ly = y >> 1;
                 for (int x = 0; x < 960; ++x) {
@@ -9755,8 +9827,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
             if (oldp) free((void *)oldp);
             atomic_store(&gFsMaskNew, 1);
             atomic_fetch_add(&gFsInfN, 1);
-            { int nz = 0; for (int k2 = 0; k2 < 960 * 540; k2 += 97) if (buf[k2 * 4] > 128) nz++; pxFsLog([NSString stringWithFormat:@"OK best=%d score=%.2f pri=%.2f nz=%d", best, bestSc, bestPri, nz]); }
-            atomic_store(&gFsLastScoreM, (int)(bestSc * 1000.0f));
+            pxFsLog([NSString stringWithFormat:@"OK best=%d score=%.2f area=%.3f c=(%.2f,%.2f) comp=%d", best, bestSc, bestArea, bestCx, bestCy, atomic_load(&gFsLastScoreM) / 100]);
         } @catch (NSException *ex) {
             (void)ex;
             atomic_fetch_add(&gFsErrN, 1);
@@ -9764,6 +9835,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
     }
 }
 // ===================== Ende FastSAM-Block =====================
+
 
 @implementation PXFSRRenderer {
     id<MTLDevice> _device;
@@ -9933,7 +10005,8 @@ static void pxFsRun(CVPixelBufferRef pb) {
     BOOL _o3dShEFlip, _o3dShEPrimed;
     id<MTLTexture> _o3dBgA2, _o3dBgB2;
     id<MTLTexture> _o3dSegTex;
-    id<MTLComputePipelineState> _o3dBgDownPipe;
+    id<MTLTexture> _o3dMeanTex;
+    id<MTLComputePipelineState> _o3dBgDownPipe, _o3dMeanPipe;
     id<MTLBuffer> _o3dVerts, _o3dIdx, _o3dDnBuf;
     id<MTLTexture> _o3dGainA, _o3dGainB, _o3dGainCur;
     id<MTLTexture> _o3dShA, _o3dShB, _o3dShCur;
@@ -10407,7 +10480,8 @@ static void pxFsRun(CVPixelBufferRef pb) {
             _o3dPopPipe = [self pipeline:dpLib name:@"px_o3d_pop"];
             _o3dStabPipe = [self pipeline:dpLib name:@"px_o3d_stats_stab"];
             _o3dBgDownPipe = [self pipeline:dpLib name:@"px_o3d_bgdown"];
-            { int o3pn = (_o3dMinHPipe ? 1 : 0) + (_o3dMinVPipe ? 1 : 0) + (_o3dPrepPipe ? 1 : 0) + (_o3dDownPipe ? 1 : 0) + (_o3dPpDownPipe ? 1 : 0) + (_o3dPpUpPipe ? 1 : 0) + (_o3dBgPipe ? 1 : 0) + (_o3dVertPipe ? 1 : 0) + (_o3dIdxPipe ? 1 : 0) + (_o3dDumpPipe ? 1 : 0) + (_o3dGainPipe ? 1 : 0) + (_o3dStaticPipe ? 1 : 0) + (_o3dShadowSeedPipe ? 1 : 0) + (_o3dBlurHPipe ? 1 : 0) + (_o3dBlurVPipe ? 1 : 0) + (_o3dEdgePipe ? 1 : 0) + (_o3dEdgeShadowPipe ? 1 : 0) + (_o3dEshBlurPipe ? 1 : 0) + (_o3dAoPipe ? 1 : 0) + (_o3dBloomPrePipe ? 1 : 0) + (_o3dBloomBlurPipe ? 1 : 0) + (_o3dLumBlurPipe ? 1 : 0) + (_o3dPopPipe ? 1 : 0) + (_o3dStabPipe ? 1 : 0) + (_o3dBgDownPipe ? 1 : 0);
+            _o3dMeanPipe = [self pipeline:dpLib name:@"px_o3d_mean"];
+            { int o3pn = (_o3dMinHPipe ? 1 : 0) + (_o3dMinVPipe ? 1 : 0) + (_o3dPrepPipe ? 1 : 0) + (_o3dDownPipe ? 1 : 0) + (_o3dPpDownPipe ? 1 : 0) + (_o3dPpUpPipe ? 1 : 0) + (_o3dBgPipe ? 1 : 0) + (_o3dVertPipe ? 1 : 0) + (_o3dIdxPipe ? 1 : 0) + (_o3dDumpPipe ? 1 : 0) + (_o3dGainPipe ? 1 : 0) + (_o3dStaticPipe ? 1 : 0) + (_o3dShadowSeedPipe ? 1 : 0) + (_o3dBlurHPipe ? 1 : 0) + (_o3dBlurVPipe ? 1 : 0) + (_o3dEdgePipe ? 1 : 0) + (_o3dEdgeShadowPipe ? 1 : 0) + (_o3dEshBlurPipe ? 1 : 0) + (_o3dAoPipe ? 1 : 0) + (_o3dBloomPrePipe ? 1 : 0) + (_o3dBloomBlurPipe ? 1 : 0) + (_o3dLumBlurPipe ? 1 : 0) + (_o3dPopPipe ? 1 : 0) + (_o3dStabPipe ? 1 : 0) + (_o3dBgDownPipe ? 1 : 0) + (_o3dMeanPipe ? 1 : 0);
               atomic_store(&g_o3dPipeN, o3pn); }
             id<MTLFunction> o3vs = [dpLib newFunctionWithName:@"px_o3d_vs"];
             id<MTLFunction> o3fs = [dpLib newFunctionWithName:@"px_o3d_fs"];
@@ -12835,7 +12909,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         _l3dHaveSourceMask = NO; _l3dMaskGenApplied = 0; _l3dDnReady = NO; _l3dLastMaskSubmitT = 0.0;
                         atomic_store(&g_l3dOn, 0); atomic_store(&g_l3dBackend, 0); atomic_store(&g_l3dPoseValid, 0);
                     }
-                    BOOL o3dWanted = ([dpUD objectForKey:@"px.orbit3d"] ? [dpUD boolForKey:@"px.orbit3d"] : NO) && sw == 1920 && sh == 1080 && _depthRefinedTex && _o3dMeshPSO && _o3dMinHPipe && _o3dMinVPipe && _o3dPrepPipe && _o3dDownPipe && _o3dPpDownPipe && _o3dPpUpPipe && _o3dBgPipe && _o3dVertPipe && _o3dIdxPipe && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _layerHistBuf && _layerStatsBuf && _o3dGainPipe && _o3dStaticPipe && _o3dShadowSeedPipe && _o3dBlurHPipe && _o3dBlurVPipe && _o3dEdgePipe && _o3dEdgeShadowPipe && _o3dEshBlurPipe && _o3dAoPipe && _o3dBloomPrePipe && _o3dBloomBlurPipe && _o3dLumBlurPipe && _o3dPopPipe && _o3dStabPipe && _o3dBgDownPipe && !_lastCutFlag;
+                    BOOL o3dWanted = ([dpUD objectForKey:@"px.orbit3d"] ? [dpUD boolForKey:@"px.orbit3d"] : NO) && sw == 1920 && sh == 1080 && _depthRefinedTex && _o3dMeshPSO && _o3dMinHPipe && _o3dMinVPipe && _o3dPrepPipe && _o3dDownPipe && _o3dPpDownPipe && _o3dPpUpPipe && _o3dBgPipe && _o3dVertPipe && _o3dIdxPipe && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _layerHistBuf && _layerStatsBuf && _o3dGainPipe && _o3dStaticPipe && _o3dShadowSeedPipe && _o3dBlurHPipe && _o3dBlurVPipe && _o3dEdgePipe && _o3dEdgeShadowPipe && _o3dEshBlurPipe && _o3dAoPipe && _o3dBloomPrePipe && _o3dBloomBlurPipe && _o3dLumBlurPipe && _o3dPopPipe && _o3dStabPipe && _o3dBgDownPipe && _o3dMeanPipe && !_lastCutFlag;
                     static BOOL sO3dWasOn = NO; static double sO3dPhase = 0.0, sO3dLastT = 0.0;
                     if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; _o3dGainPrimed = NO; _o3dShPrimed = NO; _o3dPopPrimed = NO; _o3dShEPrimed = NO; atomic_store(&g_o3dOn, 0); }
                     if (o3dWanted) {
@@ -13027,6 +13101,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             MTLTextureDescriptor *o3segd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:960 height:540 mipmapped:NO];
                             o3segd.usage = MTLTextureUsageShaderRead; o3segd.storageMode = MTLStorageModeShared;
                             _o3dSegTex = [_device newTextureWithDescriptor:o3segd];
+                            MTLTextureDescriptor *o3mnd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:1 height:1 mipmapped:NO];
+                            o3mnd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; o3mnd.storageMode = MTLStorageModePrivate;
+                            _o3dMeanTex = [_device newTextureWithDescriptor:o3mnd];
                         }
                         BOOL o3dNewDepth = (dpCopied != 0) || tdpRan;
                         if (o3dNewDepth) {
@@ -13085,11 +13162,14 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                         [enc setBytes:o3dDp length:sizeof(o3dDp) atIndex:0];
                                         [self dispatch:enc pipe:_o3dPpDownPipe w:o3dPWp[li + 1] h:o3dPHp[li + 1]]; [enc endEncoding];
                                     }
+                                    enc = [cb computeCommandEncoder];
+                                    [enc setTexture:_o3dPyr[4] atIndex:0]; [enc setTexture:_o3dMeanTex atIndex:1];
+                                    [self dispatch:enc pipe:_o3dMeanPipe w:1 h:1]; [enc endEncoding];
                                     for (int li = 3; li >= 0; --li) {
                                         float o3dDp[4] = { (float)o3dPWp[li], (float)o3dPHp[li], 0.0f, 0.0f };
                                         id<MTLTexture> o3dCoarse = (li == 3) ? _o3dPyr[4] : _o3dUp[li + 1];
                                         enc = [cb computeCommandEncoder];
-                                        [enc setTexture:o3dCoarse atIndex:0]; [enc setTexture:_o3dPyr[li] atIndex:1]; [enc setTexture:_o3dUp[li] atIndex:2];
+                                        [enc setTexture:o3dCoarse atIndex:0]; [enc setTexture:_o3dPyr[li] atIndex:1]; [enc setTexture:_o3dUp[li] atIndex:2]; [enc setTexture:_o3dMeanTex atIndex:3];
                                         [enc setBytes:o3dDp length:sizeof(o3dDp) atIndex:0];
                                         [self dispatch:enc pipe:_o3dPpUpPipe w:o3dPWp[li] h:o3dPHp[li]]; [enc endEncoding];
                                     }
@@ -13226,7 +13306,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             float o3dDp[4] = { (float)o3dPWs[li], (float)o3dPHs[li], 0.0f, 0.0f };
                             id<MTLTexture> o3dCoarse = (li == 3) ? _o3dPyr[4] : _o3dUp[li + 1];
                             enc = [cb computeCommandEncoder];
-                            [enc setTexture:o3dCoarse atIndex:0]; [enc setTexture:_o3dPyr[li] atIndex:1]; [enc setTexture:_o3dUp[li] atIndex:2]; [enc setBytes:o3dDp length:sizeof(o3dDp) atIndex:0];
+                            [enc setTexture:o3dCoarse atIndex:0]; [enc setTexture:_o3dPyr[li] atIndex:1]; [enc setTexture:_o3dUp[li] atIndex:2]; [enc setTexture:_o3dMeanTex atIndex:3]; [enc setBytes:o3dDp length:sizeof(o3dDp) atIndex:0];
                             [self dispatch:enc pipe:_o3dPpUpPipe w:o3dPWs[li] h:o3dPHs[li]]; [enc endEncoding];
                         }
                         float o3dBg0[4] = { exPx, eyPx, o3dD, 0.0f };

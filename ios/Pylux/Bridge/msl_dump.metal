@@ -3224,9 +3224,28 @@ kernel void px_o3d_pp_down(texture2d<float, access::read> src [[texture(0)]],
 }
 
 // (6) Push-Pull Push: eigene Farbe + (1-alpha) * groebere Fuellung
+// IQ-091 6766c: mittlere Hintergrundfarbe (1 Thread) fuer Platten-Fallback (nie schwarze Loecher)
+kernel void px_o3d_mean(texture2d<float, access::read> src [[texture(0)]],
+                        texture2d<float, access::write> dst [[texture(1)]],
+                        uint tid [[thread_position_in_grid]]) {
+    if (tid >= 1u) return;
+    uint w = src.get_width(); uint h = src.get_height();
+    float3 sum = float3(0.0); float sa = 0.0;
+    for (uint y = 0; y < h; ++y) {
+        for (uint x = 0; x < w; ++x) {
+            float4 c = src.read(uint2(x, y));
+            sum += c.rgb; sa += c.a;
+        }
+    }
+    float3 mean = sum / max(sa, 1e-4);
+    dst.write(float4(mean, 0.0), uint2(0));
+}
+
+// (6b) Push-Pull Push: eigene Farbe + (1-alpha) * groebere Fuellung; bei leerer Fuellung globale mittlere BG-Farbe
 kernel void px_o3d_pp_up(texture2d<float, access::sample> coarse [[texture(0)]],
                          texture2d<float, access::read> own [[texture(1)]],
                          texture2d<float, access::write> dst [[texture(2)]],
+                         texture2d<float, access::sample> meanT [[texture(3)]],
                          constant float4 &p0 [[buffer(0)]],
                          uint2 gid [[thread_position_in_grid]]) {
     uint w = dst.get_width(); uint h = dst.get_height();
@@ -3235,6 +3254,7 @@ kernel void px_o3d_pp_up(texture2d<float, access::sample> coarse [[texture(0)]],
     float4 o = own.read(gid);
     float2 uv = (float2(gid) + 0.5) / float2(float(w), float(h));
     float4 c = coarse.sample(s, uv);
+    if (c.a < 0.02) { float4 mc = meanT.sample(s, float2(0.5, 0.5)); c = float4(mc.rgb, 0.0); }
     float a = clamp(o.a, 0.0, 1.0);
     float4 r;
     r.rgb = o.rgb + (1.0 - a) * c.rgb;
