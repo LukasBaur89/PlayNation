@@ -3532,6 +3532,7 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
                           constant float4 &p2 [[buffer(4)]],
                           constant float4 &p3 [[buffer(5)]],
                           constant float4 &p4 [[buffer(6)]],
+                          constant float4 &p5 [[buffer(7)]],
                           uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 1920u || gid.y >= 1080u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
@@ -3669,6 +3670,23 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
         float dY0 = clamp(Yc0 - Yb0, -0.10, 0.10);
         float midW = smoothstep(0.015, 0.12, Yc0) * (1.0 - smoothstep(0.70, 0.98, Yc0));
         rgb += cly * dY0 * midW;
+    }
+    // IQ-091 6765 (Test C): tiefenabhaengiger lokaler Kontrast (FG etwas mehr, BG etwas weniger)
+    // + dezente Farbtemperatur-Staffelung (FG leicht warm, BG leicht kuehl). Keine Unschaerfe, kein Warping.
+    {
+        float ck5 = clamp(p5.x, 0.0, 0.2);
+        float Yc5 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+        if (ck5 > 0.0005) {
+            float Yb5 = lumaBlurT.sample(lin, uv, level(0.0)).r;
+            float cm5 = 1.0 + ck5 * (2.0 * dn - 1.0);
+            float Yn5 = Yb5 + (Yc5 - Yb5) * cm5;
+            rgb += (Yn5 - Yc5);
+        }
+        float tk5 = clamp(p5.y, 0.0, 0.15);
+        if (tk5 > 0.0005) {
+            float tw5 = 2.0 * dn - 1.0;
+            rgb *= float3(1.0 + tk5 * tw5, 1.0 + 0.15 * tk5 * tw5, 1.0 - tk5 * 0.9 * tw5);
+        }
     }
     // IQ-089 B: Bloom (Highlights glowen, additiv)
     float bk = clamp(p4.y, 0.0, 1.5);
