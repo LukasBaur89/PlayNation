@@ -3466,6 +3466,23 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     float4 db = dbg.sample(lin, uv, level(0.0));
     float dn = clamp(db.b, 0.0, 1.0);
     float3 rgb = c * clamp(gt.r, 0.5, 1.5);
+    // IQ-086: Kontrast-adaptives Schaerfen (CAS-artig, Luma, auf Nachbarschafts-Min/Max geklemmt -> keine Halos, kein Rauschen)
+    float shk = clamp(p2.z, 0.0, 1.5);
+    if (shk > 0.001) {
+        float2 px = 1.0 / float2(1920.0, 1080.0);
+        float3 cL = src.sample(lin, uv + float2(-px.x, 0.0), level(0.0)).rgb;
+        float3 cR = src.sample(lin, uv + float2( px.x, 0.0), level(0.0)).rgb;
+        float3 cU = src.sample(lin, uv + float2(0.0, -px.y), level(0.0)).rgb;
+        float3 cD = src.sample(lin, uv + float2(0.0,  px.y), level(0.0)).rgb;
+        float3 W3 = float3(0.2126, 0.7152, 0.0722);
+        float Yc = dot(rgb, W3);
+        float Yl = dot(cL, W3); float Yr = dot(cR, W3); float Yu = dot(cU, W3); float Yd = dot(cD, W3);
+        float mn = min(min(Yl, Yr), min(Yu, Yd));
+        float mx = max(max(Yl, Yr), max(Yu, Yd));
+        float avg = 0.25 * (Yl + Yr + Yu + Yd);
+        float outY = clamp(Yc + shk * (Yc - avg), min(mn, Yc), max(mx, Yc));
+        rgb += (outY - Yc);
+    }
     float Y0 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     rgb += clamp(p0.w, 0.0, 1.0) * clamp(gt.g, 0.0, 1.0) * (0.35 + 0.65 * clamp(Y0, 0.0, 1.2));
     rgb *= (1.0 - clamp(p0.z, 0.0, 1.0) * clamp(gt.b, 0.0, 1.0));

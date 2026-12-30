@@ -1684,6 +1684,23 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float4 db = dbg.sample(lin, uv, level(0.0));\n"
         @"    float dn = clamp(db.b, 0.0, 1.0);\n"
         @"    float3 rgb = c * clamp(gt.r, 0.5, 1.5);\n"
+        @"    // IQ-086: Kontrast-adaptives Schaerfen (CAS-artig, Luma, auf Nachbarschafts-Min/Max geklemmt -> keine Halos, kein Rauschen)\n"
+        @"    float shk = clamp(p2.z, 0.0, 1.5);\n"
+        @"    if (shk > 0.001) {\n"
+        @"        float2 px = 1.0 / float2(1920.0, 1080.0);\n"
+        @"        float3 cL = src.sample(lin, uv + float2(-px.x, 0.0), level(0.0)).rgb;\n"
+        @"        float3 cR = src.sample(lin, uv + float2( px.x, 0.0), level(0.0)).rgb;\n"
+        @"        float3 cU = src.sample(lin, uv + float2(0.0, -px.y), level(0.0)).rgb;\n"
+        @"        float3 cD = src.sample(lin, uv + float2(0.0,  px.y), level(0.0)).rgb;\n"
+        @"        float3 W3 = float3(0.2126, 0.7152, 0.0722);\n"
+        @"        float Yc = dot(rgb, W3);\n"
+        @"        float Yl = dot(cL, W3); float Yr = dot(cR, W3); float Yu = dot(cU, W3); float Yd = dot(cD, W3);\n"
+        @"        float mn = min(min(Yl, Yr), min(Yu, Yd));\n"
+        @"        float mx = max(max(Yl, Yr), max(Yu, Yd));\n"
+        @"        float avg = 0.25 * (Yl + Yr + Yu + Yd);\n"
+        @"        float outY = clamp(Yc + shk * (Yc - avg), min(mn, Yc), max(mx, Yc));\n"
+        @"        rgb += (outY - Yc);\n"
+        @"    }\n"
         @"    float Y0 = dot(rgb, float3(0.2126, 0.7152, 0.0722));\n"
         @"    rgb += clamp(p0.w, 0.0, 1.0) * clamp(gt.g, 0.0, 1.0) * (0.35 + 0.65 * clamp(Y0, 0.0, 1.2));\n"
         @"    rgb *= (1.0 - clamp(p0.z, 0.0, 1.0) * clamp(gt.b, 0.0, 1.0));\n"
@@ -6110,6 +6127,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.25f; if (f < -1.0f) f = -1.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.dirX"];
         } else if ([k isEqualToString:@"o3d.dirY"] || [k isEqualToString:@"px.o3d.dirY"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.97f; if (f < -1.0f) f = -1.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.dirY"];
+        } else if ([k isEqualToString:@"o3d.sharp"] || [k isEqualToString:@"px.o3d.sharp"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0f; if (f > 1.5f) f = 1.5f; [ud2 setFloat:f forKey:@"px.o3d.sharp"];
         }
     }
     [[NSFileManager defaultManager] removeItemAtPath:pp error:nil];
@@ -12247,6 +12266,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dGateHi = [dpUD objectForKey:@"px.o3d.gateHi"] ? [dpUD floatForKey:@"px.o3d.gateHi"] : 0.055f;
                         float o3dDirX = [dpUD objectForKey:@"px.o3d.dirX"] ? [dpUD floatForKey:@"px.o3d.dirX"] : 0.25f;
                         float o3dDirY = [dpUD objectForKey:@"px.o3d.dirY"] ? [dpUD floatForKey:@"px.o3d.dirY"] : 0.97f;
+                        float o3dSharp = [dpUD objectForKey:@"px.o3d.sharp"] ? [dpUD floatForKey:@"px.o3d.sharp"] : 0.0f;
+                        if (!isfinite(o3dSharp) || o3dSharp < 0.0f) o3dSharp = 0.0f; if (o3dSharp > 1.5f) o3dSharp = 1.5f;
                         if (!isfinite(o3dContactAmt) || o3dContactAmt < 0.0f) o3dContactAmt = 0.14f; if (o3dContactAmt > 0.8f) o3dContactAmt = 0.8f;
                         if (!isfinite(o3dCastAmt) || o3dCastAmt < 0.0f) o3dCastAmt = 0.10f; if (o3dCastAmt > 0.8f) o3dCastAmt = 0.8f;
                         if (!isfinite(o3dEdgeLo) || o3dEdgeLo < 0.002f) o3dEdgeLo = 0.02f; if (o3dEdgeLo > 0.3f) o3dEdgeLo = 0.3f;
@@ -12393,7 +12414,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:1]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:2];
                             float o3p1[4] = { o3dChroma, 0.02f, 0.98f, 0.0f };
                             [enc setBytes:o3p1 length:sizeof(o3p1) atIndex:3];
-                            float o3sm2[4] = { o3dContactAmt, o3dCastAmt, 0.0f, 0.0f };
+                            float o3sm2[4] = { o3dContactAmt, o3dCastAmt, o3dSharp, 0.0f };
                             [enc setBytes:o3sm2 length:sizeof(o3sm2) atIndex:4];
                             [self dispatch:enc pipe:_o3dStaticPipe w:1920 h:1080]; [enc endEncoding];
                             srcTex = _o3dOutTex; combinedOn = YES;
