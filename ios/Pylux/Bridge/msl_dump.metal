@@ -3241,6 +3241,76 @@ kernel void px_o3d_mean(texture2d<float, access::read> src [[texture(0)]],
     dst.write(float4(mean, 0.0), uint2(0));
 }
 
+// IQ-091 6766d: Jump-Flood-Nearest-Valid (ChatGPT-Rezeptur) - 480x270, 9 Jumps, Seeds als 960er-Koordinaten (65535=ungueltig)
+kernel void px_o3d_jfa_init(texture2d<float, access::sample> maskT [[texture(0)]],
+                            texture2d<uint, access::write> outJump [[texture(1)]],
+                            uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 480u || gid.y >= 270u) return;
+    constexpr sampler ns(coord::normalized, filter::nearest, address::clamp_to_edge);
+    float2 tx = 1.0 / float2(960.0, 540.0);
+    uint2 best = uint2(65535u, 65535u);
+    float bd = 1e30f;
+    for (int j = 0; j < 2; ++j) {
+        for (int i = 0; i < 2; ++i) {
+            int px = int(gid.x) * 2 + i, py = int(gid.y) * 2 + j;
+            float2 uv = (float2(px, py) + 0.5) / float2(960.0, 540.0);
+            float m0 = maskT.sample(ns, uv, level(0.0)).r;
+            float m1 = maskT.sample(ns, uv + float2(2.0 * tx.x, 0.0), level(0.0)).r;
+            float m2 = maskT.sample(ns, uv - float2(2.0 * tx.x, 0.0), level(0.0)).r;
+            float m3 = maskT.sample(ns, uv + float2(0.0, 2.0 * tx.y), level(0.0)).r;
+            float m4 = maskT.sample(ns, uv - float2(0.0, 2.0 * tx.y), level(0.0)).r;
+            float mxv = max(max(max(m0, m1), max(m2, m3)), m4);
+            if (mxv < 0.5) {
+                float2 dd = float2((float)px - (float(gid.x) * 2.0 + 0.5), (float)py - (float(gid.y) * 2.0 + 0.5));
+                float d2 = dot(dd, dd);
+                if (d2 < bd) { bd = d2; best = uint2((uint)px, (uint)py); }
+            }
+        }
+    }
+    outJump.write(uint4(best, 0u, 0u), gid);
+}
+kernel void px_o3d_jfa_step(texture2d<uint, access::read> inJ [[texture(0)]],
+                            texture2d<uint, access::write> outJ [[texture(1)]],
+                            constant float4 &p0 [[buffer(0)]],
+                            uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 480u || gid.y >= 270u) return;
+    int stepJ = int(p0.x + 0.5);
+    float2 here = float2(float(gid.x) * 2.0, float(gid.y) * 2.0);
+    uint2 best = inJ.read(gid).xy;
+    float bd = 1e30f;
+    if (best.x != 65535u) { float2 d = float2(best) - here; bd = dot(d, d); }
+    for (int j = -1; j <= 1; ++j) {
+        for (int i = -1; i <= 1; ++i) {
+            if (i == 0 && j == 0) continue;
+            int qx = int(gid.x) + i * stepJ, qy = int(gid.y) + j * stepJ;
+            if (qx < 0 || qx >= 480 || qy < 0 || qy >= 270) continue;
+            uint2 s = inJ.read(uint2((uint)qx, (uint)qy)).xy;
+            if (s.x == 65535u) continue;
+            float2 d = float2(s) - here;
+            float d2 = dot(d, d);
+            if (d2 < bd) { bd = d2; best = s; }
+        }
+    }
+    outJ.write(uint4(best, 0u, 0u), gid);
+}
+kernel void px_o3d_jfa_fill(texture2d<uint, access::read> jumpT [[texture(0)]],
+                            texture2d<float, access::sample> srcOrig [[texture(1)]],
+                            texture2d<float, access::write> nvOut [[texture(2)]],
+                            texture2d<float, access::sample> meanT [[texture(3)]],
+                            uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    uint2 s = jumpT.read(uint2(gid.x / 2u, gid.y / 2u)).xy;
+    float3 col;
+    if (s.x == 65535u) {
+        col = meanT.sample(lin, float2(0.5, 0.5), level(0.0)).rgb;
+    } else {
+        float2 suv = (float2((float)s.x, (float)s.y) + 0.5) / float2(960.0, 540.0);
+        col = srcOrig.sample(lin, suv, level(0.0)).rgb;
+    }
+    nvOut.write(float4(col, 1.0), gid);
+}
+
 // (6b) Push-Pull Push: eigene Farbe + (1-alpha) * groebere Fuellung; bei leerer Fuellung globale mittlere BG-Farbe
 kernel void px_o3d_pp_up(texture2d<float, access::sample> coarse [[texture(0)]],
                          texture2d<float, access::read> own [[texture(1)]],
@@ -3532,6 +3602,13 @@ kernel void px_o3d_blur_v(texture2d<float, access::read> inT [[texture(0)]],
     outT.write(float4(outv, 0.0, 0.0, 1.0), gid);
 }
 
+// IQ-091 6766d: Platte = Push-Pull (Coverage-gewichtet) + Nearest-Valid (JFA) wo Push-Pull keine Abdeckung hat
+inline float3 pxO3dPlate(texture2d<float, access::sample> pp, texture2d<float, access::sample> nv, sampler s, float2 uv) {
+    float4 p = pp.sample(s, uv, level(0.0));
+    float c = clamp(p.a, 0.0, 1.0);
+    return c * p.rgb + (1.0 - c) * nv.sample(s, uv, level(0.0)).rgb;
+}
+
 // px_o3d_static: Vollbild (1920x1080) ohne Warp/Resampling: Quelle * Gain + Rim + Schatten + Luftperspektive + Chromostereopsis
 kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
                           texture2d<float, access::sample> dbg [[texture(1)]],
@@ -3549,6 +3626,7 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
                           texture2d<float, access::sample> plateT [[texture(10)]],
                           texture2d<float, access::sample> dofT [[texture(11)]],
                           texture2d<float, access::sample> segT [[texture(12)]],
+                          texture2d<float, access::sample> nvT [[texture(13)]],
                           constant float4 &p1 [[buffer(3)]],
                           constant float4 &p2 [[buffer(4)]],
                           constant float4 &p3 [[buffer(5)]],
@@ -3592,9 +3670,9 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
         if (mN > 0.999) {
             c = nearCol;
         } else if (mN < 0.001) {
-            c = (mHere > 0.001) ? plateT.sample(lin, uv, level(0.0)).rgb : origCol;
+            c = (mHere > 0.001) ? pxO3dPlate(plateT, nvT, lin, uv) : origCol;
         } else {
-            float3 baseC = (mHere > 0.001) ? plateT.sample(lin, uv, level(0.0)).rgb : origCol;
+            float3 baseC = (mHere > 0.001) ? pxO3dPlate(plateT, nvT, lin, uv) : origCol;
             c = mix(baseC, nearCol, mN);
         }
     } else {
@@ -3610,7 +3688,7 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
         float aH = clamp(segT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);
         float3 fgC = src.sample(lin, srcS, level(0.0)).rgb;
         float3 bgC = c;
-        if (aH > 0.001) bgC = plateT.sample(lin, uv, level(0.0)).rgb;
+        if (aH > 0.001) bgC = pxO3dPlate(plateT, nvT, lin, uv);
         c = mix(bgC, fgC, aS);
     }
     float4 gt = gainT.sample(lin, uv, level(0.0));
