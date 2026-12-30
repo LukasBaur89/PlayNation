@@ -3469,9 +3469,11 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     float Y0 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     rgb += clamp(p0.w, 0.0, 1.0) * clamp(gt.g, 0.0, 1.0) * (0.35 + 0.65 * clamp(Y0, 0.0, 1.2));
     rgb *= (1.0 - clamp(p0.z, 0.0, 1.0) * clamp(gt.b, 0.0, 1.0));
-    // IQ-083: Masken-Schatten (weich, nur ausserhalb der FG-Baender)
-    float shM = clamp(shadowT.sample(lin, uv, level(0.0)).r, 0.0, 1.0) * (1.0 - clamp(db.g, 0.0, 1.0));
-    rgb *= (1.0 - clamp(p2.x, 0.0, 0.9) * shM);
+    // IQ-085: Edge-Anchored Layered Shadow (Contact + gerichteter Cast-Schatten, ChatGPT-Spez)
+    float4 es = shadowT.sample(lin, uv, level(0.0));
+    float aC = clamp(p2.x, 0.0, 0.9) * clamp(es.r, 0.0, 1.0);
+    float aS = clamp(p2.y, 0.0, 0.9) * clamp(es.g, 0.0, 1.0);
+    rgb *= (1.0 - aC) * (1.0 - aS);
     float hz = clamp(p0.x, 0.0, 0.5) * smoothstep(0.42, 0.06, dn);
     float Y = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     float3 farC = float3(Y) * float3(0.93, 0.97, 1.05);
@@ -3493,4 +3495,59 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     }
     rgb = clamp(rgb, 0.0, 1.0);
     dst.write(float4(rgb, 1.0), gid);
+}
+
+// ===== IQ-085: Edge-Anchored Layered Shadow (Contact Shadow + Directional Cast Shadow) =====
+// Kantenextraktion (960x540): gerichtete FG-Kanten, die ihren Schatten nach unten-rechts werfen
+kernel void px_o3d_edge(texture2d<float, access::read> dbg [[texture(0)]],
+                        texture2d<float, access::write> edgeOut [[texture(1)]],
+                        constant float4 &p0 [[buffer(0)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    int ix = int(gid.x); int iy = int(gid.y);
+    float dL = pxO3DdnAt(dbg, ix - 1, iy); float dR = pxO3DdnAt(dbg, ix + 1, iy);
+    float dU = pxO3DdnAt(dbg, ix, iy - 1); float dD = pxO3DdnAt(dbg, ix, iy + 1);
+    float gx = 0.5 * (dR - dL); float gy = 0.5 * (dD - dU);
+    float gm = sqrt(gx * gx + gy * gy);
+    float2 n = float2(gx, gy) / max(gm, 1e-4);
+    float edge = smoothstep(p0.z, p0.w, gm);
+    float2 dir = normalize(float2(p0.x, p0.y));
+    float f = max(0.0, dot(n, -dir));
+    float efg = edge * f * f;
+    edgeOut.write(float4(efg, 0.0, 0.0, 1.0), gid);
+}
+
+// Schattenfelder (960x540): r = Contact (direkt an Silhouette), g = Cast (gerichtete Extrusion)
+kernel void px_o3d_edgeshadow(texture2d<float, access::sample> dbg [[texture(0)]],
+                              texture2d<float, access::sample> edgeT [[texture(1)]],
+                              texture2d<float, access::write> outT [[texture(2)]],
+                              constant float4 &p0 [[buffer(0)]],
+                              constant float4 &p1 [[buffer(1)]],
+                              uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 W = float2(960.0, 540.0);
+    float2 uv0 = (float2(gid) + 0.5) / W;
+    float2 dir = normalize(float2(p0.x, p0.y));
+    float2 texel = 1.0 / W;
+    float recvD = clamp(dbg.sample(lin, uv0, level(0.0)).b, 0.0, 1.0);
+    float gateLo = p0.z; float gateHi = p0.w;
+    float tc = max(p1.x, 0.05);
+    float2 pc = uv0 - dir * tc * texel;
+    float dsC = clamp(dbg.sample(lin, pc, level(0.0)).b, 0.0, 1.0);
+    float eC = edgeT.sample(lin, pc, level(0.0)).r;
+    float contact = eC * smoothstep(gateLo, gateHi, dsC - recvD);
+    float cast = 0.0;
+    float stepT = max(p1.z, 0.01);
+    float attK = max(p1.w, 0.5);
+    for (int i = 0; i < 8; ++i) {
+        float t = p1.y + float(i) * stepT;
+        float2 pp = uv0 - dir * t * texel;
+        float ds = clamp(dbg.sample(lin, pp, level(0.0)).b, 0.0, 1.0);
+        float e = edgeT.sample(lin, pp, level(0.0)).r;
+        float rv = smoothstep(gateLo, gateHi, ds - recvD);
+        float att = exp(-t / attK);
+        cast = max(cast, e * rv * att);
+    }
+    outT.write(float4(clamp(contact, 0.0, 1.0), clamp(cast, 0.0, 1.0), 0.0, 1.0), gid);
 }
