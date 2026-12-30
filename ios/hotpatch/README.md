@@ -4,7 +4,7 @@
 Parser) lassen sich komplett lokal auf Windows bauen, signieren und auf dem iPad installieren:
 
 ```powershell
-python ios/hotpatch/hot_ios.py                # baut + signiert -> E:\pxplay\o3d\hot\PlayNation-hot-signed.ipa
+python ios/hotpatch/hot_ios.py                # baut + signiert -> E:\pxplay\iosBuilds\PlayNation-hot-signed.ipa
 python ios/hotpatch/hot_ios.py --install      # zusätzlich installieren, starten, pxhot.txt prüfen
 ```
 
@@ -16,7 +16,8 @@ Ablauf ca. 1–2 Minuten. Kein GitHub Actions, kein macOS-Runner, kein Xcode nö
 |---|---|
 | MSYS2 clang/lld/llvm-nm (arm64-crossfähig) | `C:\msys64\clang64\bin\clang.exe`, `ld64.lld.exe`, `llvm-nm.exe` (`PXHOT_MSYS`) |
 | iPhoneOS-SDK 26.4 | `E:\pxplay\iossdks\iPhoneOS26.4.sdk` (`PXHOT_SDK`) – aus `xybp888/iOS-SDKs` (sparse checkout, Symlinks materialisiert!) |
-| Basis-IPA (unsigned, arm64) | `E:\pxplay\o3d\hot\base\PlayNation-6758-unsigned.ipa` (`PXHOT_BASE_IPA`) – kann jedes unsigned PlayNation-IPA sein |
+| Basis-IPA (unsigned, arm64) | `E:\pxplay\iosBuilds\base\PlayNation-6758-unsigned.ipa` (`PXHOT_BASE_IPA`) – kann jedes unsigned PlayNation-IPA sein |
+| Build-Ausgabe | `E:\pxplay\iosBuilds\` (`PXHOT_OUT`): `PlayNation-hot-signed.ipa`, `PlayNation-hot-unsigned.ipa`, `libpxhot.dylib`, `work/` |
 | zsign + Zertifikat + Profil | `E:\playnation\zsign\zsign.exe`, `signing.p12` (pw `playnation`), `profiles\playnation.mobileprovision` |
 | Gerät | iPad-UDID/Bundle in `E:\pxplay\sr001\pn_remote.py` (pymobiledevice3, WLAN `--remotepairing`) |
 
