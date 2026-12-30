@@ -3452,6 +3452,7 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
                           constant float4 &hudMask [[buffer(2)]],
                           constant float4 &p1 [[buffer(3)]],
                           constant float4 &p2 [[buffer(4)]],
+                          constant float4 &p3 [[buffer(5)]],
                           uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 1920u || gid.y >= 1080u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
@@ -3491,6 +3492,17 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     float aC = clamp(p2.x, 0.0, 0.9) * clamp(es.r, 0.0, 1.0);
     float aS = clamp(p2.y, 0.0, 0.9) * clamp(es.g, 0.0, 1.0);
     rgb *= (1.0 - aC) * (1.0 - aS);
+    // IQ-087: Hintergrund-Tonung + Vignette (Saito et al. 2024: geringere Luminanz/Kontrast im Hintergrund -> staerkerer Pseudo-3D-Eindruck)
+    float bgW = smoothstep(0.55, 0.25, dn);
+    float bgDes = clamp(p3.y, 0.0, 1.0) * bgW;
+    float Yb = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+    rgb = float3(Yb) + (rgb - float3(Yb)) * (1.0 - 0.45 * bgDes);
+    rgb *= (1.0 - clamp(p3.x, 0.0, 0.4) * bgW);
+    {
+        float2 vv = (uv - 0.5) * float2(1.0, 0.72);
+        float vig = clamp(p3.z, 0.0, 0.6) * smoothstep(0.10, 0.42, dot(vv, vv));
+        rgb *= (1.0 - 0.6 * vig);
+    }
     float hz = clamp(p0.x, 0.0, 0.5) * smoothstep(0.42, 0.06, dn);
     float Y = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     float3 farC = float3(Y) * float3(0.93, 0.97, 1.05);

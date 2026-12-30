@@ -1670,6 +1670,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                          constant float4 &hudMask [[buffer(2)]],\n"
         @"                          constant float4 &p1 [[buffer(3)]],\n"
         @"                          constant float4 &p2 [[buffer(4)]],\n"
+        @"                          constant float4 &p3 [[buffer(5)]],\n"
         @"                          uint2 gid [[thread_position_in_grid]]) {\n"
         @"    if (gid.x >= 1920u || gid.y >= 1080u) return;\n"
         @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -1709,6 +1710,17 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float aC = clamp(p2.x, 0.0, 0.9) * clamp(es.r, 0.0, 1.0);\n"
         @"    float aS = clamp(p2.y, 0.0, 0.9) * clamp(es.g, 0.0, 1.0);\n"
         @"    rgb *= (1.0 - aC) * (1.0 - aS);\n"
+        @"    // IQ-087: Hintergrund-Tonung + Vignette (Saito et al. 2024: geringere Luminanz/Kontrast im Hintergrund -> staerkerer Pseudo-3D-Eindruck)\n"
+        @"    float bgW = smoothstep(0.55, 0.25, dn);\n"
+        @"    float bgDes = clamp(p3.y, 0.0, 1.0) * bgW;\n"
+        @"    float Yb = dot(rgb, float3(0.2126, 0.7152, 0.0722));\n"
+        @"    rgb = float3(Yb) + (rgb - float3(Yb)) * (1.0 - 0.45 * bgDes);\n"
+        @"    rgb *= (1.0 - clamp(p3.x, 0.0, 0.4) * bgW);\n"
+        @"    {\n"
+        @"        float2 vv = (uv - 0.5) * float2(1.0, 0.72);\n"
+        @"        float vig = clamp(p3.z, 0.0, 0.6) * smoothstep(0.10, 0.42, dot(vv, vv));\n"
+        @"        rgb *= (1.0 - 0.6 * vig);\n"
+        @"    }\n"
         @"    float hz = clamp(p0.x, 0.0, 0.5) * smoothstep(0.42, 0.06, dn);\n"
         @"    float Y = dot(rgb, float3(0.2126, 0.7152, 0.0722));\n"
         @"    float3 farC = float3(Y) * float3(0.93, 0.97, 1.05);\n"
@@ -6129,6 +6141,20 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.97f; if (f < -1.0f) f = -1.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.dirY"];
         } else if ([k isEqualToString:@"o3d.sharp"] || [k isEqualToString:@"px.o3d.sharp"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0f; if (f > 1.5f) f = 1.5f; [ud2 setFloat:f forKey:@"px.o3d.sharp"];
+        } else if ([k isEqualToString:@"o3d.bgDim"] || [k isEqualToString:@"px.o3d.bgDim"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0f; if (f > 0.4f) f = 0.4f; [ud2 setFloat:f forKey:@"px.o3d.bgDim"];
+        } else if ([k isEqualToString:@"o3d.bgDesat"] || [k isEqualToString:@"px.o3d.bgDesat"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.bgDesat"];
+        } else if ([k isEqualToString:@"o3d.vignette"] || [k isEqualToString:@"px.o3d.vignette"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0f; if (f > 0.6f) f = 0.6f; [ud2 setFloat:f forKey:@"px.o3d.vignette"];
+        } else if ([k isEqualToString:@"o3d.contactT"] || [k isEqualToString:@"px.o3d.contactT"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.1f) f = 0.65f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.o3d.contactT"];
+        } else if ([k isEqualToString:@"o3d.castStart"] || [k isEqualToString:@"px.o3d.castStart"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.1f) f = 0.5f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.o3d.castStart"];
+        } else if ([k isEqualToString:@"o3d.castStep"] || [k isEqualToString:@"px.o3d.castStep"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.1f) f = 0.7f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.o3d.castStep"];
+        } else if ([k isEqualToString:@"o3d.castAttK"] || [k isEqualToString:@"px.o3d.castAttK"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 1.0f) f = 5.0f; if (f > 20.0f) f = 20.0f; [ud2 setFloat:f forKey:@"px.o3d.castAttK"];
         }
     }
     [[NSFileManager defaultManager] removeItemAtPath:pp error:nil];
@@ -12267,6 +12293,20 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dDirX = [dpUD objectForKey:@"px.o3d.dirX"] ? [dpUD floatForKey:@"px.o3d.dirX"] : 0.25f;
                         float o3dDirY = [dpUD objectForKey:@"px.o3d.dirY"] ? [dpUD floatForKey:@"px.o3d.dirY"] : 0.97f;
                         float o3dSharp = [dpUD objectForKey:@"px.o3d.sharp"] ? [dpUD floatForKey:@"px.o3d.sharp"] : 0.0f;
+                        float o3dBgDim = [dpUD objectForKey:@"px.o3d.bgDim"] ? [dpUD floatForKey:@"px.o3d.bgDim"] : 0.0f;
+                        float o3dBgDesat = [dpUD objectForKey:@"px.o3d.bgDesat"] ? [dpUD floatForKey:@"px.o3d.bgDesat"] : 0.0f;
+                        float o3dVignette = [dpUD objectForKey:@"px.o3d.vignette"] ? [dpUD floatForKey:@"px.o3d.vignette"] : 0.0f;
+                        float o3dContactT = [dpUD objectForKey:@"px.o3d.contactT"] ? [dpUD floatForKey:@"px.o3d.contactT"] : 0.65f;
+                        float o3dCastStart = [dpUD objectForKey:@"px.o3d.castStart"] ? [dpUD floatForKey:@"px.o3d.castStart"] : 0.5f;
+                        float o3dCastStep = [dpUD objectForKey:@"px.o3d.castStep"] ? [dpUD floatForKey:@"px.o3d.castStep"] : 0.7f;
+                        float o3dCastAttK = [dpUD objectForKey:@"px.o3d.castAttK"] ? [dpUD floatForKey:@"px.o3d.castAttK"] : 5.0f;
+                        if (!isfinite(o3dBgDim) || o3dBgDim < 0.0f) o3dBgDim = 0.0f; if (o3dBgDim > 0.4f) o3dBgDim = 0.4f;
+                        if (!isfinite(o3dBgDesat) || o3dBgDesat < 0.0f) o3dBgDesat = 0.0f; if (o3dBgDesat > 1.0f) o3dBgDesat = 1.0f;
+                        if (!isfinite(o3dVignette) || o3dVignette < 0.0f) o3dVignette = 0.0f; if (o3dVignette > 0.6f) o3dVignette = 0.6f;
+                        if (!isfinite(o3dContactT) || o3dContactT < 0.1f) o3dContactT = 0.65f; if (o3dContactT > 2.0f) o3dContactT = 2.0f;
+                        if (!isfinite(o3dCastStart) || o3dCastStart < 0.1f) o3dCastStart = 0.5f; if (o3dCastStart > 2.0f) o3dCastStart = 2.0f;
+                        if (!isfinite(o3dCastStep) || o3dCastStep < 0.1f) o3dCastStep = 0.7f; if (o3dCastStep > 2.0f) o3dCastStep =2.0f;
+                        if (!isfinite(o3dCastAttK) || o3dCastAttK < 1.0f) o3dCastAttK = 5.0f; if (o3dCastAttK > 20.0f) o3dCastAttK = 20.0f;
                         if (!isfinite(o3dSharp) || o3dSharp < 0.0f) o3dSharp = 0.0f; if (o3dSharp > 1.5f) o3dSharp = 1.5f;
                         if (!isfinite(o3dContactAmt) || o3dContactAmt < 0.0f) o3dContactAmt = 0.14f; if (o3dContactAmt > 0.8f) o3dContactAmt = 0.8f;
                         if (!isfinite(o3dCastAmt) || o3dCastAmt < 0.0f) o3dCastAmt = 0.10f; if (o3dCastAmt > 0.8f) o3dCastAmt = 0.8f;
@@ -12395,7 +12435,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [enc setTexture:_o3dDbgTex atIndex:0]; [enc setTexture:_o3dUp[0] atIndex:1]; [enc setBytes:o3e0 length:sizeof(o3e0) atIndex:0];
                                 [self dispatch:enc pipe:_o3dEdgePipe w:960 h:540]; [enc endEncoding];
                                 float o3e2[4] = { o3dDirX, o3dDirY, o3dGateLo, o3dGateHi };
-                                float o3e1[4] = { 0.65f, 0.5f, 0.7f, 5.0f };
+                                float o3e1[4] = { o3dContactT, o3dCastStart, o3dCastStep, o3dCastAttK };
                                 enc = [cb computeCommandEncoder];
                                 [enc setTexture:_o3dDbgTex atIndex:0]; [enc setTexture:_o3dUp[0] atIndex:1]; [enc setTexture:_o3dPyr[0] atIndex:2];
                                 [enc setBytes:o3e2 length:sizeof(o3e2) atIndex:0]; [enc setBytes:o3e1 length:sizeof(o3e1) atIndex:1];
@@ -12416,6 +12456,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setBytes:o3p1 length:sizeof(o3p1) atIndex:3];
                             float o3sm2[4] = { o3dContactAmt, o3dCastAmt, o3dSharp, 0.0f };
                             [enc setBytes:o3sm2 length:sizeof(o3sm2) atIndex:4];
+                            float o3s3[4] = { o3dBgDim, o3dBgDesat, o3dVignette, 0.0f };
+                            [enc setBytes:o3s3 length:sizeof(o3s3) atIndex:5];
                             [self dispatch:enc pipe:_o3dStaticPipe w:1920 h:1080]; [enc endEncoding];
                             srcTex = _o3dOutTex; combinedOn = YES;
                             atomic_store(&g_o3dOn, 1); atomic_fetch_add(&g_o3dN, 1);
