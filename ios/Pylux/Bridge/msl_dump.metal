@@ -3116,6 +3116,59 @@ kernel void px_o3d_prep(texture2d<float, access::read> depthIn [[texture(0)]],
     dbgOut.write(float4(dbg, mask, dn, 1.0), gid);
 }
 
+// (3b) IQ-091 6760: Perzentil-Normalisierung (q05/q95) gegen Pumpen sichern:
+//      langsamer EMA ueber st[14]/st[15] + Begrenzung der Aenderung pro Update.
+//      st[10]/st[11] werden ueberschrieben, damit prep (und Telemetrie) den stabilen Wert nutzen.
+kernel void px_o3d_stats_stab(device float *st [[buffer(0)]],
+                              constant float4 &p0 [[buffer(1)]],
+                              uint tid [[thread_position_in_grid]]) {
+    if (tid >= 1u) return;
+    float a = clamp(p0.x, 0.001, 1.0);
+    float m = clamp(p0.y, 0.0005, 0.05);
+    float n05 = st[10]; float n95 = st[11];
+    if (!(n05 > 0.0) && !(n95 > 0.0)) return;
+    float p05 = st[14]; float p95 = st[15];
+    if (!(p05 > 0.0) && !(p95 > 0.0)) { st[14] = n05; st[15] = n95; return; }
+    float o05 = p05 + clamp(n05 - p05, -m, m) * a;
+    float o95 = p95 + clamp(n95 - p95, -m, m) * a;
+    st[14] = o05; st[15] = o95;
+    st[10] = o05; st[11] = o95;
+}
+
+// (3c) IQ-091 6760: stabile Pop-Maske (960x540, R16F):
+//      3x3-geglaettete Tiefe -> weiche Schwelle -> Hysterese-EMA (Attack/Release) + Totzone.
+//      p0 = { lo, hi, attack, release }, p1.x = 1 wenn Vorzustand gueltig (sonst direkt Zielwert).
+kernel void px_o3d_pop(texture2d<float, access::sample> dbg [[texture(0)]],
+                       texture2d<float, access::sample> prevPop [[texture(1)]],
+                       texture2d<float, access::write> outPop [[texture(2)]],
+                       constant float4 &p0 [[buffer(0)]],
+                       constant float4 &p1 [[buffer(1)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 W = float2(960.0, 540.0);
+    float2 uv = (float2(gid) + 0.5) / W;
+    float2 tx = 1.5 / W;
+    float s = 0.0;
+    for (int j = -1; j <= 1; ++j) {
+        for (int i = -1; i <= 1; ++i) {
+            s += clamp(dbg.sample(lin, uv + float2(float(i), float(j)) * tx, level(0.0)).b, 0.0, 1.0);
+        }
+    }
+    float dn = s / 9.0;
+    float tgt = smoothstep(p0.x, p0.y, dn);
+    float o = tgt;
+    if (p1.x > 0.5) {
+        float prev = clamp(prevPop.sample(lin, uv, level(0.0)).r, 0.0, 1.0);
+        o = prev;
+        if (fabs(tgt - prev) > 0.004) {
+            float a = (tgt > prev) ? p0.z : p0.w;
+            o = prev + (tgt - prev) * clamp(a, 0.001, 1.0);
+        }
+    }
+    outPop.write(float4(clamp(o, 0.0, 1.0), 0.0, 0.0, 1.0), gid);
+}
+
 // (4) Quellbild 1920x1080 -> 960x540, premultipliziert mit Gewicht (1-Maske)
 kernel void px_o3d_down(texture2d<float, access::sample> src [[texture(0)]],
                         texture2d<float, access::sample> dbg [[texture(1)]],
@@ -3453,6 +3506,7 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
                           texture2d<float, access::sample> bloomT [[texture(6)]],
                           texture2d<float, access::sample> lumaBlurT [[texture(7)]],
                           texture2d<float, access::sample> aoT [[texture(8)]],
+                          texture2d<float, access::sample> popT [[texture(9)]],
                           constant float4 &p1 [[buffer(3)]],
                           constant float4 &p2 [[buffer(4)]],
                           constant float4 &p3 [[buffer(5)]],
@@ -3466,19 +3520,25 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
         if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(src.sample(lin, uv, level(0.0)), gid); return; } }
     }
     if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(src.sample(lin, uv, level(0.0)), gid); return; }
-    float4 dbPop = dbg.sample(lin, uv, level(0.0));
-    float ptx = 1.0 / 960.0; float pty = 1.0 / 540.0;
-    float dnPop = clamp((dbPop.b + dbg.sample(lin, uv + float2(ptx, 0.0), level(0.0)).b + dbg.sample(lin, uv - float2(ptx, 0.0), level(0.0)).b + dbg.sample(lin, uv + float2(0.0, pty), level(0.0)).b + dbg.sample(lin, uv - float2(0.0, pty), level(0.0)).b) * 0.2, 0.0, 1.0);
     float popS = clamp(p0.y, 0.0, 0.12);
     float2 uvSrc = uv;
     float popW = 0.0;
     if (popS > 0.0005) {
+        // IQ-091 6760: Pop-Maske aus stabilisiertem 960x540-Puffer (Hysterese-EMA, s. px_o3d_pop)
+        popW = clamp(popT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);
         float edgeFade = smoothstep(0.0, 0.04, uv.x) * smoothstep(0.0, 0.04, 1.0 - uv.x) * smoothstep(0.0, 0.04, uv.y) * smoothstep(0.0, 0.04, 1.0 - uv.y);
         float hudExcl = (uv.x < 0.21 && uv.y > 0.76) ? 0.0 : 1.0;
-        popW = smoothstep(0.66, 0.95, dnPop) * edgeFade * hudExcl;
-        float sPop = 1.0 + popS * popW;
-        float2 ctrP = float2(0.5, 0.46);
-        uvSrc = clamp(ctrP + (uv - ctrP) / sPop, float2(0.0), float2(1.0));
+        for (int hi2 = 0; hi2 < 4; ++hi2) {
+            if (((hm >> hi2) & 1) != 0) { float4 r = hudRects[hi2]; if (uv.x >= r.x - 0.02 && uv.x <= r.z + 0.02 && uv.y >= r.y - 0.02 && uv.y <= r.w + 0.02) hudExcl = 0.0; }
+        }
+        popW *= edgeFade * hudExcl;
+        if (popW > 0.0005) {
+            float sPop = 1.0 + popS * popW;
+            float2 ctrP = float2(0.5, 0.46);
+            uvSrc = clamp(ctrP + (uv - ctrP) / sPop, float2(0.0), float2(1.0));
+        } else {
+            popW = 0.0;
+        }
     }
     float3 c = src.sample(lin, uvSrc, level(0.0)).rgb;
     float4 gt = gainT.sample(lin, uv, level(0.0));
