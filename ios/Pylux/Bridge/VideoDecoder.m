@@ -9791,7 +9791,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
             const void *ppr = aPr.dataPointer; MLMultiArrayDataType dpr = aPr.dataType;
 
             // ---- Kandidatenwahl v3 (ChatGPT-Regeln): harte Filter, Seed (0.5,0.65), Tracking per IoU
-            int best = -1; float bestPri = 0.0f; float bestSc = 0.0f; float bestArea = 0.0f; float bestCx = 0.5f, bestCy = 0.5f;
+            int best = -1; float bestPri = 0.0f; float bestSc = 0.0f; float bestArea = 0.0f; float bestCx = 0.5f, bestCy = 0.5f; float bestTrk = 0.0f; int bestSeed = 0;
             const int GW = 64, GH = 48;
             const float seedX = 0.50f, seedY = 0.65f;
             int prevOk = atomic_load(&gFsPrevValid);
@@ -9847,9 +9847,12 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 } else {
                     sTrack = seedOn ? 1.0f : 0.0f;
                 }
+                // Gating: ohne Vorspur muss der Seed (0.5,0.65) in der Maske liegen; mit Vorspur entweder IoU>=0.15 oder Seed-Treffer
+                int allow = prevOk ? ((sTrack >= 0.15f) || (seedOn != 0)) : (seedOn != 0);
+                if (!allow) continue;
                 float pri = 0.25f * sModel + 0.15f * sShape + 0.15f * sArea + 0.10f * sPos + 0.35f * sTrack + (seedOn ? 0.08f : 0.0f);
                 if (pri > bestPri) {
-                    bestPri = pri; best = i; bestSc = sc; bestArea = areaFrac; bestCx = mcx; bestCy = mcy;
+                    bestPri = pri; best = i; bestSc = sc; bestArea = areaFrac; bestCx = mcx; bestCy = mcy; bestTrk = sTrack; bestSeed = seedOn;
                     memcpy(gFsCandBest, cand, sizeof(cand));
                 }
             }
@@ -9932,7 +9935,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
             if (oldp) free((void *)oldp);
             atomic_store(&gFsMaskNew, 1);
             atomic_fetch_add(&gFsInfN, 1);
-            pxFsLog([NSString stringWithFormat:@"OK best=%d score=%.2f area=%.3f c=(%.2f,%.2f) comp=%d", best, bestSc, bestArea, bestCx, bestCy, atomic_load(&gFsLastScoreM) / 100]);
+            pxFsLog([NSString stringWithFormat:@"OK best=%d score=%.2f area=%.3f c=(%.2f,%.2f) comp=%d trk=%.2f seed=%d", best, bestSc, bestArea, bestCx, bestCy, atomic_load(&gFsLastScoreM) / 100, bestTrk, bestSeed]);
         } @catch (NSException *ex) {
             atomic_fetch_add(&gFsErrN, 1);
             pxFsLog([NSString stringWithFormat:@"EXC %@: %@", ex.name ?: @"?", ex.reason ?: @"?"]);
