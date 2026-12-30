@@ -9568,6 +9568,13 @@ static _Atomic int gFsInfN = 0;
 static _Atomic int gFsErrN = 0;
 static _Atomic int gFsLastScoreM = 0;
 
+static void pxFsLog(NSString *line) {
+    @try {
+        NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/pxfs.txt"];
+        [[line stringByAppendingString:@"\n"] writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    } @catch (NSException *e) { (void)e; }
+}
+
 static dispatch_queue_t pxFsQueue(void) {
     static dispatch_queue_t q = NULL;
     static dispatch_once_t once;
@@ -9621,13 +9628,14 @@ static void pxFsRun(CVPixelBufferRef pb) {
         @try {
             if (!gFsModel) {
                 NSString *mp = [[NSBundle mainBundle] pathForResource:@"FastSAM_s" ofType:@"mlpackage"];
-                if (!mp) { atomic_fetch_add(&gFsErrN, 1); return; }
+                if (!mp) { atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"ERR no model in bundle"); return; }
                 NSURL *compiled = [MLModel compileModelAtURL:[NSURL fileURLWithPath:mp] error:NULL];
-                if (!compiled) { atomic_fetch_add(&gFsErrN, 1); return; }
+                if (!compiled) { atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"ERR compileModel"); return; }
                 MLModelConfiguration *cfg = [[MLModelConfiguration alloc] init];
                 cfg.computeUnits = MLComputeUnitsAll;
                 gFsModel = [MLModel modelWithContentsOfURL:compiled configuration:cfg error:NULL];
-                if (!gFsModel) { atomic_fetch_add(&gFsErrN, 1); return; }
+                if (!gFsModel) { atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"ERR modelWithContents"); return; }
+                { NSMutableString *md = [NSMutableString stringWithString:@"model loaded; in:"]; for (NSString *k in gFsModel.modelDescription.inputDescriptionsByName) { MLFeatureDescription *fd = gFsModel.modelDescription.inputDescriptionsByName[k]; [md appendFormat:@" %@(%ld", k, (long)fd.type]; if (fd.imageConstraint) [md appendFormat:@" %ldx%ld", (long)fd.imageConstraint.pixelsWide, (long)fd.imageConstraint.pixelsHigh]; [md appendString:@")"]; } [md appendString:@" out:"]; for (NSString *k in gFsModel.modelDescription.outputDescriptionsByName) { [md appendFormat:@" %@(%ld)", k, (long)gFsModel.modelDescription.outputDescriptionsByName[k].type]; } pxFsLog(md); }
                 if (!gFsCI) gFsCI = [CIContext contextWithOptions:@{ kCIContextUseSoftwareRenderer: @NO }];
                 if (!gFsCS) gFsCS = CGColorSpaceCreateDeviceRGB();
             }
@@ -9650,11 +9658,32 @@ static void pxFsRun(CVPixelBufferRef pb) {
             CIImage *comp = [ciT imageByCompositingOverImage:bg];
             [gFsCI render:comp toCVPixelBuffer:inPB bounds:CGRectMake(0, 0, 640, 640) colorSpace:gFsCS];
             NSError *err = nil;
-            MLDictionaryFeatureProvider *fp = [[MLDictionaryFeatureProvider alloc] initWithDictionary:@{ @"image": [MLFeatureValue featureValueWithPixelBuffer:inPB] } error:&err];
-            if (!fp) { CVPixelBufferRelease(inPB); atomic_fetch_add(&gFsErrN, 1); return; }
+            // Modell-Eingabe ist ein Tensor [1,3,640,640] (multiArray), keine ImageType-Eingabe -> NCHW RGB 0..1
+            MLMultiArray *inArr = [[MLMultiArray alloc] initWithShape:@[@1, @3, @640, @640] dataType:MLMultiArrayDataTypeFloat32 error:&err];
+            if (!inArr) { CVPixelBufferRelease(inPB); atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"ERR multiarray"); return; }
+            float *dstA = (float *)inArr.dataPointer;
+            CVPixelBufferLockBaseAddress(inPB, kCVPixelBufferLock_ReadOnly);
+            const uint8_t *bpA = (const uint8_t *)CVPixelBufferGetBaseAddress(inPB);
+            size_t bprA = CVPixelBufferGetBytesPerRow(inPB);
+            if (bpA) {
+                const float inv = 1.0f / 255.0f;
+                for (int y = 0; y < 640; ++y) {
+                    const uint8_t *row = bpA + (size_t)y * bprA;
+                    for (int x = 0; x < 640; ++x) {
+                        size_t idx = (size_t)y * 640 + (size_t)x;
+                        dstA[idx] = row[x * 4 + 2] * inv;
+                        dstA[409600 + idx] = row[x * 4 + 1] * inv;
+                        dstA[819200 + idx] = row[x * 4] * inv;
+                    }
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(inPB, kCVPixelBufferLock_ReadOnly);
+            MLDictionaryFeatureProvider *fp = [[MLDictionaryFeatureProvider alloc] initWithDictionary:@{ @"image": [MLFeatureValue featureValueWithMultiArray:inArr] } error:&err];
+            if (!fp) { CVPixelBufferRelease(inPB); atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"ERR provider"); return; }
+            MLFeatureDescription *fd0 = gFsModel.modelDescription.inputDescriptionsByName[@"image"]; MLFeatureValue *fv0 = [fp featureValueForName:@"image"]; pxFsLog([NSString stringWithFormat:@"dbg fdType=%ld fvType=%ld fvIsNil=%d imgc=%dx%d", (long)(fd0 ? fd0.type : -1), (long)(fv0 ? fv0.type : -1), fv0 == nil ? 1 : 0, (int)(fd0.imageConstraint ? fd0.imageConstraint.pixelsWide : -1), (int)(fd0.imageConstraint ? fd0.imageConstraint.pixelsHigh : -1)]);
             id<MLFeatureProvider> outF = [gFsModel predictionFromFeatures:fp options:[[MLPredictionOptions alloc] init] error:&err];
             CVPixelBufferRelease(inPB);
-            if (!outF) { atomic_fetch_add(&gFsErrN, 1); return; }
+            if (!outF) { atomic_fetch_add(&gFsErrN, 1); pxFsLog([NSString stringWithFormat:@"ERR predict: %@ fdType=%ld fvType=%ld fvNil=%d imgc=%dx%d", err ? (err.localizedDescription ?: @"?") : @"nil", (long)(fd0 ? fd0.type : -1), (long)(fv0 ? fv0.type : -1), fv0 == nil ? 1 : 0, (int)(fd0.imageConstraint ? fd0.imageConstraint.pixelsWide : -1), (int)(fd0.imageConstraint ? fd0.imageConstraint.pixelsHigh : -1)]); return; }
             MLMultiArray *aSc = [[outF featureValueForName:@"scores"] multiArrayValue];
             MLMultiArray *aBx = [[outF featureValueForName:@"boxes"] multiArrayValue];
             MLMultiArray *aCo = [[outF featureValueForName:@"mask_coeffs"] multiArrayValue];
@@ -9686,7 +9715,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 float pri = sc * (0.30f + area) * (0.15f + g);
                 if (pri > bestPri) { bestPri = pri; best = i; bestSc = sc; }
             }
-            if (best < 0) { atomic_store(&gFsLastScoreM, 0); return; }
+            if (best < 0) { atomic_store(&gFsLastScoreM, 0); pxFsLog(@"no candidate >=0.30"); return; }
             float coef[32];
             for (int c = 0; c < C; ++c) coef[c] = pxFsRead(pco, dco, (size_t)c * N + (size_t)best);
             // Maske in 480x270 rechnen (Proto-Bilinear), dann 2x2 auf 960x540 + 3x3-Box
@@ -9726,6 +9755,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
             if (oldp) free((void *)oldp);
             atomic_store(&gFsMaskNew, 1);
             atomic_fetch_add(&gFsInfN, 1);
+            { int nz = 0; for (int k2 = 0; k2 < 960 * 540; k2 += 97) if (buf[k2 * 4] > 128) nz++; pxFsLog([NSString stringWithFormat:@"OK best=%d score=%.2f pri=%.2f nz=%d", best, bestSc, bestPri, nz]); }
             atomic_store(&gFsLastScoreM, (int)(bestSc * 1000.0f));
         } @catch (NSException *ex) {
             (void)ex;
