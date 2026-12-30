@@ -6093,7 +6093,8 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"o3d.shadowBlur"] || [k isEqualToString:@"px.o3d.shadowBlur"]) {
             int iv = (int)[v integerValue]; if (iv < 1) iv = 5; if (iv > 12) iv = 12; [ud2 setInteger:iv forKey:@"px.o3d.shadowBlur"];
         } else if ([k isEqualToString:@"o3d.shadowAlpha"] || [k isEqualToString:@"px.o3d.shadowAlpha"]) {
-            float f = [v floatValue]; if (!isfinite(f) || f < 0.05f) f = 0.5f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.shado        } else if ([k isEqualToString:@"o3d.contactAmt"] || [k isEqualToString:@"px.o3d.contactAmt"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.05f) f = 0.5f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.shadowAlpha"];
+        } else if ([k isEqualToString:@"o3d.contactAmt"] || [k isEqualToString:@"px.o3d.contactAmt"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.14f; if (f > 0.8f) f = 0.8f; [ud2 setFloat:f forKey:@"px.o3d.contactAmt"];
         } else if ([k isEqualToString:@"o3d.castAmt"] || [k isEqualToString:@"px.o3d.castAmt"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.10f; if (f > 0.8f) f = 0.8f; [ud2 setFloat:f forKey:@"px.o3d.castAmt"];
