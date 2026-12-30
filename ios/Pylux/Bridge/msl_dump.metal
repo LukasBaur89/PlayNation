@@ -3390,16 +3390,57 @@ inline float3 pxO3dOKLabToLinear(float3 lab) {
         -0.0041960863*p.x - 0.7034186147*p.y + 1.7076147010*p.z);
 }
 
+// ===== IQ-083: Masken-Schatten (jedes Objekt wirft weichen Schatten nach unten-rechts) =====
+kernel void px_o3d_shadow_seed(texture2d<float, access::read> dbg [[texture(0)]],
+                               texture2d<float, access::write> outT [[texture(1)]],
+                               constant float4 &p0 [[buffer(0)]],
+                               uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    int sx = int(gid.x) - int(p0.x + 0.5);
+    int sy = int(gid.y) - int(p0.y + 0.5);
+    float m = 0.0;
+    if (sx >= 0 && sy >= 0 && sx < 960 && sy < 540) m = clamp(dbg.read(uint2(uint(sx), uint(sy))).g, 0.0, 1.0);
+    outT.write(float4(m, 0.0, 0.0, 1.0), gid);
+}
+kernel void px_o3d_blur_h(texture2d<float, access::read> inT [[texture(0)]],
+                          texture2d<float, access::write> outT [[texture(1)]],
+                          constant float4 &p0 [[buffer(0)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    int r = int(clamp(p0.x, 1.0, 12.0) + 0.5);
+    float s = 0.0; float n = 0.0;
+    for (int d = -r; d <= r; ++d) {
+        int xx = clamp(int(gid.x) + d, 0, 959);
+        s += inT.read(uint2(uint(xx), gid.y)).r; n += 1.0;
+    }
+    outT.write(float4(s / n, 0.0, 0.0, 1.0), gid);
+}
+kernel void px_o3d_blur_v(texture2d<float, access::read> inT [[texture(0)]],
+                          texture2d<float, access::write> outT [[texture(1)]],
+                          constant float4 &p0 [[buffer(0)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    int r = int(clamp(p0.x, 1.0, 12.0) + 0.5);
+    float s = 0.0; float n = 0.0;
+    for (int d = -r; d <= r; ++d) {
+        int yy = clamp(int(gid.y) + d, 0, 539);
+        s += inT.read(uint2(gid.x, uint(yy))).r; n += 1.0;
+    }
+    outT.write(float4(s / n, 0.0, 0.0, 1.0), gid);
+}
+
 // px_o3d_static: Vollbild (1920x1080) ohne Warp/Resampling: Quelle * Gain + Rim + Schatten + Luftperspektive + Chromostereopsis
 kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
                           texture2d<float, access::sample> dbg [[texture(1)]],
                           texture2d<float, access::sample> gainT [[texture(2)]],
                           texture2d<float, access::write> dst [[texture(3)]],
                           texture2d<float, access::sample> blackTex [[texture(4)]],
+                          texture2d<float, access::sample> shadowT [[texture(5)]],
                           constant float4 &p0 [[buffer(0)]],
                           constant float4 *hudRects [[buffer(1)]],
                           constant float4 &hudMask [[buffer(2)]],
                           constant float4 &p1 [[buffer(3)]],
+                          constant float4 &p2 [[buffer(4)]],
                           uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 1920u || gid.y >= 1080u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
@@ -3417,6 +3458,9 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     float Y0 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     rgb += clamp(p0.w, 0.0, 1.0) * clamp(gt.g, 0.0, 1.0) * (0.35 + 0.65 * clamp(Y0, 0.0, 1.2));
     rgb *= (1.0 - clamp(p0.z, 0.0, 1.0) * clamp(gt.b, 0.0, 1.0));
+    // IQ-083: Masken-Schatten (weich, nur ausserhalb der FG-Baender)
+    float shM = clamp(shadowT.sample(lin, uv, level(0.0)).r, 0.0, 1.0) * (1.0 - clamp(db.g, 0.0, 1.0));
+    rgb *= (1.0 - clamp(p2.x, 0.0, 0.9) * shM);
     float hz = clamp(p0.x, 0.0, 0.5) * smoothstep(0.42, 0.06, dn);
     float Y = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     float3 farC = float3(Y) * float3(0.93, 0.97, 1.05);
