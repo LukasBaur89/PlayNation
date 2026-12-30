@@ -3797,7 +3797,9 @@ kernel void px_o3d_edgeshadow(texture2d<float, access::sample> dbg [[texture(0)]
     float recvD = clamp(dbg.sample(lin, uv0, level(0.0)).b, 0.0, 1.0);
     float thr = max(p0.z, 0.004);
     float gateHi = max(p0.w, thr + 0.01);
-    // Kontakt: sehr lokal (4 Taps, kleiner Radius)
+    float2 eoff = dir * texel * 1.6;
+    // IQ-091 6764: Occlusion NUR von echten Tiefenkanten (lokale Spruenge) - sonst wuerden
+    // zusammenhaengende Flaechen mit Tiefengefaelle (Boden/Wand in Perspektive) ueberall Schatten erzeugen.
     float contact = 0.0;
     float tc = max(p1.x, 0.5);
     for (int i = 0; i < 4; ++i) {
@@ -3805,10 +3807,12 @@ kernel void px_o3d_edgeshadow(texture2d<float, access::sample> dbg [[texture(0)]
         float2 q = uv0 - dir * t * texel;
         if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) continue;
         float dq = clamp(dbg.sample(lin, q, level(0.0)).b, 0.0, 1.0);
-        float occ = smoothstep(thr, thr + 0.03, dq - recvD);
+        float ea = clamp(dbg.sample(lin, q + eoff, level(0.0)).b, 0.0, 1.0);
+        float eb = clamp(dbg.sample(lin, q - eoff, level(0.0)).b, 0.0, 1.0);
+        float edgeW = smoothstep(0.02, 0.07, abs(ea - eb));
+        float occ = smoothstep(thr, thr + 0.03, dq - recvD) * edgeW;
         contact = max(contact, occ * exp(-t / 5.0));
     }
-    // Wurf: 8 Taps entlang des Lichtwegs, exponentieller Abfall in Pixeln (960er-Gitter)
     float cast = 0.0;
     float cs = max(p1.y, 1.0);
     float st = max(p1.z, 1.0);
@@ -3818,7 +3822,10 @@ kernel void px_o3d_edgeshadow(texture2d<float, access::sample> dbg [[texture(0)]
         float2 q = uv0 - dir * t * texel;
         if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) continue;
         float dq = clamp(dbg.sample(lin, q, level(0.0)).b, 0.0, 1.0);
-        float occ = smoothstep(thr + 0.004, gateHi, dq - recvD);
+        float ea = clamp(dbg.sample(lin, q + eoff, level(0.0)).b, 0.0, 1.0);
+        float eb = clamp(dbg.sample(lin, q - eoff, level(0.0)).b, 0.0, 1.0);
+        float edgeW = smoothstep(0.02, 0.07, abs(ea - eb));
+        float occ = smoothstep(thr, gateHi, dq - recvD) * edgeW;
         cast = max(cast, occ * exp(-t / attK));
     }
     outT.write(float4(clamp(contact, 0.0, 1.0), clamp(cast, 0.0, 1.0), 0.0, 1.0), gid);
