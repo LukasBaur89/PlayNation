@@ -3467,11 +3467,16 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     }
     if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(src.sample(lin, uv, level(0.0)), gid); return; }
     float4 dbPop = dbg.sample(lin, uv, level(0.0));
+    float ptx = 1.0 / 960.0; float pty = 1.0 / 540.0;
+    float dnPop = clamp((dbPop.b + dbg.sample(lin, uv + float2(ptx, 0.0), level(0.0)).b + dbg.sample(lin, uv - float2(ptx, 0.0), level(0.0)).b + dbg.sample(lin, uv + float2(0.0, pty), level(0.0)).b + dbg.sample(lin, uv - float2(0.0, pty), level(0.0)).b) * 0.2, 0.0, 1.0);
     float popS = clamp(p0.y, 0.0, 0.12);
     float2 uvSrc = uv;
+    float popW = 0.0;
     if (popS > 0.0005) {
-        float dnPop = clamp(dbPop.b, 0.0, 1.0);
-        float sPop = 1.0 + popS * smoothstep(0.60, 1.0, dnPop);
+        float edgeFade = smoothstep(0.0, 0.04, uv.x) * smoothstep(0.0, 0.04, 1.0 - uv.x) * smoothstep(0.0, 0.04, uv.y) * smoothstep(0.0, 0.04, 1.0 - uv.y);
+        float hudExcl = (uv.x < 0.21 && uv.y > 0.76) ? 0.0 : 1.0;
+        popW = smoothstep(0.66, 0.95, dnPop) * edgeFade * hudExcl;
+        float sPop = 1.0 + popS * popW;
         float2 ctrP = float2(0.5, 0.46);
         uvSrc = clamp(ctrP + (uv - ctrP) / sPop, float2(0.0), float2(1.0));
     }
@@ -3481,7 +3486,7 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     float dn = clamp(db.b, 0.0, 1.0);
     float3 rgb = c * clamp(gt.r, 0.5, 1.5);
     // IQ-086: Kontrast-adaptives Schaerfen (CAS-artig, Luma, auf Nachbarschafts-Min/Max geklemmt -> keine Halos, kein Rauschen)
-    float shk = clamp(p2.z, 0.0, 1.5);
+    float shk = clamp(p2.z, 0.0, 1.5) * (1.0 - 0.7 * popW);
     if (shk > 0.001) {
         float2 px = 1.0 / float2(1920.0, 1080.0);
         float3 cL = src.sample(lin, uv + float2(-px.x, 0.0), level(0.0)).rgb;
