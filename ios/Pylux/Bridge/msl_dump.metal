@@ -3466,7 +3466,16 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
         if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(src.sample(lin, uv, level(0.0)), gid); return; } }
     }
     if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(src.sample(lin, uv, level(0.0)), gid); return; }
-    float3 c = src.sample(lin, uv, level(0.0)).rgb;
+    float4 dbPop = dbg.sample(lin, uv, level(0.0));
+    float popS = clamp(p0.y, 0.0, 0.12);
+    float2 uvSrc = uv;
+    if (popS > 0.0005) {
+        float dnPop = clamp(dbPop.b, 0.0, 1.0);
+        float sPop = 1.0 + popS * smoothstep(0.60, 1.0, dnPop);
+        float2 ctrP = float2(0.5, 0.46);
+        uvSrc = clamp(ctrP + (uv - ctrP) / sPop, float2(0.0), float2(1.0));
+    }
+    float3 c = src.sample(lin, uvSrc, level(0.0)).rgb;
     float4 gt = gainT.sample(lin, uv, level(0.0));
     float4 db = dbg.sample(lin, uv, level(0.0));
     float dn = clamp(db.b, 0.0, 1.0);

@@ -1684,7 +1684,16 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"        if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(src.sample(lin, uv, level(0.0)), gid); return; } }\n"
         @"    }\n"
         @"    if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(src.sample(lin, uv, level(0.0)), gid); return; }\n"
-        @"    float3 c = src.sample(lin, uv, level(0.0)).rgb;\n"
+        @"    float4 dbPop = dbg.sample(lin, uv, level(0.0));\n"
+        @"    float popS = clamp(p0.y, 0.0, 0.12);\n"
+        @"    float2 uvSrc = uv;\n"
+        @"    if (popS > 0.0005) {\n"
+        @"        float dnPop = clamp(dbPop.b, 0.0, 1.0);\n"
+        @"        float sPop = 1.0 + popS * smoothstep(0.60, 1.0, dnPop);\n"
+        @"        float2 ctrP = float2(0.5, 0.46);\n"
+        @"        uvSrc = clamp(ctrP + (uv - ctrP) / sPop, float2(0.0), float2(1.0));\n"
+        @"    }\n"
+        @"    float3 c = src.sample(lin, uvSrc, level(0.0)).rgb;\n"
         @"    float4 gt = gainT.sample(lin, uv, level(0.0));\n"
         @"    float4 db = dbg.sample(lin, uv, level(0.0));\n"
         @"    float dn = clamp(db.b, 0.0, 1.0);\n"
@@ -6230,6 +6239,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.06f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.o3d.haze"];
         } else if ([k isEqualToString:@"o3d.fgBoost"] || [k isEqualToString:@"px.o3d.fgBoost"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.15f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.fgBoost"];
+        } else if ([k isEqualToString:@"o3d.pop"] || [k isEqualToString:@"px.o3d.pop"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0f; if (f > 0.12f) f = 0.12f; [ud2 setFloat:f forKey:@"px.o3d.fgBoost"];
         } else if ([k isEqualToString:@"o3d.shadowMul"] || [k isEqualToString:@"px.o3d.shadowMul"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.5f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.shadowMul"];
         } else if ([k isEqualToString:@"o3d.ao"] || [k isEqualToString:@"px.o3d.ao"]) {
