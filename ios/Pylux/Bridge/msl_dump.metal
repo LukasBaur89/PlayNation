@@ -3185,7 +3185,7 @@ kernel void px_o3d_pop(texture2d<float, access::sample> dbg [[texture(0)]],
     } else {
         o = prev;                       // Hysterese-Band: Zustand halten
     }
-    outPop.write(float4(clamp(o, 0.0, 1.0), 0.0, 0.0, 1.0), gid);
+    outPop.write(float4(clamp(o, 0.0, 1.0), clamp(o, 0.0, 1.0), clamp(o, 0.0, 1.0), 1.0), gid);
 }
 
 // (4) Quellbild 1920x1080 -> 960x540, premultipliziert mit Gewicht (1-Maske)
@@ -3526,6 +3526,8 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
                           texture2d<float, access::sample> lumaBlurT [[texture(7)]],
                           texture2d<float, access::sample> aoT [[texture(8)]],
                           texture2d<float, access::sample> popT [[texture(9)]],
+                          texture2d<float, access::sample> plateT [[texture(10)]],
+                          texture2d<float, access::sample> dofT [[texture(11)]],
                           constant float4 &p1 [[buffer(3)]],
                           constant float4 &p2 [[buffer(4)]],
                           constant float4 &p3 [[buffer(5)]],
@@ -3540,26 +3542,41 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     }
     if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(src.sample(lin, uv, level(0.0)), gid); return; }
     float popS = clamp(p0.y, 0.0, 0.12);
-    float2 uvSrc = uv;
     float popW = 0.0;
+    float3 c;
     if (popS > 0.0005) {
-        // IQ-091 6760: Pop-Maske aus stabilisiertem 960x540-Puffer (Hysterese-EMA, s. px_o3d_pop)
-        popW = clamp(popT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);
+        // IQ-091 6761b: Ebenen-Pop mit QUELLEN-Maske + Hintergrund-Platte (keine Geisterkante, kein Schnitt):
+        //  - nahe Ebene wird um sPop um ctrP skaliert und ueber die Platte gelegt; mN = Maske an der Quellposition srcN
+        //  - wo die nahe Ebene Platz freigibt (Maske hier 1, mN 0), zeigt der Hintergrund die per Push-Pull
+        //    gefuellte Platte (plateT) statt alter Near-Pixel
+        //  - ausserhalb von Maske/Platte bleibt das Original texelgenau (kein Resampling)
+        float2 ctrP = float2(0.5, 0.46);
+        float sPop = 1.0 + popS;
+        float2 srcN = ctrP + (uv - ctrP) / sPop;
+        float insideN = (srcN.x >= 0.0 && srcN.x <= 1.0 && srcN.y >= 0.0 && srcN.y <= 1.0) ? 1.0 : 0.0;
+        float mN = clamp(popT.sample(lin, srcN, level(0.0)).r, 0.0, 1.0) * insideN;
+        float mHere = clamp(popT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);
         float edgeFade = smoothstep(0.0, 0.04, uv.x) * smoothstep(0.0, 0.04, 1.0 - uv.x) * smoothstep(0.0, 0.04, uv.y) * smoothstep(0.0, 0.04, 1.0 - uv.y);
         float hudExcl = (uv.x < 0.21 && uv.y > 0.76) ? 0.0 : 1.0;
         for (int hi2 = 0; hi2 < 4; ++hi2) {
             if (((hm >> hi2) & 1) != 0) { float4 r = hudRects[hi2]; if (uv.x >= r.x - 0.02 && uv.x <= r.z + 0.02 && uv.y >= r.y - 0.02 && uv.y <= r.w + 0.02) hudExcl = 0.0; }
         }
-        popW *= edgeFade * hudExcl;
-        if (popW > 0.0005) {
-            float sPop = 1.0 + popS * popW;
-            float2 ctrP = float2(0.5, 0.46);
-            uvSrc = clamp(ctrP + (uv - ctrP) / sPop, float2(0.0), float2(1.0));
+        float prot = edgeFade * hudExcl;
+        mN *= prot; mHere *= prot;
+        popW = mHere;
+        float3 origCol = src.sample(lin, uv, level(0.0)).rgb;
+        float3 nearCol = src.sample(lin, srcN, level(0.0)).rgb;
+        if (mN > 0.999) {
+            c = nearCol;
+        } else if (mN < 0.001) {
+            c = (mHere > 0.001) ? plateT.sample(lin, uv, level(0.0)).rgb : origCol;
         } else {
-            popW = 0.0;
+            float3 baseC = (mHere > 0.001) ? plateT.sample(lin, uv, level(0.0)).rgb : origCol;
+            c = mix(baseC, nearCol, mN);
         }
+    } else {
+        c = src.sample(lin, uv, level(0.0)).rgb;
     }
-    float3 c = src.sample(lin, uvSrc, level(0.0)).rgb;
     float4 gt = gainT.sample(lin, uv, level(0.0));
     float4 db = dbg.sample(lin, uv, level(0.0));
     float dn = clamp(db.b, 0.0, 1.0);
@@ -3580,6 +3597,19 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
         float avg = 0.25 * (Yl + Yr + Yu + Yd);
         float outY = clamp(Yc + shk * (Yc - avg), min(mn, Yc), max(mx, Yc));
         rgb += (outY - Yc);
+    }
+    // IQ-091 6762: statische Tiefenschaerfe (DoF) - ferner Hintergrund leicht weich, Vordergrund bleibt scharf.
+    // Kein Warping/Resampling der Geometrie; Staerke ueber px.o3d.dof (p1.w), 0 = aus.
+    float dofk = clamp(p1.w, 0.0, 1.0);
+    if (dofk > 0.001) {
+        float farW = smoothstep(0.62, 0.18, dn);
+        float protD = 1.0;
+        if (uv.x < 0.22 && uv.y > 0.75) protD = 0.0;
+        for (int hi3 = 0; hi3 < 4; ++hi3) {
+            if (((hm >> hi3) & 1) != 0) { float4 r = hudRects[hi3]; if (uv.x >= r.x - 0.02 && uv.x <= r.z + 0.02 && uv.y >= r.y - 0.02 && uv.y <= r.w + 0.02) protD = 0.0; }
+        }
+        float3 bgSoft = dofT.sample(lin, uv, level(0.0)).rgb;
+        rgb = mix(rgb, bgSoft, dofk * farW * protD * 0.9);
     }
     float Y0 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
     rgb += clamp(p0.w, 0.0, 1.0) * clamp(gt.g, 0.0, 1.0) * (0.35 + 0.65 * clamp(Y0, 0.0, 1.2));
@@ -3761,31 +3791,45 @@ kernel void px_o3d_edgeshadow(texture2d<float, access::sample> dbg [[texture(0)]
     float2 uv0 = (float2(gid) + 0.5) / W;
     float2 dir = normalize(float2(p0.x, p0.y));
     float2 texel = 1.0 / W;
+    // IQ-091 6763: Echte gerichtete Tiefen-Occlusion-Suche (ChatGPT-Empfehlung) statt 8-Tap-Kantenextrusion.
+    // Fuer Empfaenger p wird entlang -dir (zur Lichtquelle) geprueft, ob ein NAEHERES Objekt (hoeheres dn)
+    // den Lichtweg blockiert. MAX-Akkumulation (nicht Summe/Extrusion) -> keine doppelten Nachschatten.
     float recvD = clamp(dbg.sample(lin, uv0, level(0.0)).b, 0.0, 1.0);
-    float gateLo = p0.z; float gateHi = p0.w;
-    float tc = max(p1.x, 0.05);
-    float2 pc = uv0 - dir * tc * texel;
-    float dsC = clamp(dbg.sample(lin, pc, level(0.0)).b, 0.0, 1.0);
-    float eC = edgeT.sample(lin, pc, level(0.0)).r;
-    float contact = eC * smoothstep(gateLo, gateHi, dsC - recvD);
+    float thr = max(p0.z, 0.004);
+    float gateHi = max(p0.w, thr + 0.01);
+    // Kontakt: sehr lokal (4 Taps, kleiner Radius)
+    float contact = 0.0;
+    float tc = max(p1.x, 0.5);
+    for (int i = 0; i < 4; ++i) {
+        float t = tc + float(i) * 1.2;
+        float2 q = uv0 - dir * t * texel;
+        if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) continue;
+        float dq = clamp(dbg.sample(lin, q, level(0.0)).b, 0.0, 1.0);
+        float occ = smoothstep(thr, thr + 0.03, dq - recvD);
+        contact = max(contact, occ * exp(-t / 5.0));
+    }
+    // Wurf: 8 Taps entlang des Lichtwegs, exponentieller Abfall in Pixeln (960er-Gitter)
     float cast = 0.0;
-    float stepT = max(p1.z, 0.01);
-    float attK = max(p1.w, 0.5);
+    float cs = max(p1.y, 1.0);
+    float st = max(p1.z, 1.0);
+    float attK = max(p1.w, 1.0);
     for (int i = 0; i < 8; ++i) {
-        float t = p1.y + float(i) * stepT;
-        float2 pp = uv0 - dir * t * texel;
-        float ds = clamp(dbg.sample(lin, pp, level(0.0)).b, 0.0, 1.0);
-        float e = edgeT.sample(lin, pp, level(0.0)).r;
-        float rv = smoothstep(gateLo, gateHi, ds - recvD);
-        float att = exp(-t / attK);
-        cast = max(cast, e * rv * att);
+        float t = cs + float(i) * st;
+        float2 q = uv0 - dir * t * texel;
+        if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0) continue;
+        float dq = clamp(dbg.sample(lin, q, level(0.0)).b, 0.0, 1.0);
+        float occ = smoothstep(thr + 0.004, gateHi, dq - recvD);
+        cast = max(cast, occ * exp(-t / attK));
     }
     outT.write(float4(clamp(contact, 0.0, 1.0), clamp(cast, 0.0, 1.0), 0.0, 1.0), gid);
 }
 
 // ===== IQ-088: Contact-Hardening (Cast weichzeichnen, Contact scharf) =====
+// IQ-091 6762: Shadow-Feld mit zeitlicher EMA gegen Kantenflimmern (p0.x = Alpha, prevT = Vorframe)
 kernel void px_o3d_eshblur(texture2d<float, access::sample> inT [[texture(0)]],
                            texture2d<float, access::write> outT [[texture(1)]],
+                           texture2d<float, access::sample> prevT [[texture(2)]],
+                           constant float4 &p0 [[buffer(0)]],
                            uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 960u || gid.y >= 540u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
@@ -3798,5 +3842,24 @@ kernel void px_o3d_eshblur(texture2d<float, access::sample> inT [[texture(0)]],
     float4 cU = inT.sample(lin, uv - float2(0.0, tx.y), level(0.0));
     float4 cD = inT.sample(lin, uv + float2(0.0, tx.y), level(0.0));
     float castBlur = (4.0 * c0.g + cL.g + cR.g + cU.g + cD.g) / 8.0;
-    outT.write(float4(clamp(c0.r, 0.0, 1.0), clamp(castBlur, 0.0, 1.0), 0.0, 1.0), gid);
+    float conRaw = clamp(c0.r, 0.0, 1.0);
+    float casRaw = clamp(castBlur, 0.0, 1.0);
+    float a = clamp(p0.x, 0.01, 1.0);
+    float4 prv = prevT.sample(lin, uv, level(0.0));
+    float con = mix(clamp(prv.r, 0.0, 1.0), conRaw, a);
+    float cas = mix(clamp(prv.g, 0.0, 1.0), casRaw, a);
+    outT.write(float4(con, cas, 0.0, 1.0), gid);
+}
+
+// IQ-091 6762: Hintergrund-Downsample (1920x1080 -> 480x270) fuer statische Tiefenschaerfe (DoF)
+kernel void px_o3d_bgdown(texture2d<float, access::sample> src [[texture(0)]],
+                          texture2d<float, access::write> dst [[texture(1)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 480u || gid.y >= 270u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(480.0, 270.0);
+    float2 h = float2(0.5 / 1920.0, 0.5 / 1080.0);
+    float3 c = 0.25 * (src.sample(lin, uv + float2(-h.x, -h.y), level(0.0)).rgb + src.sample(lin, uv + float2(h.x, -h.y), level(0.0)).rgb +
+                       src.sample(lin, uv + float2(-h.x, h.y), level(0.0)).rgb + src.sample(lin, uv + float2(h.x, h.y), level(0.0)).rgb);
+    dst.write(float4(c, 1.0), gid);
 }
