@@ -3528,11 +3528,13 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
                           texture2d<float, access::sample> popT [[texture(9)]],
                           texture2d<float, access::sample> plateT [[texture(10)]],
                           texture2d<float, access::sample> dofT [[texture(11)]],
+                          texture2d<float, access::sample> segT [[texture(12)]],
                           constant float4 &p1 [[buffer(3)]],
                           constant float4 &p2 [[buffer(4)]],
                           constant float4 &p3 [[buffer(5)]],
                           constant float4 &p4 [[buffer(6)]],
                           constant float4 &p5 [[buffer(7)]],
+                          constant float4 &p6 [[buffer(8)]],
                           uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 1920u || gid.y >= 1080u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
@@ -3577,6 +3579,19 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
         }
     } else {
         c = src.sample(lin, uv, level(0.0)).rgb;
+    }
+    // IQ-091 6766: FastSAM-Ebenen-Pop (p6.z = Flag): Figur mit konstanter Translation ueber Hintergrundplatte.
+    // aS = verschobene Objektmaske, aH = Originalmaske; wo die Figur Platz freigibt (aH=1, aS=0) -> Platte.
+    if (p6.z > 0.5) {
+        float2 d6 = float2(p6.x, p6.y);
+        float2 srcS = uv - d6;
+        float aS = 0.0;
+        if (srcS.x >= 0.0 && srcS.x <= 1.0 && srcS.y >= 0.0 && srcS.y <= 1.0) aS = clamp(segT.sample(lin, srcS, level(0.0)).r, 0.0, 1.0);
+        float aH = clamp(segT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);
+        float3 fgC = src.sample(lin, srcS, level(0.0)).rgb;
+        float3 bgC = c;
+        if (aH > 0.001) bgC = plateT.sample(lin, uv, level(0.0)).rgb;
+        c = mix(bgC, fgC, aS);
     }
     float4 gt = gainT.sample(lin, uv, level(0.0));
     float4 db = dbg.sample(lin, uv, level(0.0));

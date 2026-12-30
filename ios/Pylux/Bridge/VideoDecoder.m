@@ -1746,11 +1746,13 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                          texture2d<float, access::sample> popT [[texture(9)]],\n"
         @"                          texture2d<float, access::sample> plateT [[texture(10)]],\n"
         @"                          texture2d<float, access::sample> dofT [[texture(11)]],\n"
+        @"                          texture2d<float, access::sample> segT [[texture(12)]],\n"
         @"                          constant float4 &p1 [[buffer(3)]],\n"
         @"                          constant float4 &p2 [[buffer(4)]],\n"
         @"                          constant float4 &p3 [[buffer(5)]],\n"
         @"                          constant float4 &p4 [[buffer(6)]],\n"
         @"                          constant float4 &p5 [[buffer(7)]],\n"
+        @"                          constant float4 &p6 [[buffer(8)]],\n"
         @"                          uint2 gid [[thread_position_in_grid]]) {\n"
         @"    if (gid.x >= 1920u || gid.y >= 1080u) return;\n"
         @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -1795,6 +1797,19 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"        }\n"
         @"    } else {\n"
         @"        c = src.sample(lin, uv, level(0.0)).rgb;\n"
+        @"    }\n"
+        @"    // IQ-091 6766: FastSAM-Ebenen-Pop (p6.z = Flag): Figur mit konstanter Translation ueber Hintergrundplatte.\n"
+        @"    // aS = verschobene Objektmaske, aH = Originalmaske; wo die Figur Platz freigibt (aH=1, aS=0) -> Platte.\n"
+        @"    if (p6.z > 0.5) {\n"
+        @"        float2 d6 = float2(p6.x, p6.y);\n"
+        @"        float2 srcS = uv - d6;\n"
+        @"        float aS = 0.0;\n"
+        @"        if (srcS.x >= 0.0 && srcS.x <= 1.0 && srcS.y >= 0.0 && srcS.y <= 1.0) aS = clamp(segT.sample(lin, srcS, level(0.0)).r, 0.0, 1.0);\n"
+        @"        float aH = clamp(segT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);\n"
+        @"        float3 fgC = src.sample(lin, srcS, level(0.0)).rgb;\n"
+        @"        float3 bgC = c;\n"
+        @"        if (aH > 0.001) bgC = plateT.sample(lin, uv, level(0.0)).rgb;\n"
+        @"        c = mix(bgC, fgC, aS);\n"
         @"    }\n"
         @"    float4 gt = gainT.sample(lin, uv, level(0.0));\n"
         @"    float4 db = dbg.sample(lin, uv, level(0.0));\n"
@@ -6491,6 +6506,12 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.05f; if (f > 0.2f) f = 0.2f; [ud2 setFloat:f forKey:@"px.o3d.contrast"];
         } else if ([k isEqualToString:@"o3d.temp"] || [k isEqualToString:@"px.o3d.temp"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.03f; if (f > 0.15f) f = 0.15f; [ud2 setFloat:f forKey:@"px.o3d.temp"];
+        } else if ([k isEqualToString:@"o3d.fastsam"] || [k isEqualToString:@"px.o3d.fastsam"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.fastsam"];
+        } else if ([k isEqualToString:@"o3d.layerShiftX"] || [k isEqualToString:@"px.o3d.layerShiftX"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 1.5f; if (f < -6.0f) f = -6.0f; if (f > 6.0f) f = 6.0f; [ud2 setFloat:f forKey:@"px.o3d.layerShiftX"];
+        } else if ([k isEqualToString:@"o3d.layerShiftY"] || [k isEqualToString:@"px.o3d.layerShiftY"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = -1.5f; if (f < -6.0f) f = -6.0f; if (f > 6.0f) f = 6.0f; [ud2 setFloat:f forKey:@"px.o3d.layerShiftY"];
         } else if ([k isEqualToString:@"o3d.grade"] || [k isEqualToString:@"px.o3d.grade"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.25f; if (f > 0.8f) f = 0.8f; [ud2 setFloat:f forKey:@"px.o3d.grade"];
         }
@@ -9534,6 +9555,186 @@ static void PXWriteTexJPEG(id<MTLTexture> tex, int idx) {
 @end
 
 static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
+// ===================== IQ-091 6766: FastSAM 2.5D Layer-Prototyp (ObjC/CoreML, asynchron) =====================
+#import <CoreML/CoreML.h>
+#include <math.h>
+static MLModel *gFsModel = nil;
+static CIContext *gFsCI = nil;
+static CGColorSpaceRef gFsCS = NULL;
+static _Atomic int gFsBusy = 0;
+static _Atomic int gFsMaskNew = 0;
+static _Atomic(uintptr_t) gFsMaskPending = 0;
+static _Atomic int gFsInfN = 0;
+static _Atomic int gFsErrN = 0;
+static _Atomic int gFsLastScoreM = 0;
+
+static dispatch_queue_t pxFsQueue(void) {
+    static dispatch_queue_t q = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("px.fastsam", DISPATCH_QUEUE_SERIAL); });
+    return q;
+}
+
+static inline float pxFsRead(const void *p, MLMultiArrayDataType dt, size_t idx) {
+    if (dt == MLMultiArrayDataTypeFloat16) { const _Float16 *q = (const _Float16 *)p; return (float)q[idx]; }
+    if (dt == MLMultiArrayDataTypeDouble) { const double *q = (const double *)p; return (float)q[idx]; }
+    if (dt == MLMultiArrayDataTypeInt32) { const int32_t *q = (const int32_t *)p; return (float)q[idx]; }
+    return ((const float *)p)[idx];
+}
+
+// Liefert Alpha (0..1) fuer einen FastSAM-Kandidaten an Proto-Position (px,py) - Bilinear ueber 32 Protos.
+static inline float pxFsMaskAt(const void *pr, MLMultiArrayDataType prDt, const float *coeff, int C,
+                               int PW, int PH, float px, float py) {
+    if (px < -1.0f || py < -1.0f || px > (float)(PW - 1) + 1.0f || py > (float)(PH - 1) + 1.0f) return 0.0f;
+    px = fmaxf(0.0f, fminf((float)(PW - 1), px));
+    py = fmaxf(0.0f, fminf((float)(PH - 1), py));
+    int x0 = (int)px, y0 = (int)py;
+    int x1 = x0 + 1 < PW ? x0 + 1 : x0, y1 = y0 + 1 < PH ? y0 + 1 : y0;
+    float fx = px - (float)x0, fy = py - (float)y0;
+    size_t plane = (size_t)PW * (size_t)PH;
+    float acc = 0.0f;
+    for (int c = 0; c < C; ++c) {
+        const void *base = (const uint8_t *)pr + (size_t)c * plane * (prDt == MLMultiArrayDataTypeFloat16 ? 2 : 4);
+        // Direktzugriff ueber Index-Helfer ist fuer Float16/Float32 unterschiedlich breit -> ueber Index rechnen:
+        float cc = coeff[c];
+        if (cc == 0.0f) continue;
+        float v00, v10, v01, v11;
+        if (prDt == MLMultiArrayDataTypeFloat16) {
+            const _Float16 *pl = (const _Float16 *)base;
+            v00 = (float)pl[(size_t)y0 * PW + x0]; v10 = (float)pl[(size_t)y0 * PW + x1];
+            v01 = (float)pl[(size_t)y1 * PW + x0]; v11 = (float)pl[(size_t)y1 * PW + x1];
+        } else {
+            const float *pl = (const float *)base;
+            v00 = pl[(size_t)y0 * PW + x0]; v10 = pl[(size_t)y0 * PW + x1];
+            v01 = pl[(size_t)y1 * PW + x0]; v11 = pl[(size_t)y1 * PW + x1];
+        }
+        float v0 = v00 + (v10 - v00) * fx;
+        float v1 = v01 + (v11 - v01) * fx;
+        acc += cc * (v0 + (v1 - v0) * fy);
+    }
+    float a = acc * 1.25f + 0.5f;
+    return a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a);
+}
+
+static void pxFsRun(CVPixelBufferRef pb) {
+    @autoreleasepool {
+        @try {
+            if (!gFsModel) {
+                NSString *mp = [[NSBundle mainBundle] pathForResource:@"FastSAM_s" ofType:@"mlpackage"];
+                if (!mp) { atomic_fetch_add(&gFsErrN, 1); return; }
+                NSURL *compiled = [MLModel compileModelAtURL:[NSURL fileURLWithPath:mp] error:NULL];
+                if (!compiled) { atomic_fetch_add(&gFsErrN, 1); return; }
+                MLModelConfiguration *cfg = [[MLModelConfiguration alloc] init];
+                cfg.computeUnits = MLComputeUnitsAll;
+                gFsModel = [MLModel modelWithContentsOfURL:compiled configuration:cfg error:NULL];
+                if (!gFsModel) { atomic_fetch_add(&gFsErrN, 1); return; }
+                if (!gFsCI) gFsCI = [CIContext contextWithOptions:@{ kCIContextUseSoftwareRenderer: @NO }];
+                if (!gFsCS) gFsCS = CGColorSpaceCreateDeviceRGB();
+            }
+            // Eingabe: 640x640 BGRA, Bild 1920x1080 -> 640x360, y-Padding 140 (Buchstabe 114)
+            CVPixelBufferRef inPB = NULL;
+            NSDictionary *attrs = @{ (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+                                     (id)kCVPixelBufferWidthKey: @640, (id)kCVPixelBufferHeightKey: @640,
+                                     (id)kCVPixelBufferIOSurfacePropertiesKey: @{} };
+            if (CVPixelBufferCreate(kCFAllocatorDefault, 640, 640, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)attrs, &inPB) != kCVReturnSuccess || !inPB) { atomic_fetch_add(&gFsErrN, 1); return; }
+            CIImage *ci = [CIImage imageWithCVPixelBuffer:pb];
+            CGFloat sw = ci.extent.size.width, sh = ci.extent.size.height;
+            if (sw < 8.0 || sh < 8.0) { CVPixelBufferRelease(inPB); atomic_fetch_add(&gFsErrN, 1); return; }
+            // Ziel: 640 breit, 16:9 Inhalt zentriert in 640x640 (Y unten: Inhalt von y=140..500)
+            CGFloat sx = 640.0 / sw, sy = sx;
+            CGFloat ox = 0.0, oy = (640.0 - sh * sy) * 0.5;
+            CGAffineTransform tf = CGAffineTransformMakeScale(sx, sy);
+            tf.tx = ox; tf.ty = oy;
+            CIImage *ciT = [ci imageByApplyingTransform:tf];
+            CIImage *bg = [[CIImage imageWithColor:[CIColor colorWithRed:114.0/255.0 green:114.0/255.0 blue:114.0/255.0]] imageByCroppingToRect:CGRectMake(0, 0, 640, 640)];
+            CIImage *comp = [ciT imageByCompositingOverImage:bg];
+            [gFsCI render:comp toCVPixelBuffer:inPB bounds:CGRectMake(0, 0, 640, 640) colorSpace:gFsCS];
+            NSError *err = nil;
+            MLDictionaryFeatureProvider *fp = [[MLDictionaryFeatureProvider alloc] initWithDictionary:@{ @"image": [MLFeatureValue featureValueWithPixelBuffer:inPB] } error:&err];
+            if (!fp) { CVPixelBufferRelease(inPB); atomic_fetch_add(&gFsErrN, 1); return; }
+            id<MLFeatureProvider> outF = [gFsModel predictionFromFeatures:fp options:[[MLPredictionOptions alloc] init] error:&err];
+            CVPixelBufferRelease(inPB);
+            if (!outF) { atomic_fetch_add(&gFsErrN, 1); return; }
+            MLMultiArray *aSc = [[outF featureValueForName:@"scores"] multiArrayValue];
+            MLMultiArray *aBx = [[outF featureValueForName:@"boxes"] multiArrayValue];
+            MLMultiArray *aCo = [[outF featureValueForName:@"mask_coeffs"] multiArrayValue];
+            MLMultiArray *aPr = [[outF featureValueForName:@"mask_protos"] multiArrayValue];
+            if (!aSc || !aBx || !aCo || !aPr) { atomic_fetch_add(&gFsErrN, 1); return; }
+            const int N = 8400, C = 32, PW = 160, PH = 160;
+            if (aSc.count < (NSUInteger)N || aBx.count < (NSUInteger)(4 * N) || aCo.count < (NSUInteger)(C * N) || aPr.count < (NSUInteger)(C * PW * PH)) { atomic_fetch_add(&gFsErrN, 1); return; }
+            const void *psc = aSc.dataPointer; MLMultiArrayDataType dsc = aSc.dataType;
+            const void *pbx = aBx.dataPointer; MLMultiArrayDataType dbx = aBx.dataType;
+            const void *pco = aCo.dataPointer; MLMultiArrayDataType dco = aCo.dataType;
+            const void *ppr = aPr.dataPointer; MLMultiArrayDataType dpr = aPr.dataType;
+            // Kandidat waehlen: Score-Schwelle + Naehe zum Bildzentrum (Spielfigur) + plausible Groesse
+            int best = -1; float bestPri = 0.0f; float bestSc = 0.0f;
+            for (int i = 0; i < N; ++i) {
+                float sc = pxFsRead(psc, dsc, (size_t)i);
+                if (sc < 0.30f) continue;
+                float cx = pxFsRead(pbx, dbx, (size_t)i);
+                float cy = pxFsRead(pbx, dbx, (size_t)N + (size_t)i);
+                float bw = pxFsRead(pbx, dbx, (size_t)2 * N + (size_t)i);
+                float bh = pxFsRead(pbx, dbx, (size_t)3 * N + (size_t)i);
+                float nx = cx / 640.0f;
+                float ny = (cy - 140.0f) / 640.0f;
+                float nw = bw / 640.0f, nh = bh / 640.0f;
+                float area = nw * nh;
+                if (area < 0.01f || area > 0.75f) continue;
+                if (ny < -0.05f || ny > 1.05f) continue;
+                float dx = nx - 0.50f, dy = ny - 0.55f;
+                float g = expf(-(dx * dx + dy * dy) / (2.0f * 0.20f * 0.20f));
+                float pri = sc * (0.30f + area) * (0.15f + g);
+                if (pri > bestPri) { bestPri = pri; best = i; bestSc = sc; }
+            }
+            if (best < 0) { atomic_store(&gFsLastScoreM, 0); return; }
+            float coef[32];
+            for (int c = 0; c < C; ++c) coef[c] = pxFsRead(pco, dco, (size_t)c * N + (size_t)best);
+            // Maske in 480x270 rechnen (Proto-Bilinear), dann 2x2 auf 960x540 + 3x3-Box
+            const int MW = 480, MH = 270;
+            uint8_t *mLo = (uint8_t *)malloc((size_t)MW * MH);
+            if (!mLo) { atomic_fetch_add(&gFsErrN, 1); return; }
+            for (int y = 0; y < MH; ++y) {
+                float py = ((float)y + 0.5f) / 3.0f + 34.5f;
+                for (int x = 0; x < MW; ++x) {
+                    float px = ((float)x + 0.5f) / 3.0f - 0.5f;
+                    float a = pxFsMaskAt(ppr, dpr, coef, C, PW, PH, px, py);
+                    mLo[y * MW + x] = (uint8_t)(a * 255.0f + 0.5f);
+                }
+            }
+            uint8_t *buf = (uint8_t *)calloc((size_t)960 * 540 * 4, 1);
+            if (!buf) { free(mLo); atomic_fetch_add(&gFsErrN, 1); return; }
+            // 2x2 hochskalieren + 3x3 Box (alpha in RGB, A=255)
+            for (int y = 0; y < 540; ++y) {
+                int ly = y >> 1;
+                for (int x = 0; x < 960; ++x) {
+                    int lx = x >> 1;
+                    int s = 0, n = 0;
+                    for (int jy = -1; jy <= 1; ++jy) {
+                        int yy = ly + jy; if (yy < 0 || yy >= MH) continue;
+                        for (int jx = -1; jx <= 1; ++jx) {
+                            int xx = lx + jx; if (xx < 0 || xx >= MW) continue;
+                            s += mLo[yy * MW + xx]; n++;
+                        }
+                    }
+                    uint8_t a = (uint8_t)(s / (n > 0 ? n : 1));
+                    size_t o = ((size_t)y * 960 + (size_t)x) * 4;
+                    buf[o] = a; buf[o + 1] = a; buf[o + 2] = a; buf[o + 3] = 255;
+                }
+            }
+            free(mLo);
+            uintptr_t oldp = atomic_exchange(&gFsMaskPending, (uintptr_t)buf);
+            if (oldp) free((void *)oldp);
+            atomic_store(&gFsMaskNew, 1);
+            atomic_fetch_add(&gFsInfN, 1);
+            atomic_store(&gFsLastScoreM, (int)(bestSc * 1000.0f));
+        } @catch (NSException *ex) {
+            (void)ex;
+            atomic_fetch_add(&gFsErrN, 1);
+        }
+    }
+}
+// ===================== Ende FastSAM-Block =====================
+
 @implementation PXFSRRenderer {
     id<MTLDevice> _device;
     id<MTLCommandQueue> _queue;
@@ -9701,6 +9902,7 @@ static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
     id<MTLTexture> _o3dShEA, _o3dShEB;
     BOOL _o3dShEFlip, _o3dShEPrimed;
     id<MTLTexture> _o3dBgA2, _o3dBgB2;
+    id<MTLTexture> _o3dSegTex;
     id<MTLComputePipelineState> _o3dBgDownPipe;
     id<MTLBuffer> _o3dVerts, _o3dIdx, _o3dDnBuf;
     id<MTLTexture> _o3dGainA, _o3dGainB, _o3dGainCur;
@@ -12673,6 +12875,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dGrade = [dpUD objectForKey:@"px.o3d.grade"] ? [dpUD floatForKey:@"px.o3d.grade"] : 0.08f;
                         float o3dContrast = [dpUD objectForKey:@"px.o3d.contrast"] ? [dpUD floatForKey:@"px.o3d.contrast"] : 0.05f;
                         float o3dTemp = [dpUD objectForKey:@"px.o3d.temp"] ? [dpUD floatForKey:@"px.o3d.temp"] : 0.03f;
+                        BOOL o3dFast = [dpUD objectForKey:@"px.o3d.fastsam"] ? [dpUD boolForKey:@"px.o3d.fastsam"] : NO;
+                        float o3dLayerDx = [dpUD objectForKey:@"px.o3d.layerShiftX"] ? [dpUD floatForKey:@"px.o3d.layerShiftX"] : 1.5f;
+                        float o3dLayerDy = [dpUD objectForKey:@"px.o3d.layerShiftY"] ? [dpUD floatForKey:@"px.o3d.layerShiftY"] : -1.5f;
                         if (!isfinite(o3dSsao) || o3dSsao < 0.0f) o3dSsao = 0.15f; if (o3dSsao > 0.7f) o3dSsao = 0.7f;
                         if (!isfinite(o3dBloom) || o3dBloom < 0.0f) o3dBloom = 0.10f; if (o3dBloom > 1.5f) o3dBloom = 1.5f;
                         if (!isfinite(o3dBloomThr) || o3dBloomThr < 0.4f) o3dBloomThr = 0.80f; if (o3dBloomThr > 0.98f) o3dBloomThr = 0.98f;
@@ -12680,6 +12885,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (!isfinite(o3dGrade) || o3dGrade < 0.0f) o3dGrade = 0.08f; if (o3dGrade > 0.8f) o3dGrade = 0.8f;
                         if (!isfinite(o3dContrast) || o3dContrast < 0.0f) o3dContrast = 0.05f; if (o3dContrast > 0.2f) o3dContrast = 0.2f;
                         if (!isfinite(o3dTemp) || o3dTemp < 0.0f) o3dTemp = 0.03f; if (o3dTemp > 0.15f) o3dTemp = 0.15f;
+                        if (!isfinite(o3dLayerDx)) o3dLayerDx = 1.5f; if (o3dLayerDx < -6.0f) o3dLayerDx = -6.0f; if (o3dLayerDx > 6.0f) o3dLayerDx = 6.0f;
+                        if (!isfinite(o3dLayerDy)) o3dLayerDy = -1.5f; if (o3dLayerDy < -6.0f) o3dLayerDy = -6.0f; if (o3dLayerDy > 6.0f) o3dLayerDy = 6.0f;
                         if (!isfinite(o3dInter) || o3dInter < 0.0f) o3dInter = 0.02f; if (o3dInter > 0.3f) o3dInter = 0.3f;
                         if (!isfinite(o3dShadowEma) || o3dShadowEma < 0.02f) o3dShadowEma = 1.0f; if (o3dShadowEma > 1.0f) o3dShadowEma = 1.0f;
                         if (!isfinite(o3dDof) || o3dDof < 0.0f) o3dDof = 0.0f; if (o3dDof > 1.0f) o3dDof = 1.0f;
@@ -12787,6 +12994,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             MTLTextureDescriptor *o3ad = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:480 height:270 mipmapped:NO];
                             o3ad.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; o3ad.storageMode = MTLStorageModePrivate;
                             _o3dAtmA = [_device newTextureWithDescriptor:o3ad];
+                            MTLTextureDescriptor *o3segd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:960 height:540 mipmapped:NO];
+                            o3segd.usage = MTLTextureUsageShaderRead; o3segd.storageMode = MTLStorageModeShared;
+                            _o3dSegTex = [_device newTextureWithDescriptor:o3segd];
                         }
                         BOOL o3dNewDepth = (dpCopied != 0) || tdpRan;
                         if (o3dNewDepth) {
@@ -12833,7 +13043,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     // Push-Pull-Inpainting) -> freigelegte Bereiche zeigen Hintergrund statt Near-Guests.
                                     float o3dnear[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
                                     enc = [cb computeCommandEncoder];
-                                    [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_o3dPopCur atIndex:1]; [enc setTexture:_o3dPyr[0] atIndex:2];
+                                    [enc setTexture:srcOrig atIndex:0]; [enc setTexture:((o3dFast && _o3dSegTex) ? _o3dSegTex : _o3dPopCur) atIndex:1]; [enc setTexture:_o3dPyr[0] atIndex:2];
                                     [enc setBytes:o3dnear length:sizeof(o3dnear) atIndex:0];
                                     [self dispatch:enc pipe:_o3dDownPipe w:960 h:540]; [enc endEncoding];
                                     static const int o3dPWp[5] = { 960, 480, 240, 120, 60 };
@@ -12923,10 +13133,24 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     [self dispatch:enc pipe:_o3dBloomBlurPipe w:480 h:270]; [enc endEncoding];
                                 }
                             }
+                            if (o3dFast && src && !atomic_load(&gFsBusy)) {
+                                double nowFs = CACurrentMediaTime();
+                                static double sFsLast = 0.0;
+                                if (nowFs - sFsLast > 0.18) { sFsLast = nowFs;
+                                    if (atomic_exchange(&gFsBusy, 1) == 0) {
+                                        CVPixelBufferRef pbFs = CVPixelBufferRetain(src);
+                                        dispatch_async(pxFsQueue(), ^{ pxFsRun(pbFs); CVPixelBufferRelease(pbFs); atomic_store(&gFsBusy, 0); });
+                                    }
+                                }
+                            }
                             _o3dHaveDn = YES;
                             atomic_fetch_add(&g_o3dPrepN, 1);
                         }
                         if (_o3dHaveDn) {
+                        if (_o3dSegTex && atomic_exchange(&gFsMaskNew, 0) == 1) {
+                            uintptr_t bpFs = atomic_exchange(&gFsMaskPending, (uintptr_t)0);
+                            if (bpFs) { uint8_t *bFs = (uint8_t *)bpFs; [_o3dSegTex replaceRegion:MTLRegionMake2D(0, 0, 960, 540) mipmapLevel:0 withBytes:bFs bytesPerRow:(960 * 4)]; free(bFs); }
+                        }
                         if (o3dStaticOn) {
                             float o3s0[4] = { o3dHaze, o3dFgBoost, o3dShadowMul, o3dRim };
                             enc = [cb computeCommandEncoder];
@@ -12944,6 +13168,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setBytes:o3s4 length:sizeof(o3s4) atIndex:6];
                             float o3s5[4] = { o3dContrast, o3dTemp, 0.0f, 0.0f };
                             [enc setBytes:o3s5 length:sizeof(o3s5) atIndex:7];
+                            [enc setTexture:_o3dSegTex atIndex:12];
+                            float o3s6[4] = { o3dLayerDx / 960.0f, o3dLayerDy / 540.0f, (o3dFast && _o3dSegTex) ? 1.0f : 0.0f, 0.0f };
+                            [enc setBytes:o3s6 length:sizeof(o3s6) atIndex:8];
                             [self dispatch:enc pipe:_o3dStaticPipe w:1920 h:1080]; [enc endEncoding];
                             srcTex = _o3dOutTex; combinedOn = YES;
                             atomic_store(&g_o3dOn, 1); atomic_fetch_add(&g_o3dN, 1);

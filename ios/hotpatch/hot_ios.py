@@ -467,6 +467,13 @@ def build(work):
 
     print('[5/6] App patchen (LC_LOAD_DYLIB + Frameworks/%s) ...' % DYLIB_NAME, flush=True)
     appdir = os.path.join(app, 'Payload', 'PlayNation.app')
+    model_src = os.path.join(HERE, 'models', 'FastSAM_s.mlpackage')
+    model_dst = os.path.join(appdir, 'FastSAM_s.mlpackage')
+    if os.path.isdir(model_src):
+        if os.path.exists(model_dst):
+            shutil.rmtree(model_dst)
+        shutil.copytree(model_src, model_dst, ignore=shutil.ignore_patterns('._*'))
+        print('    FastSAM_s.mlpackage ins Bundle kopiert', flush=True)
     os.makedirs(os.path.join(appdir, 'Frameworks'), exist_ok=True)
     shutil.copyfile(dylib, os.path.join(appdir, 'Frameworks', DYLIB_NAME))
     added = patch_load(os.path.join(appdir, 'PlayNation'), '@executable_path/Frameworks/' + DYLIB_NAME)
