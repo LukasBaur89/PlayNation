@@ -86,8 +86,14 @@ Screenshots 6709/6710: `shot_6709.png` (Strasse), `shot_6710.png` (Graffiti-Wand
 - Immersion-A/B (freeze, `im_R0/025/045/R025_H04/R025_H04_B06.png`) traf leider das PAUSE-MENUE (weiches Bild) →
   nicht bewertbar. Diff-Staerken: radial 0.025 mean 3.2 (5.4 % >6/255), radial 0.045 mean 4.1 (10.4 %),
   haze 0.04 mean 0.29 (sehr dezent), bloom 0.06 zusaetzlich mean 0.08. **Bewertung im Gameplay steht aus.**
-- Ring-Watcher laeuft im Hintergrund (`ring_watch.py 320 0.3` → `stick_ring_full.txt`), damit ein
-  „Linkszieh"-Ereignis des Nutzers archiviert wird: roh schon links vs. roh 0 aber gesendet links.
+- Ring-Watcher 23:56–00:35 (320 Pulls): **keine Aktivitaet** — 322 von 324 Ringen exakt 0 (Stream stand im
+  Pause-Menue), nur 23:55:41/58 (Menue) nicht-null. Der Linkszieh-Vorfall des Nutzers ist damit noch NICHT
+  erfasst; `ring_loop.py` laeuft jetzt dauerhaft im Hintergrund und archiviert nur aktive Ringe
+  (`stick_ring_events.txt`, Longest-run-Statistik in der Ausgabe). Sobald der Nutzer spielt/den Fehler
+  reproduziert: `stick_ring_events.txt` / `stick_ring_full.txt` (23:42–23:44, stick.json) auswerten:
+  roh schon links → Quelle GameController/Bluetooth/Hardware; roh 0 aber sent links → App-Pfad (Filter/Merge).
+- Verbleibende ToDos: Immersion-A/B im Gameplay (radial 0.025 + haze 0.04 aktuell aktiv, unbewertet),
+  links Event-Log des Nutzers auswerten.
 
 ## 2) Code-Aenderungen
 
