@@ -13749,6 +13749,17 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         atomic_store(&g_l3dOn, 0); atomic_store(&g_l3dBackend, 0); atomic_store(&g_l3dPoseValid, 0);
                     }
                     BOOL o3dWanted = ([dpUD objectForKey:@"px.orbit3d"] ? [dpUD boolForKey:@"px.orbit3d"] : NO) && sw == 1920 && sh == 1080 && _depthRefinedTex && _o3dMeshPSO && _o3dMinHPipe && _o3dMinVPipe && _o3dPrepPipe && _o3dDownPipe && _o3dPpDownPipe && _o3dPpUpPipe && _o3dBgPipe && _o3dVertPipe && _o3dIdxPipe && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _layerHistBuf && _layerStatsBuf && _o3dGainPipe && _o3dStaticPipe && _o3dShadowSeedPipe && _o3dBlurHPipe && _o3dBlurVPipe && _o3dEdgePipe && _o3dEdgeShadowPipe && _o3dEshBlurPipe && _o3dAoPipe && _o3dBloomPrePipe && _o3dBloomBlurPipe && _o3dLumBlurPipe && _o3dPopPipe && _o3dStabPipe && _o3dBgDownPipe && _o3dMeanPipe && _o3dJfInitPipe && _o3dJfStepPipe && _o3dJfFillPipe && !_lastCutFlag;
+                    { static double sO3dDiagT = 0.0;
+                      double ntD = CACurrentMediaTime();
+                      if (ntD - sO3dDiagT > 2.0) {
+                          sO3dDiagT = ntD;
+                          NSString *dl = [NSString stringWithFormat:@"o3dWanted=%d orbit=%d sw=%d sh=%d cut=%d depthRef=%d meshPSO=%d staticPipe=%d combo=%d fast=%d ov=%d",
+                              o3dWanted ? 1 : 0, [dpUD boolForKey:@"px.orbit3d"] ? 1 : 0, sw, sh, _lastCutFlag ? 1 : 0, _depthRefinedTex ? 1 : 0, _o3dMeshPSO ? 1 : 0, _o3dStaticPipe ? 1 : 0,
+                              ([dpUD objectForKey:@"px.o3d.combo"] ? [dpUD boolForKey:@"px.o3d.combo"] : NO) ? 1 : 0,
+                              ([dpUD objectForKey:@"px.o3d.fastsam"] ? [dpUD boolForKey:@"px.o3d.fastsam"] : NO) ? 1 : 0,
+                              ([dpUD objectForKey:@"px.o3d.fsOverlay"] ? [dpUD boolForKey:@"px.o3d.fsOverlay"] : NO) ? 1 : 0];
+                          [[dl stringByAppendingString:@"\n"] writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/o3ddiag.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                      } }
                     static BOOL sO3dWasOn = NO; static double sO3dPhase = 0.0, sO3dLastT = 0.0;
                     if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; _o3dGainPrimed = NO; _o3dShPrimed = NO; _o3dPopPrimed = NO; _o3dShEPrimed = NO; _o3dDepthEmaPrimed = NO; atomic_store(&g_o3dOn, 0); pxFsResetState(); }
                     if (o3dWanted) {
