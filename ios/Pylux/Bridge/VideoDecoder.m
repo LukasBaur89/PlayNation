@@ -10857,6 +10857,16 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
             // IQ-091 6771b: nur die Haupt-Instanz (groesste Flaeche) verwenden -> keine Palmen/Hintergrundobjekte
             int mainSlot = 0; { float bestA = -1.0f; for (int sl = 0; sl < 4; ++sl) { if (snapAreas[sl] > bestA) { bestA = snapAreas[sl]; mainSlot = sl; } } }
             uint8_t mainLabel = (uint8_t)(mainSlot + 1);
+            // IQ-091 6771e: Groessen-Gate - Menue/Vollbild-"Instanzen" (>35% Bildflaeche) oder Krümel (<0.4%) verwerfen
+            if (snapAreas[mainSlot] > 0.35f || snapAreas[mainSlot] < 0.004f) {
+                atomic_fetch_add(&gVisEmpty, 1);
+                atomic_store(&gFsPrevValid, 0);
+                atomic_store(&gFsMaskClear, 1);
+                pxFsLog([NSString stringWithFormat:@"VIS reject area=%.3f mfid=%d", snapAreas[mainSlot], snapFrame]);
+                if (maskIdPB) CVPixelBufferRelease(maskIdPB);
+                if (maskAlphaPB) CVPixelBufferRelease(maskAlphaPB);
+                return;
+            }
             CVPixelBufferLockBaseAddress(maskAlphaPB, kCVPixelBufferLock_ReadOnly);
             const uint8_t *ab = (const uint8_t *)CVPixelBufferGetBaseAddress(maskAlphaPB);
             size_t abpr = CVPixelBufferGetBytesPerRow(maskAlphaPB);
