@@ -10069,6 +10069,8 @@ static void pxFsRun(CVPixelBufferRef pb, int fid) {
                         float apx = ((float)gx + 0.5f) / (float)GW;
                         float a = pxFsMaskAt(ppr, dpr, coefT, C, PW, PH, apx * 160.0f - 0.5f, py);
                         int on = a > 0.5f ? 1 : 0;
+                        // IQ-091 6767b: HUD-Zonen aus der Maske halten (Minimap unten links, Status oben links, Waffe oben rechts)
+                        if ((apx < 0.22f && bpv > 0.74f) || (apx < 0.26f && bpv < 0.09f) || (apx > 0.74f && bpv < 0.12f)) on = 0;
                         cand[gy * GW + gx] = (uint8_t)on;
                         if (on) { sumA += 1.0f; sumX += apx; sumY += bpv; }
                     }
@@ -10180,10 +10182,14 @@ static void pxFsRun(CVPixelBufferRef pb, int fid) {
             if (!mLo) { atomic_fetch_add(&gFsErrN, 1); return; }
             for (int y = 0; y < MH; ++y) {
                 float py = ((float)y + 0.5f) / 3.0f + 34.5f;
+                float byy = ((float)y + 0.5f) / (float)MH;
                 for (int x = 0; x < MW; ++x) {
                     float px = ((float)x + 0.5f) / 3.0f - 0.5f;
+                    float bxx = ((float)x + 0.5f) / (float)MW;
                     float a = pxFsMaskAt(ppr, dpr, coef, C, PW, PH, px, py);
-                    mLo[y * MW + x] = (uint8_t)(a * 255.0f + 0.5f);
+                    uint8_t mv = (uint8_t)(a * 255.0f + 0.5f);
+                    if ((bxx < 0.22f && byy > 0.74f) || (bxx < 0.26f && byy < 0.09f) || (bxx > 0.74f && byy < 0.12f)) mv = 0;
+                    mLo[y * MW + x] = mv;
                 }
             }
             // IQ-091 6767a: groesste zusammenhaengende Komponente behalten (verstreute Splitter entfernen)
