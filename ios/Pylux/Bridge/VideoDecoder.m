@@ -1274,6 +1274,8 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"struct PXO3DVert { float2 uv; float dn; float z; float4 clip; };\n"
         @"\n"
         @"// IQ-091 6766s: Zeitliche Glaettung des Parallax-Tiefenfelds (EMA) gegen Flimmern bei starkem Parallax\n"
+        @"// IQ-091 6766u (ChatGPT-Plan Build 2): Temporal Depth Guard - Historie verwerfen bei Tiefenkanten (lokale Streuung)\n"
+        @"// und bei grosser Abweichung zur aktuellen Tiefe (Bewegung/Objektwechsel) -> kein Nachlauf, stabile Kanten\n"
         @"kernel void px_o3d_depth_ema(texture2d<float, access::read> cur [[texture(0)]],\n"
         @"                             texture2d<float, access::sample> prev [[texture(1)]],\n"
         @"                             texture2d<float, access::write> outT [[texture(2)]],\n"
@@ -1287,8 +1289,24 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float p = prev.sample(lin, uv, level(0.0)).r;\n"
         @"    if (!isfinite(p)) p = c;\n"
         @"    float a = clamp(p0.x, 0.01, 1.0);\n"
-        @"    float pv = (p0.y > 0.5) ? p : c;\n"
-        @"    outT.write(float4(mix(pv, c, a), 0.0, 0.0, 1.0), gid);\n"
+        @"    float g = max(p0.z, 0.005);\n"
+        @"    float diff = fabs(c - p);\n"
+        @"    float k = smoothstep(g * 0.5, g, diff);\n"
+        @"    // Kanten-Guard: lokale Tiefenstreuung (3x3-Kreuz) -> an harten Tiefenkanten keine Historie\n"
+        @"    uint xm = (gid.x > 0u) ? gid.x - 1u : gid.x;\n"
+        @"    uint xp = (gid.x < 959u) ? gid.x + 1u : gid.x;\n"
+        @"    uint ym = (gid.y > 0u) ? gid.y - 1u : gid.y;\n"
+        @"    uint yp = (gid.y < 539u) ? gid.y + 1u : gid.y;\n"
+        @"    float cL = cur.read(uint2(xm, gid.y)).r; if (!isfinite(cL)) cL = c;\n"
+        @"    float cR = cur.read(uint2(xp, gid.y)).r; if (!isfinite(cR)) cR = c;\n"
+        @"    float cU = cur.read(uint2(gid.x, ym)).r; if (!isfinite(cU)) cU = c;\n"
+        @"    float cD = cur.read(uint2(gid.x, yp)).r; if (!isfinite(cD)) cD = c;\n"
+        @"    float spread = max(max(cL, cR), max(cU, cD)) - min(min(cL, cR), min(cU, cD));\n"
+        @"    float kEdge = smoothstep(g * 0.5, g, spread);\n"
+        @"    k = max(k, kEdge);\n"
+        @"    float hw = (p0.y > 0.5) ? ((1.0 - a) * (1.0 - k)) : 0.0;\n"
+        @"    float o = c * (1.0 - hw) + p * hw;\n"
+        @"    outT.write(float4(o, 0.0, 0.0, 1.0), gid);\n"
         @"}\n"
         @"\n"
         @"// (1) Lokales Tiefen-Minimum horizontal (960x540), Radius R in Texeln\n"
@@ -6572,6 +6590,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.05f) f = 0.35f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.depthEma"];
         } else if ([k isEqualToString:@"o3d.parallaxGamma"] || [k isEqualToString:@"px.o3d.parallaxGamma"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.3f) f = 1.0f; if (f > 1.6f) f = 1.6f; [ud2 setFloat:f forKey:@"px.o3d.parallaxGamma"];
+        } else if ([k isEqualToString:@"o3d.depthGuard"] || [k isEqualToString:@"px.o3d.depthGuard"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.02f) f = 0.08f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.o3d.depthGuard"];
         } else if ([k isEqualToString:@"o3d.relief"] || [k isEqualToString:@"px.o3d.relief"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.5f; if (f > 1.5f) f = 1.5f; [ud2 setFloat:f forKey:@"px.o3d.relief"];
         } else if ([k isEqualToString:@"o3d.lightK"] || [k isEqualToString:@"px.o3d.lightK"]) {
@@ -13296,6 +13316,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (!isfinite(o3dDepthEma) || o3dDepthEma < 0.05f) o3dDepthEma = 0.35f; if (o3dDepthEma > 1.0f) o3dDepthEma = 1.0f;
                         float o3dParaGamma = [dpUD objectForKey:@"px.o3d.parallaxGamma"] ? [dpUD floatForKey:@"px.o3d.parallaxGamma"] : 1.0f;
                         if (!isfinite(o3dParaGamma) || o3dParaGamma < 0.3f) o3dParaGamma = 1.0f; if (o3dParaGamma > 1.6f) o3dParaGamma = 1.6f;
+                        float o3dDepthGuard = [dpUD objectForKey:@"px.o3d.depthGuard"] ? [dpUD floatForKey:@"px.o3d.depthGuard"] : 0.08f;
+                        if (!isfinite(o3dDepthGuard) || o3dDepthGuard < 0.02f) o3dDepthGuard = 0.08f; if (o3dDepthGuard > 0.5f) o3dDepthGuard = 0.5f;
                         float o3dRelief = [dpUD objectForKey:@"px.o3d.relief"] ? [dpUD floatForKey:@"px.o3d.relief"] : 0.5f;
                         float o3dLightK = [dpUD objectForKey:@"px.o3d.lightK"] ? [dpUD floatForKey:@"px.o3d.lightK"] : 60.0f;
                         float o3dShadowAmt = [dpUD objectForKey:@"px.o3d.shadow"] ? [dpUD floatForKey:@"px.o3d.shadow"] : 0.0f;
@@ -13491,7 +13513,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             if (_o3dDepthEmaPipe && _o3dDepthEmaA && _o3dDepthEmaB) {
                                 id<MTLTexture> o3dePrev = _o3dDepthEmaPrimed ? _o3dDepthEmaCur : _o3dDepthEmaA;
                                 id<MTLTexture> o3deDst = (_o3dDepthEmaCur == _o3dDepthEmaA) ? _o3dDepthEmaB : _o3dDepthEmaA;
-                                float o3de[4] = { o3dDepthEma, _o3dDepthEmaPrimed ? 1.0f : 0.0f, 0.0f, 0.0f };
+                                float o3de[4] = { o3dDepthEma, _o3dDepthEmaPrimed ? 1.0f : 0.0f, o3dDepthGuard, 0.0f };
                                 enc = [cb computeCommandEncoder];
                                 [enc setTexture:_depthRefinedTex atIndex:0]; [enc setTexture:o3dePrev atIndex:1]; [enc setTexture:o3deDst atIndex:2];
                                 [enc setBytes:o3de length:sizeof(o3de) atIndex:0];

@@ -3056,6 +3056,8 @@ kernel void px_l3d_part_splat(device float4 *parts [[buffer(0)]],
 struct PXO3DVert { float2 uv; float dn; float z; float4 clip; };
 
 // IQ-091 6766s: Zeitliche Glaettung des Parallax-Tiefenfelds (EMA) gegen Flimmern bei starkem Parallax
+// IQ-091 6766u (ChatGPT-Plan Build 2): Temporal Depth Guard - Historie verwerfen bei Tiefenkanten (lokale Streuung)
+// und bei grosser Abweichung zur aktuellen Tiefe (Bewegung/Objektwechsel) -> kein Nachlauf, stabile Kanten
 kernel void px_o3d_depth_ema(texture2d<float, access::read> cur [[texture(0)]],
                              texture2d<float, access::sample> prev [[texture(1)]],
                              texture2d<float, access::write> outT [[texture(2)]],
@@ -3069,8 +3071,24 @@ kernel void px_o3d_depth_ema(texture2d<float, access::read> cur [[texture(0)]],
     float p = prev.sample(lin, uv, level(0.0)).r;
     if (!isfinite(p)) p = c;
     float a = clamp(p0.x, 0.01, 1.0);
-    float pv = (p0.y > 0.5) ? p : c;
-    outT.write(float4(mix(pv, c, a), 0.0, 0.0, 1.0), gid);
+    float g = max(p0.z, 0.005);
+    float diff = fabs(c - p);
+    float k = smoothstep(g * 0.5, g, diff);
+    // Kanten-Guard: lokale Tiefenstreuung (3x3-Kreuz) -> an harten Tiefenkanten keine Historie
+    uint xm = (gid.x > 0u) ? gid.x - 1u : gid.x;
+    uint xp = (gid.x < 959u) ? gid.x + 1u : gid.x;
+    uint ym = (gid.y > 0u) ? gid.y - 1u : gid.y;
+    uint yp = (gid.y < 539u) ? gid.y + 1u : gid.y;
+    float cL = cur.read(uint2(xm, gid.y)).r; if (!isfinite(cL)) cL = c;
+    float cR = cur.read(uint2(xp, gid.y)).r; if (!isfinite(cR)) cR = c;
+    float cU = cur.read(uint2(gid.x, ym)).r; if (!isfinite(cU)) cU = c;
+    float cD = cur.read(uint2(gid.x, yp)).r; if (!isfinite(cD)) cD = c;
+    float spread = max(max(cL, cR), max(cU, cD)) - min(min(cL, cR), min(cU, cD));
+    float kEdge = smoothstep(g * 0.5, g, spread);
+    k = max(k, kEdge);
+    float hw = (p0.y > 0.5) ? ((1.0 - a) * (1.0 - k)) : 0.0;
+    float o = c * (1.0 - hw) + p * hw;
+    outT.write(float4(o, 0.0, 0.0, 1.0), gid);
 }
 
 // (1) Lokales Tiefen-Minimum horizontal (960x540), Radius R in Texeln
