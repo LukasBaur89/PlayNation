@@ -13498,7 +13498,6 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; _o3dGainPrimed = NO; _o3dShPrimed = NO; _o3dPopPrimed = NO; _o3dShEPrimed = NO; _o3dDepthEmaPrimed = NO; atomic_store(&g_o3dOn, 0); pxFsResetState(); }
                     if (o3dWanted) {
                         atomic_fetch_add(&gFsFrameId, 1);
-                        { static BOOL sFsWasOnX = NO; if (!o3dFast && sFsWasOnX) pxFsResetState(); sFsWasOnX = o3dFast; }
                         float o3dAx = [dpUD objectForKey:@"px.o3d.orbitX"] ? [dpUD floatForKey:@"px.o3d.orbitX"] : 14.0f;
                         float o3dAy = [dpUD objectForKey:@"px.o3d.orbitY"] ? [dpUD floatForKey:@"px.o3d.orbitY"] : 5.0f;
                         float o3dPer = [dpUD objectForKey:@"px.o3d.period"] ? [dpUD floatForKey:@"px.o3d.period"] : 9.0f;
@@ -13717,6 +13716,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         }
                         BOOL o3dNewDepth = (dpCopied != 0) || tdpRan;
                         if (o3dNewDepth) {
+                            { static BOOL sFsWasOnX = NO; if (!o3dFast && sFsWasOnX) pxFsResetState(); sFsWasOnX = o3dFast; }
                             // IQ-091 6766s: Tiefenfeld zeitlich glaetten (EMA) -> stabiler Parallax, kein Flimmern
                             id<MTLTexture> o3dDepthSrc = _depthRefinedTex;
                             if (_o3dDepthEmaPipe && _o3dDepthEmaA && _o3dDepthEmaB) {
