@@ -57,6 +57,26 @@ Screenshots 6709/6710: `shot_6709.png` (Strasse), `shot_6710.png` (Graffiti-Wand
   sauber, kein Rand, kein Smear; `cmp_sign_m0_m1.jpg` (alter Zustand ohne Fix) zeigt den Cutout als Vergleich.
 - Frisch-Check nach Install: `px.o3d.mesh` bleibt 0 (UserDefaults), `detailEn=1`, soft-Profil bleibt.
 
+## 1d) 6712: Immersion-Parameter + Stick-Ring-Diagnose
+- **WICHTIG ab 6711**: Auf dem Geraet laeuft ein FULL BUILD (Version 6711). `hot_ios.py --install` wuerde wieder
+  die alte 6758-Basis (ohne Swift-Fix!) installieren → **ab jetzt nur noch Full Builds** ueber
+  `E:\pxplay\sr001\auto_build6711.py <BN>` (dispatcht playnation.yml auf PlayNation; 31.12. Laufzeit ~2.5 min)
+  → `C:\Users\Tt89\AppData\Local\Temp\opencode\deploy6712.py <BN>` (zsign+install+launch+tap+Params).
+- `px.o3d.radial` (0..0.08, Default 0, Parser-Key): radialer Tiefen-Pop in `px_o3d_bg`. Nahe Tiefenschichten
+  (dn ueber `popD0..popD1`) werden um `radial` um einen Punkt (0.5, 0.58) der Bildmitte nach aussen skaliert
+  (q = p − radK*popS*(p−ctrR)) → „Dolly hinein", hohe/nahe Strukturen (Gebaeude oben, Baeume, Bordsteine)
+  wirken praesenter. Nur im Ein-Schicht-Warp aktiv (`mesh=0` und keine FastSAM-Maske; sonst 0, damit
+  BG und FG-Mesh nicht auseinanderlaufen). Default bewusst 0 — per params testen/bewerten.
+- **Stick-Ring-Diagnose** (StreamInput.swift): `Documents/stick_ring.txt`, 480 Polls (~4 s @120 Hz),
+  alle 0.5 s asynchron geschrieben. Header `t=… seq=… n=… c=lx,ly,rx,ry ready=… ctrl=…`, danach pro Poll
+  `rawLx,rawLy,rawRx,rawRy,sentLx,sentLy,sentRx,sentRy` (roh / tatsaechlich gesendet). Damit trennbar:
+  roh schon links (GameController/Bluetooth/Hardware) vs. roh neutral aber gesendet links (App-Pfad).
+  Watcher: `C:\Users\Tt89\AppData\Local\Temp\opencode\ring_watch.py [n] [iv]` → `stick_ring_full.txt`.
+- Befund Watcher 23:42–23:44 (stick.json, 6-s-Raster): rawL springt zwischen exakt (0,0) in Ruhe und
+  (−0.25..−0.43, +0.02..+0.23) (23:42:57–23:43:18), rawR in Ruhe exakt (0,0); Zentrum c bleibt ~0.
+  Kein Muster, das ein App-seitiges „Haengenbleiben" zeigt — der Ring soll klaeren, was im Moment des
+  Ziehens roh ankommt (Verdacht: Rohwert selbst / Hardware-/GameController-Seite, oder Filter-Edge).
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
