@@ -13579,7 +13579,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 if (o3dBloom > 0.001f) {
                                 float o3bl0[4] = { o3dBloomThr, 0.0f, 0.0f, 0.0f };
                                 enc = [cb computeCommandEncoder];
-                                [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_o3dBloomA atIndex:1]; [enc setBytes:o3bl0 length=sizeof(o3bl0) atIndex:0];
+                                [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_o3dBloomA atIndex:1]; [enc setBytes:o3bl0 length:sizeof(o3bl0) atIndex:0];
                                 [self dispatch:enc pipe:_o3dBloomPrePipe w:480 h:270]; [enc endEncoding];
                                 float o3blH[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
                                 enc = [cb computeCommandEncoder];
