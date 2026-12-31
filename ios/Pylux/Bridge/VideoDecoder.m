@@ -6669,6 +6669,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.cubic"];
         } else if ([k isEqualToString:@"o3d.fsOverlay"] || [k isEqualToString:@"px.o3d.fsOverlay"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.fsOverlay"];
+        } else if ([k isEqualToString:@"o3d.msUnits"] || [k isEqualToString:@"px.o3d.msUnits"]) {
+            int iv = (int)[v integerValue]; if (iv < 0) iv = 0; if (iv > 3) iv = 3; [ud2 setInteger:iv forKey:@"px.o3d.msUnits"];
         } else if ([k isEqualToString:@"o3d.fsFillMax"] || [k isEqualToString:@"px.o3d.fsFillMax"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.5f) f = 3.0f; if (f > 8.0f) f = 8.0f; [ud2 setFloat:f forKey:@"px.o3d.fsFillMax"];
         } else if ([k isEqualToString:@"o3d.popX"] || [k isEqualToString:@"px.o3d.popX"]) {
@@ -10461,7 +10463,13 @@ static int pxMsEnsureModels(void) {
     if (!pxMsLoadWeights()) { pxFsLog(@"MS ERR weights load"); return 0; }
     { static _Atomic int sOnce = 0; if (atomic_exchange(&sOnce, 1) == 0) pxFsLog(@"MS weights ok"); }
     MLModelConfiguration *cfg = [[MLModelConfiguration alloc] init];
-    cfg.computeUnits = MLComputeUnitsAll;
+    NSInteger msUnits = 1;
+    { id muObj = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.o3d.msUnits"]; if (muObj) msUnits = [[NSUserDefaults standardUserDefaults] integerForKey:@"px.o3d.msUnits"]; }
+    if (msUnits == 0) cfg.computeUnits = MLComputeUnitsAll;
+    else if (msUnits == 2) cfg.computeUnits = MLComputeUnitsCPUAndGPU;
+    else if (msUnits == 3) cfg.computeUnits = MLComputeUnitsCPUAndNeuralEngine;
+    else { msUnits = 1; cfg.computeUnits = MLComputeUnitsCPUOnly; }
+    { static _Atomic int sOnce = 0; if (atomic_exchange(&sOnce, 1) == 0) pxFsLog([NSString stringWithFormat:@"MS cfg units=%ld", (long)msUnits]); }
     if (!gMsEnc) {
         NSString *p = [[NSBundle mainBundle] pathForResource:@"mobile_sam_encoder" ofType:@"mlpackage"];
         if (!p) { pxFsLog(@"MS ERR no encoder"); return 0; }
