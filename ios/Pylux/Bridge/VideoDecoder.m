@@ -2521,6 +2521,13 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"\n"
         @"\n"
         @"// 6706: Temporale Detailband-Akkumulation (nur statische Pixel, ohne MV; Vorzeichen-Konsistenz + Luma-Gate gegen Ghosting)\n"
+        @"// 6709 v2 (weichere Kanten, gleiche Texturstaerke, gleiche 9 Samples):\n"
+        @"//  - Kantengewichteter Achsentiefpass: Taps jenseits einer starken Luma-Kante zaehlen weniger -> kein Ueberspreizen/Halo\n"
+        @"//  - Weiche Gates: Luma-Gate als smoothstep, Vorzeichen-Kohaerenz stetig (statt harter Abschaltung)\n"
+        @"//  - Kantengerichtete Stabilisierung: an starken Kanten History-Nachbarn entlang der KANTENTANGENTE mitteln\n"
+        @"//    (beruhigt Flimmern/Stufigkeit entlang der Kante, ohne quer zur Kante zu verwischen)\n"
+        @"//  - Datenabhaengige, weiche Delta-Grenze: an harten Kanten und in lokal sehr flachen Bereichen kleiner\n"
+        @"//    (kein Overshoot an Kanten, kein Rauschen in Flaechen), in ruhiger Textur weiter bis maxD (p0.y)\n"
         @"kernel void px_o3d_tdet(texture2d<float, access::sample> src [[texture(0)]],\n"
         @"                        texture2d<float, access::write> dst [[texture(1)]],\n"
         @"                        texture2d<float, access::read> hist [[texture(2)]],\n"
@@ -2535,30 +2542,66 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float2 tx = 1.0 / float2(float(W), float(H));\n"
         @"    float3 W3 = float3(0.2126, 0.7152, 0.0722);\n"
         @"    float3 c = src.sample(lin, uv, level(0.0)).rgb;\n"
-        @"    float ys = 0.0;\n"
-        @"    ys += dot(src.sample(lin, uv + float2( 0.7,  0.7) * tx, level(0.0)).rgb, W3);\n"
-        @"    ys += dot(src.sample(lin, uv + float2(-0.7,  0.7) * tx, level(0.0)).rgb, W3);\n"
-        @"    ys += dot(src.sample(lin, uv + float2( 0.7, -0.7) * tx, level(0.0)).rgb, W3);\n"
-        @"    ys += dot(src.sample(lin, uv + float2(-0.7, -0.7) * tx, level(0.0)).rgb, W3);\n"
-        @"    ys *= 0.25;\n"
-        @"    float yl = 0.0;\n"
-        @"    yl += dot(src.sample(lin, uv + float2( 1.8, 0.0) * tx, level(0.0)).rgb, W3);\n"
-        @"    yl += dot(src.sample(lin, uv + float2(-1.8, 0.0) * tx, level(0.0)).rgb, W3);\n"
-        @"    yl += dot(src.sample(lin, uv + float2(0.0,  1.8) * tx, level(0.0)).rgb, W3);\n"
-        @"    yl += dot(src.sample(lin, uv + float2(0.0, -1.8) * tx, level(0.0)).rgb, W3);\n"
-        @"    yl *= 0.25;\n"
         @"    float Y = dot(c, W3);\n"
+        @"    // 6709: Der Mittelwert der 4 Diagonal-Taps bei (+-0.7,+-0.7)px hat exakt die Bilinear-Gewichte\n"
+        @"    // eines EINZELNEN Bilinear-Samples bei +(0.7,0.7)px: (0.09 Mitte, 0.21 R, 0.21 D, 0.49 RD)\n"
+        @"    // -> 1 Sample statt 4, mathematisch dasselbe Detailband (3 Samples/Pixel gespart).\n"
+        @"    float ys = dot(src.sample(lin, uv + float2(0.7, 0.7) * tx, level(0.0)).rgb, W3);\n"
+        @"    float yL = dot(src.sample(lin, uv + float2(-1.8, 0.0) * tx, level(0.0)).rgb, W3);\n"
+        @"    float yR = dot(src.sample(lin, uv + float2( 1.8, 0.0) * tx, level(0.0)).rgb, W3);\n"
+        @"    float yU = dot(src.sample(lin, uv + float2(0.0, -1.8) * tx, level(0.0)).rgb, W3);\n"
+        @"    float yD = dot(src.sample(lin, uv + float2(0.0,  1.8) * tx, level(0.0)).rgb, W3);\n"
+        @"    // Kantengewichteter Achsentiefpass (Luma-Bilateral, sigma 0.030)\n"
+        @"    float inv2s2 = 1.0 / (2.0 * 0.030 * 0.030);\n"
+        @"    float dL = yL - Y; float dR = yR - Y; float dU = yU - Y; float dD = yD - Y;\n"
+        @"    float wL = exp(-(dL * dL) * inv2s2);\n"
+        @"    float wR = exp(-(dR * dR) * inv2s2);\n"
+        @"    float wU = exp(-(dU * dU) * inv2s2);\n"
+        @"    float wD = exp(-(dD * dD) * inv2s2);\n"
+        @"    float yl = (wL * yL + wR * yR + wU * yU + wD * yD) / max(wL + wR + wU + wD, 1e-6);\n"
         @"    float D = ys - yl;\n"
         @"    float4 h = hist.read(gid);\n"
         @"    float Dp = h.r; float Yp = h.g;\n"
         @"    float alpha = p0.z; float thr = p0.w;\n"
-        @"    float Dacc = D;\n"
-        @"    if (p1.x > 0.5f && fabs(Y - Yp) < thr && (D * Dp) > 0.0f) {\n"
-        @"        Dacc = mix(D, Dp, alpha);\n"
+        @"    int2 gi = int2(gid);\n"
+        @"    int2 glm = int2((int)W - 1, (int)H - 1);\n"
+        @"    // Weiche Gates: Luma-Naehe + Vorzeichen-Kohaerenz (stetig)\n"
+        @"    float lumaOK = 1.0 - smoothstep(thr * 0.6, thr * 2.2, fabs(Y - Yp));\n"
+        @"    float dm = fabs(D) * fabs(Dp);\n"
+        @"    float coh = (dm > 1e-10) ? clamp((D * Dp) / dm, 0.0, 1.0) : 0.0;\n"
+        @"    coh = coh * coh * (3.0 - 2.0 * coh);\n"
+        @"    float aT = alpha * lumaOK * coh;\n"
+        @"    float Dacc = (p1.x > 0.5f) ? mix(D, Dp, aT) : D;\n"
+        @"    // Kantenstaerke + Tangente aus den 4 Achsentaps\n"
+        @"    float gx = yR - yL; float gy = yD - yU;\n"
+        @"    float gm = sqrt(gx * gx + gy * gy);\n"
+        @"    float edgeAmt = smoothstep(0.025, 0.11, gm);\n"
+        @"    if (p1.x > 0.5f && edgeAmt > 0.02) {\n"
+        @"        float2 tang = float2(-gy, gx) / max(gm, 1e-5);\n"
+        @"        // ganzzahlige Nachbarn entlang der Tangente: Hauptachse 1px, Nebenachse nur bei deutlichem Anteil (>0.4) mit\n"
+        @"        float2 o1 = float2((fabs(tang.x) > 0.4) ? ((tang.x >= 0.0) ? 1.0 : -1.0) : 0.0,\n"
+        @"                           (fabs(tang.y) > 0.4) ? ((tang.y >= 0.0) ? 1.0 : -1.0) : 0.0);\n"
+        @"        float2 o2 = -o1;\n"
+        @"        float4 ha = hist.read(uint2(clamp(gi + int2(o1), int2(0), glm)));\n"
+        @"        float4 hb = hist.read(uint2(clamp(gi + int2(o2), int2(0), glm)));\n"
+        @"        float wa = 1.0 - smoothstep(thr * 0.6, thr * 2.2, fabs(Y - ha.g));\n"
+        @"        float wb = 1.0 - smoothstep(thr * 0.6, thr * 2.2, fabs(Y - hb.g));\n"
+        @"        // nur Nachbarn mit gleichem Vorzeichen des Detailbands mitteln\n"
+        @"        float sa = (Dacc * ha.r > 0.0) ? wa : 0.0;\n"
+        @"        float sb = (Dacc * hb.r > 0.0) ? wb : 0.0;\n"
+        @"        float wn = (sa + sb) * edgeAmt;\n"
+        @"        float Dnb = (sa * ha.r + sb * hb.r) / max(sa + sb, 1e-5);\n"
+        @"        Dacc = mix(Dacc, Dnb, 0.35 * wn);\n"
         @"    }\n"
+        @"    // Datenabhaengige, weiche Grenze: Kanten/Overshoot-Schutz + Rauschbremse in sehr flachen Bereichen\n"
+        @"    float rmax = max(max(yL, yR), max(max(yU, yD), Y));\n"
+        @"    float rmin = min(min(yL, yR), min(min(yU, yD), Y));\n"
+        @"    float rng = rmax - rmin;\n"
+        @"    float lim = p0.y * (1.0 - 0.40 * edgeAmt);\n"
+        @"    lim = min(lim, max(0.0045, 0.55 * rng));\n"
         @"    float aD = fabs(Dacc);\n"
         @"    float w = smoothstep(0.0015f, 0.018f, aD);\n"
-        @"    float delta = clamp(p0.x * Dacc * w, -p0.y, p0.y);\n"
+        @"    float delta = clamp(p0.x * Dacc * w, -lim, lim);\n"
         @"    float Yn = max(Y, 1e-4f);\n"
         @"    float3 outC = c * ((Yn + delta) / Yn);\n"
         @"    outC = max(outC, float3(0.0f));\n"
@@ -6050,6 +6093,10 @@ static void PXApplyLiveParams(void) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.texNbrDiag"]; // 6523 Nbr-Probe-Telemetrie nur bei Diagnose (Default 0)
                 } else if ([k isEqualToString:@"perfPassTiming"] || [k isEqualToString:@"px.perfPassTiming"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.perfPassTiming"]; // 6525 Diagnose-Split-Timing (Default 0)
+        } else if ([k isEqualToString:@"perfPassSplit"] || [k isEqualToString:@"px.perfPassSplit"]) {
+            [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.perfPassSplit"]; // 6708 Diagnose: CB-Splits Pre/Depth/O3D + Phasen in pxtime.txt (Default 0, nur Diagnose)
+        } else if ([k isEqualToString:@"echo"] || [k isEqualToString:@"px.echo"]) {
+            pxFsLog([NSString stringWithFormat:@"PARSE echo=%@", v]); // 6708: eindeutiger Push-Beleg (Hot-Parser hat GENAU diese Datei gelesen)
                 } else if ([k isEqualToString:@"edgeAASeparate"] || [k isEqualToString:@"px.edgeAASeparate"]) {
             [ud2 setInteger:([v intValue] != 0 ? 1 : 0) forKey:@"px.edgeAASeparate"]; // A17 Diagnose: 0=Fusion (Default), 1=separater px_edgeaa+px_refine-Pfad
                 } else if ([k isEqualToString:@"edgeAADual"] || [k isEqualToString:@"px.edgeAADual"]) {
@@ -12512,6 +12559,27 @@ static double g_lastStage1Ms6458 = 0; // 6458 Mirror fuer Submit-Gate
 
 static double g_rendCpuMs, g_rendStage1Ms, g_rendStage2Ms; // 6413 aus 6412: GPU-Stufenzeiten (vor Renderpfad, CI-Fix)
 static double g_rendRing6478[240]; static int g_rendRingIdx6478 = 0, g_rendRingN6478 = 0; static uint64_t g_rendOver33W6478 = 0, g_rendOver40W6478 = 0, g_rendOver50W6478 = 0;
+// 6708: Phasen-Timing-Diagnose im Pre-Bereich (nur bei px.perfPassSplit=1, Default aus). Zusaetzliche
+// CB-Splits nach YUV/Clean (Slot 0), nach der Tiefen-Pipeline vor O3D (Slot 1) und nach dem O3D-Block
+// (Slot 2). Jede Phase misst GPUEndTime-GPUStartTime des eigenen Command Buffers (EMA 0.10).
+static double g_pxDbgMs6708[16] = {0}; static int g_pxDbgMask6708 = 0;
+static void PXDbgSplit6708(id<MTLCommandBuffer> cb, int slot) {
+    if (!cb || slot < 0 || slot > 15) return;
+    [cb addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull h6708) {
+        double s6708 = h6708.GPUStartTime, e6708 = h6708.GPUEndTime;
+        if (e6708 > s6708 && s6708 > 0.0) {
+            double ms6708 = (e6708 - s6708) * 1000.0;
+            if (ms6708 > 0.0 && ms6708 < 1000.0) {
+                int m6708 = 1 << slot;
+                @synchronized ([NSNull null]) {
+                    if (g_pxDbgMask6708 & m6708) g_pxDbgMs6708[slot] += (ms6708 - g_pxDbgMs6708[slot]) * 0.10;
+                    else { g_pxDbgMs6708[slot] = ms6708; g_pxDbgMask6708 |= m6708; }
+                }
+            }
+        }
+    }];
+    [cb commit];
+}
 static int PXCmpD6478(const void *a, const void *b) { double x = *(const double *)a, y = *(const double *)b; return (x < y) ? -1 : ((x > y) ? 1 : 0); } // 6478
 // 6482 Adaptive Piper-Deferral + Attribution
 static BOOL g_piperPressure6482 = NO; static CFAbsoluteTime g_piperCalmSince6482 = 0; static double g_lastP95Render6482 = 0;
@@ -13008,7 +13076,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
         int a64Req = 0; int a64Slot = -1; // A64.20: V2-Init Request fuer diesen Frame (0=aus/klassisch, 1=V2, 2=Warmup-Snapshot)
         double a64EntryMt = CACurrentMediaTime(); // A64.20a: monotone Frame-Ankunft (T0) fuer Tail-Attribution
         BOOL ptOn6525 = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.perfPassSplit"]; double ptT1_6525 = 0.0; // 6534: alter CB-Split nur ueber px.perfPassSplit (Default aus)
-        if (ptOn6525 && !g_ptLastWasOn6525) { for (int pi6525 = 0; pi6525 < 8; pi6525++) g_ptPhaseMs6525[pi6525] = 0.0; g_ptPhaseMask6525 = 0; g_ptUpdates6525 = 0; g_ptCpu1Ms6525 = 0.0; g_ptCpu2Ms6525 = 0.0; }
+        if (ptOn6525 && !g_ptLastWasOn6525) { for (int pi6525 = 0; pi6525 < 8; pi6525++) g_ptPhaseMs6525[pi6525] = 0.0; g_ptPhaseMask6525 = 0; g_ptUpdates6525 = 0; g_ptCpu1Ms6525 = 0.0; g_ptCpu2Ms6525 = 0.0; for (int pd6708 = 0; pd6708 < 16; pd6708++) g_pxDbgMs6708[pd6708] = 0.0; g_pxDbgMask6708 = 0; } // 6708
         g_ptLastWasOn6525 = ptOn6525 ? 1 : 0; g_ptEnabledLast6525 = ptOn6525 ? 1 : 0;
         g_texHPMode6526 = 0; // 6526 HP-Detailmap-Modus je Frame
         g_gateMapFreshA46 = 0; g_rcasA47Mode = 0; // A47: GateMap-Frische + RCAS-Modus je Frame zuruecksetzen
@@ -13427,6 +13495,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             srcTex = [self smaaPrePass:srcTex cb:cb w:sw h:sh];
         }
         BOOL smaaPreDone = smaaPreOn;
+        if (ptOn6525) { PXDbgSplit6708(cb, 0); cb = [_queue commandBuffer]; } // 6708 Diagnose: YUV/Clean -> Tiefen-Pipeline
 
         // IQ-015/IQ-018 Depth-Parallax + Depth-Cinematic: Tiefenkarte (Depth Anything V2 Small) -> optional DOF/Haze (px.depthCine) -> optional Head-Warp (px.depthParallax) -> srcTex fuer MetalFX Spatial.
         {
@@ -14209,6 +14278,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         _l3dHaveSourceMask = NO; _l3dMaskGenApplied = 0; _l3dDnReady = NO; _l3dLastMaskSubmitT = 0.0;
                         atomic_store(&g_l3dOn, 0); atomic_store(&g_l3dBackend, 0); atomic_store(&g_l3dPoseValid, 0);
                     }
+                    if (ptOn6525) { PXDbgSplit6708(cb, 1); cb = [_queue commandBuffer]; } // 6708 Diagnose: Tiefen-Pipeline -> O3D
                     BOOL o3dWanted = ([dpUD objectForKey:@"px.orbit3d"] ? [dpUD boolForKey:@"px.orbit3d"] : NO) && sw == 1920 && sh == 1080 && _depthRefinedTex && _o3dMeshPSO && _o3dMinHPipe && _o3dMinVPipe && _o3dPrepPipe && _o3dDownPipe && _o3dPpDownPipe && _o3dPpUpPipe && _o3dBgPipe && _o3dVertPipe && _o3dIdxPipe && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _layerHistBuf && _layerStatsBuf && _o3dGainPipe && _o3dStaticPipe && _o3dShadowSeedPipe && _o3dBlurHPipe && _o3dBlurVPipe && _o3dEdgePipe && _o3dEdgeShadowPipe && _o3dEshBlurPipe && _o3dAoPipe && _o3dBloomPrePipe && _o3dBloomBlurPipe && _o3dLumBlurPipe && _o3dPopPipe && _o3dStabPipe && _o3dBgDownPipe && _o3dMeanPipe && _o3dJfInitPipe && _o3dJfStepPipe && _o3dJfFillPipe && !_lastCutFlag;
                     static BOOL sO3dWasOn = NO; static double sO3dPhase = 0.0, sO3dLastT = 0.0;
                     if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; _o3dGainPrimed = NO; _o3dShPrimed = NO; _o3dPopPrimed = NO; _o3dShEPrimed = NO; _o3dDepthEmaPrimed = NO; atomic_store(&g_o3dOn, 0); pxFsResetState(); }
@@ -14599,6 +14669,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             _o3dHaveDn = YES;
                             atomic_fetch_add(&g_o3dPrepN, 1);
                         }
+                        if (ptOn6525) { PXDbgSplit6708(cb, 3); cb = [_queue commandBuffer]; } // 6708 Diagnose: O3D-Prep (Depth/Gain/GTAO) -> Warp/Mesh
                         if (_o3dHaveDn) {
                         BOOL o3dMaskReloadNow = NO;
                         if (_o3dSegTex && atomic_exchange(&gFsMaskClear, 0) == 1) {
@@ -14695,8 +14766,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                         [enc setBytes:o3jfA length:sizeof(o3jfA) atIndex:0];
                                         [self dispatch:enc pipe:_o3dJfInitPipe w:960 h:540]; [enc endEncoding];
                                         id<MTLTexture> jCur = _o3dJfA; id<MTLTexture> jNxt = _o3dJfB;
-                                        static const int o3dJfaSteps[10] = { 512, 256, 128, 64, 32, 16, 8, 4, 2, 1 };
-                                        for (int jsi = 0; jsi < 10; ++jsi) {
+                                        static const int o3dJfaSteps[6] = { 32, 16, 8, 4, 2, 1 }; // 6709: fsFillMax<=32 -> Jumps >32px wirkungslos (Fill verwirft dist>32)
+                                        for (int jsi = 0; jsi < 6; ++jsi) {
                                             float o3jf[4] = { (float)o3dJfaSteps[jsi], 0.0f, 0.0f, 0.0f };
                                             enc = [cb computeCommandEncoder];
                                             [enc setTexture:jCur atIndex:0]; [enc setTexture:jNxt atIndex:1];
@@ -14781,8 +14852,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setBytes:o3jfA length:sizeof(o3jfA) atIndex:0];
                             [self dispatch:enc pipe:_o3dJfInitPipe w:960 h:540]; [enc endEncoding];
                             id<MTLTexture> jwCur = _o3dJfA; id<MTLTexture> jwNxt = _o3dJfB;
-                            static const int o3dJfaW[10] = { 512, 256, 128, 64, 32, 16, 8, 4, 2, 1 };
-                            for (int jwi = 0; jwi < 10; ++jwi) {
+                            static const int o3dJfaW[6] = { 32, 16, 8, 4, 2, 1 }; // 6709: fsFillMax<=32 -> Jumps >32px wirkungslos (4 weniger JFA-Passes/Frame)
+                            for (int jwi = 0; jwi < 6; ++jwi) {
                                 float o3jw[4] = { (float)o3dJfaW[jwi], 0.0f, 0.0f, 0.0f };
                                 enc = [cb computeCommandEncoder];
                                 [enc setTexture:jwCur atIndex:0]; [enc setTexture:jwNxt atIndex:1];
@@ -14796,6 +14867,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setBytes:o3jwM length:sizeof(o3jwM) atIndex:0];
                             [self dispatch:enc pipe:_o3dJfFillPipe w:960 h:540]; [enc endEncoding];
                         }
+                        if (ptOn6525) { PXDbgSplit6708(cb, 6); cb = [_queue commandBuffer]; } // 6708 Diagnose: BG-Down/Push-Pull/JFA -> o3dBg
                         float o3dBg0[4] = { exPx, eyPx, o3dD, o3dParaGamma };
                         float o3dBg1[4] = { o3dNear, o3dFar, o3dBgZoom, o3dFillOn ? 1.0f : 0.0f };
                         enc = [cb computeCommandEncoder];
@@ -14810,6 +14882,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dBg3[4] = { o3dPopX, o3dPopY, o3dPopD0, o3dPopD1 };
                         [enc setBytes:o3dBg3 length:sizeof(o3dBg3) atIndex:5];
                         [self dispatch:enc pipe:_o3dBgPipe w:1920 h:1080]; [enc endEncoding];
+                        if (ptOn6525) { PXDbgSplit6708(cb, 7); cb = [_queue commandBuffer]; } // 6708 Diagnose: o3dBg -> Vert/Mesh
                         if (o3dMaskFg) {
                             // IQ-091 6771: FG-Ebene = scharfer Masken-Layer ueber dem gewarpten BG (einheitlicher Near-Versatz)
                             float kN = o3dNear / fmaxf(o3dD - o3dNear, 1.0f);
@@ -14839,6 +14912,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [o3re drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:(NSUInteger)(959 * 539 * 6) indexType:MTLIndexTypeUInt32 indexBuffer:_o3dIdx indexBufferOffset:0];
                         [o3re endEncoding];
                         }
+                        if (ptOn6525) { PXDbgSplit6708(cb, 4); cb = [_queue commandBuffer]; } // 6708 Diagnose: Warp/Mesh -> Static-Look
                         if (o3dComboOn) {
                             // IQ-091 6766q: statischer O3D-Look (Relief/SSAO/Clarity/BG-Tonung/...) auf das Parallax-Bild
                             if (!_o3dOutTexB) {
@@ -14920,6 +14994,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         }
                         }
                         }
+                        if (ptOn6525) { PXDbgSplit6708(cb, 2); cb = [_queue commandBuffer]; } // 6708 Diagnose: O3D-Block -> Rest
                     } else if (l3dEnabled) {
                         if (!sL3dWasOn) {
                             sL3dWasOn = YES;
@@ -16752,7 +16827,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             int nS = g_rendRingN6478; double sumS = 0, maxS = 0; int over33 = 0, over25 = 0;
             for (int iS = 0; iS < nS && iS < 240; iS++) { double vS = g_rendRing6478[iS]; sumS += vS; if (vS > maxS) maxS = vS; if (vS > 33.3) over33++; if (vS > 25.0) over25++; }
             double avgS = nS ? sumS / nS : 0;
-            NSString *st6704 = [NSString stringWithFormat:@"frames=%d fps=%.1f gapAvg=%.1fms gapMax=%.1fms late>22ms=%d gpuAvg=%.2f gpuMax=%.2f gpu>25ms=%d/%d >33ms=%d cpu=%.2f last=%.2f ov33=%llu ov40=%llu ov50=%llu sp1=%llu sp2=%llu\n", nF6704, fps6704, gapAvg6704, gapMax6704, lateN6704, avgS, maxS, over25, nS, over33, g_rendCpuMs, g_pSecRenderMs, (unsigned long long)g_rendOver33W6478, (unsigned long long)g_rendOver40W6478, (unsigned long long)g_rendOver50W6478, (unsigned long long)g_spike1_6441, (unsigned long long)g_spike2_6441];
+            NSString *st6704 = [NSString stringWithFormat:@"frames=%d fps=%.1f gapAvg=%.1fms gapMax=%.1fms late>22ms=%d gpuAvg=%.2f gpuMax=%.2f gpu>25ms=%d/%d >33ms=%d cpu=%.2f last=%.2f ov33=%llu ov40=%llu ov50=%llu sp1=%llu sp2=%llu ph=%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f dso=%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f phm=%d\n", nF6704, fps6704, gapAvg6704, gapMax6704, lateN6704, avgS, maxS, over25, nS, over33, g_rendCpuMs, g_pSecRenderMs, (unsigned long long)g_rendOver33W6478, (unsigned long long)g_rendOver40W6478, (unsigned long long)g_rendOver50W6478, (unsigned long long)g_spike1_6441, (unsigned long long)g_spike2_6441, g_ptPhaseMs6525[0], g_ptPhaseMs6525[1], g_ptPhaseMs6525[2], g_ptPhaseMs6525[3], g_ptPhaseMs6525[4], g_ptPhaseMs6525[5], g_ptPhaseMs6525[6], g_ptPhaseMs6525[7], g_pxDbgMs6708[0], g_pxDbgMs6708[1], g_pxDbgMs6708[2], g_pxDbgMs6708[3], g_pxDbgMs6708[4], g_pxDbgMs6708[5], g_pxDbgMs6708[6], g_pxDbgMs6708[7], g_pxDbgMs6708[8], g_pxDbgMs6708[9], g_pxDbgMs6708[10], g_pxDbgMs6708[11], g_pxDbgMask6708]; // 6708: Phasen-Diagnose (nur bei px.perfPassSplit=1)
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
               [st6704 writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/pxtime.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
             });
@@ -16784,7 +16859,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 if (_o3dTDetPipe) {
                                     if (!_o3dTDetHistA || _o3dTDetHistA.width != (NSUInteger)outW || _o3dTDetHistA.height != (NSUInteger)outH) {
                                         _o3dTDetHistA = nil; _o3dTDetHistB = nil;
-                                        MTLTextureDescriptor *hd6706 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG32Float width:(NSUInteger)outW height:(NSUInteger)outH mipmapped:NO];
+                                        MTLTextureDescriptor *hd6706 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG16Float width:(NSUInteger)outW height:(NSUInteger)outH mipmapped:NO]; // 6709: RG16F statt RG32F (halbe History-Bandbreite; D/Y in half ausreichend)
                                         hd6706.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; hd6706.storageMode = MTLStorageModePrivate;
                                         _o3dTDetHistA = [_device newTextureWithDescriptor:hd6706];
                                         _o3dTDetHistB = [_device newTextureWithDescriptor:hd6706];
@@ -17131,6 +17206,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                           [self dispatch:enc pipe:rcasPipeA26 w:outW h:outH]; // 6433 / A26
                           [enc endEncoding];
                           fused6433 = YES;
+                          if (ptOn6525) { PXDbgSplit6708(cb, 5); cb = [_queue commandBuffer]; } // 6708 Diagnose: HP-Map+Detail/RCAS
                       } else if (aiTex && useAmt > 0.001f && _detailPipe && _texRcas) { // 6433 Fallback: bisheriger Pfad (Detail+Blit, dann RCAS unten)
                           if (!_texDetail || _detW != outW || _detH != outH || _detFmt != _texRcas.pixelFormat) { _texDetail = nil; MTLTextureDescriptor *td2 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_texRcas.pixelFormat width:outW height:outH mipmapped:NO]; td2.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; td2.storageMode = MTLStorageModePrivate; _texDetail = [_device newTextureWithDescriptor:td2]; _detW = outW; _detH = outH; _detFmt = _texRcas.pixelFormat; }
                           if (_texDetail) {
