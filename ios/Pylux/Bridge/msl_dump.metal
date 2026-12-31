@@ -3288,49 +3288,38 @@ kernel void px_o3d_mean(texture2d<float, access::read> src [[texture(0)]],
     dst.write(float4(mean, 0.0), uint2(0));
 }
 
-// IQ-091 6766d: Jump-Flood-Nearest-Valid (ChatGPT-Rezeptur) - 480x270, 9 Jumps, Seeds als 960er-Koordinaten (65535=ungueltig)
+// IQ-091 6769e: Jump-Flood-Nearest-Valid - jetzt volle 960x540-Aufloesung (10 Jumps) + Seed-Erosion
+// (Seeds nur wo Maske <0.08 im Umfeld +-4 px -> keine Objektfarbe als Fill-Quelle, keine 2x2-Bloecke).
 kernel void px_o3d_jfa_init(texture2d<float, access::sample> maskT [[texture(0)]],
                             texture2d<uint, access::write> outJump [[texture(1)]],
                             constant float4 &p0 [[buffer(0)]],
                             uint2 gid [[thread_position_in_grid]]) {
-    if (gid.x >= 480u || gid.y >= 270u) return;
+    if (gid.x >= 960u || gid.y >= 540u) return;
     constexpr sampler ns(coord::normalized, filter::nearest, address::clamp_to_edge);
     float2 tx = 1.0 / float2(960.0, 540.0);
-    uint2 best = uint2(65535u, 65535u);
-    float bd = 1e30f;
-    for (int j = 0; j < 2; ++j) {
-        for (int i = 0; i < 2; ++i) {
-            int px = int(gid.x) * 2 + i, py = int(gid.y) * 2 + j;
-            float2 uv = (float2(px, py) + 0.5) / float2(960.0, 540.0) - float2(p0.x, p0.y);
-            // IQ-091 6766z: Kanal waehlbar (p0.z: 0 = .r FastSAM-Maske, 1 = .g Near-Maske aus dbg)
-            float ch = step(0.5, p0.z);
-            float4 q0 = maskT.sample(ns, uv, level(0.0));
-            float4 q1 = maskT.sample(ns, uv + float2(2.0 * tx.x, 0.0), level(0.0));
-            float4 q2 = maskT.sample(ns, uv - float2(2.0 * tx.x, 0.0), level(0.0));
-            float4 q3 = maskT.sample(ns, uv + float2(0.0, 2.0 * tx.y), level(0.0));
-            float4 q4 = maskT.sample(ns, uv - float2(0.0, 2.0 * tx.y), level(0.0));
-            float m0 = mix(q0.r, q0.g, ch);
-            float m1 = mix(q1.r, q1.g, ch);
-            float m2 = mix(q2.r, q2.g, ch);
-            float m3 = mix(q3.r, q3.g, ch);
-            float m4 = mix(q4.r, q4.g, ch);
-            float mxv = max(max(max(m0, m1), max(m2, m3)), m4);
-            if (mxv < 0.5) {
-                float2 dd = float2((float)px - (float(gid.x) * 2.0 + 0.5), (float)py - (float(gid.y) * 2.0 + 0.5));
-                float d2 = dot(dd, dd);
-                if (d2 < bd) { bd = d2; best = uint2((uint)px, (uint)py); }
-            }
-        }
+    float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0) - float2(p0.x, p0.y);
+    // Kanal waehlbar (p0.z: 0 = .r Objektmaske, 1 = .g Near-Maske aus dbg)
+    float ch = step(0.5, p0.z);
+    float4 q0 = maskT.sample(ns, uv, level(0.0));
+    float mxv = mix(q0.r, q0.g, ch);
+    for (int r = 1; r <= 2; ++r) {
+        float d = float(r) * 2.0;
+        float4 qa = maskT.sample(ns, uv + float2(d * tx.x, 0.0), level(0.0));
+        float4 qb = maskT.sample(ns, uv - float2(d * tx.x, 0.0), level(0.0));
+        float4 qc = maskT.sample(ns, uv + float2(0.0, d * tx.y), level(0.0));
+        float4 qd = maskT.sample(ns, uv - float2(0.0, d * tx.y), level(0.0));
+        mxv = max(mxv, max(max(mix(qa.r, qa.g, ch), mix(qb.r, qb.g, ch)), max(mix(qc.r, qc.g, ch), mix(qd.r, qd.g, ch))));
     }
+    uint2 best = (mxv < 0.08) ? uint2(gid.x, gid.y) : uint2(65535u, 65535u);
     outJump.write(uint4(best, 0u, 0u), gid);
 }
 kernel void px_o3d_jfa_step(texture2d<uint, access::read> inJ [[texture(0)]],
                             texture2d<uint, access::write> outJ [[texture(1)]],
                             constant float4 &p0 [[buffer(0)]],
                             uint2 gid [[thread_position_in_grid]]) {
-    if (gid.x >= 480u || gid.y >= 270u) return;
+    if (gid.x >= 960u || gid.y >= 540u) return;
     int stepJ = int(p0.x + 0.5);
-    float2 here = float2(float(gid.x) * 2.0, float(gid.y) * 2.0);
+    float2 here = float2(float(gid.x), float(gid.y));
     uint2 best = inJ.read(gid).xy;
     float bd = 1e30f;
     if (best.x != 65535u) { float2 d = float2(best) - here; bd = dot(d, d); }
@@ -3338,7 +3327,7 @@ kernel void px_o3d_jfa_step(texture2d<uint, access::read> inJ [[texture(0)]],
         for (int i = -1; i <= 1; ++i) {
             if (i == 0 && j == 0) continue;
             int qx = int(gid.x) + i * stepJ, qy = int(gid.y) + j * stepJ;
-            if (qx < 0 || qx >= 480 || qy < 0 || qy >= 270) continue;
+            if (qx < 0 || qx >= 960 || qy < 0 || qy >= 540) continue;
             uint2 s = inJ.read(uint2((uint)qx, (uint)qy)).xy;
             if (s.x == 65535u) continue;
             float2 d = float2(s) - here;
@@ -3356,7 +3345,7 @@ kernel void px_o3d_jfa_fill(texture2d<uint, access::read> jumpT [[texture(0)]],
                             uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 960u || gid.y >= 540u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
-    uint2 s = jumpT.read(uint2(gid.x / 2u, gid.y / 2u)).xy;
+    uint2 s = jumpT.read(gid).xy;
     float3 col;
     // IQ-091 6766x: Fill-Distanz begrenzen (p0.x in 960er-Pixeln); zu weit -> mittlere BG-Farbe statt fremder Textur
     // IQ-091 6766z: Konfidenz (alpha) = 1 - dist/maxDist bei gueltigem nahen Seed, 0 bei zu weit/ungueltig
@@ -3724,7 +3713,8 @@ kernel void px_o3d_blur_v(texture2d<float, access::read> inT [[texture(0)]],
 inline float3 pxO3dPlate(texture2d<float, access::sample> pp, texture2d<float, access::sample> nv, sampler s, float2 uv) {
     float4 p = pp.sample(s, uv, level(0.0));
     float c = clamp(p.a, 0.0, 1.0);
-    return c * p.rgb + (1.0 - c) * nv.sample(s, uv, level(0.0)).rgb;
+    // IQ-091 6769e: Push-Pull-RGB ist premultipliziert (rgb = Farbe*Gewicht) -> korrektes "over":
+    return p.rgb + (1.0 - c) * nv.sample(s, uv, level(0.0)).rgb;
 }
 
 // px_o3d_static: Vollbild (1920x1080) ohne Warp/Resampling: Quelle * Gain + Rim + Schatten + Luftperspektive + Chromostereopsis

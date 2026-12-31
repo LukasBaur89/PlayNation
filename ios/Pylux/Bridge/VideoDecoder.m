@@ -1507,49 +1507,38 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    dst.write(float4(mean, 0.0), uint2(0));\n"
         @"}\n"
         @"\n"
-        @"// IQ-091 6766d: Jump-Flood-Nearest-Valid (ChatGPT-Rezeptur) - 480x270, 9 Jumps, Seeds als 960er-Koordinaten (65535=ungueltig)\n"
+        @"// IQ-091 6769e: Jump-Flood-Nearest-Valid - jetzt volle 960x540-Aufloesung (10 Jumps) + Seed-Erosion\n"
+        @"// (Seeds nur wo Maske <0.08 im Umfeld +-4 px -> keine Objektfarbe als Fill-Quelle, keine 2x2-Bloecke).\n"
         @"kernel void px_o3d_jfa_init(texture2d<float, access::sample> maskT [[texture(0)]],\n"
         @"                            texture2d<uint, access::write> outJump [[texture(1)]],\n"
         @"                            constant float4 &p0 [[buffer(0)]],\n"
         @"                            uint2 gid [[thread_position_in_grid]]) {\n"
-        @"    if (gid.x >= 480u || gid.y >= 270u) return;\n"
+        @"    if (gid.x >= 960u || gid.y >= 540u) return;\n"
         @"    constexpr sampler ns(coord::normalized, filter::nearest, address::clamp_to_edge);\n"
         @"    float2 tx = 1.0 / float2(960.0, 540.0);\n"
-        @"    uint2 best = uint2(65535u, 65535u);\n"
-        @"    float bd = 1e30f;\n"
-        @"    for (int j = 0; j < 2; ++j) {\n"
-        @"        for (int i = 0; i < 2; ++i) {\n"
-        @"            int px = int(gid.x) * 2 + i, py = int(gid.y) * 2 + j;\n"
-        @"            float2 uv = (float2(px, py) + 0.5) / float2(960.0, 540.0) - float2(p0.x, p0.y);\n"
-        @"            // IQ-091 6766z: Kanal waehlbar (p0.z: 0 = .r FastSAM-Maske, 1 = .g Near-Maske aus dbg)\n"
-        @"            float ch = step(0.5, p0.z);\n"
-        @"            float4 q0 = maskT.sample(ns, uv, level(0.0));\n"
-        @"            float4 q1 = maskT.sample(ns, uv + float2(2.0 * tx.x, 0.0), level(0.0));\n"
-        @"            float4 q2 = maskT.sample(ns, uv - float2(2.0 * tx.x, 0.0), level(0.0));\n"
-        @"            float4 q3 = maskT.sample(ns, uv + float2(0.0, 2.0 * tx.y), level(0.0));\n"
-        @"            float4 q4 = maskT.sample(ns, uv - float2(0.0, 2.0 * tx.y), level(0.0));\n"
-        @"            float m0 = mix(q0.r, q0.g, ch);\n"
-        @"            float m1 = mix(q1.r, q1.g, ch);\n"
-        @"            float m2 = mix(q2.r, q2.g, ch);\n"
-        @"            float m3 = mix(q3.r, q3.g, ch);\n"
-        @"            float m4 = mix(q4.r, q4.g, ch);\n"
-        @"            float mxv = max(max(max(m0, m1), max(m2, m3)), m4);\n"
-        @"            if (mxv < 0.5) {\n"
-        @"                float2 dd = float2((float)px - (float(gid.x) * 2.0 + 0.5), (float)py - (float(gid.y) * 2.0 + 0.5));\n"
-        @"                float d2 = dot(dd, dd);\n"
-        @"                if (d2 < bd) { bd = d2; best = uint2((uint)px, (uint)py); }\n"
-        @"            }\n"
-        @"        }\n"
+        @"    float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0) - float2(p0.x, p0.y);\n"
+        @"    // Kanal waehlbar (p0.z: 0 = .r Objektmaske, 1 = .g Near-Maske aus dbg)\n"
+        @"    float ch = step(0.5, p0.z);\n"
+        @"    float4 q0 = maskT.sample(ns, uv, level(0.0));\n"
+        @"    float mxv = mix(q0.r, q0.g, ch);\n"
+        @"    for (int r = 1; r <= 2; ++r) {\n"
+        @"        float d = float(r) * 2.0;\n"
+        @"        float4 qa = maskT.sample(ns, uv + float2(d * tx.x, 0.0), level(0.0));\n"
+        @"        float4 qb = maskT.sample(ns, uv - float2(d * tx.x, 0.0), level(0.0));\n"
+        @"        float4 qc = maskT.sample(ns, uv + float2(0.0, d * tx.y), level(0.0));\n"
+        @"        float4 qd = maskT.sample(ns, uv - float2(0.0, d * tx.y), level(0.0));\n"
+        @"        mxv = max(mxv, max(max(mix(qa.r, qa.g, ch), mix(qb.r, qb.g, ch)), max(mix(qc.r, qc.g, ch), mix(qd.r, qd.g, ch))));\n"
         @"    }\n"
+        @"    uint2 best = (mxv < 0.08) ? uint2(gid.x, gid.y) : uint2(65535u, 65535u);\n"
         @"    outJump.write(uint4(best, 0u, 0u), gid);\n"
         @"}\n"
         @"kernel void px_o3d_jfa_step(texture2d<uint, access::read> inJ [[texture(0)]],\n"
         @"                            texture2d<uint, access::write> outJ [[texture(1)]],\n"
         @"                            constant float4 &p0 [[buffer(0)]],\n"
         @"                            uint2 gid [[thread_position_in_grid]]) {\n"
-        @"    if (gid.x >= 480u || gid.y >= 270u) return;\n"
+        @"    if (gid.x >= 960u || gid.y >= 540u) return;\n"
         @"    int stepJ = int(p0.x + 0.5);\n"
-        @"    float2 here = float2(float(gid.x) * 2.0, float(gid.y) * 2.0);\n"
+        @"    float2 here = float2(float(gid.x), float(gid.y));\n"
         @"    uint2 best = inJ.read(gid).xy;\n"
         @"    float bd = 1e30f;\n"
         @"    if (best.x != 65535u) { float2 d = float2(best) - here; bd = dot(d, d); }\n"
@@ -1557,7 +1546,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"        for (int i = -1; i <= 1; ++i) {\n"
         @"            if (i == 0 && j == 0) continue;\n"
         @"            int qx = int(gid.x) + i * stepJ, qy = int(gid.y) + j * stepJ;\n"
-        @"            if (qx < 0 || qx >= 480 || qy < 0 || qy >= 270) continue;\n"
+        @"            if (qx < 0 || qx >= 960 || qy < 0 || qy >= 540) continue;\n"
         @"            uint2 s = inJ.read(uint2((uint)qx, (uint)qy)).xy;\n"
         @"            if (s.x == 65535u) continue;\n"
         @"            float2 d = float2(s) - here;\n"
@@ -1575,7 +1564,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                            uint2 gid [[thread_position_in_grid]]) {\n"
         @"    if (gid.x >= 960u || gid.y >= 540u) return;\n"
         @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
-        @"    uint2 s = jumpT.read(uint2(gid.x / 2u, gid.y / 2u)).xy;\n"
+        @"    uint2 s = jumpT.read(gid).xy;\n"
         @"    float3 col;\n"
         @"    // IQ-091 6766x: Fill-Distanz begrenzen (p0.x in 960er-Pixeln); zu weit -> mittlere BG-Farbe statt fremder Textur\n"
         @"    // IQ-091 6766z: Konfidenz (alpha) = 1 - dist/maxDist bei gueltigem nahen Seed, 0 bei zu weit/ungueltig\n"
@@ -1943,7 +1932,8 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"inline float3 pxO3dPlate(texture2d<float, access::sample> pp, texture2d<float, access::sample> nv, sampler s, float2 uv) {\n"
         @"    float4 p = pp.sample(s, uv, level(0.0));\n"
         @"    float c = clamp(p.a, 0.0, 1.0);\n"
-        @"    return c * p.rgb + (1.0 - c) * nv.sample(s, uv, level(0.0)).rgb;\n"
+        @"    // IQ-091 6769e: Push-Pull-RGB ist premultipliziert (rgb = Farbe*Gewicht) -> korrektes \"over\":\n"
+        @"    return p.rgb + (1.0 - c) * nv.sample(s, uv, level(0.0)).rgb;\n"
         @"}\n"
         @"\n"
         @"// px_o3d_static: Vollbild (1920x1080) ohne Warp/Resampling: Quelle * Gain + Rim + Schatten + Luftperspektive + Chromostereopsis\n"
@@ -10821,7 +10811,11 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
                     const uint8_t *arow = ab + (size_t)y * abpr;
                     float by = ((float)y + 0.5f) / 540.0f;
                     for (int x = 0; x < 960; ++x) {
-                        uint8_t a = arow[x];
+                        // IQ-091 6769f: Vision-Alpha hat einen breiten weichen Halbtransparent-Saum (Person-Maske).
+                        // Kontrastkurve 100..160 -> 0..255: Saum weg, Kante knackig (kein blasser Geist, keine Platten-Verseuchung).
+                        float af = ((float)arow[x] - 100.0f) * (1.0f / 60.0f);
+                        if (af < 0.0f) af = 0.0f; else if (af > 1.0f) af = 1.0f;
+                        uint8_t a = (uint8_t)(af * 255.0f + 0.5f);
                         float bx = ((float)x + 0.5f) / 960.0f;
                         if ((bx < 0.22f && by > 0.74f) || (bx < 0.26f && by < 0.09f) || (bx > 0.74f && by < 0.12f)) a = 0; // HUD-Zonen
                         size_t o = ((size_t)y * 960 + (size_t)x) * 4;
@@ -14168,7 +14162,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             MTLTextureDescriptor *o3mnd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:1 height:1 mipmapped:NO];
                             o3mnd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; o3mnd.storageMode = MTLStorageModePrivate;
                             _o3dMeanTex = [_device newTextureWithDescriptor:o3mnd];
-                            MTLTextureDescriptor *o3jd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Uint width:480 height:270 mipmapped:NO];
+                            MTLTextureDescriptor *o3jd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Uint width:960 height:540 mipmapped:NO];
                             o3jd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; o3jd.storageMode = MTLStorageModePrivate;
                             _o3dJfA = [_device newTextureWithDescriptor:o3jd];
                             _o3dJfB = [_device newTextureWithDescriptor:o3jd];
@@ -14283,15 +14277,15 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                         enc = [cb computeCommandEncoder];
                                         [enc setTexture:jMask atIndex:0]; [enc setTexture:_o3dJfA atIndex:1];
                                         [enc setBytes:o3jfA length:sizeof(o3jfA) atIndex:0];
-                                        [self dispatch:enc pipe:_o3dJfInitPipe w:480 h:270]; [enc endEncoding];
+                                        [self dispatch:enc pipe:_o3dJfInitPipe w:960 h:540]; [enc endEncoding];
                                         id<MTLTexture> jCur = _o3dJfA; id<MTLTexture> jNxt = _o3dJfB;
-                                        static const int o3dJfaSteps[9] = { 256, 128, 64, 32, 16, 8, 4, 2, 1 };
-                                        for (int jsi = 0; jsi < 9; ++jsi) {
+                                        static const int o3dJfaSteps[10] = { 512, 256, 128, 64, 32, 16, 8, 4, 2, 1 };
+                                        for (int jsi = 0; jsi < 10; ++jsi) {
                                             float o3jf[4] = { (float)o3dJfaSteps[jsi], 0.0f, 0.0f, 0.0f };
                                             enc = [cb computeCommandEncoder];
                                             [enc setTexture:jCur atIndex:0]; [enc setTexture:jNxt atIndex:1];
                                             [enc setBytes:o3jf length:sizeof(o3jf) atIndex:0];
-                                            [self dispatch:enc pipe:_o3dJfStepPipe w:480 h:270]; [enc endEncoding];
+                                            [self dispatch:enc pipe:_o3dJfStepPipe w:960 h:540]; [enc endEncoding];
                                             id<MTLTexture> tmpJ = jCur; jCur = jNxt; jNxt = tmpJ;
                                         }
                                         enc = [cb computeCommandEncoder];
@@ -14493,15 +14487,15 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             enc = [cb computeCommandEncoder];
                             [enc setTexture:_o3dDbgTex atIndex:0]; [enc setTexture:_o3dJfA atIndex:1];
                             [enc setBytes:o3jfA length:sizeof(o3jfA) atIndex:0];
-                            [self dispatch:enc pipe:_o3dJfInitPipe w:480 h:270]; [enc endEncoding];
+                            [self dispatch:enc pipe:_o3dJfInitPipe w:960 h:540]; [enc endEncoding];
                             id<MTLTexture> jwCur = _o3dJfA; id<MTLTexture> jwNxt = _o3dJfB;
-                            static const int o3dJfaW[9] = { 256, 128, 64, 32, 16, 8, 4, 2, 1 };
-                            for (int jwi = 0; jwi < 9; ++jwi) {
+                            static const int o3dJfaW[10] = { 512, 256, 128, 64, 32, 16, 8, 4, 2, 1 };
+                            for (int jwi = 0; jwi < 10; ++jwi) {
                                 float o3jw[4] = { (float)o3dJfaW[jwi], 0.0f, 0.0f, 0.0f };
                                 enc = [cb computeCommandEncoder];
                                 [enc setTexture:jwCur atIndex:0]; [enc setTexture:jwNxt atIndex:1];
                                 [enc setBytes:o3jw length:sizeof(o3jw) atIndex:0];
-                                [self dispatch:enc pipe:_o3dJfStepPipe w:480 h:270]; [enc endEncoding];
+                                [self dispatch:enc pipe:_o3dJfStepPipe w:960 h:540]; [enc endEncoding];
                                 id<MTLTexture> tmpJW = jwCur; jwCur = jwNxt; jwNxt = tmpJW;
                             }
                             enc = [cb computeCommandEncoder];
