@@ -91,6 +91,15 @@ class StreamInput {
     private var restMax = (lx: Float(-2), ly: Float(-2), rx: Float(-2), ry: Float(-2))
     private var restSum = (lx: Float(0), ly: Float(0), rx: Float(0), ry: Float(0))
     private var restCount = 0
+    // 6709 Linkszieh-Fix: Der Restabgleich darf nur in einer echten Neutralzone laufen (Abweichung
+    // vom gelernten Zentrum < 0.06, alle vier Achsen) und muss ZEITLICH stabil sein (>= 1.2 s, nicht
+    // 45 Polls = 0.375 s bei 120 Hz). Ein gehaltener Stick (z. B. leicht links ausgelenkt) wurde
+    // vorher als "Rest" gelernt und verschob das Zentrum dauerhaft in diese Richtung.
+    // stickCentreBase ist der beim Verbinden/Speichern gueltige Bezugspunkt; der laufende Abgleich
+    // darf hoechstens +-0.05 davon abweichen (kein Aufschaukeln ueber die Session).
+    private var restStartT: CFAbsoluteTime = 0
+    private var stickLearnStartT: CFAbsoluteTime = 0
+    private var stickCentreBase = (lx: Float(0), ly: Float(0), rx: Float(0), ry: Float(0))
     private var lastRawR = (x: Float(0), y: Float(0))
     private var lastSentR = (x: Float(0), y: Float(0))
     private var lastRawL = (x: Float(0), y: Float(0))
@@ -784,6 +793,7 @@ class StreamInput {
             stickCentreReady = false
             stickLearnCount = 0
             stickCentre = (0, 0, 0, 0)
+            stickCentreBase = (0, 0, 0, 0)
             restCount = 0
         }
 
@@ -792,6 +802,9 @@ class StreamInput {
             stickCentreReady = false
             stickLearnCount = 0
             restCount = 0
+            stickLearnStartT = 0
+            restStartT = 0
+            stickCentreBase = (0, 0, 0, 0)
             stickLearnSum = (0, 0, 0, 0)
             stickLearnMin = (2, 2, 2, 2)
             stickLearnMax = (-2, -2, -2, -2)
@@ -805,6 +818,7 @@ class StreamInput {
                 if !bad && !implausible {
                     stickCentre = (Float(stored[0]), Float(stored[1]),
                                    Float(stored[2]), Float(stored[3]))
+                    stickCentreBase = stickCentre // 6709: Bezugspunkt fuer den engen Restabgleich
                     stickCentreReady = true
                     defaults.set([Double(stickCentre.lx), Double(stickCentre.ly),
                                   Double(stickCentre.rx), Double(stickCentre.ry)],
@@ -822,10 +836,20 @@ class StreamInput {
         // Deadzone verdeckt den Rest. Damit verschwindet auch ein Zentrum, das
         // frueher minimal daneben gelernt wurde (-0.06 bei echtem Ruhewert
         // -0.03), ohne den 6170/6171-Fehler (gehaltener Stick wird gelernt).
+        // 6709 Linkszieh-Fix: "Mitte" heisst jetzt Abweichung vom gelernten Zentrum < 0.06
+        // (vorher: rohe Auslenkung < 0.22 -> ein leicht links gehaltener Stick mit 0.20-0.22
+        // wurde als Rest gelernt). Zusaetzlich zeitlich stabil >= 1.2 s (Poll-Rate ist 120 Hz,
+        // 45 Polls waren nur 0.375 s) und der Abgleich darf maximal +-0.05 um stickCentreBase
+        // wandern (kein Aufschaukeln ueber die Session).
         if stickCentreReady {
-            let mag = max(max(abs(lx), abs(ly)), max(abs(rx), abs(ry)))
-            if mag < 0.22 {
+            let dlx = lx - stickCentre.lx, dly = ly - stickCentre.ly
+            let drx = rx - stickCentre.rx, dry = ry - stickCentre.ry
+            let dev = max(max(abs(dlx), abs(dly)), max(abs(drx), abs(dry)))
+            let restBand: Float = 0.06
+            if dev < restBand {
+                let nowRest = CFAbsoluteTimeGetCurrent()
                 if restCount == 0 {
+                    restStartT = nowRest
                     restMin = (lx, ly, rx, ry); restMax = (lx, ly, rx, ry)
                     restSum = (lx, ly, rx, ry); restCount = 1
                 } else {
@@ -838,17 +862,24 @@ class StreamInput {
                 }
                 let span = max(max(restMax.lx - restMin.lx, restMax.ly - restMin.ly),
                                max(restMax.rx - restMin.rx, restMax.ry - restMin.ry))
-                if restCount >= 45 && span < 0.03 {
+                let restDur = nowRest - restStartT
+                if span >= 0.02 {
+                    // Bewegung im Fenster -> Fenster neu beginnen (nicht nur Zaehler zuruecksetzen)
+                    restCount = 0
+                } else if restCount >= 45 && restDur >= 1.2 {
                     let n = Float(restCount)
                     let avg = (lx: restSum.lx / n, ly: restSum.ly / n,
                                rx: restSum.rx / n, ry: restSum.ry / n)
                     let a: Float = 0.05
-                    stickCentre.lx += (avg.lx - stickCentre.lx) * a
-                    stickCentre.ly += (avg.ly - stickCentre.ly) * a
-                    stickCentre.rx += (avg.rx - stickCentre.rx) * a
-                    stickCentre.ry += (avg.ry - stickCentre.ry) * a
-                    restCount = 0
-                } else if span >= 0.03 {
+                    let maxShift: Float = 0.05
+                    func bounded(_ cur: Float, _ avgV: Float, _ base: Float) -> Float {
+                        let next = cur + (avgV - cur) * a
+                        return min(max(next, base - maxShift), base + maxShift)
+                    }
+                    stickCentre.lx = bounded(stickCentre.lx, avg.lx, stickCentreBase.lx)
+                    stickCentre.ly = bounded(stickCentre.ly, avg.ly, stickCentreBase.ly)
+                    stickCentre.rx = bounded(stickCentre.rx, avg.rx, stickCentreBase.rx)
+                    stickCentre.ry = bounded(stickCentre.ry, avg.ry, stickCentreBase.ry)
                     restCount = 0
                 }
             } else {
@@ -861,6 +892,7 @@ class StreamInput {
         // from this is what produced the (0,0,0,0) centre.
         if lx == 0 && ly == 0 && rx == 0 && ry == 0 {
             stickLearnCount = 0
+            stickLearnStartT = 0
             stickLearnMin = (2, 2, 2, 2)
             stickLearnMax = (-2, -2, -2, -2)
             return
@@ -868,9 +900,13 @@ class StreamInput {
 
         // Only a stick that is near rest AND steady counts: a held stick is
         // either further out than this, or still moving while it is held.
-        let nearRest = max(abs(lx), abs(ly)) < 0.35 && max(abs(rx), abs(ry)) < 0.35
+        // 6709 Linkszieh-Fix: Nahe der Mitte heisst roh < 0.12 auf ALLEN vier Achsen (vorher 0.35).
+        // Ein links ausgelenkter Stick (z. B. 0.3) konnte sonst beim ersten Lernen als Zentrum
+        // landen; das Zentrum wird danach dauerhaft abgezogen und der Stick "haengt" links.
+        let nearRest = max(abs(lx), abs(ly)) < 0.12 && max(abs(rx), abs(ry)) < 0.12
         guard nearRest else {
             stickLearnCount = 0
+            stickLearnStartT = 0
             stickLearnMin = (2, 2, 2, 2)
             stickLearnMax = (-2, -2, -2, -2)
             return
@@ -882,16 +918,19 @@ class StreamInput {
         stickLearnMax.lx = max(stickLearnMax.lx, lx); stickLearnMax.ly = max(stickLearnMax.ly, ly)
         stickLearnMax.rx = max(stickLearnMax.rx, rx); stickLearnMax.ry = max(stickLearnMax.ry, ry)
         stickLearnCount += 1
+        if stickLearnCount == 1 { stickLearnStartT = CFAbsoluteTimeGetCurrent() }
 
-        // ~0.75 s at the 60 Hz poll, and every axis must have stayed within
-        // 0.04 - a resting stick is that stable, a held one is not.
-        guard stickLearnCount >= 45 else { return }
+        // 6709: mindestens 1.2 s am Stueck (Poll ist 120 Hz, 45 Polls waren nur 0.375 s) und
+        // jede Achse muss innerhalb 0.04 geblieben sein - ein ruhender Stick ist so stabil.
+        let learnDur = CFAbsoluteTimeGetCurrent() - stickLearnStartT
+        guard stickLearnCount >= 45 && learnDur >= 1.2 else { return }
         let stable = (stickLearnMax.lx - stickLearnMin.lx) < 0.04 &&
                      (stickLearnMax.ly - stickLearnMin.ly) < 0.04 &&
                      (stickLearnMax.rx - stickLearnMin.rx) < 0.04 &&
                      (stickLearnMax.ry - stickLearnMin.ry) < 0.04
         guard stable else {
             stickLearnCount = 0
+            stickLearnStartT = 0
             stickLearnMin = (2, 2, 2, 2)
             stickLearnMax = (-2, -2, -2, -2)
             return
@@ -907,14 +946,17 @@ class StreamInput {
         if max(abs(stickCentre.lx), abs(stickCentre.ly),
                abs(stickCentre.rx), abs(stickCentre.ry)) >= 0.12 {
             stickCentre = (0, 0, 0, 0)
+            stickCentreBase = (0, 0, 0, 0)
             stickCentreReady = false
             stickLearnCount = 0
+            stickLearnStartT = 0
             restCount = 0
             stickLearnSum = (0, 0, 0, 0)
             stickLearnMin = (2, 2, 2, 2)
             stickLearnMax = (-2, -2, -2, -2)
             return
         }
+        stickCentreBase = stickCentre // 6709: Bezugspunkt fuer den engen Restabgleich
         stickCentreReady = true
         defaults.set([Double(stickCentre.lx), Double(stickCentre.ly),
                       Double(stickCentre.rx), Double(stickCentre.ry)],
