@@ -10847,18 +10847,20 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
             gFsPrevCx = sumX / fmaxf(sumA, 1.0f);
             gFsPrevCy = sumY / fmaxf(sumA, 1.0f);
             gFsMissCount = 0; gFsPendBest = -1; gFsPendCount = 0;
-            uintptr_t oldp = atomic_exchange(&gFsMaskPending, (uintptr_t)buf);
-            if (oldp) free((void *)oldp);
-            atomic_store(&gFsMaskNew, 1);
-            atomic_store(&gFsPrevValid, 1);
-            atomic_fetch_add(&gFsInfN, 1);
-            atomic_fetch_add(&gVisN, 1);
+            // IQ-091 6769g: Snapshot-Luma der Maskenzeit VOR dem Publizieren setzen (Render-Thread darf nicht
+            // mit alter Luma gegen die neue Maske alignen)
             int ls = snapFrame & (PX_VIS_SLOTS - 1);
             if (snapFrame > 0 && gVisLumaFid[ls] == snapFrame) {
                 int slot = (atomic_load(&gFsShotLumaIdx) + 1) & 1;
                 memcpy(gFsShotLuma[slot], gVisLuma[ls], (size_t)480 * 270);
                 atomic_store(&gFsShotLumaIdx, slot);
             }
+            uintptr_t oldp = atomic_exchange(&gFsMaskPending, (uintptr_t)buf);
+            if (oldp) free((void *)oldp);
+            atomic_store(&gFsMaskNew, 1);
+            atomic_store(&gFsPrevValid, 1);
+            atomic_fetch_add(&gFsInfN, 1);
+            atomic_fetch_add(&gVisN, 1);
             pxFsLog([NSString stringWithFormat:@"VIS fid=%d mfid=%d age=%d gen=%llu n=%d areas=%.3f/%.3f/%.3f/%.3f vms=%.0f ageMs=%.0f area=%.4f c=(%.2f,%.2f) wms=%.0f", fid, snapFrame, fid - snapFrame, snapGen, snapCount, snapAreas[0], snapAreas[1], snapAreas[2], snapAreas[3], snapMs, snapAgeMs, gFsPrevArea, gFsPrevCx, gFsPrevCy, (CFAbsoluteTimeGetCurrent() - t0) * 1000.0]);
         } @catch (NSException *ex) {
             atomic_fetch_add(&gVisErr, 1);
@@ -14243,58 +14245,6 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [enc setBytes:o3pp0 length:sizeof(o3pp0) atIndex:0]; [enc setBytes:o3pp1 length:sizeof(o3pp1) atIndex:1];
                                 [self dispatch:enc pipe:_o3dPopPipe w:960 h:540]; [enc endEncoding];
                                 _o3dPopFlip = !_o3dPopFlip; _o3dPopCur = o3ppDst; _o3dPopPrimed = YES;
-                                if (_o3dPopCur) {
-                                    // IQ-091 6761b: Hintergrund-Platte fuer das Ebenen-Pop (BG mit Near-Maske ausgestanzt +
-                                    // Push-Pull-Inpainting) -> freigelegte Bereiche zeigen Hintergrund statt Near-Guests.
-                                    float o3dnear[4] = { 1.0f, gFsAlignX, gFsAlignY, 0.0f };
-                                    enc = [cb computeCommandEncoder];
-                                    [enc setTexture:srcOrig atIndex:0]; [enc setTexture:((o3dFast && _o3dSegTex) ? _o3dSegTex : _o3dPopCur) atIndex:1]; [enc setTexture:_o3dPyr[0] atIndex:2];
-                                    [enc setBytes:o3dnear length:sizeof(o3dnear) atIndex:0];
-                                    [self dispatch:enc pipe:_o3dDownPipe w:960 h:540]; [enc endEncoding];
-                                    static const int o3dPWp[5] = { 960, 480, 240, 120, 60 };
-                                    static const int o3dPHp[5] = { 540, 270, 135, 68, 34 };
-                                    for (int li = 0; li < 4; ++li) {
-                                        float o3dDp[4] = { (float)o3dPWp[li], (float)o3dPHp[li], 0.0f, 0.0f };
-                                        enc = [cb computeCommandEncoder];
-                                        [enc setTexture:_o3dPyr[li] atIndex:0]; [enc setTexture:_o3dPyr[li + 1] atIndex:1];
-                                        [enc setBytes:o3dDp length:sizeof(o3dDp) atIndex:0];
-                                        [self dispatch:enc pipe:_o3dPpDownPipe w:o3dPWp[li + 1] h:o3dPHp[li + 1]]; [enc endEncoding];
-                                    }
-                                    enc = [cb computeCommandEncoder];
-                                    [enc setTexture:_o3dPyr[4] atIndex:0]; [enc setTexture:_o3dMeanTex atIndex:1];
-                                    [self dispatch:enc pipe:_o3dMeanPipe w:1 h:1]; [enc endEncoding];
-                                    for (int li = 3; li >= 0; --li) {
-                                        float o3dDp[4] = { (float)o3dPWp[li], (float)o3dPHp[li], 0.0f, 0.0f };
-                                        id<MTLTexture> o3dCoarse = (li == 3) ? _o3dPyr[4] : _o3dUp[li + 1];
-                                        enc = [cb computeCommandEncoder];
-                                        [enc setTexture:o3dCoarse atIndex:0]; [enc setTexture:_o3dPyr[li] atIndex:1]; [enc setTexture:_o3dUp[li] atIndex:2]; [enc setTexture:_o3dMeanTex atIndex:3];
-                                        [enc setBytes:o3dDp length:sizeof(o3dDp) atIndex:0];
-                                        [self dispatch:enc pipe:_o3dPpUpPipe w:o3dPWp[li] h:o3dPHp[li]]; [enc endEncoding];
-                                    }
-                                    { // JFA-Nearest-Valid (ChatGPT): Seeds aus gueltiger BG-Maske, 9 Jumps, Farbe aus Original
-                                        id<MTLTexture> jMask = ((o3dFast && _o3dSegTex) ? _o3dSegTex : _o3dPopCur);
-                                        float o3jfA[4] = { gFsAlignX, gFsAlignY, 0.0f, 0.0f };
-                                        enc = [cb computeCommandEncoder];
-                                        [enc setTexture:jMask atIndex:0]; [enc setTexture:_o3dJfA atIndex:1];
-                                        [enc setBytes:o3jfA length:sizeof(o3jfA) atIndex:0];
-                                        [self dispatch:enc pipe:_o3dJfInitPipe w:960 h:540]; [enc endEncoding];
-                                        id<MTLTexture> jCur = _o3dJfA; id<MTLTexture> jNxt = _o3dJfB;
-                                        static const int o3dJfaSteps[10] = { 512, 256, 128, 64, 32, 16, 8, 4, 2, 1 };
-                                        for (int jsi = 0; jsi < 10; ++jsi) {
-                                            float o3jf[4] = { (float)o3dJfaSteps[jsi], 0.0f, 0.0f, 0.0f };
-                                            enc = [cb computeCommandEncoder];
-                                            [enc setTexture:jCur atIndex:0]; [enc setTexture:jNxt atIndex:1];
-                                            [enc setBytes:o3jf length:sizeof(o3jf) atIndex:0];
-                                            [self dispatch:enc pipe:_o3dJfStepPipe w:960 h:540]; [enc endEncoding];
-                                            id<MTLTexture> tmpJ = jCur; jCur = jNxt; jNxt = tmpJ;
-                                        }
-                                        enc = [cb computeCommandEncoder];
-                                        [enc setTexture:jCur atIndex:0]; [enc setTexture:srcOrig atIndex:1]; [enc setTexture:_o3dNvTex atIndex:2]; [enc setTexture:_o3dMeanTex atIndex:3];
-                                        float o3jfM[4] = { o3dFsFillMax, 0.0f, 0.0f, 0.0f };
-                                        [enc setBytes:o3jfM length:sizeof(o3jfM) atIndex:0];
-                                        [self dispatch:enc pipe:_o3dJfFillPipe w:960 h:540]; [enc endEncoding];
-                                    }
-                                }
                             }
                             float o3i0[4] = { o3dEdgeThr, o3dDiscard ? 1.0f : 0.0f, 0.0f, 0.0f };
                             enc = [cb computeCommandEncoder];
@@ -14372,16 +14322,17 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             atomic_fetch_add(&g_o3dPrepN, 1);
                         }
                         if (_o3dHaveDn) {
+                        BOOL o3dMaskReloadNow = NO;
                         if (_o3dSegTex && atomic_exchange(&gFsMaskClear, 0) == 1) {
                             static uint8_t *sZeroSeg = NULL;
                             if (!sZeroSeg) sZeroSeg = (uint8_t *)calloc((size_t)960 * 540 * 4, 1);
                             if (sZeroSeg) [_o3dSegTex replaceRegion:MTLRegionMake2D(0, 0, 960, 540) mipmapLevel:0 withBytes:sZeroSeg bytesPerRow:(960 * 4)];
-                            gFsMaskReloaded = 1;
+                            gFsMaskReloaded = 1; o3dMaskReloadNow = YES;
                         }
                         if (_o3dSegTex && atomic_exchange(&gFsMaskNew, 0) == 1) {
                             uintptr_t bpFs = atomic_exchange(&gFsMaskPending, (uintptr_t)0);
                             if (bpFs) { uint8_t *bFs = (uint8_t *)bpFs; [_o3dSegTex replaceRegion:MTLRegionMake2D(0, 0, 960, 540) mipmapLevel:0 withBytes:bFs bytesPerRow:(960 * 4)]; free(bFs); }
-                            gFsMaskReloaded = 1;
+                            gFsMaskReloaded = 1; o3dMaskReloadNow = YES;
                         }
                         // IQ-091 6766o: Masken-Alignment (SAD gegen Snapshot-Luma), ~20 Hz, nur bei aktiver Spur
                         if (o3dFast && _o3dSegTex) {
@@ -14389,10 +14340,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             static CIContext *sFsAlignCI = nil;
                             static CVPixelBufferRef sFsAlignPB = NULL;
                             static CGColorSpaceRef sFsAlignCS = NULL;
-                            if (gFsMaskReloaded) { gFsAlignX = 0.0f; gFsAlignY = 0.0f; gFsAlignConf = 0.0f; gFsMaskReloaded = 0; }
+                            if (gFsMaskReloaded) { gFsMaskReloaded = 0; }
                             if (src && atomic_load(&gFsPrevValid)) {
-                                static int sFsAlignTick = 0;
-                                if (((sFsAlignTick++) & 1) == 0) {
+                                { // IQ-091 6769g: Alignment jeden Frame (kein 1-Frame-Ausfall nach Masken-Reload)
                                     if (!sFsCurLuma) sFsCurLuma = (uint8_t *)malloc(480 * 270);
                                     if (!sFsAlignCI) sFsAlignCI = [CIContext contextWithOptions:@{ kCIContextUseSoftwareRenderer: @NO }];
                                     if (!sFsAlignCS) sFsAlignCS = CGColorSpaceCreateDeviceRGB();
@@ -14428,6 +14378,62 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         { static double sAlT = 0.0; double alNow = CACurrentMediaTime(); if (alNow - sAlT > 0.2) { sAlT = alNow;
                             [[NSString stringWithFormat:@"al=(%.4f,%.4f)px=(%.1f,%.1f) conf=%.3f area=%.3f prevValid=%d\n", gFsAlignX, gFsAlignY, gFsAlignX * 1920.0f, gFsAlignY * 1080.0f, gFsAlignConf, gFsPrevArea, (int)atomic_load(&gFsPrevValid)] writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/o3dal.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
                         } }
+                        // IQ-091 6769g: Platte + JFA-Fill im Pop-Pfad mit FRISCHER Maske + Alignment im selben Frame
+                        // (vorher nur bei neuer Tiefe -> bis zu 4 Frames alte Platte + neuer Maskenstand -> blasser Geist).
+                        if (o3dStaticOn && !o3dComboOn && (o3dNewDepth || o3dMaskReloadNow)) {
+                                if (_o3dPopCur) {
+                                    // IQ-091 6761b: Hintergrund-Platte fuer das Ebenen-Pop (BG mit Near-Maske ausgestanzt +
+                                    // Push-Pull-Inpainting) -> freigelegte Bereiche zeigen Hintergrund statt Near-Guests.
+                                    float o3dnear[4] = { 1.0f, gFsAlignX, gFsAlignY, 0.0f };
+                                    enc = [cb computeCommandEncoder];
+                                    [enc setTexture:srcOrig atIndex:0]; [enc setTexture:((o3dFast && _o3dSegTex) ? _o3dSegTex : _o3dPopCur) atIndex:1]; [enc setTexture:_o3dPyr[0] atIndex:2];
+                                    [enc setBytes:o3dnear length:sizeof(o3dnear) atIndex:0];
+                                    [self dispatch:enc pipe:_o3dDownPipe w:960 h:540]; [enc endEncoding];
+                                    static const int o3dPWp[5] = { 960, 480, 240, 120, 60 };
+                                    static const int o3dPHp[5] = { 540, 270, 135, 68, 34 };
+                                    for (int li = 0; li < 4; ++li) {
+                                        float o3dDp[4] = { (float)o3dPWp[li], (float)o3dPHp[li], 0.0f, 0.0f };
+                                        enc = [cb computeCommandEncoder];
+                                        [enc setTexture:_o3dPyr[li] atIndex:0]; [enc setTexture:_o3dPyr[li + 1] atIndex:1];
+                                        [enc setBytes:o3dDp length:sizeof(o3dDp) atIndex:0];
+                                        [self dispatch:enc pipe:_o3dPpDownPipe w:o3dPWp[li + 1] h:o3dPHp[li + 1]]; [enc endEncoding];
+                                    }
+                                    enc = [cb computeCommandEncoder];
+                                    [enc setTexture:_o3dPyr[4] atIndex:0]; [enc setTexture:_o3dMeanTex atIndex:1];
+                                    [self dispatch:enc pipe:_o3dMeanPipe w:1 h:1]; [enc endEncoding];
+                                    for (int li = 3; li >= 0; --li) {
+                                        float o3dDp[4] = { (float)o3dPWp[li], (float)o3dPHp[li], 0.0f, 0.0f };
+                                        id<MTLTexture> o3dCoarse = (li == 3) ? _o3dPyr[4] : _o3dUp[li + 1];
+                                        enc = [cb computeCommandEncoder];
+                                        [enc setTexture:o3dCoarse atIndex:0]; [enc setTexture:_o3dPyr[li] atIndex:1]; [enc setTexture:_o3dUp[li] atIndex:2]; [enc setTexture:_o3dMeanTex atIndex:3];
+                                        [enc setBytes:o3dDp length:sizeof(o3dDp) atIndex:0];
+                                        [self dispatch:enc pipe:_o3dPpUpPipe w:o3dPWp[li] h:o3dPHp[li]]; [enc endEncoding];
+                                    }
+                                    { // JFA-Nearest-Valid (ChatGPT): Seeds aus gueltiger BG-Maske, 9 Jumps, Farbe aus Original
+                                        id<MTLTexture> jMask = ((o3dFast && _o3dSegTex) ? _o3dSegTex : _o3dPopCur);
+                                        float o3jfA[4] = { gFsAlignX, gFsAlignY, 0.0f, 0.0f };
+                                        enc = [cb computeCommandEncoder];
+                                        [enc setTexture:jMask atIndex:0]; [enc setTexture:_o3dJfA atIndex:1];
+                                        [enc setBytes:o3jfA length:sizeof(o3jfA) atIndex:0];
+                                        [self dispatch:enc pipe:_o3dJfInitPipe w:960 h:540]; [enc endEncoding];
+                                        id<MTLTexture> jCur = _o3dJfA; id<MTLTexture> jNxt = _o3dJfB;
+                                        static const int o3dJfaSteps[10] = { 512, 256, 128, 64, 32, 16, 8, 4, 2, 1 };
+                                        for (int jsi = 0; jsi < 10; ++jsi) {
+                                            float o3jf[4] = { (float)o3dJfaSteps[jsi], 0.0f, 0.0f, 0.0f };
+                                            enc = [cb computeCommandEncoder];
+                                            [enc setTexture:jCur atIndex:0]; [enc setTexture:jNxt atIndex:1];
+                                            [enc setBytes:o3jf length:sizeof(o3jf) atIndex:0];
+                                            [self dispatch:enc pipe:_o3dJfStepPipe w:960 h:540]; [enc endEncoding];
+                                            id<MTLTexture> tmpJ = jCur; jCur = jNxt; jNxt = tmpJ;
+                                        }
+                                        enc = [cb computeCommandEncoder];
+                                        [enc setTexture:jCur atIndex:0]; [enc setTexture:srcOrig atIndex:1]; [enc setTexture:_o3dNvTex atIndex:2]; [enc setTexture:_o3dMeanTex atIndex:3];
+                                        float o3jfM[4] = { o3dFsFillMax, 0.0f, 0.0f, 0.0f };
+                                        [enc setBytes:o3jfM length:sizeof(o3jfM) atIndex:0];
+                                        [self dispatch:enc pipe:_o3dJfFillPipe w:960 h:540]; [enc endEncoding];
+                                    }
+                                }
+                        }
                         if (o3dStaticOn && !o3dComboOn) {
                             float o3s0[4] = { o3dHaze, o3dFgBoost, o3dShadowMul, o3dRim };
                             enc = [cb computeCommandEncoder];
