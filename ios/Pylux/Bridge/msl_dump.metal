@@ -3792,6 +3792,12 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
         fgC = fgC * 1.02 + 0.003;
         c = mix(bgC, fgC, aS);
     }
+    // IQ-091 6766w (ChatGPT Build 2A): Diagnose-Overlay der (alignten) FastSAM-Maske, ohne Verschiebung (p7.w = Flag)
+    if (p7.w > 0.5) {
+        float2 alo = float2(p7.x, p7.y);
+        float aOv = clamp(segT.sample(lin, uv - alo, level(0.0)).r, 0.0, 1.0);
+        c = mix(c, float3(0.05, 0.95, 0.35), 0.60 * aOv);
+    }
     float4 gt = gainT.sample(lin, uv, level(0.0));
     float4 db = dbg.sample(lin, uv, level(0.0));
     float dn = clamp(db.b, 0.0, 1.0);

@@ -2010,6 +2010,12 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"        fgC = fgC * 1.02 + 0.003;\n"
         @"        c = mix(bgC, fgC, aS);\n"
         @"    }\n"
+        @"    // IQ-091 6766w (ChatGPT Build 2A): Diagnose-Overlay der (alignten) FastSAM-Maske, ohne Verschiebung (p7.w = Flag)\n"
+        @"    if (p7.w > 0.5) {\n"
+        @"        float2 alo = float2(p7.x, p7.y);\n"
+        @"        float aOv = clamp(segT.sample(lin, uv - alo, level(0.0)).r, 0.0, 1.0);\n"
+        @"        c = mix(c, float3(0.05, 0.95, 0.35), 0.60 * aOv);\n"
+        @"    }\n"
         @"    float4 gt = gainT.sample(lin, uv, level(0.0));\n"
         @"    float4 db = dbg.sample(lin, uv, level(0.0));\n"
         @"    float dn = clamp(db.b, 0.0, 1.0);\n"
@@ -6627,6 +6633,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.08f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.o3d.depthGuard"];
         } else if ([k isEqualToString:@"o3d.cubic"] || [k isEqualToString:@"px.o3d.cubic"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.cubic"];
+        } else if ([k isEqualToString:@"o3d.fsOverlay"] || [k isEqualToString:@"px.o3d.fsOverlay"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.fsOverlay"];
         } else if ([k isEqualToString:@"o3d.relief"] || [k isEqualToString:@"px.o3d.relief"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.5f; if (f > 1.5f) f = 1.5f; [ud2 setFloat:f forKey:@"px.o3d.relief"];
         } else if ([k isEqualToString:@"o3d.lightK"] || [k isEqualToString:@"px.o3d.lightK"]) {
@@ -9792,6 +9800,8 @@ static _Atomic int gFsShotLumaIdx = 0;
 static float gFsAlignX = 0.0f, gFsAlignY = 0.0f, gFsAlignConf = 0.0f;
 static int gFsMaskReloaded = 0;
 static uint8_t gFsPendMask[64 * 48]; // IQ-091 6766p: Pending-Maske fuer IoU-Bestaetigung (statt Kandidatenindex)
+static _Atomic int gFsFrameId = 0; // IQ-091 6766w: Frame-Zaehler fuer Masken-Alter (Build 2A)
+static float gFsLastPendIou = 0.0f;
 
 static void pxFsLog(NSString *line) {
     @try {
@@ -9912,7 +9922,7 @@ static int pxFsProjMask(const uint8_t *mask, int GW, int GH, float tx, float ty,
     return 1;
 }
 
-static void pxFsRun(CVPixelBufferRef pb) {
+static void pxFsRun(CVPixelBufferRef pb, int fid) {
     @autoreleasepool {
         @try {
             CFAbsoluteTime tFs0 = CFAbsoluteTimeGetCurrent();
@@ -10032,7 +10042,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 if (sc >= bjSc - 1e-6f) { bjCx = mcx; bjCy = mcy; bjArea = areaFrac; }
                 int seedOn = 0;
                 { int sx0 = (int)(seedX * GW), sy0 = (int)(seedY * GH);
-                  for (int sj = -1; sj <= 1 && !seedOn; ++sj) for (int si = -1; si <= 1; ++si) { int xx = sx0 + si, yy = sy0 + sj; if (xx >= 0 && xx < GW && yy >= 0 && yy < GH && cand[yy * GW + xx]) { seedOn = 1; break; } } }
+                  for (int sj = -2; sj <= 2 && !seedOn; ++sj) for (int si = -2; si <= 2; ++si) { int xx = sx0 + si, yy = sy0 + sj; if (xx >= 0 && xx < GW && yy >= 0 && yy < GH && cand[yy * GW + xx]) { seedOn = 1; break; } } }
                 if (seedOn) nS5++;
                 int pOk = (mcx >= 0.25f && mcx <= 0.75f && mcy >= 0.45f && mcy <= 0.90f);
                 float fillDbg = (boxArea > 1e-6f) ? (areaFrac / boxArea) : 0.0f;
@@ -10064,8 +10074,9 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 if (isCont) {
                     if (pri > bestPri) { bestPri = pri; best = i; bestSc = sc; bestArea = areaFrac; bestCx = mcx; bestCy = mcy; bestTrk = sTrack; bestSeed = seedOn; memcpy(gFsCandBest, cand, sizeof(cand)); }
                 } else if (!prevOk) {
-                    // ChatGPT 6766n: Seed ist kein Init-Filter mehr; harte Filter unveraendert (area 0.015-0.25, ratio/bottom, pos, fill)
-                    if (!aOk || !pOk || !fOk) continue;
+                    // IQ-091 6766w (ChatGPT Build 2A): ROI/Seed-Kandidat - Seed-Treffer (ROI +-2 Zellen), Flaeche 0.3%..25%, sonst Score-Ranking
+                    if (!seedOn) continue;
+                    if (areaFrac < 0.003f || areaFrac > 0.25f) continue;
                     float priN = pri;
                     if (gFsPendBest >= 0) {
                         int pi4 = 0, pu4 = 0;
@@ -10091,14 +10102,14 @@ static void pxFsRun(CVPixelBufferRef pb) {
                     pendIou = (pu5 > 0) ? ((float)pi5 / (float)pu5) : 0.0f;
                 }
                 float dc = (gFsPendBest >= 0) ? sqrtf((bestNewCx - gFsPendCx) * (bestNewCx - gFsPendCx) + (bestNewCy - gFsPendCy) * (bestNewCy - gFsPendCy)) : 1.0f;
-                int arOk = (bestNewArea >= gFsPendArea * 0.75f && bestNewArea <= gFsPendArea * 1.25f);
-                if (gFsPendBest >= 0 && pendIou >= 0.40f && arOk && dc <= 0.05f) gFsPendCount++; else gFsPendCount = 1;
+                int arOk = (bestNewArea >= gFsPendArea * 0.70f && bestNewArea <= gFsPendArea * 1.40f);
+                if (gFsPendBest >= 0 && pendIou >= 0.40f && arOk && dc <= 0.06f) gFsPendCount++; else gFsPendCount = 1;
                 gFsPendBest = bestNew; gFsPendCx = bestNewCx; gFsPendCy = bestNewCy; gFsPendArea = bestNewArea;
                 memcpy(gFsPendMask, candNew, sizeof(gFsPendMask));
                 if (gFsPendCount >= 3) {
                     best = bestNew; bestPri = bestNewPri; bestSc = bestNewSc; bestArea = bestNewArea; bestCx = bestNewCx; bestCy = bestNewCy; bestTrk = bestNewTrk; bestSeed = bestNewSeed;
                     memcpy(gFsCandBest, candNew, sizeof(gFsCandBest));
-                    gFsPendCount = 0; gFsPendBest = -1; gFsMissCount = 0; acceptedNew = 1;
+                    gFsPendCount = 0; gFsPendBest = -1; gFsMissCount = 0; acceptedNew = 1; gFsLastPendIou = pendIou;
                 } else {
                     // Waehrend der Bestaetigung: Layer aus (keine alte Maske zeigen), Miss-Zaehler nicht mitzaehlen
                     atomic_store(&gFsMaskClear, 1);
@@ -10119,19 +10130,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
             memcpy(gFsPrevMask, gFsCandBest, sizeof(gFsPrevMask));
             atomic_store(&gFsPrevValid, 1);
             gFsPrevArea = bestArea; gFsPrevCx = bestCx; gFsPrevCy = bestCy;
-            if (acceptedNew) {
-                // ChatGPT 6766n: Box-Seed (50% Breite, 65% Hoehe) auf naechsten Maskenpixel projiziert als Tracking-Anker
-                gFsSeedX = bestNewPx; gFsSeedY = bestNewPy;
-            } else {
-                int sx0 = (int)(bestCx * GW), sy0 = (int)(bestCy * GH); int found = 0;
-                for (int r2 = 0; r2 <= 6 && !found; ++r2) {
-                    for (int j2 = -r2; j2 <= r2 && !found; ++j2) for (int i2 = -r2; i2 <= r2 && !found; ++i2) {
-                        if (abs(j2) != r2 && abs(i2) != r2) continue;
-                        int xx = sx0 + i2, yy = sy0 + j2;
-                        if (xx >= 0 && xx < GW && yy >= 0 && yy < GH && gFsPrevMask[yy * GW + xx]) { gFsSeedX = ((float)xx + 0.5f) / (float)GW; gFsSeedY = ((float)yy + 0.5f) / (float)GH; found = 1; }
-                    }
-                }
-            }
+            // IQ-091 6766w: Seed bleibt fester ROI-Anker (0.50, 0.65) - keine Projektion aus der Maske (kein Zirkelschluss)
             float coef[32];
             for (int c = 0; c < C; ++c) coef[c] = pxFsRead(pco, dco, (size_t)c * N + (size_t)best);
 
@@ -10186,21 +10185,125 @@ static void pxFsRun(CVPixelBufferRef pb) {
             }
             uint8_t *buf = (uint8_t *)calloc((size_t)960 * 540 * 4, 1);
             if (!buf) { free(mLo); atomic_fetch_add(&gFsErrN, 1); return; }
-            for (int y = 0; y < 540; ++y) {
-                int ly = y >> 1;
-                for (int x = 0; x < 960; ++x) {
-                    int lx = x >> 1;
-                    int s = 0, n = 0;
-                    for (int jy = -1; jy <= 1; ++jy) {
-                        int yy = ly + jy; if (yy < 0 || yy >= MH) continue;
-                        for (int jx = -1; jx <= 1; ++jx) {
-                            int xx = lx + jx; if (xx < 0 || xx >= MW) continue;
-                            s += mLo[yy * MW + xx]; n++;
+            float fsEdgeCov = 0.0f, fsShiftPx = 0.0f;
+            int fsRefineOk = 0;
+            { // IQ-091 6766w (ChatGPT Build 2A): RGB-gefuehrte Kantenkorrektur der Maske (Joint Bilateral nur Randband, 5x5)
+                float *aUp = (float *)malloc(sizeof(float) * 960 * 540);
+                uint8_t *lumaHi = (uint8_t *)malloc((size_t)960 * 540);
+                uint8_t *band = (uint8_t *)calloc((size_t)960 * 540, 1);
+                CVPixelBufferRef hpb = NULL;
+                NSDictionary *hattrs = @{ (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+                                          (id)kCVPixelBufferWidthKey: @960, (id)kCVPixelBufferHeightKey: @540,
+                                          (id)kCVPixelBufferIOSurfacePropertiesKey: @{} };
+                if (aUp && lumaHi && band && CVPixelBufferCreate(kCFAllocatorDefault, 960, 540, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)hattrs, &hpb) == kCVReturnSuccess && hpb) {
+                    CIImage *ciH = [CIImage imageWithCVPixelBuffer:pb];
+                    CGFloat hw = ciH.extent.size.width;
+                    if (hw > 8.0) {
+                        CGFloat hs = 960.0 / hw;
+                        CIImage *ciHT = [ciH imageByApplyingTransform:CGAffineTransformMakeScale(hs, hs)];
+                        [gFsCI render:ciHT toCVPixelBuffer:hpb bounds:CGRectMake(0, 0, 960, 540) colorSpace:gFsCS];
+                        CVPixelBufferLockBaseAddress(hpb, kCVPixelBufferLock_ReadOnly);
+                        const uint8_t *hb = (const uint8_t *)CVPixelBufferGetBaseAddress(hpb);
+                        size_t hbpr = CVPixelBufferGetBytesPerRow(hpb);
+                        if (hb) {
+                            for (int y = 0; y < 540; ++y) {
+                                const uint8_t *row = hb + (size_t)y * hbpr;
+                                for (int x = 0; x < 960; ++x) lumaHi[y * 960 + x] = (uint8_t)((row[x * 4 + 2] * 54 + row[x * 4 + 1] * 183 + row[x * 4] * 19) >> 8);
+                            }
+                            for (int y = 0; y < 540; ++y) {
+                                float fy = ((float)y + 0.5f) * 0.5f - 0.5f;
+                                int y0 = (int)floorf(fy); float ty = fy - (float)y0;
+                                if (y0 < 0) { y0 = 0; ty = 0.0f; }
+                                if (y0 > MH - 2) { y0 = (MH - 2 < 0) ? 0 : (MH - 2); ty = 1.0f; }
+                                int y1 = (y0 + 1 < MH) ? (y0 + 1) : y0;
+                                for (int x = 0; x < 960; ++x) {
+                                    float fx = ((float)x + 0.5f) * 0.5f - 0.5f;
+                                    int x0 = (int)floorf(fx); float tx = fx - (float)x0;
+                                    if (x0 < 0) { x0 = 0; tx = 0.0f; }
+                                    if (x0 > MW - 2) { x0 = (MW - 2 < 0) ? 0 : (MW - 2); tx = 1.0f; }
+                                    int x1 = (x0 + 1 < MW) ? (x0 + 1) : x0;
+                                    float v00 = (float)mLo[y0 * MW + x0], v10 = (float)mLo[y0 * MW + x1];
+                                    float v01 = (float)mLo[y1 * MW + x0], v11 = (float)mLo[y1 * MW + x1];
+                                    aUp[y * 960 + x] = ((v00 * (1.0f - tx) + v10 * tx) * (1.0f - ty) + (v01 * (1.0f - tx) + v11 * tx) * ty) * (1.0f / 255.0f);
+                                }
+                            }
+                            for (int i = 0; i < 960 * 540; ++i) if (aUp[i] > 0.03f && aUp[i] < 0.97f) band[i] = 1;
+                            for (int pass = 0; pass < 2; ++pass) {
+                                for (int y = 0; y < 540; ++y) {
+                                    uint8_t *row = band + y * 960;
+                                    for (int x = 1; x < 959; ++x) if (row[x - 1] | row[x + 1]) row[x] = 1;
+                                }
+                                for (int x = 0; x < 960; ++x) {
+                                    for (int y = 1; y < 539; ++y) if (band[(y - 1) * 960 + x] | band[(y + 1) * 960 + x]) band[y * 960 + x] = 1;
+                                }
+                            }
+                            for (int y = 0; y < 540; ++y) {
+                                for (int x = 0; x < 960; ++x) {
+                                    int idx = y * 960 + x;
+                                    float av;
+                                    if (!band[idx]) av = (aUp[idx] >= 0.5f) ? 1.0f : 0.0f;
+                                    else {
+                                        float lc = (float)lumaHi[idx];
+                                        float sw = 0.0f, sa = 0.0f;
+                                        for (int dy = -2; dy <= 2; ++dy) {
+                                            int yy = y + dy; if (yy < 0) yy = 0; if (yy > 539) yy = 539;
+                                            for (int dx = -2; dx <= 2; ++dx) {
+                                                int xx = x + dx; if (xx < 0) xx = 0; if (xx > 959) xx = 959;
+                                                float dl = ((float)lumaHi[yy * 960 + xx] - lc) * (1.0f / 255.0f);
+                                                float w = expf(-(float)(dx * dx + dy * dy) / 2.88f - (dl * dl) / 0.00605f);
+                                                sw += w; sa += w * aUp[yy * 960 + xx];
+                                            }
+                                        }
+                                        av = (sw > 1e-6f) ? (sa / sw) : aUp[idx];
+                                    }
+                                    uint8_t avb = (uint8_t)(av * 255.0f + 0.5f);
+                                    size_t oo = (size_t)idx * 4;
+                                    buf[oo] = avb; buf[oo + 1] = avb; buf[oo + 2] = avb; buf[oo + 3] = 255;
+                                }
+                            }
+                            { // Diagnose: Kantenabdeckung (Luma-Gradient am Konturpunkt) + mittlere Maskenverschiebung in px
+                                int nb = 0, ne = 0; float sshift = 0.0f;
+                                for (int y = 1; y < 539; ++y) {
+                                    for (int x = 1; x < 959; ++x) {
+                                        int idx = y * 960 + x;
+                                        if (aUp[idx] <= 0.08f || aUp[idx] >= 0.92f) continue;
+                                        nb++;
+                                        float gx = (float)lumaHi[idx + 1] - (float)lumaHi[idx - 1];
+                                        float gy = (float)lumaHi[idx + 960] - (float)lumaHi[idx - 960];
+                                        if (sqrtf(gx * gx + gy * gy) > 24.0f) ne++;
+                                        sshift += fabsf(((float)buf[idx * 4] * (1.0f / 255.0f)) - aUp[idx]);
+                                    }
+                                }
+                                fsEdgeCov = (nb > 0) ? ((float)ne / (float)nb) : 0.0f;
+                                fsShiftPx = (nb > 0) ? (2.0f * sshift / (float)nb) : 0.0f;
+                                fsRefineOk = 1;
+                            }
                         }
+                        CVPixelBufferUnlockBaseAddress(hpb, kCVPixelBufferLock_ReadOnly);
                     }
-                    uint8_t a = (uint8_t)(s / (n > 0 ? n : 1));
-                    size_t o = ((size_t)y * 960 + (size_t)x) * 4;
-                    buf[o] = a; buf[o + 1] = a; buf[o + 2] = a; buf[o + 3] = 255;
+                }
+                if (hpb) CVPixelBufferRelease(hpb);
+                if (aUp) free(aUp);
+                if (lumaHi) free(lumaHi);
+                if (band) free(band);
+            }
+            if (!fsRefineOk) {
+                for (int y = 0; y < 540; ++y) {
+                    int ly = y >> 1;
+                    for (int x = 0; x < 960; ++x) {
+                        int lx = x >> 1;
+                        int sum = 0, n = 0;
+                        for (int jy = -1; jy <= 1; ++jy) {
+                            int yy = ly + jy; if (yy < 0 || yy >= MH) continue;
+                            for (int jx = -1; jx <= 1; ++jx) {
+                                int xx = lx + jx; if (xx < 0 || xx >= MW) continue;
+                                sum += mLo[yy * MW + xx]; n++;
+                            }
+                        }
+                        uint8_t a = (uint8_t)(sum / (n > 0 ? n : 1));
+                        size_t oo = ((size_t)y * 960 + (size_t)x) * 4;
+                        buf[oo] = a; buf[oo + 1] = a; buf[oo + 2] = a; buf[oo + 3] = 255;
+                    }
                 }
             }
             free(mLo);
@@ -10237,7 +10340,8 @@ static void pxFsRun(CVPixelBufferRef pb) {
             if (oldp) free((void *)oldp);
             atomic_store(&gFsMaskNew, 1);
             atomic_fetch_add(&gFsInfN, 1);
-            pxFsLog([NSString stringWithFormat:@"OK best=%d score=%.2f area=%.3f c=(%.2f,%.2f) comp=%d trk=%.2f seed=%d ms=%.0f", best, bestSc, bestArea, bestCx, bestCy, atomic_load(&gFsLastScoreM) / 100, bestTrk, bestSeed, (CFAbsoluteTimeGetCurrent() - tFs0) * 1000.0]);
+            { int ageF = atomic_load(&gFsFrameId) - fid; if (ageF < 0) ageF = 0;
+              pxFsLog([NSString stringWithFormat:@"OK fid=%d age=%d best=%d score=%.2f area=%.3f c=(%.2f,%.2f) comp=%d trk=%.2f iou=%.2f edge=%.2f px=%.1f ms=%.0f", fid, ageF, best, bestSc, bestArea, bestCx, bestCy, atomic_load(&gFsLastScoreM) / 100, bestTrk, gFsLastPendIou, fsEdgeCov, fsShiftPx, (CFAbsoluteTimeGetCurrent() - tFs0) * 1000.0]); }
         } @catch (NSException *ex) {
             atomic_fetch_add(&gFsErrN, 1);
             pxFsLog([NSString stringWithFormat:@"EXC %@: %@", ex.name ?: @"?", ex.reason ?: @"?"]);
@@ -13329,6 +13433,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     static BOOL sO3dWasOn = NO; static double sO3dPhase = 0.0, sO3dLastT = 0.0;
                     if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; _o3dGainPrimed = NO; _o3dShPrimed = NO; _o3dPopPrimed = NO; _o3dShEPrimed = NO; _o3dDepthEmaPrimed = NO; atomic_store(&g_o3dOn, 0); }
                     if (o3dWanted) {
+                        atomic_fetch_add(&gFsFrameId, 1);
                         float o3dAx = [dpUD objectForKey:@"px.o3d.orbitX"] ? [dpUD floatForKey:@"px.o3d.orbitX"] : 14.0f;
                         float o3dAy = [dpUD objectForKey:@"px.o3d.orbitY"] ? [dpUD floatForKey:@"px.o3d.orbitY"] : 5.0f;
                         float o3dPer = [dpUD objectForKey:@"px.o3d.period"] ? [dpUD floatForKey:@"px.o3d.period"] : 9.0f;
@@ -13354,6 +13459,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dDepthGuard = [dpUD objectForKey:@"px.o3d.depthGuard"] ? [dpUD floatForKey:@"px.o3d.depthGuard"] : 0.08f;
                         if (!isfinite(o3dDepthGuard) || o3dDepthGuard < 0.0f) o3dDepthGuard = 0.08f; if (o3dDepthGuard > 0.5f) o3dDepthGuard = 0.5f;
                         BOOL o3dCubic = [dpUD objectForKey:@"px.o3d.cubic"] ? [dpUD boolForKey:@"px.o3d.cubic"] : NO;
+                        BOOL o3dFsOverlay = [dpUD objectForKey:@"px.o3d.fsOverlay"] ? [dpUD boolForKey:@"px.o3d.fsOverlay"] : NO;
                         float o3dRelief = [dpUD objectForKey:@"px.o3d.relief"] ? [dpUD floatForKey:@"px.o3d.relief"] : 0.5f;
                         float o3dLightK = [dpUD objectForKey:@"px.o3d.lightK"] ? [dpUD floatForKey:@"px.o3d.lightK"] : 60.0f;
                         float o3dShadowAmt = [dpUD objectForKey:@"px.o3d.shadow"] ? [dpUD floatForKey:@"px.o3d.shadow"] : 0.0f;
@@ -13585,7 +13691,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setBuffer:_layerStatsBuf offset:0 atIndex:0]; [enc setBuffer:_o3dDnBuf offset:0 atIndex:1];
                             [enc setTexture:_o3dDbgTex atIndex:2]; [enc setBytes:o3pp length:sizeof(o3pp) atIndex:2];
                             [self dispatch:enc pipe:_o3dPrepPipe w:960 h:540]; [enc endEncoding];
-                            BOOL o3dNeedPopMaps = o3dStaticOn && (o3dFast || o3dFgBoost > 0.0005f);
+                            BOOL o3dNeedPopMaps = o3dStaticOn && ((o3dFast && !o3dFsOverlay) || o3dFgBoost > 0.0005f);
                             if (o3dNeedPopMaps) { // IQ-091 6760: stabile Pop-Maske (Hysterese-EMA, Totzone) statt pixelweisem dn
                                 id<MTLTexture> o3ppPrev = _o3dPopFlip ? _o3dPopB : _o3dPopA;
                                 id<MTLTexture> o3ppDst = _o3dPopFlip ? _o3dPopA : _o3dPopB;
@@ -13724,8 +13830,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 static double sFsLast = 0.0;
                                 if (nowFs - sFsLast > 0.18) { sFsLast = nowFs;
                                     if (atomic_exchange(&gFsBusy, 1) == 0) {
+                                        int fidFs = atomic_load(&gFsFrameId);
                                         CVPixelBufferRef pbFs = CVPixelBufferRetain(src);
-                                        dispatch_async(pxFsQueue(), ^{ pxFsRun(pbFs); CVPixelBufferRelease(pbFs); atomic_store(&gFsBusy, 0); });
+                                        dispatch_async(pxFsQueue(), ^{ pxFsRun(pbFs, fidFs); CVPixelBufferRelease(pbFs); atomic_store(&gFsBusy, 0); });
                                     }
                                 }
                             }
@@ -13805,9 +13912,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setBytes:o3s5 length:sizeof(o3s5) atIndex:7];
                             [enc setTexture:_o3dSegTex atIndex:12];
                             [enc setTexture:_o3dNvTex atIndex:13];
-                            float o3s6[4] = { o3dLayerDx / 960.0f, o3dLayerDy / 540.0f, (o3dFast && _o3dSegTex) ? 1.0f : 0.0f, 0.0f };
+                            float o3s6[4] = { o3dLayerDx / 960.0f, o3dLayerDy / 540.0f, (o3dFast && _o3dSegTex && !o3dFsOverlay) ? 1.0f : 0.0f, 0.0f };
                             [enc setBytes:o3s6 length:sizeof(o3s6) atIndex:8];
-                            float o3s7[4] = { gFsAlignX, gFsAlignY, gFsAlignConf, 0.0f };
+                            float o3s7[4] = { gFsAlignX, gFsAlignY, gFsAlignConf, o3dFsOverlay ? 1.0f : 0.0f };
                             [enc setBytes:o3s7 length:sizeof(o3s7) atIndex:9];
                             [self dispatch:enc pipe:_o3dStaticPipe w:1920 h:1080]; [enc endEncoding];
                             srcTex = _o3dOutTex; combinedOn = YES;
@@ -13891,9 +13998,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [cenc setBytes:c3s5 length:sizeof(c3s5) atIndex:7];
                                 [cenc setTexture:_o3dSegTex atIndex:12];
                                 [cenc setTexture:_o3dNvTex atIndex:13];
-                                float c3s6[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+                                float c3s6[4] = { 0.0f, 0.0f, (o3dFast && _o3dSegTex && !o3dFsOverlay) ? 1.0f : 0.0f, 0.0f };
                                 [cenc setBytes:c3s6 length:sizeof(c3s6) atIndex:8];
-                                float c3s7[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+                                float c3s7[4] = { gFsAlignX, gFsAlignY, gFsAlignConf, o3dFsOverlay ? 1.0f : 0.0f };
                                 [cenc setBytes:c3s7 length:sizeof(c3s7) atIndex:9];
                                 [self dispatch:cenc pipe:_o3dStaticPipe w:1920 h:1080]; [cenc endEncoding];
                                 srcTex = _o3dOutTexB;
