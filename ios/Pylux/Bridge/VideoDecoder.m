@@ -6672,7 +6672,7 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"o3d.msUnits"] || [k isEqualToString:@"px.o3d.msUnits"]) {
             int iv = (int)[v integerValue]; if (iv < 0) iv = 0; if (iv > 3) iv = 3; [ud2 setInteger:iv forKey:@"px.o3d.msUnits"];
         } else if ([k isEqualToString:@"o3d.fsFillMax"] || [k isEqualToString:@"px.o3d.fsFillMax"]) {
-            float f = [v floatValue]; if (!isfinite(f) || f < 0.5f) f = 3.0f; if (f > 8.0f) f = 8.0f; [ud2 setFloat:f forKey:@"px.o3d.fsFillMax"];
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.5f) f = 3.0f; if (f > 32.0f) f = 32.0f; [ud2 setFloat:f forKey:@"px.o3d.fsFillMax"];
         } else if ([k isEqualToString:@"o3d.popX"] || [k isEqualToString:@"px.o3d.popX"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.0f; if (f < -12.0f) f = -12.0f; if (f > 12.0f) f = 12.0f; [ud2 setFloat:f forKey:@"px.o3d.popX"];
         } else if ([k isEqualToString:@"o3d.popY"] || [k isEqualToString:@"px.o3d.popY"]) {
@@ -13974,7 +13974,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         BOOL o3dCubic = [dpUD objectForKey:@"px.o3d.cubic"] ? [dpUD boolForKey:@"px.o3d.cubic"] : NO;
                         BOOL o3dFsOverlay = [dpUD objectForKey:@"px.o3d.fsOverlay"] ? [dpUD boolForKey:@"px.o3d.fsOverlay"] : NO;
                         float o3dFsFillMax = [dpUD objectForKey:@"px.o3d.fsFillMax"] ? [dpUD floatForKey:@"px.o3d.fsFillMax"] : 3.0f;
-                        if (!isfinite(o3dFsFillMax) || o3dFsFillMax < 0.5f) o3dFsFillMax = 3.0f; if (o3dFsFillMax > 8.0f) o3dFsFillMax = 8.0f;
+                        if (!isfinite(o3dFsFillMax) || o3dFsFillMax < 0.5f) o3dFsFillMax = 3.0f; if (o3dFsFillMax > 32.0f) o3dFsFillMax = 32.0f;
                         // IQ-091 6767c (ChatGPT Soft-Depth-Pop): zusaetzlicher Versatz fuer nahe Tiefenregionen
                         float o3dPopX = [dpUD objectForKey:@"px.o3d.popX"] ? [dpUD floatForKey:@"px.o3d.popX"] : 0.0f;
                         float o3dPopY = [dpUD objectForKey:@"px.o3d.popY"] ? [dpUD floatForKey:@"px.o3d.popY"] : 0.0f;
