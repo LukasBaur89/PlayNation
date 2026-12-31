@@ -14828,6 +14828,10 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             _o3dOutTexC = [_device newTextureWithDescriptor:o3tc];
                             if (!_o3dOutTexC) o3dMaskFg = NO;
                         }
+                        // 6711: Fills (Pyramide + JFA) + BG-Cutout nur, wenn danach eine FG-Schicht darueber gelegt wird
+                        // (Maske/FastSAM oder FG-Mesh). Bei px.o3d.mesh=0 ohne Maske wuerde der Cutout sonst als
+                        // "unsichtbarer Rand" um Objekte stehen bleiben (Objekte wirken ausgeschnitten).
+                        if (o3dMaskFg || o3dMeshOn) {
                         float o3dD0[4] = { o3dFillOn ? 1.0f : 0.0f, o3dMaskFg ? gFsAlignX : 0.0f, o3dMaskFg ? gFsAlignY : 0.0f, 0.0f };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcOrig atIndex:0]; [enc setTexture:(o3dMaskFg ? _o3dSegTex : _o3dDbgTex) atIndex:1]; [enc setTexture:_o3dPyr[0] atIndex:2]; [enc setBytes:o3dD0 length:sizeof(o3dD0) atIndex:0];
@@ -14872,9 +14876,10 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setBytes:o3jwM length:sizeof(o3jwM) atIndex:0];
                             [self dispatch:enc pipe:_o3dJfFillPipe w:960 h:540]; [enc endEncoding];
                         }
+                        } // 6711: Ende Fill-Kette (nur mit FG-Schicht)
                         if (ptOn6525) { PXDbgSplit6708(cb, 6); cb = [_queue commandBuffer]; } // 6708 Diagnose: BG-Down/Push-Pull/JFA -> o3dBg
                         float o3dBg0[4] = { exPx, eyPx, o3dD, o3dParaGamma };
-                        float o3dBg1[4] = { o3dNear, o3dFar, o3dBgZoom, o3dFillOn ? 1.0f : 0.0f };
+                        float o3dBg1[4] = { o3dNear, o3dFar, o3dBgZoom, (o3dFillOn && (o3dMaskFg || o3dMeshOn)) ? 1.0f : 0.0f }; // 6711: Fill/Cutout nur mit FG-Schicht
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_o3dDbgTex atIndex:1]; [enc setTexture:_o3dUp[0] atIndex:2]; [enc setTexture:_o3dOutTex atIndex:3];
                         [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:4];
