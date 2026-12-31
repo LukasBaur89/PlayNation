@@ -3568,7 +3568,7 @@ kernel void px_o3d_fgcomp(texture2d<float, access::sample> bgT [[texture(0)]],
     float2 al = p0.zw;
     float2 suv = uv + d;
     float m = 0.0;
-    if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0) m = clamp(segT.sample(lin, suv - al, level(0.0)).r, 0.0, 1.0);
+    if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0) m = clamp(pxO3dCubicRGB(segT, lin, clamp(suv - al, float2(0.0), float2(1.0)), float2(960.0, 540.0)).r, 0.0, 1.0);
     m = smoothstep(0.35, 0.65, m);
     float3 bg = bgT.sample(lin, uv, level(0.0)).rgb;
     float3 fg = pxO3dCubicRGB(srcOrig, lin, clamp(suv, float2(0.0), float2(1.0)), float2(1920.0, 1080.0));
