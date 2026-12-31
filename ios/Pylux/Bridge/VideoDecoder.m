@@ -10957,7 +10957,7 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
                         uint8_t a = (uint8_t)(af * 255.0f + 0.5f);
                         if (irow && irow[x] != mainLabel) a = 0;
                         float bx = ((float)x + 0.5f) / 960.0f;
-                        if ((bx < 0.22f && by > 0.74f) || (bx < 0.26f && by < 0.09f) || (bx > 0.74f && by < 0.12f)) a = 0; // HUD-Zonen
+                        if ((bx < 0.26f && by > 0.66f) || (bx < 0.26f && by < 0.09f) || (bx > 0.74f && by < 0.12f)) a = 0; // HUD-Zonen (Minimap + Banner links unten)
                         size_t o = ((size_t)y * 960 + (size_t)x) * 4;
                         buf[o] = a; buf[o + 1] = a; buf[o + 2] = a; buf[o + 3] = 255;
                         if (a > 127) { sumA += 1.0f; sumX += bx; sumY += by; }
@@ -13481,7 +13481,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     }
                 }
                 // IQ-041: HUD-Rects frueh parsen (wird von P1-Histogramm, OLDR-Klassifikation, Layern, Mesh und Composite genutzt)
-                float hudRectArr[16] = {0.0f, 0.78f, 0.24f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+                float hudRectArr[16] = {0.0f, 0.66f, 0.26f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
                 int hudBits = ([dpUD objectForKey:@"px.depthHudMask"] ? [dpUD boolForKey:@"px.depthHudMask"] : YES) ? 1 : 0;
                 for (int hz = 0; hz < 3; ++hz) {
                     NSString *hs = [dpUD stringForKey:[NSString stringWithFormat:@"px.hudRect%d", hz + 1]];
