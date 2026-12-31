@@ -9804,8 +9804,20 @@ static void pxFsRun(CVPixelBufferRef pb) {
             uint8_t cand[GW * GH]; uint8_t candNew[GW * GH];
             int nS0 = 0, nS1 = 0, nS2 = 0, nS3 = 0, nS4 = 0, nS5 = 0;
             float bjSc = 0.0f, bjArea = 0.0f, bjCx = 0.5f, bjCy = 0.5f, bjRat = 0.0f, bjBot = 0.0f, bjFill = 0.0f; int bjSeed = 0, bjFail = 1;
+            float prSc = 0.0f, prRat = 0.0f, prBot = 0.0f, prBa = 0.0f; int nPersonBox = 0;
             for (int i = 0; i < N; ++i) {
                 float sc = pxFsRead(psc, dsc, (size_t)i);
+                { // teure Diagnose: gibt es ueberhaupt personenfoermige Boxen (unabhaengig vom Score)?
+                  float bx0 = pxFsRead(pbx, dbx, (size_t)i), by0 = pxFsRead(pbx, dbx, (size_t)N + (size_t)i);
+                  float bw0 = pxFsRead(pbx, dbx, (size_t)2 * N + (size_t)i), bh0 = pxFsRead(pbx, dbx, (size_t)3 * N + (size_t)i);
+                  float r0 = (bw0 > 1.0f) ? (bh0 / bw0) : 0.0f;
+                  float bot0 = (by0 - 140.0f) / 360.0f + (bh0 / 360.0f) * 0.5f;
+                  float ba0 = (bw0 / 640.0f) * (bh0 / 360.0f);
+                  if (r0 >= 1.5f && r0 <= 3.5f && bot0 >= 0.65f && ba0 >= 0.003f && ba0 <= 0.6f) {
+                      nPersonBox++;
+                      if (sc > prSc) { prSc = sc; prRat = r0; prBot = bot0; prBa = ba0; }
+                  }
+                }
                 if (sc < 0.30f) continue;
                 nS0++; if (sc > bjSc) { bjSc = sc; bjFail = 1; bjSeed = 0; bjArea = 0; bjCx = 0; bjCy = 0; bjRat = 0; bjBot = 0; bjFill = 0; }
                 float bx = pxFsRead(pbx, dbx, (size_t)i), by = pxFsRead(pbx, dbx, (size_t)N + (size_t)i);
@@ -9890,7 +9902,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 if (gFsMissCount >= 2) atomic_store(&gFsMaskClear, 1);
                 if (gFsMissCount >= 3) { atomic_store(&gFsPrevValid, 0); gFsPendCount = 0; gFsPendBest = -1; }
                 atomic_store(&gFsLastScoreM, 0);
-                pxFsLog([NSString stringWithFormat:@"no candidate miss=%d prev=%d new=%d pc=%d n=[s%d rb%d a%d p%d f%d seed%d] bj sc=%.2f fail=%d area=%.2f c=(%.2f,%.2f) r=%.2f bot=%.2f fill=%.2f seed=%d", gFsMissCount, prevOk, bestNew, gFsPendCount, nS0, nS1, nS2, nS3, nS4, nS5, bjSc, bjFail, bjArea, bjCx, bjCy, bjRat, bjBot, bjFill, bjSeed]);
+                pxFsLog([NSString stringWithFormat:@"no candidate miss=%d prev=%d new=%d pc=%d n=[s%d rb%d a%d p%d f%d seed%d] pr#%d sc=%.2f r=%.2f bot=%.2f ba=%.2f bj sc=%.2f fail=%d area=%.2f c=(%.2f,%.2f) r=%.2f bot=%.2f fill=%.2f seed=%d", gFsMissCount, prevOk, bestNew, gFsPendCount, nS0, nS1, nS2, nS3, nS4, nS5, nPersonBox, prSc, prRat, prBot, prBa, bjSc, bjFail, bjArea, bjCx, bjCy, bjRat, bjBot, bjFill, bjSeed]);
                 return;
             }
             gFsMissCount = 0;
