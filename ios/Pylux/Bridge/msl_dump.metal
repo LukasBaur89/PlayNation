@@ -3449,17 +3449,37 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
     float2 popOff3 = p3.xy * (pt3 * pt3 * (3.0 - 2.0 * pt3));
     // IQ-091 6766t (ChatGPT): Parallax-Tiefenkurve d' = d^gamma (p0.w), mehr Staffelung im Mittelgrund ohne mehr Maximalversatz
     float pg = clamp(p0.w, 0.2, 2.0);
+    // IQ-091 6774 (ChatGPT): Rand-Feather - Verschiebung an den Bildraendern auf 0 ausblenden (keine Randstreifen)
+    float2 ef = smoothstep(float2(0.0), float2(0.012), uv) * smoothstep(float2(0.0), float2(0.012), float2(1.0) - uv);
+    float wEdge = clamp(min(ef.x, ef.y), 0.0, 1.0);
+    // IQ-091 6774 (ChatGPT): Masken-Warp-Schutz - innerhalb der Vision-Maske (+3px Rand) Verschiebung aussetzen
+    float prot = 0.0;
+    if (p2.z > 0.5) {
+        float2 txb = 1.0 / float2(960.0, 540.0);
+        prot = max(prot, segT.sample(lin, uv, level(0.0)).r);
+        prot = max(prot, segT.sample(lin, uv + float2(3.0 * txb.x, 0.0), level(0.0)).r);
+        prot = max(prot, segT.sample(lin, uv - float2(3.0 * txb.x, 0.0), level(0.0)).r);
+        prot = max(prot, segT.sample(lin, uv + float2(0.0, 3.0 * txb.y), level(0.0)).r);
+        prot = max(prot, segT.sample(lin, uv - float2(0.0, 3.0 * txb.y), level(0.0)).r);
+        prot = max(prot, segT.sample(lin, uv + float2(2.1 * txb.x, 2.1 * txb.y), level(0.0)).r);
+        prot = max(prot, segT.sample(lin, uv - float2(2.1 * txb.x, 2.1 * txb.y), level(0.0)).r);
+        prot = max(prot, segT.sample(lin, uv + float2(2.1 * txb.x, -2.1 * txb.y), level(0.0)).r);
+        prot = max(prot, segT.sample(lin, uv - float2(2.1 * txb.x, 2.1 * txb.y), level(0.0)).r);
+        prot = smoothstep(0.2, 0.8, prot);
+    }
+    float wprot = (1.0 - prot) * wEdge;
     float r0 = pow(clamp(db.r, 0.0, 1.0), pg);
     float z0 = mix(zFar, zNear, r0);
-    float2 q = pPx + E * (z0 / max(D - z0, 1.0)) + popOff3;
+    float2 q = pPx + (E * (z0 / max(D - z0, 1.0)) + popOff3) * wprot;
     float r1 = pow(clamp(dbg.sample(lin, clamp(q / W, float2(0.0), float2(1.0))).r, 0.0, 1.0), pg);
     float z1 = mix(zFar, zNear, r1);
-    q = pPx + E * (z1 / max(D - z1, 1.0)) + popOff3;
+    q = pPx + (E * (z1 / max(D - z1, 1.0)) + popOff3) * wprot;
     float2 c = W * 0.5;
     q = c + (q - c) / zoom;
+    q = mix(q, pPx, 1.0 - wprot);
     float2 uq = clamp(q / W, float2(0.0), float2(1.0));
     float4 ds = dbg.sample(lin, uq);
-    float mq = (fillOn > 0.5) ? ((p2.z > 0.5) ? clamp(segT.sample(lin, uq, level(0.0)).r, 0.0, 1.0) : clamp(ds.g, 0.0, 1.0)) : 0.0;
+    float mq = (fillOn > 0.5 && wprot > 0.5) ? ((p2.z > 0.5) ? clamp(segT.sample(lin, uq, level(0.0)).r, 0.0, 1.0) : clamp(ds.g, 0.0, 1.0)) : 0.0;
     float3 cs;
     if (p2.x > 0.5) cs = pxO3dCubicRGB(srcOrig, lin, uq, W);
     else cs = srcOrig.sample(lin, uq, level(0.0)).rgb;
