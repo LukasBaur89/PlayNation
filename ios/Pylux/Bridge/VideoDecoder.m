@@ -9726,6 +9726,26 @@ static inline float pxFsMaskAt(const void *pr, MLMultiArrayDataType prDt, const 
     return a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a);
 }
 
+static int pxFsProjMask(const uint8_t *mask, int GW, int GH, float tx, float ty, float *ox, float *oy, float *odist) {
+    int tx0 = (int)(tx * (float)GW), ty0 = (int)(ty * (float)GH);
+    if (tx0 < 0) tx0 = 0; if (tx0 >= GW) tx0 = GW - 1;
+    if (ty0 < 0) ty0 = 0; if (ty0 >= GH) ty0 = GH - 1;
+    if (mask[ty0 * GW + tx0]) { *ox = ((float)tx0 + 0.5f) / (float)GW; *oy = ((float)ty0 + 0.5f) / (float)GH; *odist = 0.0f; return 1; }
+    int bestD2 = 1 << 30, bx = -1, by = -1;
+    for (int r = 1; r <= 24 && bx < 0; ++r) {
+        for (int j = -r; j <= r; ++j) for (int i = -r; i <= r; ++i) {
+            if (abs(i) != r && abs(j) != r) continue;
+            int xx = tx0 + i, yy = ty0 + j;
+            if (xx < 0 || xx >= GW || yy < 0 || yy >= GH) continue;
+            if (mask[yy * GW + xx]) { int d2 = i * i + j * j; if (d2 < bestD2) { bestD2 = d2; bx = xx; by = yy; } }
+        }
+    }
+    if (bx < 0) { *ox = tx; *oy = ty; *odist = -1.0f; return 0; }
+    *ox = ((float)bx + 0.5f) / (float)GW; *oy = ((float)by + 0.5f) / (float)GH;
+    *odist = sqrtf((float)bestD2);
+    return 1;
+}
+
 static void pxFsRun(CVPixelBufferRef pb) {
     @autoreleasepool {
         @try {
@@ -9795,9 +9815,10 @@ static void pxFsRun(CVPixelBufferRef pb) {
             const void *pco = aCo.dataPointer; MLMultiArrayDataType dco = aCo.dataType;
             const void *ppr = aPr.dataPointer; MLMultiArrayDataType dpr = aPr.dataType;
 
-            // ---- Kandidatenwahl v4 (ChatGPT-Freigabe): strenges Lock, 3x-Bestaetigung, Seed +-1 Zelle
+            // ---- Kandidatenwahl v5 (ChatGPT-Freigabe 6766n): Seed kein Init-Filter; Box-Seed erst nach 3x-Bestaetigung
             int best = -1; float bestPri = 0.0f, bestSc = 0.0f, bestArea = 0.0f, bestCx = 0.5f, bestCy = 0.5f, bestTrk = 0.0f; int bestSeed = 0;
             int bestNew = -1; float bestNewPri = 0.0f, bestNewSc = 0.0f, bestNewArea = 0.0f, bestNewCx = 0.5f, bestNewCy = 0.5f, bestNewTrk = 0.0f; int bestNewSeed = 0;
+            float bestNewPx = 0.50f, bestNewPy = 0.65f, bestNewPd = -1.0f;
             const int GW = 64, GH = 48;
             const float seedX = gFsSeedX, seedY = gFsSeedY;
             int prevOk = atomic_load(&gFsPrevValid);
@@ -9805,21 +9826,10 @@ static void pxFsRun(CVPixelBufferRef pb) {
             int nS0 = 0, nS1 = 0, nS2 = 0, nS3 = 0, nS4 = 0, nS5 = 0;
             float bjSc = 0.0f, bjArea = 0.0f, bjCx = 0.5f, bjCy = 0.5f, bjRat = 0.0f, bjBot = 0.0f, bjFill = 0.0f; int bjSeed = 0, bjFail = 1;
             float prSc = 0.0f, prRat = 0.0f, prBot = 0.0f, prBa = 0.0f; int nPersonBox = 0;
+            int pHave = 0; float pSc = 0.0f, pArea = 0.0f, pCx = 0.0f, pCy = 0.0f, pFill = 0.0f; int pSeed = 0, pStage = 0;
+            float pTx = 0.0f, pTy = 0.0f, pPx = 0.0f, pPy = 0.0f, pPd = -1.0f;
             for (int i = 0; i < N; ++i) {
                 float sc = pxFsRead(psc, dsc, (size_t)i);
-                { // teure Diagnose: gibt es ueberhaupt personenfoermige Boxen (unabhaengig vom Score)?
-                  float bx0 = pxFsRead(pbx, dbx, (size_t)i), by0 = pxFsRead(pbx, dbx, (size_t)N + (size_t)i);
-                  float bw0 = pxFsRead(pbx, dbx, (size_t)2 * N + (size_t)i), bh0 = pxFsRead(pbx, dbx, (size_t)3 * N + (size_t)i);
-                  float r0 = (bw0 > 1.0f) ? (bh0 / bw0) : 0.0f;
-                  float bot0 = (by0 - 140.0f) / 360.0f + (bh0 / 360.0f) * 0.5f;
-                  float ba0 = (bw0 / 640.0f) * (bh0 / 360.0f);
-                  if (r0 >= 1.5f && r0 <= 3.5f && bot0 >= 0.65f && ba0 >= 0.003f && ba0 <= 0.6f) {
-                      nPersonBox++;
-                      if (sc > prSc) { prSc = sc; prRat = r0; prBot = bot0; prBa = ba0; }
-                  }
-                }
-                if (sc < 0.30f) continue;
-                nS0++; if (sc > bjSc) { bjSc = sc; bjFail = 1; bjSeed = 0; bjArea = 0; bjCx = 0; bjCy = 0; bjRat = 0; bjBot = 0; bjFill = 0; }
                 float bx = pxFsRead(pbx, dbx, (size_t)i), by = pxFsRead(pbx, dbx, (size_t)N + (size_t)i);
                 float bw = pxFsRead(pbx, dbx, (size_t)2 * N + (size_t)i), bh = pxFsRead(pbx, dbx, (size_t)3 * N + (size_t)i);
                 float nx = bx / 640.0f, ny = (by - 140.0f) / 360.0f;
@@ -9828,8 +9838,11 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 if (boxArea <= 0.0004f) continue;
                 float ratio = (bw > 1.0f) ? (bh / bw) : 0.0f;
                 float bottom = ny + nh * 0.5f;
-                if (sc >= bjSc - 1e-6f) { bjRat = ratio; bjBot = bottom; }
                 int rbOk = (ratio >= 1.5f && ratio <= 3.5f && bottom >= 0.65f);
+                if (rbOk) { nPersonBox++; if (sc > prSc) { prSc = sc; prRat = ratio; prBot = bottom; prBa = boxArea; } }
+                if (sc < 0.30f) continue;
+                nS0++;
+                if (sc > bjSc) { bjSc = sc; bjFail = 1; bjSeed = 0; bjArea = 0; bjCx = 0; bjCy = 0; bjFill = 0; bjRat = ratio; bjBot = bottom; }
                 if (rbOk) { nS1++; if (sc >= bjSc - 1e-6f) bjFail = 2; }
                 float coefT[32];
                 for (int c = 0; c < C; ++c) coefT[c] = pxFsRead(pco, dco, (size_t)c * N + (size_t)i);
@@ -9854,11 +9867,20 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 { int sx0 = (int)(seedX * GW), sy0 = (int)(seedY * GH);
                   for (int sj = -1; sj <= 1 && !seedOn; ++sj) for (int si = -1; si <= 1; ++si) { int xx = sx0 + si, yy = sy0 + sj; if (xx >= 0 && xx < GW && yy >= 0 && yy < GH && cand[yy * GW + xx]) { seedOn = 1; break; } } }
                 if (seedOn) nS5++;
-                { int pOk = (mcx >= 0.25f && mcx <= 0.75f && mcy >= 0.45f && mcy <= 0.90f); if (pOk) { nS3++; if (sc >= bjSc - 1e-6f && rbOk) bjFail = 4; }
-                  float fillDbg = (boxArea > 1e-6f) ? (areaFrac / boxArea) : 0.0f;
-                  int fOk = (fillDbg >= 0.25f && fillDbg <= 0.85f);
-                  if (fOk) { nS4++; if (sc >= bjSc - 1e-6f) { bjFill = fillDbg; bjFail = seedOn ? 0 : 5; } } else if (sc >= bjSc - 1e-6f) bjFill = fillDbg;
-                  if (sc >= bjSc - 1e-6f) bjSeed = seedOn; }
+                int pOk = (mcx >= 0.25f && mcx <= 0.75f && mcy >= 0.45f && mcy <= 0.90f);
+                float fillDbg = (boxArea > 1e-6f) ? (areaFrac / boxArea) : 0.0f;
+                int fOk = (fillDbg >= 0.25f && fillDbg <= 0.85f);
+                int aOk = (areaFrac >= 0.015f && areaFrac <= 0.25f);
+                if (pOk) { nS3++; if (sc >= bjSc - 1e-6f && rbOk) bjFail = 4; }
+                if (fOk) { nS4++; if (sc >= bjSc - 1e-6f) { bjFill = fillDbg; bjFail = seedOn ? 0 : 5; } } else if (sc >= bjSc - 1e-6f) bjFill = fillDbg;
+                if (sc >= bjSc - 1e-6f) bjSeed = seedOn;
+                // Personen-Diagnose: hoechster Score unter ratio/bottom-OK mit erster gescheiterter Init-Stufe
+                if (rbOk && sc > pSc) {
+                    pHave = 1; pSc = sc; pArea = areaFrac; pCx = mcx; pCy = mcy; pFill = fillDbg; pSeed = seedOn;
+                    pTx = nx; pTy = ny + 0.15f * nh; // Box 50% Breite, 65% Hoehe (von oben)
+                    pPd = -1.0f; pxFsProjMask(cand, GW, GH, pTx, pTy, &pPx, &pPy, &pPd);
+                    if (!aOk) pStage = 3; else if (!pOk) pStage = 4; else if (!fOk) pStage = 5; else pStage = 0;
+                }
                 float sTrack = 0.0f;
                 if (prevOk) {
                     int inter = 0, uni = 0;
@@ -9875,12 +9897,17 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 if (isCont) {
                     if (pri > bestPri) { bestPri = pri; best = i; bestSc = sc; bestArea = areaFrac; bestCx = mcx; bestCy = mcy; bestTrk = sTrack; bestSeed = seedOn; memcpy(gFsCandBest, cand, sizeof(cand)); }
                 } else if (!prevOk) {
-                    if (areaFrac > 0.25f || ratio < 1.5f || ratio > 3.5f || bottom < 0.65f || mcx < 0.25f || mcx > 0.75f || mcy < 0.45f || mcy > 0.90f) continue;
-                    float fill = areaFrac / boxArea;
-                    if (fill < 0.25f || fill > 0.85f || !seedOn) continue;
-                    if (pri > bestNewPri) { bestNewPri = pri; bestNew = i; bestNewSc = sc; bestNewArea = areaFrac; bestNewCx = mcx; bestNewCy = mcy; bestNewTrk = sTrack; bestNewSeed = seedOn; memcpy(candNew, cand, sizeof(candNew)); }
+                    // ChatGPT 6766n: Seed ist kein Init-Filter mehr; harte Filter unveraendert (area 0.015-0.25, ratio/bottom, pos, fill)
+                    if (!aOk || !pOk || !fOk) continue;
+                    if (pri > bestNewPri) {
+                        bestNewPri = pri; bestNew = i; bestNewSc = sc; bestNewArea = areaFrac; bestNewCx = mcx; bestNewCy = mcy; bestNewTrk = sTrack; bestNewSeed = seedOn;
+                        memcpy(candNew, cand, sizeof(candNew));
+                        { float btx = nx, bty = ny + 0.15f * nh;
+                          pxFsProjMask(cand, GW, GH, btx, bty, &bestNewPx, &bestNewPy, &bestNewPd); }
+                    }
                 }
             }
+            int acceptedNew = 0;
             if (best < 0 && !prevOk && bestNew >= 0) {
                 float dc = (gFsPendBest == bestNew) ? sqrtf((bestNewCx - gFsPendCx) * (bestNewCx - gFsPendCx) + (bestNewCy - gFsPendCy) * (bestNewCy - gFsPendCy)) : 1.0f;
                 if (gFsPendBest == bestNew && dc <= 0.05f && bestNewArea >= gFsPendArea * 0.8f && bestNewArea <= gFsPendArea * 1.25f) gFsPendCount++; else gFsPendCount = 1;
@@ -9888,12 +9915,12 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 if (gFsPendCount >= 3) {
                     best = bestNew; bestPri = bestNewPri; bestSc = bestNewSc; bestArea = bestNewArea; bestCx = bestNewCx; bestCy = bestNewCy; bestTrk = bestNewTrk; bestSeed = bestNewSeed;
                     memcpy(gFsCandBest, candNew, sizeof(gFsCandBest));
-                    gFsPendCount = 0; gFsPendBest = -1; gFsMissCount = 0;
+                    gFsPendCount = 0; gFsPendBest = -1; gFsMissCount = 0; acceptedNew = 1;
                 } else {
                     // Waehrend der Bestaetigung: Layer aus (keine alte Maske zeigen), Miss-Zaehler nicht mitzaehlen
                     atomic_store(&gFsMaskClear, 1);
                     gFsMissCount = 0;
-                    pxFsLog([NSString stringWithFormat:@"pending new=%d pc=%d area=%.3f c=(%.2f,%.2f)", bestNew, gFsPendCount, bestNewArea, bestNewCx, bestNewCy]);
+                    pxFsLog([NSString stringWithFormat:@"pending new=%d pc=%d area=%.3f c=(%.2f,%.2f) bs=(%.2f,%.2f) pd=%.1f", bestNew, gFsPendCount, bestNewArea, bestNewCx, bestNewCy, bestNewPx, bestNewPy, bestNewPd]);
                     return;
                 }
             }
@@ -9902,21 +9929,26 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 if (gFsMissCount >= 2) atomic_store(&gFsMaskClear, 1);
                 if (gFsMissCount >= 3) { atomic_store(&gFsPrevValid, 0); gFsPendCount = 0; gFsPendBest = -1; }
                 atomic_store(&gFsLastScoreM, 0);
-                pxFsLog([NSString stringWithFormat:@"no candidate miss=%d prev=%d new=%d pc=%d n=[s%d rb%d a%d p%d f%d seed%d] pr#%d sc=%.2f r=%.2f bot=%.2f ba=%.2f bj sc=%.2f fail=%d area=%.2f c=(%.2f,%.2f) r=%.2f bot=%.2f fill=%.2f seed=%d", gFsMissCount, prevOk, bestNew, gFsPendCount, nS0, nS1, nS2, nS3, nS4, nS5, nPersonBox, prSc, prRat, prBot, prBa, bjSc, bjFail, bjArea, bjCx, bjCy, bjRat, bjBot, bjFill, bjSeed]);
+                pxFsLog([NSString stringWithFormat:@"no candidate miss=%d prev=%d new=%d pc=%d n=[s%d rb%d a%d p%d f%d seed%d] pr#%d sc=%.2f r=%.2f bot=%.2f ba=%.2f | p sc=%.2f st=%d area=%.3f c=(%.2f,%.2f) fill=%.2f seed=%d tx=%.2f ty=%.2f px=(%.2f,%.2f) pd=%.1f | bj sc=%.2f fail=%d area=%.2f c=(%.2f,%.2f) r=%.2f bot=%.2f fill=%.2f seed=%d", gFsMissCount, prevOk, bestNew, gFsPendCount, nS0, nS1, nS2, nS3, nS4, nS5, nPersonBox, prSc, prRat, prBot, prBa, pHave ? pSc : 0.0f, pHave ? pStage : -1, pArea, pCx, pCy, pFill, pSeed, pTx, pTy, pPx, pPy, pPd, bjSc, bjFail, bjArea, bjCx, bjCy, bjRat, bjBot, bjFill, bjSeed]);
                 return;
             }
             gFsMissCount = 0;
             memcpy(gFsPrevMask, gFsCandBest, sizeof(gFsPrevMask));
             atomic_store(&gFsPrevValid, 1);
             gFsPrevArea = bestArea; gFsPrevCx = bestCx; gFsPrevCy = bestCy;
-            { int sx0 = (int)(bestCx * GW), sy0 = (int)(bestCy * GH); int found = 0;
-              for (int r2 = 0; r2 <= 6 && !found; ++r2) {
-                  for (int j2 = -r2; j2 <= r2 && !found; ++j2) for (int i2 = -r2; i2 <= r2 && !found; ++i2) {
-                      if (abs(j2) != r2 && abs(i2) != r2) continue;
-                      int xx = sx0 + i2, yy = sy0 + j2;
-                      if (xx >= 0 && xx < GW && yy >= 0 && yy < GH && gFsPrevMask[yy * GW + xx]) { gFsSeedX = ((float)xx + 0.5f) / (float)GW; gFsSeedY = ((float)yy + 0.5f) / (float)GH; found = 1; }
-                  }
-              } }
+            if (acceptedNew) {
+                // ChatGPT 6766n: Box-Seed (50% Breite, 65% Hoehe) auf naechsten Maskenpixel projiziert als Tracking-Anker
+                gFsSeedX = bestNewPx; gFsSeedY = bestNewPy;
+            } else {
+                int sx0 = (int)(bestCx * GW), sy0 = (int)(bestCy * GH); int found = 0;
+                for (int r2 = 0; r2 <= 6 && !found; ++r2) {
+                    for (int j2 = -r2; j2 <= r2 && !found; ++j2) for (int i2 = -r2; i2 <= r2 && !found; ++i2) {
+                        if (abs(j2) != r2 && abs(i2) != r2) continue;
+                        int xx = sx0 + i2, yy = sy0 + j2;
+                        if (xx >= 0 && xx < GW && yy >= 0 && yy < GH && gFsPrevMask[yy * GW + xx]) { gFsSeedX = ((float)xx + 0.5f) / (float)GW; gFsSeedY = ((float)yy + 0.5f) / (float)GH; found = 1; }
+                    }
+                }
+            }
             float coef[32];
             for (int c = 0; c < C; ++c) coef[c] = pxFsRead(pco, dco, (size_t)c * N + (size_t)best);
 
