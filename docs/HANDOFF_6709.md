@@ -117,13 +117,17 @@ Screenshots 6709/6710: `shot_6709.png` (Strasse), `shot_6710.png` (Graffiti-Wand
   daher ueber `A/B detailEn bzw. texDetailEdgeScale` oder Gesamt-gpuAvg messen.
 
 ## 4) Offene Punkte (Prioritaet)
-1. **Full-Build fuer StreamInput.swift** (Linkszieh-Fix liegt nur im Repo, auf dem Geraet laeuft noch die
-   alte 6758-Basis mit dem alten Restabgleich!). Am 31.12. ~23:40 Branch nach Pylux und PlayNation gepusht
-   (HEAD 55b68ae4), `E:\pxplay\sr001\auto_build6711.py 6711` im Hintergrund: dispatcht playnation.yml
-   (Build-Nr. 6711), rotiert Runner-Labels, wartet per wait_build.py → `E:\pxplay\sr001\b6711\`.
-   Danach: zsign (Befehl in o3d_deploy.py) → install/launch/tap → **soft-Profil + o3d.mesh=0 + detailEn=1
-   erneut pushen und per echo/pxfs verifizieren** (der Deploy-Preset `oc.push` wuerde sonst Keys ueberschreiben;
-   besser ohne oc.push deployen). Test Linkszieh: Stick links halten/lenken, `px.sentAxes`, `stick.json`.
+1. **Full-Build 6711 ist deployed** (31.12. 23:38): GitHub-Run 53048983232 (sha 55b68ae4) → success; IPA
+   `E:\pxplay\sr001\b6711\PlayNation-6711-signed.ipa` (zsign), `install_streaming`, Version **6711** auf dem
+   Geraet, Stream laeuft. Params per echo-verifiziertem Push gesetzt (soft-Profil, `o3d.mesh=0`, `detailEn=1`,
+   `freeze=0`, `perfPassSplit=0`). pxtime direkt danach: **gpuAvg 12.8–13.1 ms, gpuMax ~15 ms, fps 33–36**
+   (Stream liefert hier ~34–36 fps), `o3d_lib_error.txt` leer. `stick.json`: Zentrum c ≈ (±1e-4, ry −0.005),
+   `ready=true`. Shots: `shot_6711b.png` (Hot 6711b), `shot_6711_full.png` (Full Build).
+   Der Full Build enthaelt den Linkszieh-Fix (Swift `3f8a411e`) + alle VideoDecoder-Aenderungen bis 55b68ae4;
+   der kleine NaN-Guard `8bcd470a` (px_o3d_bg Fill-Sampling nur bei fillOn) ist gepusht, aber nicht im
+   6711-IPA (naechster Full Build hat ihn; auf dem Geraet unkritisch, da getestet).
+   → **Nutzer-Test**: links lenken/halten, dann `stick.json`/`px.sentAxes` pruefen (Ruhe → left_x 0, Zentrum
+   bleibt stabil; restCount-Fenster 1.2 s in echter Neutralzone ±0.06).
 2. **Thermik/fps**: mit `px.o3d.mesh=0` (6710) im gedrosselten Zustand bei 30 fps erledigt (s. §1b).
    Optional weitere Einsparungen (Reserve, falls noetig):
    - BG-Warp um Near-Mask-Kante ergaenzen (falls an bewegten Silhouetten mit mesh=0 Smear auffaellt;
