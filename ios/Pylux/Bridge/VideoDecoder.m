@@ -1973,7 +1973,9 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    rgb += clamp(p0.w, 0.0, 1.0) * clamp(gt.g, 0.0, 1.0) * (0.35 + 0.65 * clamp(Y0, 0.0, 1.2));\n"
         @"    rgb *= (1.0 - clamp(p0.z, 0.0, 1.0) * clamp(gt.b, 0.0, 1.0));\n"
         @"    // IQ-085: Edge-Anchored Layered Shadow (Contact + gerichteter Cast-Schatten, ChatGPT-Spez)\n"
-        @"    float4 es = shadowT.sample(lin, uv, level(0.0));\n"
+        @"    // IQ-091 6766r: Schatten-Textur nur sampeln, wenn Kontakt-/Cast-Schatten aktiv ist (sonst uninitialisierte Texel -> NaN-Gefahr)\n"
+        @"    float4 es = float4(0.0);\n"
+        @"    if (p2.x > 0.0001 || p2.y > 0.0001) es = shadowT.sample(lin, uv, level(0.0));\n"
         @"    float aC = clamp(p2.x, 0.0, 0.9) * clamp(es.r, 0.0, 1.0);\n"
         @"    float aS = clamp(p2.y, 0.0, 0.9) * clamp(es.g, 0.0, 1.0);\n"
         @"    rgb *= (1.0 - aC) * (1.0 - aS);\n"
@@ -13473,7 +13475,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setBuffer:_layerStatsBuf offset:0 atIndex:0]; [enc setBuffer:_o3dDnBuf offset:0 atIndex:1];
                             [enc setTexture:_o3dDbgTex atIndex:2]; [enc setBytes:o3pp length:sizeof(o3pp) atIndex:2];
                             [self dispatch:enc pipe:_o3dPrepPipe w:960 h:540]; [enc endEncoding];
-                            if (o3dStaticOn) { // IQ-091 6760: stabile Pop-Maske (Hysterese-EMA, Totzone) statt pixelweisem dn
+                            BOOL o3dNeedPopMaps = o3dStaticOn && (o3dFast || o3dFgBoost > 0.0005f);
+                            if (o3dNeedPopMaps) { // IQ-091 6760: stabile Pop-Maske (Hysterese-EMA, Totzone) statt pixelweisem dn
                                 id<MTLTexture> o3ppPrev = _o3dPopFlip ? _o3dPopB : _o3dPopA;
                                 id<MTLTexture> o3ppDst = _o3dPopFlip ? _o3dPopA : _o3dPopB;
                                 float o3pp0[4] = { o3dPopLo, o3dPopHi, o3dPopAtk, o3dPopRel };
@@ -13549,6 +13552,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [enc setBytes:o3g0 length:sizeof(o3g0) atIndex:0]; [enc setBytes:o3g1 length:sizeof(o3g1) atIndex:1];
                                 [self dispatch:enc pipe:_o3dGainPipe w:960 h:540]; [enc endEncoding];
                                 _o3dGainFlip = !_o3dGainFlip; _o3dGainCur = o3gDst; _o3dGainPrimed = YES;
+                                if (o3dContactAmt > 0.0005f || o3dCastAmt > 0.0005f) {
                                 float o3e0[4] = { o3dDirX, o3dDirY, o3dEdgeLo, o3dEdgeHi };
                                 enc = [cb computeCommandEncoder];
                                 [enc setTexture:_o3dDbgTex atIndex:0]; [enc setTexture:_o3dUp[0] atIndex:1]; [enc setBytes:o3e0 length:sizeof(o3e0) atIndex:0];
@@ -13568,12 +13572,14 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [enc setBytes:o3esh0 length:sizeof(o3esh0) atIndex:0];
                                 [self dispatch:enc pipe:_o3dEshBlurPipe w:960 h:540]; [enc endEncoding];
                                 _o3dShEFlip = !_o3dShEFlip; _o3dShadowCur = o3shDst; _o3dShEPrimed = YES;
+                                }
                                 enc = [cb computeCommandEncoder];
                                 [enc setTexture:_o3dDbgTex atIndex:0]; [enc setTexture:_o3dMinA atIndex:1];
                                 [self dispatch:enc pipe:_o3dAoPipe w:960 h:540]; [enc endEncoding];
+                                if (o3dBloom > 0.001f) {
                                 float o3bl0[4] = { o3dBloomThr, 0.0f, 0.0f, 0.0f };
                                 enc = [cb computeCommandEncoder];
-                                [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_o3dBloomA atIndex:1]; [enc setBytes:o3bl0 length:sizeof(o3bl0) atIndex:0];
+                                [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_o3dBloomA atIndex:1]; [enc setBytes:o3bl0 length=sizeof(o3bl0) atIndex:0];
                                 [self dispatch:enc pipe:_o3dBloomPrePipe w:480 h:270]; [enc endEncoding];
                                 float o3blH[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
                                 enc = [cb computeCommandEncoder];
@@ -13583,6 +13589,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 enc = [cb computeCommandEncoder];
                                 [enc setTexture:_o3dBloomB atIndex:0]; [enc setTexture:_o3dBloomA atIndex:1]; [enc setBytes:o3blV length:sizeof(o3blV) atIndex:0];
                                 [self dispatch:enc pipe:_o3dBloomBlurPipe w:480 h:270]; [enc endEncoding];
+                                }
                                 enc = [cb computeCommandEncoder];
                                 [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_o3dAtmA atIndex:1];
                                 [self dispatch:enc pipe:_o3dLumBlurPipe w:480 h:270]; [enc endEncoding];

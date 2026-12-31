@@ -3755,7 +3755,9 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     rgb += clamp(p0.w, 0.0, 1.0) * clamp(gt.g, 0.0, 1.0) * (0.35 + 0.65 * clamp(Y0, 0.0, 1.2));
     rgb *= (1.0 - clamp(p0.z, 0.0, 1.0) * clamp(gt.b, 0.0, 1.0));
     // IQ-085: Edge-Anchored Layered Shadow (Contact + gerichteter Cast-Schatten, ChatGPT-Spez)
-    float4 es = shadowT.sample(lin, uv, level(0.0));
+    // IQ-091 6766r: Schatten-Textur nur sampeln, wenn Kontakt-/Cast-Schatten aktiv ist (sonst uninitialisierte Texel -> NaN-Gefahr)
+    float4 es = float4(0.0);
+    if (p2.x > 0.0001 || p2.y > 0.0001) es = shadowT.sample(lin, uv, level(0.0));
     float aC = clamp(p2.x, 0.0, 0.9) * clamp(es.r, 0.0, 1.0);
     float aS = clamp(p2.y, 0.0, 0.9) * clamp(es.g, 0.0, 1.0);
     rgb *= (1.0 - aC) * (1.0 - aS);
