@@ -3494,20 +3494,25 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
     q = c + (q - c) / zoom;
     q = mix(q, pPx, 1.0 - wprot);
     float2 uq = clamp(q / W, float2(0.0), float2(1.0));
-    float4 ds = dbg.sample(lin, uq);
-    float mq = (fillOn > 0.5 && wprot > 0.5) ? ((p2.z > 0.5) ? clamp(segT.sample(lin, uq, level(0.0)).r, 0.0, 1.0) : clamp(ds.g, 0.0, 1.0)) : 0.0;
     float3 cs;
     if (p2.x > 0.5) cs = pxO3dCubicRGB(srcOrig, lin, uq, W);
     else cs = srcOrig.sample(lin, uq, level(0.0)).rgb;
-    float4 fl = fill0.sample(lin, uq, level(0.0));
-    float3 cf = fl.rgb / max(fl.a, 0.05);
-    if (p2.y > 0.5) {
-        // IQ-091 6766z: scharfer JFA-Nearest-Valid-Fill wo nah (Konfidenz in nv.a), Pyramide nur als Fallback
-        float4 nv = nvT.sample(lin, uq, level(0.0));
-        float nvc = clamp(nv.a, 0.0, 1.0);
-        cf = mix(cf, nv.rgb, nvc);
+    float3 col = cs;
+    // 6711: Fill nur wenn aktiv (fillOn = p1.w). Sonst wuerden fill0/nvT (nicht mehr aktualisiert) gesampelt
+    // und `mix(cs, cf, 0)` koennte bei NaN in uninitialisierten Texturen das Bild vergiften.
+    if (fillOn > 0.5 && wprot > 0.5) {
+        float4 ds = dbg.sample(lin, uq);
+        float mq = (p2.z > 0.5) ? clamp(segT.sample(lin, uq, level(0.0)).r, 0.0, 1.0) : clamp(ds.g, 0.0, 1.0);
+        float4 fl = fill0.sample(lin, uq, level(0.0));
+        float3 cf = fl.rgb / max(fl.a, 0.05);
+        if (p2.y > 0.5) {
+            // IQ-091 6766z: scharfer JFA-Nearest-Valid-Fill wo nah (Konfidenz in nv.a), Pyramide nur als Fallback
+            float4 nv = nvT.sample(lin, uq, level(0.0));
+            float nvc = clamp(nv.a, 0.0, 1.0);
+            cf = mix(cf, nv.rgb, nvc);
+        }
+        col = mix(cs, cf, mq);
     }
-    float3 col = mix(cs, cf, mq);
     dst.write(float4(col, 1.0), gid);
 }
 
