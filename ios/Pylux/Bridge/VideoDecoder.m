@@ -2506,11 +2506,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    yl += dot(src.sample(lin, uv + float2(-1.8, 0.0) * tx, level(0.0)).rgb, W3);\n"
         @"    yl += dot(src.sample(lin, uv + float2(0.0,  1.8) * tx, level(0.0)).rgb, W3);\n"
         @"    yl += dot(src.sample(lin, uv + float2(0.0, -1.8) * tx, level(0.0)).rgb, W3);\n"
-        @"    yl += dot(src.sample(lin, uv + float2( 1.27,  1.27) * tx, level(0.0)).rgb, W3);\n"
-        @"    yl += dot(src.sample(lin, uv + float2(-1.27,  1.27) * tx, level(0.0)).rgb, W3);\n"
-        @"    yl += dot(src.sample(lin, uv + float2( 1.27, -1.27) * tx, level(0.0)).rgb, W3);\n"
-        @"    yl += dot(src.sample(lin, uv + float2(-1.27, -1.27) * tx, level(0.0)).rgb, W3);\n"
-        @"    yl *= 0.125;\n"
+        @"    yl *= 0.25; // 6705: 4 Achsentaps statt 8 (9 statt 13 Samples/Pixel, Kosten ~-30%)\n"
         @"    float D = ys - yl;\n"
         @"    float aD = fabs(D);\n"
         @"    float w = smoothstep(0.0015, 0.018, aD);\n"
@@ -16692,13 +16688,35 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 }
             }
         }
-                    // IQ-091 6701: Diagnose Upscaler-Pfad/Format - nur bei Aenderung schreiben (kein File-IO pro Frame, sonst Ruckler)
-        { static NSString *lastDiagStr6701 = nil;
-          NSString *ds6701 = [NSString stringWithFormat:@"up=%d tenBit=%d lin=%d fmt=%d sw=%d sh=%d out=%dx%d eager=%d easuPipe=%d\n", g_upscalePath6701, tenBit ? 1 : 0, g_linActive6455, (int)_intermediateFormat, sw, sh, outW, outH, [[NSUserDefaults standardUserDefaults] boolForKey:@"px.easu"] ? 1 : 0, _easuPipe != nil ? 1 : 0];
-          if (![ds6701 isEqualToString:lastDiagStr6701]) {
-            lastDiagStr6701 = ds6701;
-            [ds6701 writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/pxdiag.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                    // IQ-091 6701/6704: Diagnose Upscaler-Pfad + Frame-/GPU-Zeiten (2s-Fenster, Datei-Write async im Hintergrund)
+        { static NSString *lastDiagStr6701 = nil; static CFAbsoluteTime lastStat6704 = 0, lastCall6704 = 0, winStart6704 = 0;
+          static int nCall6704 = 0, late6704 = 0; static double maxGap6704 = 0, sumGap6704 = 0;
+          CFAbsoluteTime nowD6704 = CFAbsoluteTimeGetCurrent();
+          if (lastCall6704 > 0) { double gap = (nowD6704 - lastCall6704) * 1000.0; if (gap > 0 && gap < 500) { nCall6704++; sumGap6704 += gap; if (gap > maxGap6704) maxGap6704 = gap; if (gap > 22.0) late6704++; } }
+          lastCall6704 = nowD6704;
+          if (winStart6704 <= 0) winStart6704 = nowD6704;
+          double winD6704 = nowD6704 - winStart6704;
+          if (winD6704 > 2.0) {
+            double fps6704 = nCall6704 / winD6704, gapAvg6704 = nCall6704 ? sumGap6704 / nCall6704 : 0, gapMax6704 = maxGap6704;
+            int lateN6704 = late6704, nF6704 = nCall6704;
+            nCall6704 = 0; late6704 = 0; maxGap6704 = 0; sumGap6704 = 0; winStart6704 = nowD6704;
+            int nS = g_rendRingN6478; double sumS = 0, maxS = 0; int over33 = 0, over25 = 0;
+            for (int iS = 0; iS < nS && iS < 240; iS++) { double vS = g_rendRing6478[iS]; sumS += vS; if (vS > maxS) maxS = vS; if (vS > 33.3) over33++; if (vS > 25.0) over25++; }
+            double avgS = nS ? sumS / nS : 0;
+            NSString *st6704 = [NSString stringWithFormat:@"frames=%d fps=%.1f gapAvg=%.1fms gapMax=%.1fms late>22ms=%d gpuAvg=%.2f gpuMax=%.2f gpu>25ms=%d/%d >33ms=%d cpu=%.2f last=%.2f ov33=%llu ov40=%llu ov50=%llu sp1=%llu sp2=%llu\n", nF6704, fps6704, gapAvg6704, gapMax6704, lateN6704, avgS, maxS, over25, nS, over33, g_rendCpuMs, g_pSecRenderMs, (unsigned long long)g_rendOver33W6478, (unsigned long long)g_rendOver40W6478, (unsigned long long)g_rendOver50W6478, (unsigned long long)g_spike1_6441, (unsigned long long)g_spike2_6441];
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+              [st6704 writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/pxtime.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            });
+            lastStat6704 = nowD6704;
+          }
+          if (lastDiagStr6701 == nil || (nowD6704 - lastStat6704) < 0.001) {
+            NSString *ds6701 = [NSString stringWithFormat:@"up=%d tenBit=%d lin=%d fmt=%d sw=%d sh=%d out=%dx%d eager=%d easuPipe=%d\n", g_upscalePath6701, tenBit ? 1 : 0, g_linActive6455, (int)_intermediateFormat, sw, sh, outW, outH, [[NSUserDefaults standardUserDefaults] boolForKey:@"px.easu"] ? 1 : 0, _easuPipe != nil ? 1 : 0];
+            if (![ds6701 isEqualToString:lastDiagStr6701]) {
+              lastDiagStr6701 = ds6701;
+              [ds6701 writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/pxdiag.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            }
           } }
+        id<MTLTexture> detOut6705 = _texRcas; // 6705: Detail-Ausgabe direkt weiterreichen (kein Vollbild-Blit zurueck)
         // IQ-091 6784 (ChatGPT Build 2): Detail-Rekonstruktion nach dem Upscaler (vor Post/RCAS)
                     {
                         NSUserDefaults *udD = [NSUserDefaults standardUserDefaults];
@@ -16718,9 +16736,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [denc setTexture:_texRcas atIndex:0]; [denc setTexture:_o3dDetScratch atIndex:1];
                                 [denc setBytes:dp0 length:sizeof(dp0) atIndex:0];
                                 [self dispatch:denc pipe:_o3dDetailPipe w:outW h:outH]; [denc endEncoding];
-                                id<MTLBlitCommandEncoder> dbl = [cb blitCommandEncoder];
-                                [dbl copyFromTexture:_o3dDetScratch sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake((NSUInteger)outW, (NSUInteger)outH, 1) toTexture:_texRcas destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
-                                [dbl endEncoding];
+                                detOut6705 = _o3dDetScratch; // 6705: kein Blit; RCAS/Gate lesen direkt die Detail-Ausgabe
                             }
                         }
                     }
@@ -16795,7 +16811,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                           useAmt = spatAmt;
                       }
                       // 6518 TIE: schlafende Denoiser (Default aus) vor Detail/RCAS; Basis = Spatial-Output
-                      id<MTLTexture> stage2Base6518 = _texRcas;
+                      id<MTLTexture> stage2Base6518 = detOut6705; // 6705
                       int spFuse6518 = 0; float spFuseL6518 = 0.0f, spFuseC6518 = 0.0f, spFuseSigS6518 = 1.0f, spFuseSigR6518 = 0.012f; // 6521 fusionierter Spatial-Filter
                       { NSUserDefaults *udD18 = [NSUserDefaults standardUserDefaults];
                         BOOL linPath18 = tenBit && _useLinYuv && _p010LinPipe && _texRcas && (_texRcas.pixelFormat == MTLPixelFormatRGBA16Float);
@@ -16976,7 +16992,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                           if (!hpMap6526 && fallbackReady6526) {
                               if (!_texFallbackHP6526 || _texFallbackHP6526.width != (NSUInteger)outW || _texFallbackHP6526.height != (NSUInteger)outH) { _texFallbackHP6526 = PXMakeHP6526(_device, (NSUInteger)outW, (NSUInteger)outH); }
                               if (_texFallbackHP6526) {
-                                  enc = PXNewCE6534(cb, pcSB2_6534, 24, 25, PCP6534_DETAILMAP, &pcMask6534); [enc setTexture:_texRcas atIndex:0]; [enc setTexture:_texFallbackHP6526 atIndex:1]; [self dispatch:enc pipe:_detailMapPipe6526 w:outW h:outH]; [enc endEncoding]; // A33: eigener pcTiming-Slot DetailMap // 6526 HP-Map Fallback aus _texRcas (Spatial-Output vor Bilateral)
+                                  enc = PXNewCE6534(cb, pcSB2_6534, 24, 25, PCP6534_DETAILMAP, &pcMask6534); [enc setTexture:detOut6705 atIndex:0]; [enc setTexture:_texFallbackHP6526 atIndex:1]; // 6705 [self dispatch:enc pipe:_detailMapPipe6526 w:outW h:outH]; [enc endEncoding]; // A33: eigener pcTiming-Slot DetailMap // 6526 HP-Map Fallback aus _texRcas (Spatial-Output vor Bilateral)
                                   hpMap6526 = _texFallbackHP6526; hpBuilt6526 = YES; g_texHPBuilds6526++; g_texHPFallback6526++; g_texHPMode6526 = 3;
                               }
                           }
