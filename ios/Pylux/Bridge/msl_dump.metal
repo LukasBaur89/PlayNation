@@ -4071,8 +4071,10 @@ kernel void px_o3d_gtao(texture2d<float, access::read> dbg [[texture(0)]],
             int qy = min(max(iy + oy, 0), 539);
             float dS = clamp(dbg.read(uint2(uint(qx), uint(qy))).b, 0.0, 1.0);
             float dPred = c + sx * float(ox) + sy * float(oy);
-            float d = dS - dPred - 0.010;
-            occ += rw * clamp(d * 6.0, 0.0, 1.0);
+            // IQ-091 6780: dn ist auf 0..1 normiert -> typische Tiefenunterschiede pro Texel sind 0.001-0.01.
+            // Alte Schwelle 0.010 / Faktor 6 verschluckte alles (AO blieb ~0 -> unsichtbar). Jetzt Bias 0.002, Faktor 80.
+            float d = dS - dPred - 0.002;
+            occ += rw * clamp(d * 80.0, 0.0, 1.0);
             wsum += rw;
         }
     }

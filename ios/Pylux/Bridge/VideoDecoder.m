@@ -2290,8 +2290,10 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"            int qy = min(max(iy + oy, 0), 539);\n"
         @"            float dS = clamp(dbg.read(uint2(uint(qx), uint(qy))).b, 0.0, 1.0);\n"
         @"            float dPred = c + sx * float(ox) + sy * float(oy);\n"
-        @"            float d = dS - dPred - 0.010;\n"
-        @"            occ += rw * clamp(d * 6.0, 0.0, 1.0);\n"
+        @"            // IQ-091 6780: dn ist auf 0..1 normiert -> typische Tiefenunterschiede pro Texel sind 0.001-0.01.\n"
+        @"            // Alte Schwelle 0.010 / Faktor 6 verschluckte alles (AO blieb ~0 -> unsichtbar). Jetzt Bias 0.002, Faktor 80.\n"
+        @"            float d = dS - dPred - 0.002;\n"
+        @"            occ += rw * clamp(d * 80.0, 0.0, 1.0);\n"
         @"            wsum += rw;\n"
         @"        }\n"
         @"    }\n"
@@ -14440,7 +14442,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 }
                                 enc = [cb computeCommandEncoder];
                                 [enc setTexture:_o3dDbgTex atIndex:0]; [enc setTexture:_o3dMinA atIndex:1];
-                                float o3aoP[4] = { o3dAoGain, 0.04f, 0.12f, 1.0f };
+                                float o3aoP[4] = { o3dAoGain, 0.015f, 0.06f, 1.0f };
                                 [enc setBytes:o3aoP length:sizeof(o3aoP) atIndex:0];
                                 id<MTLComputePipelineState> o3aoPipeSel = (o3dAoNew && _o3dGtaoPipe) ? _o3dGtaoPipe : _o3dAoPipe;
                                 [self dispatch:enc pipe:o3aoPipeSel w:960 h:540]; [enc endEncoding];
