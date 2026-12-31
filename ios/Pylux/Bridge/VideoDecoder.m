@@ -1681,7 +1681,15 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float4 db = dbg.sample(lin, uv);\n"
         @"    // IQ-091 6767c (ChatGPT Soft-Depth-Pop): zusaetzlicher Versatz fuer nahe Tiefenregionen (p3 = popXY, dStart, dFull)\n"
         @"    float pt3 = clamp((clamp(db.b, 0.0, 1.0) - p3.z) / max(p3.w - p3.z, 0.01), 0.0, 1.0);\n"
-        @"    float2 popOff3 = p3.xy * (pt3 * pt3 * (3.0 - 2.0 * pt3));\n"
+        @"    float popS3 = pt3 * pt3 * (3.0 - 2.0 * pt3);\n"
+        @"    float2 popOff3 = p3.xy * popS3;\n"
+        @"    // 6712 Immersion: radialer Tiefen-Pop (\"Dolly\"). Nahe Tiefenschichten (dn > popD0..popD1) werden um\n"
+        @"    // radK (p2.w, 0..0.08) um einen Punkt leicht unter der Bildmitte nach aussen skaliert: man steht einen\n"
+        @"    // Schritt weiter IN der Szene, hohe/nahe Strukturen (Gebaeude oben, Baeume, Strassenkanten) wirken\n"
+        @"    // praesenter. Nur aktiv, wenn kein FG-Mesh/FastSAM darueber liegt (sonst muesste das Mesh mitziehen).\n"
+        @"    float radK = clamp(p2.w, 0.0, 0.10);\n"
+        @"    float2 ctrR = float2(0.5, 0.58) * W;\n"
+        @"    float2 radOff = (pPx - ctrR) * (radK * popS3);\n"
         @"    // IQ-091 6766t (ChatGPT): Parallax-Tiefenkurve d' = d^gamma (p0.w), mehr Staffelung im Mittelgrund ohne mehr Maximalversatz\n"
         @"    float pg = clamp(p0.w, 0.2, 2.0);\n"
         @"    // IQ-091 6774 (ChatGPT): Rand-Feather - Verschiebung an den Bildraendern auf 0 ausblenden (keine Randstreifen)\n"
@@ -1705,10 +1713,10 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float wprot = (1.0 - prot) * wEdge;\n"
         @"    float r0 = pow(clamp(db.r, 0.0, 1.0), pg);\n"
         @"    float z0 = mix(zFar, zNear, r0);\n"
-        @"    float2 q = pPx + (E * (z0 / max(D - z0, 1.0)) + popOff3) * wprot;\n"
+        @"    float2 q = pPx + (E * (z0 / max(D - z0, 1.0)) + popOff3 - radOff) * wprot;\n"
         @"    float r1 = pow(clamp(dbg.sample(lin, clamp(q / W, float2(0.0), float2(1.0))).r, 0.0, 1.0), pg);\n"
         @"    float z1 = mix(zFar, zNear, r1);\n"
-        @"    q = pPx + (E * (z1 / max(D - z1, 1.0)) + popOff3) * wprot;\n"
+        @"    q = pPx + (E * (z1 / max(D - z1, 1.0)) + popOff3 - radOff) * wprot;\n"
         @"    float2 c = W * 0.5;\n"
         @"    q = c + (q - c) / zoom;\n"
         @"    q = mix(q, pPx, 1.0 - wprot);\n"
@@ -6934,6 +6942,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.0f; if (f < -12.0f) f = -12.0f; if (f > 12.0f) f = 12.0f; [ud2 setFloat:f forKey:@"px.o3d.popX"];
         } else if ([k isEqualToString:@"o3d.popY"] || [k isEqualToString:@"px.o3d.popY"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.0f; if (f < -12.0f) f = -12.0f; if (f > 12.0f) f = 12.0f; [ud2 setFloat:f forKey:@"px.o3d.popY"];
+        } else if ([k isEqualToString:@"o3d.radial"] || [k isEqualToString:@"px.o3d.radial"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0f; if (f > 0.08f) f = 0.08f; [ud2 setFloat:f forKey:@"px.o3d.radial"]; // 6712 Immersion: radialer Tiefen-Pop (Dolly), 0 = aus, ~0.02-0.03 sanft
         } else if ([k isEqualToString:@"o3d.popD0"] || [k isEqualToString:@"px.o3d.popD0"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.45f; if (f < 0.0f) f = 0.0f; if (f > 0.9f) f = 0.9f; [ud2 setFloat:f forKey:@"px.o3d.popD0"];
         } else if ([k isEqualToString:@"o3d.popD1"] || [k isEqualToString:@"px.o3d.popD1"]) {
@@ -14383,6 +14393,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dAoGate = 1.0f; // 6707: AO-Bewegungs-Gate aus (GTAO bleibt ueber die nachbarschafts-geclampte Tiefen-EMA auch in Bewegung aktiv)
                         float o3dAoGain = [dpUD objectForKey:@"px.o3d.aoGain"] ? [dpUD floatForKey:@"px.o3d.aoGain"] : 1.5f;
                         if (!isfinite(o3dAoGain) || o3dAoGain < 0.0f) o3dAoGain = 1.5f; if (o3dAoGain > 4.0f) o3dAoGain = 4.0f;
+                        float o3dRadial6712 = [dpUD objectForKey:@"px.o3d.radial"] ? [dpUD floatForKey:@"px.o3d.radial"] : 0.0f; // 6712 Immersion: radialer Tiefen-Pop (0 = aus)
+                        if (!isfinite(o3dRadial6712) || o3dRadial6712 < 0.0f) o3dRadial6712 = 0.0f; if (o3dRadial6712 > 0.08f) o3dRadial6712 = 0.08f;
                         float o3dPopS = [dpUD objectForKey:@"px.o3d.popScale"] ? [dpUD floatForKey:@"px.o3d.popScale"] : 0.0f;
                         if (!isfinite(o3dPopS) || o3dPopS < 0.0f) o3dPopS = 0.0f; if (o3dPopS > 0.12f) o3dPopS = 0.12f;
                         float o3dFgShift = [dpUD objectForKey:@"px.o3d.fgShift"] ? [dpUD floatForKey:@"px.o3d.fgShift"] : 0.5f;
@@ -14892,7 +14904,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [enc setTexture:(_o3dSegTex ? _o3dSegTex : _o3dDbgTex) atIndex:6];
                         [enc setBytes:o3dBg0 length:sizeof(o3dBg0) atIndex:0]; [enc setBytes:o3dBg1 length:sizeof(o3dBg1) atIndex:1];
                         [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:3];
-                        float o3dBg2[4] = { o3dCubic ? 1.0f : 0.0f, 1.0f, o3dMaskFg ? 1.0f : 0.0f, 0.0f };
+                        float o3dBg2[4] = { o3dCubic ? 1.0f : 0.0f, 1.0f, o3dMaskFg ? 1.0f : 0.0f, (!o3dMaskFg && !o3dMeshOn) ? o3dRadial6712 : 0.0f }; // 6712: radialer Tiefen-Pop nur im Ein-Schicht-Warp (mesh=0, ohne Maske)
                         [enc setBytes:o3dBg2 length:sizeof(o3dBg2) atIndex:4];
                         float o3dBg3[4] = { o3dPopX, o3dPopY, o3dPopD0, o3dPopD1 };
                         [enc setBytes:o3dBg3 length:sizeof(o3dBg3) atIndex:5];

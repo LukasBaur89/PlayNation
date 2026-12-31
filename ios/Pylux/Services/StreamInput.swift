@@ -162,6 +162,15 @@ class StreamInput {
     private var inRingIdx = 0
     private var inRingCount = 0
 
+    // 6712 Stick-Ring-Diagnose (Linkszieh-Bug): letzte 480 Polls (~4 s bei 120 Hz) mit Rohwerten und
+    // tatsaechlich gesendeten Achsen, alle 0.5 s asynchron nach Documents/stick_ring.txt.
+    // Damit ist eindeutig trennbar, ob eine Linksauslenkung schon roh vom GameController kommt
+    // (Hardware/Bluetooth/GameController) oder erst im App-Pfad (Filter/Zentrum/Merge) entsteht.
+    private var diagRing = [String](repeating: "", count: 480)
+    private var diagRingSeq = 0
+    private var diagLastDump: CFAbsoluteTime = 0
+    private let diagQueue = DispatchQueue(label: "px.stickring")
+
 
     // 6202: written from a background queue so the probe itself cannot stall
     // the run loop it is measuring.
@@ -680,6 +689,34 @@ class StreamInput {
         chiaki_controller_state_or(&controllerState, &merged, &physicalTouchpadState)
         lastSentFlag = false; lastPollToSendMs = -1; lastSendCbMs = 0 // 6500
         notifyIfChanged()
+        // 6712: Ring-Diagnose Roh -> Gesendet (nur RAM + 2 kleine Writes/s, kein Einfluss auf den Input)
+        do {
+            let nowD = CFAbsoluteTimeGetCurrent()
+            let row = String(format: "%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f",
+                             lastRawL.x, lastRawL.y, lastRawR.x, lastRawR.y,
+                             Double(controllerState.left_x) / 32767.0, Double(controllerState.left_y) / 32767.0,
+                             Double(controllerState.right_x) / 32767.0, Double(controllerState.right_y) / 32767.0)
+            diagRing[diagRingSeq % 480] = row
+            diagRingSeq += 1
+            if nowD - diagLastDump >= 0.5 {
+                diagLastDump = nowD
+                let n = min(diagRingSeq, 480)
+                var lines = [String]()
+                lines.reserveCapacity(n + 1)
+                lines.append(String(format: "t=%.3f seq=%d n=%d c=%.4f,%.4f,%.4f,%.4f ready=%d ctrl=%d",
+                                    nowD, diagRingSeq, n,
+                                    stickCentre.lx, stickCentre.ly, stickCentre.rx, stickCentre.ry,
+                                    stickCentreReady ? 1 : 0, currentController != nil ? 1 : 0))
+                let startD = diagRingSeq - n
+                for iD in 0..<n { lines.append(diagRing[(startD + iD) % 480]) }
+                let payload = lines.joined(separator: "\n")
+                diagQueue.async {
+                    if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                        try? payload.write(to: docs.appendingPathComponent("stick_ring.txt"), atomically: true, encoding: .utf8)
+                    }
+                }
+            }
+        }
         // 6179: what we actually SEND, not just what the stick reports. If the
         // camera still moves while these are zero, the drift is not our input
         // path at all (game side, gyro or touchpad).

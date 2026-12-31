@@ -3462,7 +3462,15 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
     float4 db = dbg.sample(lin, uv);
     // IQ-091 6767c (ChatGPT Soft-Depth-Pop): zusaetzlicher Versatz fuer nahe Tiefenregionen (p3 = popXY, dStart, dFull)
     float pt3 = clamp((clamp(db.b, 0.0, 1.0) - p3.z) / max(p3.w - p3.z, 0.01), 0.0, 1.0);
-    float2 popOff3 = p3.xy * (pt3 * pt3 * (3.0 - 2.0 * pt3));
+    float popS3 = pt3 * pt3 * (3.0 - 2.0 * pt3);
+    float2 popOff3 = p3.xy * popS3;
+    // 6712 Immersion: radialer Tiefen-Pop ("Dolly"). Nahe Tiefenschichten (dn > popD0..popD1) werden um
+    // radK (p2.w, 0..0.08) um einen Punkt leicht unter der Bildmitte nach aussen skaliert: man steht einen
+    // Schritt weiter IN der Szene, hohe/nahe Strukturen (Gebaeude oben, Baeume, Strassenkanten) wirken
+    // praesenter. Nur aktiv, wenn kein FG-Mesh/FastSAM darueber liegt (sonst muesste das Mesh mitziehen).
+    float radK = clamp(p2.w, 0.0, 0.10);
+    float2 ctrR = float2(0.5, 0.58) * W;
+    float2 radOff = (pPx - ctrR) * (radK * popS3);
     // IQ-091 6766t (ChatGPT): Parallax-Tiefenkurve d' = d^gamma (p0.w), mehr Staffelung im Mittelgrund ohne mehr Maximalversatz
     float pg = clamp(p0.w, 0.2, 2.0);
     // IQ-091 6774 (ChatGPT): Rand-Feather - Verschiebung an den Bildraendern auf 0 ausblenden (keine Randstreifen)
@@ -3486,10 +3494,10 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
     float wprot = (1.0 - prot) * wEdge;
     float r0 = pow(clamp(db.r, 0.0, 1.0), pg);
     float z0 = mix(zFar, zNear, r0);
-    float2 q = pPx + (E * (z0 / max(D - z0, 1.0)) + popOff3) * wprot;
+    float2 q = pPx + (E * (z0 / max(D - z0, 1.0)) + popOff3 - radOff) * wprot;
     float r1 = pow(clamp(dbg.sample(lin, clamp(q / W, float2(0.0), float2(1.0))).r, 0.0, 1.0), pg);
     float z1 = mix(zFar, zNear, r1);
-    q = pPx + (E * (z1 / max(D - z1, 1.0)) + popOff3) * wprot;
+    q = pPx + (E * (z1 / max(D - z1, 1.0)) + popOff3 - radOff) * wprot;
     float2 c = W * 0.5;
     q = c + (q - c) / zoom;
     q = mix(q, pPx, 1.0 - wprot);
