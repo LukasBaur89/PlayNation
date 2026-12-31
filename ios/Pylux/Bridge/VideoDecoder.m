@@ -2481,6 +2481,47 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                       src.sample(lin, uv + float2(-h.x, h.y), level(0.0)).rgb + src.sample(lin, uv + float2(h.x, h.y), level(0.0)).rgb);\n"
         @"    dst.write(float4(c, 1.0), gid);\n"
         @"}\n"
+        @"\n"
+        @"// IQ-091 6784 (ChatGPT Build 2): Detail-Rekonstruktion NACH dem Upscaling (Luma-Band G0.7 - G1.8).\n"
+        @"// Adaptive Verstaerkung nur wo mittlere Struktur vorhanden ist, geclampt (kein Halo/Rauschen), Chroma bleibt unangetastet.\n"
+        @"kernel void px_o3d_detail(texture2d<float, access::sample> src [[texture(0)]],\n"
+        @"                          texture2d<float, access::write> dst [[texture(1)]],\n"
+        @"                          constant float4 &p0 [[buffer(0)]],\n"
+        @"                          uint2 gid [[thread_position_in_grid]]) {\n"
+        @"    uint W = dst.get_width(); uint H = dst.get_height();\n"
+        @"    if (gid.x >= W || gid.y >= H) return;\n"
+        @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+        @"    float2 uv = (float2(gid) + 0.5) / float2(float(W), float(H));\n"
+        @"    float2 tx = 1.0 / float2(float(W), float(H));\n"
+        @"    float3 W3 = float3(0.2126, 0.7152, 0.0722);\n"
+        @"    float3 c = src.sample(lin, uv, level(0.0)).rgb;\n"
+        @"    float ys = 0.0;\n"
+        @"    ys += dot(src.sample(lin, uv + float2( 0.7,  0.7) * tx, level(0.0)).rgb, W3);\n"
+        @"    ys += dot(src.sample(lin, uv + float2(-0.7,  0.7) * tx, level(0.0)).rgb, W3);\n"
+        @"    ys += dot(src.sample(lin, uv + float2( 0.7, -0.7) * tx, level(0.0)).rgb, W3);\n"
+        @"    ys += dot(src.sample(lin, uv + float2(-0.7, -0.7) * tx, level(0.0)).rgb, W3);\n"
+        @"    ys *= 0.25;\n"
+        @"    float yl = 0.0;\n"
+        @"    yl += dot(src.sample(lin, uv + float2( 1.8, 0.0) * tx, level(0.0)).rgb, W3);\n"
+        @"    yl += dot(src.sample(lin, uv + float2(-1.8, 0.0) * tx, level(0.0)).rgb, W3);\n"
+        @"    yl += dot(src.sample(lin, uv + float2(0.0,  1.8) * tx, level(0.0)).rgb, W3);\n"
+        @"    yl += dot(src.sample(lin, uv + float2(0.0, -1.8) * tx, level(0.0)).rgb, W3);\n"
+        @"    yl += dot(src.sample(lin, uv + float2( 1.27,  1.27) * tx, level(0.0)).rgb, W3);\n"
+        @"    yl += dot(src.sample(lin, uv + float2(-1.27,  1.27) * tx, level(0.0)).rgb, W3);\n"
+        @"    yl += dot(src.sample(lin, uv + float2( 1.27, -1.27) * tx, level(0.0)).rgb, W3);\n"
+        @"    yl += dot(src.sample(lin, uv + float2(-1.27, -1.27) * tx, level(0.0)).rgb, W3);\n"
+        @"    yl *= 0.125;\n"
+        @"    float D = ys - yl;\n"
+        @"    float aD = fabs(D);\n"
+        @"    float w = smoothstep(0.0015, 0.018, aD);\n"
+        @"    float k = p0.x; float maxD = p0.y;\n"
+        @"    float delta = clamp(k * D * w, -maxD, maxD);\n"
+        @"    float Y = dot(c, W3);\n"
+        @"    float Yn = max(Y, 1e-4);\n"
+        @"    float3 outC = c * ((Yn + delta) / Yn);\n"
+        @"    outC = max(outC, float3(0.0));\n"
+        @"    dst.write(float4(outC, 1.0), gid);\n"
+        @"}\n"
         @"";
 }
 // <<< PX_ORBIT3D_SHADER
@@ -6893,6 +6934,10 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"o3d.fastsam"] || [k isEqualToString:@"px.o3d.fastsam"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.fastsam"];
             { pxFsLog([NSString stringWithFormat:@"PARSE fastsam=%d overlay=%@", [v intValue], [ud2 objectForKey:@"px.o3d.fsOverlay"] ?: @"?"]); }
+        } else if ([k isEqualToString:@"detailEn"] || [k isEqualToString:@"px.detailEn"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.detailEn"]; pxFsLog([NSString stringWithFormat:@"PARSE detailEn=%d", [v intValue] != 0 ? 1 : 0]);
+        } else if ([k isEqualToString:@"detailAmt"] || [k isEqualToString:@"px.detailAmt"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 1.0f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.detailAmt"];
         } else if ([k isEqualToString:@"o3d.aoNew"] || [k isEqualToString:@"px.o3d.aoNew"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.aoNew"]; pxFsLog([NSString stringWithFormat:@"PARSE aoNew=%d", [v intValue] != 0 ? 1 : 0]);
         } else if ([k isEqualToString:@"o3d.aoGain"] || [k isEqualToString:@"px.o3d.aoGain"]) {
@@ -11192,9 +11237,9 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
     BOOL _l3dHaveSourceMask; uint64_t _l3dMaskGenApplied; double _l3dLastMaskSubmitT; int _l3dMaskSubmitsLocal;
     BOOL _l3dDnReady;
     // IQ-080 Orbit-3D (O3D)
-    id<MTLComputePipelineState> _o3dGtaoPipe, _o3dFgCompPipe, _o3dDepthEmaPipe, _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe, _o3dGainPipe, _o3dStaticPipe, _o3dShadowSeedPipe, _o3dBlurHPipe, _o3dBlurVPipe, _o3dEdgePipe, _o3dEdgeShadowPipe, _o3dEshBlurPipe, _o3dAoPipe, _o3dBloomPrePipe, _o3dBloomBlurPipe, _o3dLumBlurPipe, _o3dPopPipe, _o3dStabPipe;
+    id<MTLComputePipelineState> _o3dDetailPipe, _o3dGtaoPipe, _o3dFgCompPipe, _o3dDepthEmaPipe, _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe, _o3dGainPipe, _o3dStaticPipe, _o3dShadowSeedPipe, _o3dBlurHPipe, _o3dBlurVPipe, _o3dEdgePipe, _o3dEdgeShadowPipe, _o3dEshBlurPipe, _o3dAoPipe, _o3dBloomPrePipe, _o3dBloomBlurPipe, _o3dLumBlurPipe, _o3dPopPipe, _o3dStabPipe;
     id<MTLRenderPipelineState> _o3dMeshPSO;
-    id<MTLTexture> _o3dOutTex, _o3dOutTexB, _o3dOutTexC, _o3dDepthTex, _o3dDepthEmaA, _o3dDepthEmaB, _o3dDepthEmaCur, _o3dMinA, _o3dMinB, _o3dDbgTex, _o3dPyr[5], _o3dUp[4];
+    id<MTLTexture> _o3dOutTex, _o3dOutTexB, _o3dOutTexC, _o3dDetScratch, _o3dDepthTex, _o3dDepthEmaA, _o3dDepthEmaB, _o3dDepthEmaCur, _o3dMinA, _o3dMinB, _o3dDbgTex, _o3dPyr[5], _o3dUp[4];
     BOOL _o3dDepthEmaPrimed;
     id<MTLTexture> _o3dPopA, _o3dPopB, _o3dPopCur;
     BOOL _o3dPopFlip, _o3dPopPrimed;
@@ -11667,6 +11712,7 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
             _o3dGainPipe = [self pipeline:dpLib name:@"px_o3d_gain"];
             _o3dStaticPipe = [self pipeline:dpLib name:@"px_o3d_static"];
             _o3dFgCompPipe = [self pipeline:dpLib name:@"px_o3d_fgcomp"];
+            _o3dDetailPipe = [self pipeline:dpLib name:@"px_o3d_detail"];
             _o3dShadowSeedPipe = [self pipeline:dpLib name:@"px_o3d_shadow_seed"];
             _o3dBlurHPipe = [self pipeline:dpLib name:@"px_o3d_blur_h"];
             _o3dBlurVPipe = [self pipeline:dpLib name:@"px_o3d_blur_v"];
@@ -16612,6 +16658,31 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             int a64SlotTmp = -1;
                             a64Req = [self a64PrepareFrame:cb yTex:yTex cTex:cTex spatial:_texRcas entryMt:a64EntryMt slotOut:&a64SlotTmp];
                             a64Slot = a64SlotTmp;
+                        }
+                    }
+                    // IQ-091 6784 (ChatGPT Build 2): Detail-Rekonstruktion nach dem Upscaler (vor Post/RCAS)
+                    {
+                        NSUserDefaults *udD = [NSUserDefaults standardUserDefaults];
+                        BOOL detOn = [udD objectForKey:@"px.detailEn"] ? [udD boolForKey:@"px.detailEn"] : YES;
+                        float detAmt = [udD objectForKey:@"px.detailAmt"] ? [udD floatForKey:@"px.detailAmt"] : 1.0f;
+                        if (!isfinite(detAmt) || detAmt < 0.0f) detAmt = 0.0f; if (detAmt > 2.0f) detAmt = 2.0f;
+                        if (detOn && detAmt > 0.001f && _o3dDetailPipe && _texRcas && outW >= 320 && outH >= 180) {
+                            if (!_o3dDetScratch || _o3dDetScratch.width != (NSUInteger)outW || _o3dDetScratch.height != (NSUInteger)outH || _o3dDetScratch.pixelFormat != _texRcas.pixelFormat) {
+                                _o3dDetScratch = nil;
+                                MTLTextureDescriptor *dd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_texRcas.pixelFormat width:(NSUInteger)outW height:(NSUInteger)outH mipmapped:NO];
+                                dd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; dd.storageMode = MTLStorageModePrivate;
+                                _o3dDetScratch = [_device newTextureWithDescriptor:dd];
+                            }
+                            if (_o3dDetScratch) {
+                                float dp0[4] = { 0.20f * detAmt, 0.025f, 1.0f, 0.0f };
+                                id<MTLComputeCommandEncoder> denc = [cb computeCommandEncoder];
+                                [denc setTexture:_texRcas atIndex:0]; [denc setTexture:_o3dDetScratch atIndex:1];
+                                [denc setBytes:dp0 length:sizeof(dp0) atIndex:0];
+                                [self dispatch:denc pipe:_o3dDetailPipe w:outW h:outH]; [denc endEncoding];
+                                id<MTLBlitCommandEncoder> dbl = [cb blitCommandEncoder];
+                                [dbl copyFromTexture:_o3dDetScratch sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake((NSUInteger)outW, (NSUInteger)outH, 1) toTexture:_texRcas destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+                                [dbl endEncoding];
+                            }
                         }
                     }
                     if (ptOn6525) { PXPT6525Commit6525(cb, 3); cb = [_queue commandBuffer]; } // 6525 Split CB4 Spatial -> CB5 Filter/Gate

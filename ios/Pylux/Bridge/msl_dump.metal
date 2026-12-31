@@ -4262,3 +4262,44 @@ kernel void px_o3d_bgdown(texture2d<float, access::sample> src [[texture(0)]],
                        src.sample(lin, uv + float2(-h.x, h.y), level(0.0)).rgb + src.sample(lin, uv + float2(h.x, h.y), level(0.0)).rgb);
     dst.write(float4(c, 1.0), gid);
 }
+
+// IQ-091 6784 (ChatGPT Build 2): Detail-Rekonstruktion NACH dem Upscaling (Luma-Band G0.7 - G1.8).
+// Adaptive Verstaerkung nur wo mittlere Struktur vorhanden ist, geclampt (kein Halo/Rauschen), Chroma bleibt unangetastet.
+kernel void px_o3d_detail(texture2d<float, access::sample> src [[texture(0)]],
+                          texture2d<float, access::write> dst [[texture(1)]],
+                          constant float4 &p0 [[buffer(0)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    uint W = dst.get_width(); uint H = dst.get_height();
+    if (gid.x >= W || gid.y >= H) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(float(W), float(H));
+    float2 tx = 1.0 / float2(float(W), float(H));
+    float3 W3 = float3(0.2126, 0.7152, 0.0722);
+    float3 c = src.sample(lin, uv, level(0.0)).rgb;
+    float ys = 0.0;
+    ys += dot(src.sample(lin, uv + float2( 0.7,  0.7) * tx, level(0.0)).rgb, W3);
+    ys += dot(src.sample(lin, uv + float2(-0.7,  0.7) * tx, level(0.0)).rgb, W3);
+    ys += dot(src.sample(lin, uv + float2( 0.7, -0.7) * tx, level(0.0)).rgb, W3);
+    ys += dot(src.sample(lin, uv + float2(-0.7, -0.7) * tx, level(0.0)).rgb, W3);
+    ys *= 0.25;
+    float yl = 0.0;
+    yl += dot(src.sample(lin, uv + float2( 1.8, 0.0) * tx, level(0.0)).rgb, W3);
+    yl += dot(src.sample(lin, uv + float2(-1.8, 0.0) * tx, level(0.0)).rgb, W3);
+    yl += dot(src.sample(lin, uv + float2(0.0,  1.8) * tx, level(0.0)).rgb, W3);
+    yl += dot(src.sample(lin, uv + float2(0.0, -1.8) * tx, level(0.0)).rgb, W3);
+    yl += dot(src.sample(lin, uv + float2( 1.27,  1.27) * tx, level(0.0)).rgb, W3);
+    yl += dot(src.sample(lin, uv + float2(-1.27,  1.27) * tx, level(0.0)).rgb, W3);
+    yl += dot(src.sample(lin, uv + float2( 1.27, -1.27) * tx, level(0.0)).rgb, W3);
+    yl += dot(src.sample(lin, uv + float2(-1.27, -1.27) * tx, level(0.0)).rgb, W3);
+    yl *= 0.125;
+    float D = ys - yl;
+    float aD = fabs(D);
+    float w = smoothstep(0.0015, 0.018, aD);
+    float k = p0.x; float maxD = p0.y;
+    float delta = clamp(k * D * w, -maxD, maxD);
+    float Y = dot(c, W3);
+    float Yn = max(Y, 1e-4);
+    float3 outC = c * ((Yn + delta) / Yn);
+    outC = max(outC, float3(0.0));
+    dst.write(float4(outC, 1.0), gid);
+}
