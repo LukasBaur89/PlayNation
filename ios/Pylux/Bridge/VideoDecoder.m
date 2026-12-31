@@ -1639,6 +1639,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                      texture2d<float, access::write> dst [[texture(3)]],\n"
         @"                      texture2d<float, access::sample> blackTex [[texture(4)]],\n"
         @"                      texture2d<float, access::sample> nvT [[texture(5)]],\n"
+        @"                      texture2d<float, access::sample> segT [[texture(6)]],\n"
         @"                      constant float4 &p0 [[buffer(0)]],\n"
         @"                      constant float4 &p1 [[buffer(1)]],\n"
         @"                      constant float4 *hudRects [[buffer(2)]],\n"
@@ -1677,7 +1678,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    q = c + (q - c) / zoom;\n"
         @"    float2 uq = clamp(q / W, float2(0.0), float2(1.0));\n"
         @"    float4 ds = dbg.sample(lin, uq);\n"
-        @"    float mq = (fillOn > 0.5) ? clamp(ds.g, 0.0, 1.0) : 0.0;\n"
+        @"    float mq = (fillOn > 0.5) ? ((p2.z > 0.5) ? clamp(segT.sample(lin, uq, level(0.0)).r, 0.0, 1.0) : clamp(ds.g, 0.0, 1.0)) : 0.0;\n"
         @"    float3 cs;\n"
         @"    if (p2.x > 0.5) cs = pxO3dCubicRGB(srcOrig, lin, uq, W);\n"
         @"    else cs = srcOrig.sample(lin, uq, level(0.0)).rgb;\n"
@@ -10851,13 +10852,23 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
                 if (maskAlphaPB) CVPixelBufferRelease(maskAlphaPB);
                 return;
             }
+            // IQ-091 6771b: nur die Haupt-Instanz (groesste Flaeche) verwenden -> keine Palmen/Hintergrundobjekte
+            int mainSlot = 0; { float bestA = -1.0f; for (int sl = 0; sl < 4; ++sl) { if (snapAreas[sl] > bestA) { bestA = snapAreas[sl]; mainSlot = sl; } } }
+            uint8_t mainLabel = (uint8_t)(mainSlot + 1);
             CVPixelBufferLockBaseAddress(maskAlphaPB, kCVPixelBufferLock_ReadOnly);
             const uint8_t *ab = (const uint8_t *)CVPixelBufferGetBaseAddress(maskAlphaPB);
             size_t abpr = CVPixelBufferGetBytesPerRow(maskAlphaPB);
+            const uint8_t *idb = NULL; size_t idbpr = 0;
+            if (maskIdPB && CVPixelBufferGetPixelFormatType(maskIdPB) == kCVPixelFormatType_OneComponent8 && CVPixelBufferGetWidth(maskIdPB) == 960 && CVPixelBufferGetHeight(maskIdPB) == 540) {
+                CVPixelBufferLockBaseAddress(maskIdPB, kCVPixelBufferLock_ReadOnly);
+                idb = (const uint8_t *)CVPixelBufferGetBaseAddress(maskIdPB);
+                idbpr = CVPixelBufferGetBytesPerRow(maskIdPB);
+            }
             float sumA = 0.0f, sumX = 0.0f, sumY = 0.0f;
             if (ab) {
                 for (int y = 0; y < 540; ++y) {
                     const uint8_t *arow = ab + (size_t)y * abpr;
+                    const uint8_t *irow = idb ? (idb + (size_t)y * idbpr) : NULL;
                     float by = ((float)y + 0.5f) / 540.0f;
                     for (int x = 0; x < 960; ++x) {
                         // IQ-091 6769f: Vision-Alpha hat einen breiten weichen Halbtransparent-Saum (Person-Maske).
@@ -10865,6 +10876,7 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
                         float af = ((float)arow[x] - 100.0f) * (1.0f / 60.0f);
                         if (af < 0.0f) af = 0.0f; else if (af > 1.0f) af = 1.0f;
                         uint8_t a = (uint8_t)(af * 255.0f + 0.5f);
+                        if (irow && irow[x] != mainLabel) a = 0;
                         float bx = ((float)x + 0.5f) / 960.0f;
                         if ((bx < 0.22f && by > 0.74f) || (bx < 0.26f && by < 0.09f) || (bx > 0.74f && by < 0.12f)) a = 0; // HUD-Zonen
                         size_t o = ((size_t)y * 960 + (size_t)x) * 4;
@@ -10874,6 +10886,7 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
                 }
             }
             CVPixelBufferUnlockBaseAddress(maskAlphaPB, kCVPixelBufferLock_ReadOnly);
+            if (idb) CVPixelBufferUnlockBaseAddress(maskIdPB, kCVPixelBufferLock_ReadOnly);
             if (maskIdPB) CVPixelBufferRelease(maskIdPB);
             CVPixelBufferRelease(maskAlphaPB);
             uint8_t grid[64 * 48];
@@ -14520,9 +14533,17 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                               atomic_store(&g_o3dQ05Milli, (int)lrintf(o3q05 * 1000.0f)); atomic_store(&g_o3dQ95Milli, (int)lrintf(o3q95 * 1000.0f));
                               atomic_store(&g_o3dDepthAge, o3dNewDepth ? 1 : 0); }
                         } else {
-                        float o3dD0[4] = { o3dFillOn ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
+                        // IQ-091 6771b: Masken-FG-Layer + BG-Fill aus der Vision-Hauptmaske (statt Tiefen-Naht)
+                        BOOL o3dMaskFg = (o3dFast && _o3dSegTex && _o3dFgCompPipe) ? YES : NO;
+                        if (o3dMaskFg && !_o3dOutTexC) {
+                            MTLTextureDescriptor *o3tc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:1920 height:1080 mipmapped:NO];
+                            o3tc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; o3tc.storageMode = MTLStorageModePrivate;
+                            _o3dOutTexC = [_device newTextureWithDescriptor:o3tc];
+                            if (!_o3dOutTexC) o3dMaskFg = NO;
+                        }
+                        float o3dD0[4] = { o3dFillOn ? 1.0f : 0.0f, o3dMaskFg ? gFsAlignX : 0.0f, o3dMaskFg ? gFsAlignY : 0.0f, 0.0f };
                         enc = [cb computeCommandEncoder];
-                        [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_o3dDbgTex atIndex:1]; [enc setTexture:_o3dPyr[0] atIndex:2]; [enc setBytes:o3dD0 length:sizeof(o3dD0) atIndex:0];
+                        [enc setTexture:srcOrig atIndex:0]; [enc setTexture:(o3dMaskFg ? _o3dSegTex : _o3dDbgTex) atIndex:1]; [enc setTexture:_o3dPyr[0] atIndex:2]; [enc setBytes:o3dD0 length:sizeof(o3dD0) atIndex:0];
                         [self dispatch:enc pipe:_o3dDownPipe w:960 h:540]; [enc endEncoding];
                         static const int o3dPWs[5] = { 960, 480, 240, 120, 60 };
                         static const int o3dPHs[5] = { 540, 270, 135, 68, 34 };
@@ -14543,9 +14564,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             enc = [cb computeCommandEncoder];
                             [enc setTexture:_o3dPyr[4] atIndex:0]; [enc setTexture:_o3dMeanTex atIndex:1];
                             [self dispatch:enc pipe:_o3dMeanPipe w:1 h:1]; [enc endEncoding];
-                            float o3jfA[4] = { 0.0f, 0.0f, 1.0f, 0.0f };
+                            float o3jfA[4] = { o3dMaskFg ? gFsAlignX : 0.0f, o3dMaskFg ? gFsAlignY : 0.0f, o3dMaskFg ? 0.0f : 1.0f, 0.0f };
                             enc = [cb computeCommandEncoder];
-                            [enc setTexture:_o3dDbgTex atIndex:0]; [enc setTexture:_o3dJfA atIndex:1];
+                            [enc setTexture:(o3dMaskFg ? _o3dSegTex : _o3dDbgTex) atIndex:0]; [enc setTexture:_o3dJfA atIndex:1];
                             [enc setBytes:o3jfA length:sizeof(o3jfA) atIndex:0];
                             [self dispatch:enc pipe:_o3dJfInitPipe w:960 h:540]; [enc endEncoding];
                             id<MTLTexture> jwCur = _o3dJfA; id<MTLTexture> jwNxt = _o3dJfB;
@@ -14570,32 +14591,23 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_o3dDbgTex atIndex:1]; [enc setTexture:_o3dUp[0] atIndex:2]; [enc setTexture:_o3dOutTex atIndex:3];
                         [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:4];
                         [enc setTexture:_o3dNvTex atIndex:5];
+                        [enc setTexture:(_o3dSegTex ? _o3dSegTex : _o3dDbgTex) atIndex:6];
                         [enc setBytes:o3dBg0 length:sizeof(o3dBg0) atIndex:0]; [enc setBytes:o3dBg1 length:sizeof(o3dBg1) atIndex:1];
                         [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:3];
-                        float o3dBg2[4] = { o3dCubic ? 1.0f : 0.0f, 1.0f, 0.0f, 0.0f };
+                        float o3dBg2[4] = { o3dCubic ? 1.0f : 0.0f, 1.0f, o3dMaskFg ? 1.0f : 0.0f, 0.0f };
                         [enc setBytes:o3dBg2 length:sizeof(o3dBg2) atIndex:4];
                         float o3dBg3[4] = { o3dPopX, o3dPopY, o3dPopD0, o3dPopD1 };
                         [enc setBytes:o3dBg3 length:sizeof(o3dBg3) atIndex:5];
                         [self dispatch:enc pipe:_o3dBgPipe w:1920 h:1080]; [enc endEncoding];
-                        BOOL o3dMaskFg = NO;
-                        if (o3dFast && _o3dSegTex && _o3dFgCompPipe) {
-                            if (!_o3dOutTexC) {
-                                MTLTextureDescriptor *o3tc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:1920 height:1080 mipmapped:NO];
-                                o3tc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; o3tc.storageMode = MTLStorageModePrivate;
-                                _o3dOutTexC = [_device newTextureWithDescriptor:o3tc];
-                            }
-                            if (_o3dOutTexC) {
-                                // IQ-091 6771: FG-Ebene = scharfer Masken-Layer ueber dem gewarpten BG (einheitlicher Near-Versatz)
-                                float kN = o3dNear / fmaxf(o3dD - o3dNear, 1.0f);
-                                float fg0[4] = { (exPx / 1920.0f) * kN, (eyPx / 1080.0f) * kN, gFsAlignX, gFsAlignY };
-                                enc = [cb computeCommandEncoder];
-                                [enc setTexture:_o3dOutTex atIndex:0]; [enc setTexture:srcOrig atIndex:1]; [enc setTexture:_o3dSegTex atIndex:2]; [enc setTexture:_o3dOutTexC atIndex:3];
-                                [enc setBytes:fg0 length:sizeof(fg0) atIndex:0];
-                                [self dispatch:enc pipe:_o3dFgCompPipe w:1920 h:1080]; [enc endEncoding];
-                                o3dMaskFg = YES;
-                            }
-                        }
-                        if (!o3dMaskFg) {
+                        if (o3dMaskFg) {
+                            // IQ-091 6771: FG-Ebene = scharfer Masken-Layer ueber dem gewarpten BG (einheitlicher Near-Versatz)
+                            float kN = o3dNear / fmaxf(o3dD - o3dNear, 1.0f);
+                            float fg0[4] = { (exPx / 1920.0f) * kN, (eyPx / 1080.0f) * kN, gFsAlignX, gFsAlignY };
+                            enc = [cb computeCommandEncoder];
+                            [enc setTexture:_o3dOutTex atIndex:0]; [enc setTexture:srcOrig atIndex:1]; [enc setTexture:_o3dSegTex atIndex:2]; [enc setTexture:_o3dOutTexC atIndex:3];
+                            [enc setBytes:fg0 length:sizeof(fg0) atIndex:0];
+                            [self dispatch:enc pipe:_o3dFgCompPipe w:1920 h:1080]; [enc endEncoding];
+                        } else {
                         float o3dV0[4] = { exPx, eyPx, o3dD, 0.0f };
                         float o3dV1[4] = { 1920.0f, 1080.0f, 960.0f, 540.0f };
                         float o3dV2[4] = { o3dNear, o3dFar, o3dParaGamma, 0.0f };
@@ -14624,7 +14636,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 _o3dOutTexB = [_device newTextureWithDescriptor:o3tb];
                             }
                             if (_o3dOutTexB) {
-                                float c3s0[4] = { o3dHaze, o3dFgBoost, o3dShadowMul, o3dRim };
+                                float c3s0[4] = { o3dHaze, o3dMaskFg ? 0.0f : o3dFgBoost, o3dShadowMul, o3dRim };
                                 id<MTLComputeCommandEncoder> cenc = [cb computeCommandEncoder];
                                 id<MTLTexture> c3srcTex = o3dMaskFg ? _o3dOutTexC : _o3dOutTex;
                         [cenc setTexture:c3srcTex atIndex:0]; [cenc setTexture:_o3dDbgTex atIndex:1]; [cenc setTexture:_o3dGainCur atIndex:2]; [cenc setTexture:_o3dOutTexB atIndex:3];
@@ -14643,7 +14655,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [cenc setBytes:c3s5 length:sizeof(c3s5) atIndex:7];
                                 [cenc setTexture:_o3dSegTex atIndex:12];
                                 [cenc setTexture:_o3dNvTex atIndex:13];
-                                float c3s6[4] = { 0.0f, 0.0f, (o3dFast && _o3dSegTex && !o3dFsOverlay) ? 1.0f : 0.0f, 0.0f };
+                                float c3s6[4] = { 0.0f, 0.0f, (o3dFast && _o3dSegTex && !o3dFsOverlay && !o3dMaskFg) ? 1.0f : 0.0f, 0.0f };
                                 [cenc setBytes:c3s6 length:sizeof(c3s6) atIndex:8];
                                 float c3s7[4] = { gFsAlignX, gFsAlignY, gFsAlignConf, o3dFsOverlay ? 1.0f : 0.0f };
                                 [cenc setBytes:c3s7 length:sizeof(c3s7) atIndex:9];

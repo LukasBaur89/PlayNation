@@ -3420,6 +3420,7 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
                       texture2d<float, access::write> dst [[texture(3)]],
                       texture2d<float, access::sample> blackTex [[texture(4)]],
                       texture2d<float, access::sample> nvT [[texture(5)]],
+                      texture2d<float, access::sample> segT [[texture(6)]],
                       constant float4 &p0 [[buffer(0)]],
                       constant float4 &p1 [[buffer(1)]],
                       constant float4 *hudRects [[buffer(2)]],
@@ -3458,7 +3459,7 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
     q = c + (q - c) / zoom;
     float2 uq = clamp(q / W, float2(0.0), float2(1.0));
     float4 ds = dbg.sample(lin, uq);
-    float mq = (fillOn > 0.5) ? clamp(ds.g, 0.0, 1.0) : 0.0;
+    float mq = (fillOn > 0.5) ? ((p2.z > 0.5) ? clamp(segT.sample(lin, uq, level(0.0)).r, 0.0, 1.0) : clamp(ds.g, 0.0, 1.0)) : 0.0;
     float3 cs;
     if (p2.x > 0.5) cs = pxO3dCubicRGB(srcOrig, lin, uq, W);
     else cs = srcOrig.sample(lin, uq, level(0.0)).rgb;
