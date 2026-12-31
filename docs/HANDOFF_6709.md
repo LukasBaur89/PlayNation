@@ -1,4 +1,4 @@
-# HANDOFF – IQ-091 PlayNation iPad-Stream (Stand: Build 6709, Branch `iq014-exp1`)
+# HANDOFF – IQ-091 PlayNation iPad-Stream (Stand: Build 6710, Branch `iq014-exp1`)
 
 Basis: `docs/HANDOFF_6707.md` (Auftrag, Spielregeln, Build/Install, Push-Race, Dateipfade gelten weiter).
 Hier nur, was seit 6707 passiert ist.
@@ -11,6 +11,7 @@ o3d.sharp=0.0  o3d.clarity=0.06  o3d.contrast=0.04  o3d.grade=0.03
 o3d.vignette=0.05  o3d.bgDesat=0.08
 fsr1Sharpness=0.0  texRCASEdge=0.22  texDetailEdgeScale=0.95
 detailAmt=1.5  detailEn=1  freeze=0  perfPassSplit=0
+o3d.mesh=0   (6710, NEU: leichter 3D-Modus, siehe §1b)
 ```
 Rest wie 6707 (flowAA=0, easu=0, tempScaler=0, smaa=0, o3d.aoNew=1, aoGain=1.5, ssao=0.07,
 relief=0.12, popX=6, popY=-2, parallaxGamma=0.75, depthEma=0.5, o3d.static=1, o3d.combo=1 …).
@@ -23,6 +24,22 @@ Detail-Edge-Scale 1.10→0.95). Texturdetail (detailAmt 1.5, tdet, HP-Detail) un
 Beweis: eingefrorenes A/B/C (hart vs weich) in `E:\pxplay\o3d\live\shot_B_hard.png`, `shot_C_soft.png`;
 1:1-Crops `cmp_car.jpg`, `cmp_ui.jpg`, `cmp_center.jpg` (weich = weniger harte Kanten, Text bleibt lesbar/scharf).
 Screenshots 6709/6710: `shot_6709.png` (Strasse), `shot_6710.png` (Graffiti-Wand), Crops `c6710_*.jpg` — keine Halos/Doppelkanten.
+
+## 1b) 6710: leichter 3D-Modus `px.o3d.mesh=0` (committet `c2941995`, auf dem Geraet aktiv)
+- Neuer Parser-Key `px.o3d.mesh` (Default 1 = bisher). 0 ueberspringt nur das FG-Mesh-Raster
+  (`o3dVert` + Mesh-Render), NICHT den BG-Warp (`o3dBg` verschiebt nahe Tiefen weiter per Pop-Offset)
+  und NICHT den combo-Static-Look. Code: `BOOL o3dMeshOn` (bei `o3dMaskFg`), `} else if (o3dMeshOn) {`.
+- Messung (steady/gedrosselt, gleiche Szene direkt nacheinander):
+  `mesh=1` gpuAvg 30.65 / 29.70 ms, fps 27.7 / 28.5  →  `mesh=0` gpuAvg **22.64 ms, fps 30.1**;
+  danach 19.7–20.9 ms / 30.0 fps (weniger Abwaerme → Throttle laesst nach).
+  = **−7 bis −8 ms** (groesster Einzelposten war das Mesh-Raster ~5.5 ms frisch, ~8 ms gedrosselt).
+- Visuell (eingefrorenes A/B `shot_mesh_on.png` / `shot_mesh_off.png`, Diff `diff_mesh.jpg`):
+  Unterschied nur an Silhouetten (Near-Layer-Versatz etwas anders), 1:1-Crops zeigen keinen Smear/Halo,
+  Text auf dem Monitor gleich scharf. Live-Shots mit mesh=0: `shot_6710_mesh0.png`, Crops `cm0_car.jpg`,
+  `cm0_bins.jpg`, `cm0_graffiti.jpg` — sauber.
+- Zurueck auf den vollen Mesh-Pfad: `px.o3d.mesh=1` pushen (oder Default im Code aendern).
+- Idee fuer spaeter: den BG-Warp (nur 1.1 ms) um eine echte 2-Layer-Kante (Near-Maske) ergaenzen,
+  falls an bewegten Silhouetten doch Smear auffaellt.
 
 ## 2) Code-Aenderungen
 
@@ -74,6 +91,8 @@ Screenshots 6709/6710: `shot_6709.png` (Strasse), `shot_6710.png` (Graffiti-Wand
 - Effekt der 6709-Optimierungen: frisch 21.7 → **19.3 ms** (unsplit). Im gedrosselten Zustand bleibt
   gpuAvg ~30–31 ms (Thermik-Decke; das Geraet ist hitzegesaettigt), fps 27–29 — kein messbarer
   Durchsatz-Gewinn im Steady-State, nur im frischen Fenster (dort dauerhaft 30–32 fps).
+- 6710 mit `px.o3d.mesh=0`: steady gpuAvg **22.6 ms, fps 30.1** (nach 1–2 min 19.7–20.9 ms / 30.0 fps);
+  damit ist die „Zeitlupe" im gedrosselten Zustand weg. Mesh=0 ist der neue aktive Zustand auf dem Geraet.
 - Frueher gemessene A/B-Deltas (steady, verrauscht ±1.5 ms): detailEn=0 ≈ −3 ms, cubic=0 ≈ −0.6–1.2 ms,
   aoNew=0 (alte AO) ≈ −1.5 ms.
 - Phasen-Hinweis: `ph[5]`/`ph[6]` sind 0, weil die CBs zwischen dem Detail/RCAS-Pass und dem Store leer
@@ -84,13 +103,14 @@ Screenshots 6709/6710: `shot_6709.png` (Strasse), `shot_6710.png` (Graffiti-Wand
 ## 4) Offene Punkte (Prioritaet)
 1. **Full-Build fuer StreamInput.swift** (Linkszieh-Fix liegt nur im Repo). Danach: Stick links langsam
    halten / links lenken und `px.sentAxes` + `stick.json` pruefen (left_x bei Ruhe = 0).
-2. **Thermik/fps**: weitere GPU-Einsparungen, damit auch im gedrosselten Zustand (×1.5) 30 fps stehen:
-   - Mesh-Warp (~5.5 ms frisch): 1M Dreiecke + Cubic im Fragment. Ideen: Gitter aufloesen (Risiko: 4px-Kanten),
-     Cubic nur im Mesh/BG, oder leichtere Warp-Variante. Messen mit `px.o3d.cubic=0/1`.
+2. **Thermik/fps**: mit `px.o3d.mesh=0` (6710) im gedrosselten Zustand bei 30 fps erledigt (s. §1b).
+   Optional weitere Einsparungen (Reserve, falls noetig):
+   - BG-Warp um Near-Mask-Kante ergaenzen (falls an bewegten Silhouetten mit mesh=0 Smear auffaellt;
+     dann `px.o3d.mesh=1` als Rueckfall).
    - JFA/Pyramide (~3.9 ms): `fsFillMax` ist 32, Fill-Holes sind ~6–8 (960er) → Jumps {16,8,4,2,1} + fsFillMax ≤16
      wuerden 1–2 Passes sparen; Platte/Push-Pull nur bei Bedarf.
-   - Detailmap (`px_detailmap`, 5 Taps auf 2732×1537) + `px_rcas_detail` koennten zusammengelegt werden;
-     `px_o3d_static` (combo) laeuft auf 1080p, o3d.sharp=0 spart den 4-Tap-CAS-Zweig schon.
+   - `px_o3d_lumblur` (7×7 = 49 Samples auf 480×270) und GTAO (17 Reads, 0.5MP) sind kleine Posten.
+   - Detailmap (`px_detailmap`, 5 Taps auf 2732×1537) + `px_rcas_detail` koennten zusammengelegt werden.
 3. **Look**: Rueckmeldung des Nutzers zum weichen Profil abwarten. Falls weiter „hart": als naechstes
    `px.tempPiperAmt` (Detail-Zusatz im RCAS-Pass, Default 0.6) senken oder `detailAmt` leicht runter
    (nicht die Textur-Schärfe), `popX/popY` (6/-2) sanfter (z. B. 4/-1.5) — „leichte 3D-Effekte".
