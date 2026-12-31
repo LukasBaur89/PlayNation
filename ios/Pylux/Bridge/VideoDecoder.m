@@ -9818,7 +9818,6 @@ static void PXWriteTexJPEG(id<MTLTexture> tex, int idx) {
 @end
 
 static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
-extern int32_t PXDepthParallaxStats(float *, float *, int32_t *, int32_t *, int32_t *, float *, uint32_t *, int32_t *);
 // ===================== IQ-091 6766: FastSAM 2.5D Layer-Prototyp (ObjC/CoreML, asynchron) =====================
 #import <CoreML/CoreML.h>
 #include <math.h>
