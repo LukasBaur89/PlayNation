@@ -3549,6 +3549,31 @@ fragment float4 px_o3d_fs(PXO3DVOut in [[stage_in]], texture2d<float> source [[t
     return source.sample(s, uv2, level(0.0));
 }
 
+
+// IQ-091 6771: FG-Ebene als scharfer Masken-Layer ueber dem gewarpten BG.
+// bgT = gewarpter Hintergrund (bereits inkl. Fill), srcOrig = aktueller Frame, segT = Vision-Objektmaske (aligned).
+// Die nahe Ebene wird als Ganzes um d verschoben (wie das Near-Mesh: Ausgabe uv liest Quelle uv+d) und mit
+// harter Kante (smoothstep 0.35..0.65) ueber den BG gelegt -> keine Tiefen-Zerrmasche/Streifenband an der Figur.
+kernel void px_o3d_fgcomp(texture2d<float, access::sample> bgT [[texture(0)]],
+                          texture2d<float, access::sample> srcOrig [[texture(1)]],
+                          texture2d<float, access::sample> segT [[texture(2)]],
+                          texture2d<float, access::write> dst [[texture(3)]],
+                          constant float4 &p0 [[buffer(0)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 1920u || gid.y >= 1080u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(1920.0, 1080.0);
+    float2 d = p0.xy;
+    float2 al = p0.zw;
+    float2 suv = uv + d;
+    float m = 0.0;
+    if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0) m = clamp(segT.sample(lin, suv - al, level(0.0)).r, 0.0, 1.0);
+    m = smoothstep(0.35, 0.65, m);
+    float3 bg = bgT.sample(lin, uv, level(0.0)).rgb;
+    float3 fg = pxO3dCubicRGB(srcOrig, lin, clamp(suv, float2(0.0), float2(1.0)), float2(1920.0, 1080.0));
+    dst.write(float4(mix(bg, fg, m), 1.0), gid);
+}
+
 // (10) Diagnose-Dump: Modus 0=Farbe, 1=Grau (.r), 2=Rohteile (r,g,b), 3=Fill unpremult
 kernel void px_o3d_dump(texture2d<float, access::sample> src [[texture(0)]],
                         texture2d<float, access::write> dst [[texture(1)]],
