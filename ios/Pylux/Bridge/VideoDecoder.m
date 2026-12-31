@@ -6873,6 +6873,8 @@ static void PXApplyLiveParams(void) {
         }
  else if ([k isEqualToString:@"orbit3d"] || [k isEqualToString:@"px.orbit3d"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.orbit3d"];
+        } else if ([k isEqualToString:@"o3d.mesh"] || [k isEqualToString:@"px.o3d.mesh"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.mesh"]; // 6710: 0 = FG-Mesh-Raster ueberspringen (leichte 3D-Variante), Default 1
         } else if ([k isEqualToString:@"o3d.orbitX"] || [k isEqualToString:@"px.o3d.orbitX"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 14.0f; if (f < 0.0f) f = 0.0f; if (f > 60.0f) f = 60.0f; [ud2 setFloat:f forKey:@"px.o3d.orbitX"];
         } else if ([k isEqualToString:@"o3d.orbitY"] || [k isEqualToString:@"px.o3d.orbitY"]) {
@@ -14817,6 +14819,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         } else {
                         // IQ-091 6771b: Masken-FG-Layer + BG-Fill aus der Vision-Hauptmaske (statt Tiefen-Naht)
                         BOOL o3dMaskFg = (o3dFast && _o3dSegTex && _o3dFgCompPipe) ? YES : NO;
+                        // 6710: leichte 3D-Variante. px.o3d.mesh=0 ueberspringt nur das FG-Mesh-Raster (Vert+Render ~5.5ms),
+                        // BG-Warp (inkl. Pop-Offset ueber dn) + combo-Static-Look bleiben. Default 1 = bisheriger Pfad.
+                        BOOL o3dMeshOn = [dpUD objectForKey:@"px.o3d.mesh"] ? [dpUD boolForKey:@"px.o3d.mesh"] : YES;
                         if (o3dMaskFg && !_o3dOutTexC) {
                             MTLTextureDescriptor *o3tc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:1920 height:1080 mipmapped:NO];
                             o3tc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; o3tc.storageMode = MTLStorageModePrivate;
@@ -14891,7 +14896,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setTexture:_o3dOutTex atIndex:0]; [enc setTexture:srcOrig atIndex:1]; [enc setTexture:_o3dSegTex atIndex:2]; [enc setTexture:_o3dOutTexC atIndex:3];
                             [enc setBytes:fg0 length:sizeof(fg0) atIndex:0];
                             [self dispatch:enc pipe:_o3dFgCompPipe w:1920 h:1080]; [enc endEncoding];
-                        } else {
+                        } else if (o3dMeshOn) {
                         float o3dV0[4] = { exPx, eyPx, o3dD, 0.0f };
                         float o3dV1[4] = { 1920.0f, 1080.0f, 960.0f, 540.0f };
                         float o3dV2[4] = { o3dNear, o3dFar, o3dParaGamma, 0.0f };
