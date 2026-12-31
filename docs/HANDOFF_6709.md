@@ -77,6 +77,18 @@ Screenshots 6709/6710: `shot_6709.png` (Strasse), `shot_6710.png` (Graffiti-Wand
   Kein Muster, das ein App-seitiges „Haengenbleiben" zeigt — der Ring soll klaeren, was im Moment des
   Ziehens roh ankommt (Verdacht: Rohwert selbst / Hardware-/GameController-Seite, oder Filter-Edge).
 
+### 6712 deployed (31.12. ~23:52, Run 53050667176, sha ea34a3dd → `b6712\PlayNation-6712-signed.ipa`)
+- Version 6712 auf dem Geraet, Stream laeuft, Params: soft-Profil + `o3d.mesh=0` + `detailEn=1` + **`o3d.radial=0.025`** +
+  **`o3d.haze=0.04`** (Testzustand; `bloom=0`). pxtime: gpuAvg 12.5–12.7 ms / 30 fps.
+- `stick_ring.txt` schreibt (481 Zeilen, n=480, seq ~28k, c≈0). Erste Ringe: in Ruhe (Pause-Menue) roh exakt 0;
+  Menue-Navigation links (23:55:41, 66 Polls ≈ 0.56 s @ −1.0) → sent −1.0, danach sauber 0. Kein Haenger.
+  Ein 4-s-Ring zeigte 23:55:58 rawLx min −0.31 → sentLx min −0.14 (Deadzone 0.20 korrekt).
+- Immersion-A/B (freeze, `im_R0/025/045/R025_H04/R025_H04_B06.png`) traf leider das PAUSE-MENUE (weiches Bild) →
+  nicht bewertbar. Diff-Staerken: radial 0.025 mean 3.2 (5.4 % >6/255), radial 0.045 mean 4.1 (10.4 %),
+  haze 0.04 mean 0.29 (sehr dezent), bloom 0.06 zusaetzlich mean 0.08. **Bewertung im Gameplay steht aus.**
+- Ring-Watcher laeuft im Hintergrund (`ring_watch.py 320 0.3` → `stick_ring_full.txt`), damit ein
+  „Linkszieh"-Ereignis des Nutzers archiviert wird: roh schon links vs. roh 0 aber gesendet links.
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
