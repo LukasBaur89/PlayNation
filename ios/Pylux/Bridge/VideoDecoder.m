@@ -10955,7 +10955,8 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
                         float af = ((float)arow[x] - 100.0f) * (1.0f / 60.0f);
                         if (af < 0.0f) af = 0.0f; else if (af > 1.0f) af = 1.0f;
                         uint8_t a = (uint8_t)(af * 255.0f + 0.5f);
-                        if (irow && irow[x] != mainLabel) a = 0;
+                        // IQ-091 6777: alle Instanzen (1..4) schuetzen, nicht nur die Haupt-Instanz (Objektränder!)
+                        if (irow && (irow[x] < 1 || irow[x] > 4)) a = 0;
                         float bx = ((float)x + 0.5f) / 960.0f;
                         if ((bx < 0.26f && by > 0.66f) || (bx < 0.26f && by < 0.09f) || (bx > 0.74f && by < 0.12f)) a = 0; // HUD-Zonen (Minimap + Banner links unten)
                         size_t o = ((size_t)y * 960 + (size_t)x) * 4;
