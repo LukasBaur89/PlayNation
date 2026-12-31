@@ -1,4 +1,4 @@
-# HANDOFF – IQ-091 PlayNation iPad-Stream (Stand: Build 6710, Branch `iq014-exp1`)
+# HANDOFF – IQ-091 PlayNation iPad-Stream (Stand: Build 6711, Branch `iq014-exp1`)
 
 Basis: `docs/HANDOFF_6707.md` (Auftrag, Spielregeln, Build/Install, Push-Race, Dateipfade gelten weiter).
 Hier nur, was seit 6707 passiert ist.
@@ -40,6 +40,22 @@ Screenshots 6709/6710: `shot_6709.png` (Strasse), `shot_6710.png` (Graffiti-Wand
 - Zurueck auf den vollen Mesh-Pfad: `px.o3d.mesh=1` pushen (oder Default im Code aendern).
 - Idee fuer spaeter: den BG-Warp (nur 1.1 ms) um eine echte 2-Layer-Kante (Near-Maske) ergaenzen,
   falls an bewegten Silhouetten doch Smear auffaellt.
+
+## 1c) 6711: Artefakt von `o3d.mesh=0` behoben — „Objekte mit unsichtbarem Rand ausgeschnitten" (committet `55b68ae4`, auf dem Geraet)
+- Ursache: `px_o3d_bg` ersetzt Pixel, deren QUELLposition `dbg.g` (Near-Maske) traegt, durch die Fill-Platte
+  (`mq>0` → `mix(cs, cf, mq)`). Das ist fuer den 2-Layer-Pfad gedacht (BG wird ausgeschnitten, FG-Mesh/FastSAM
+  legt das Objekt darueber). Mit `mesh=0` fehlte die FG-Schicht → um jedes nahe Objekt blieb ein ~6–12 px
+  breiter Cutout-Rand (Fill/Platte) stehen = „unsichtbarer Rand, der das Objekt ausschneidet".
+- Fix: Fill/Cutout nur noch, wenn danach eine FG-Schicht gezeichnet wird:
+  `o3dBg1[3] = (o3dFillOn && (o3dMaskFg || o3dMeshOn)) ? 1.0 : 0.0;` (fillOn=0 → `mq=0` → `col=cs`).
+  Zusaetzlich wird die ganze Fill-Kette (BG-Down, Push-Pull-Pyramide, JFA, Mean) uebersprungen, wenn
+  `!(o3dMaskFg || o3dMeshOn)` (Guard um den Block) — das sind die ~4–6 ms, die 6710 noch unnötig liefen.
+- Messung nach Install (frisch, mesh=0): **gpuAvg 13.2–13.8 ms / 30.0 fps**; +20 s 14.85 ms; +40 s 15.75 ms / 30.5 fps
+  (Drosselung setzt viel spaeter ein, weil ~10 ms weniger Arbeit/Frame). Kontrolle `mesh=1`: 19.47 ms.
+- Eingefrorenes A/B `shot_ab_m0.png` (mesh=0, Fix) vs `shot_ab_m1.png`: Diff `diff_ab2.jpg` (mean 1.08, 3.7 % > 6/255,
+  nur 1–3-px-Silhouettenlinien; vorher mit Cutout: mean 2.45, 8.4 %). 1:1-Crops `cmp_man2.jpg`, `cmp_gate2.jpg`:
+  sauber, kein Rand, kein Smear; `cmp_sign_m0_m1.jpg` (alter Zustand ohne Fix) zeigt den Cutout als Vergleich.
+- Frisch-Check nach Install: `px.o3d.mesh` bleibt 0 (UserDefaults), `detailEn=1`, soft-Profil bleibt.
 
 ## 2) Code-Aenderungen
 
@@ -101,8 +117,13 @@ Screenshots 6709/6710: `shot_6709.png` (Strasse), `shot_6710.png` (Graffiti-Wand
   daher ueber `A/B detailEn bzw. texDetailEdgeScale` oder Gesamt-gpuAvg messen.
 
 ## 4) Offene Punkte (Prioritaet)
-1. **Full-Build fuer StreamInput.swift** (Linkszieh-Fix liegt nur im Repo). Danach: Stick links langsam
-   halten / links lenken und `px.sentAxes` + `stick.json` pruefen (left_x bei Ruhe = 0).
+1. **Full-Build fuer StreamInput.swift** (Linkszieh-Fix liegt nur im Repo, auf dem Geraet laeuft noch die
+   alte 6758-Basis mit dem alten Restabgleich!). Am 31.12. ~23:40 Branch nach Pylux und PlayNation gepusht
+   (HEAD 55b68ae4), `E:\pxplay\sr001\auto_build6711.py 6711` im Hintergrund: dispatcht playnation.yml
+   (Build-Nr. 6711), rotiert Runner-Labels, wartet per wait_build.py → `E:\pxplay\sr001\b6711\`.
+   Danach: zsign (Befehl in o3d_deploy.py) → install/launch/tap → **soft-Profil + o3d.mesh=0 + detailEn=1
+   erneut pushen und per echo/pxfs verifizieren** (der Deploy-Preset `oc.push` wuerde sonst Keys ueberschreiben;
+   besser ohne oc.push deployen). Test Linkszieh: Stick links halten/lenken, `px.sentAxes`, `stick.json`.
 2. **Thermik/fps**: mit `px.o3d.mesh=0` (6710) im gedrosselten Zustand bei 30 fps erledigt (s. §1b).
    Optional weitere Einsparungen (Reserve, falls noetig):
    - BG-Warp um Near-Mask-Kante ergaenzen (falls an bewegten Silhouetten mit mesh=0 Smear auffaellt;
