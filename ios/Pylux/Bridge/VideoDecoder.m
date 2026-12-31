@@ -10022,6 +10022,7 @@ static void pxFsRun(CVPixelBufferRef pb, int fid) {
             float bjSc = 0.0f, bjArea = 0.0f, bjCx = 0.5f, bjCy = 0.5f, bjRat = 0.0f, bjBot = 0.0f, bjFill = 0.0f; int bjSeed = 0, bjFail = 1;
             float prSc = 0.0f, prRat = 0.0f, prBot = 0.0f, prBa = 0.0f; int nPersonBox = 0;
             int pHave = 0; float pSc = 0.0f, pArea = 0.0f, pCx = 0.0f, pCy = 0.0f, pFill = 0.0f; int pSeed = 0, pStage = 0;
+            int nIseed = 0, nInoseed = 0, nIlt60 = 0, nIok = 0;
             float pTx = 0.0f, pTy = 0.0f, pPx = 0.0f, pPy = 0.0f, pPd = -1.0f;
             for (int i = 0; i < N; ++i) {
                 float sc = pxFsRead(psc, dsc, (size_t)i);
@@ -10095,11 +10096,11 @@ static void pxFsRun(CVPixelBufferRef pb, int fid) {
                     // IQ-091 6766w (ChatGPT Build 2A): ROI/Seed-Kandidat - Seed-Treffer (ROI +-2 Zellen), Flaeche 0.3%..25%, sonst Score-Ranking
                     if (!seedOn) continue;
                     if (areaFrac < 0.003f || areaFrac > 0.25f) continue;
-                    // IQ-091 6766x: Seed muss in der GROESSTEN Komponente liegen und diese >=80% der Maskenflaeche sein
+                    // IQ-091 6766y (ChatGPT): Seed (ROI +-2 Zellen) muss in einer Komponente liegen, die >=60% der Maskenflaeche ausmacht
                     {
                         uint8_t lab[GW * GH]; memset(lab, 0, sizeof(lab));
                         int stk[GW * GH];
-                        int bestCompSz = 0, total = 0, seedCompSz = 0;
+                        int total = 0, seedCompSz = 0;
                         int sxi = (int)(seedX * (float)GW), syi = (int)(seedY * (float)GH);
                         for (int q0 = 0; q0 < GW * GH; ++q0) {
                             if (!cand[q0] || lab[q0]) continue;
@@ -10107,17 +10108,19 @@ static void pxFsRun(CVPixelBufferRef pb, int fid) {
                             while (sp > 0) {
                                 int p = stk[--sp]; sz++;
                                 int px = p % GW, py = p / GW;
-                                if (abs(px - sxi) <= 1 && abs(py - syi) <= 1) hasSeed = 1;
+                                if (abs(px - sxi) <= 2 && abs(py - syi) <= 2) hasSeed = 1;
                                 if (px > 0) { int q = p - 1; if (cand[q] && !lab[q]) { lab[q] = 1; stk[sp++] = q; } }
                                 if (px < GW - 1) { int q = p + 1; if (cand[q] && !lab[q]) { lab[q] = 1; stk[sp++] = q; } }
                                 if (py > 0) { int q = p - GW; if (cand[q] && !lab[q]) { lab[q] = 1; stk[sp++] = q; } }
                                 if (py < GH - 1) { int q = p + GW; if (cand[q] && !lab[q]) { lab[q] = 1; stk[sp++] = q; } }
                             }
                             total += sz;
-                            if (sz > bestCompSz) bestCompSz = sz;
                             if (hasSeed && sz > seedCompSz) seedCompSz = sz;
                         }
-                        if (seedCompSz == 0 || seedCompSz != bestCompSz || bestCompSz * 10 < total * 8) continue;
+                        nIseed++;
+                        if (seedCompSz == 0) { nInoseed++; continue; }
+                        if (seedCompSz * 10 < total * 6) { nIlt60++; continue; }
+                        nIok++;
                     }
                     float priN = pri;
                     if (gFsPendBest >= 0) {
@@ -10165,7 +10168,7 @@ static void pxFsRun(CVPixelBufferRef pb, int fid) {
                 if (gFsMissCount >= 2) atomic_store(&gFsMaskClear, 1);
                 if (gFsMissCount >= 3) { atomic_store(&gFsPrevValid, 0); gFsPendCount = 0; gFsPendBest = -1; }
                 atomic_store(&gFsLastScoreM, 0);
-                pxFsLog([NSString stringWithFormat:@"no candidate miss=%d prev=%d new=%d pc=%d n=[s%d rb%d a%d p%d f%d seed%d] pr#%d sc=%.2f r=%.2f bot=%.2f ba=%.2f | p sc=%.2f st=%d area=%.3f c=(%.2f,%.2f) fill=%.2f seed=%d tx=%.2f ty=%.2f px=(%.2f,%.2f) pd=%.1f | bj sc=%.2f fail=%d area=%.2f c=(%.2f,%.2f) r=%.2f bot=%.2f fill=%.2f seed=%d", gFsMissCount, prevOk, bestNew, gFsPendCount, nS0, nS1, nS2, nS3, nS4, nS5, nPersonBox, prSc, prRat, prBot, prBa, pHave ? pSc : 0.0f, pHave ? pStage : -1, pArea, pCx, pCy, pFill, pSeed, pTx, pTy, pPx, pPy, pPd, bjSc, bjFail, bjArea, bjCx, bjCy, bjRat, bjBot, bjFill, bjSeed]);
+                pxFsLog([NSString stringWithFormat:@"no candidate miss=%d prev=%d new=%d pc=%d n=[s%d rb%d a%d p%d f%d seed%d] init=[seed%d noseed%d lt60%d ok%d] pr#%d sc=%.2f r=%.2f bot=%.2f ba=%.2f | p sc=%.2f st=%d area=%.3f c=(%.2f,%.2f) fill=%.2f seed=%d tx=%.2f ty=%.2f px=(%.2f,%.2f) pd=%.1f | bj sc=%.2f fail=%d area=%.2f c=(%.2f,%.2f) r=%.2f bot=%.2f fill=%.2f seed=%d", gFsMissCount, prevOk, bestNew, gFsPendCount, nS0, nS1, nS2, nS3, nS4, nS5, nIseed, nInoseed, nIlt60, nIok, nPersonBox, prSc, prRat, prBot, prBa, pHave ? pSc : 0.0f, pHave ? pStage : -1, pArea, pCx, pCy, pFill, pSeed, pTx, pTy, pPx, pPy, pPd, bjSc, bjFail, bjArea, bjCx, bjCy, bjRat, bjBot, bjFill, bjSeed]);
                 return;
             }
             gFsMissCount = 0;
