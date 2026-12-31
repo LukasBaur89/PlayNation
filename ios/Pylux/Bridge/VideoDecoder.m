@@ -12244,6 +12244,7 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
                                                             : (tenBit ? MTLPixelFormatBGR10A2Unorm : MTLPixelFormatBGRA8Unorm)));
     if (_srcTenBit != tenBit || _intermediateFormat != want) {
         _srcTenBit = tenBit;
+        g_srcTenBit6701 = tenBit ? 1 : 0; // 6701
         [self resetTextures];
         // PXPlay uses 10-bit through the MetalFX path; BGR10A2 keeps the HDR
         // precision instead of quantising PQ to 8 bit. MagicSR needs RGBA8.
@@ -12253,6 +12254,7 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
         _intermediateFormat = want;
     }
     _useLinYuv = wantLin && (_intermediateFormat == MTLPixelFormatRGBA16Float); // 6326
+    g_interFmt6701 = (int)_intermediateFormat; // 6701
     g_linActive6455 = _useLinYuv ? 1 : 0; // 6455
     if (!_texYUV || _texW != sw || _texH != sh) {
         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:_intermediateFormat
@@ -12582,6 +12584,9 @@ static uint64_t g_spike1_6441, g_spike1Reset_6441, g_spike2_6441, g_spike2Pip_64
 static uint64_t g_spikeSub0_6445, g_spikeSub1_6445, g_spikeSub2_6445, g_spikeSubFar_6445; // 6445 Sub-Buckets
 static float g_gmX6410, g_gmY6410, g_gmErr6410; // 6418: letzte GM-Schaetzung fuer perf.json
 static float g_tLogMvScaleX = 0.0f, g_tLogMvScaleY = 0.0f, g_tLogJitX = 0.0f, g_tLogJitY = 0.0f; static int32_t g_tLogJitMvKnown = 0, g_tLogJitMVs = -1, g_tLogDepthMode = -1, g_tLogDepthFmt = 0, g_tLogScalerMode = 0; // A63.0 Temporal-Diagnose
+static int g_upscalePath6701 = 0; // 6701 Diagnose: 1=EASU, 2=NIS, 3=MetalFX Spatial, 4=MetalFX Temporal
+static int g_srcTenBit6701 = 0; // 6701 Diagnose: Quellstream 10-bit?
+static int g_interFmt6701 = 0; // 6701 Diagnose: _intermediateFormat (MTLPixelFormat)
 static double g_pSecRenderMs; // 6413 aus 6412fix: vorgezogen (wird im Renderpfad beschrieben)
 static int g_rsCurA42 = 100, g_rsBadA42 = 0, g_rsGoodA42 = 0, g_rsFrameA42 = 0; static uint64_t g_rsSeenFrameIDA42 = 0; // A42 DRS-Automatik-Zustand (+ zuletzt gezaehlte Completion-Generation)
 static BOOL PXAutoDRSOnA46(void) { NSNumber *n = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.renderScaleAutoA42"]; return n ? ([n integerValue] != 0) : YES; } // A47 (aus A46): Auto-DRS Default AN; explizit px.renderScaleAutoA42=0 = aus
@@ -16039,6 +16044,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
 
         id<MTLTexture> preSharpTex = _texRcas;
         BOOL fused6433 = NO; // 6433 Detail+RCAS fusioniert (Funktions-Scope bis RCAS-Abschnitt)
+        g_upscalePath6701 = 0; // 6701: Upscaler-Pfad dieses Frames
         if (magic) {
 #ifdef PX_HAVE_MAGICSR
             // 2a. MagicSR AI upscale. The YUV pass is committed first (the
@@ -16183,7 +16189,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             // Ersetzt MetalFX, wenn px.easu=1; bei Problemen einfach auf 0.
             BOOL easuOn = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.easu"]
                         ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.easu"] : NO; // A47: alter EASU-Only-Pfad (ohne Temporal, linear) Default AUS; EASU nicht Teil der Reset-Pipeline
-            if (easuOn && _easuPipe && tenBit) {
+            if (NO && easuOn && _easuPipe) { // 6702: alter EASU-Solo-Pfad deaktiviert - EASU laeuft jetzt im gemeinsamen Post-Pfad (Detail/RCAS/Store danach)
                 float c0[4] = { (float)sw / (float)outW, (float)sh / (float)outH,
                                 0.5f * (float)sw / (float)outW - 0.5f,
                                 0.5f * (float)sh / (float)outH - 0.5f };
@@ -16260,6 +16266,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                       (__bridge void *)_texNisIn, (__bridge void *)_texNisOut);
                         preSharpTex = _texNisOut;
                         nisReady = YES;
+                        g_upscalePath6701 = 2;
                     }
                 }
                 if (!nisReady) {
@@ -16641,6 +16648,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     if (_mvStatsPipe6496 && _mvStatsBuf6496 && [[NSUserDefaults standardUserDefaults] boolForKey:@"px.perfRings"]) { id<MTLTexture> mvSt6496 = denseOn ? _texMVRef : _texMV; if (mvSt6496) { id<MTLComputeCommandEncoder> menc6496 = [cb computeCommandEncoder]; [menc6496 setTexture:mvSt6496 atIndex:0]; [menc6496 setBuffer:_mvStatsBuf6496 offset:0 atIndex:0]; uint32_t ssz6496[2] = { 64, 36 }; [menc6496 setBytes:&ssz6496 length:sizeof(ssz6496) atIndex:1]; [self dispatch:menc6496 pipe:_mvStatsPipe6496 w:64 h:36]; [menc6496 endEncoding]; id<MTLBuffer> bufC6496 = _mvStatsBuf6496; int dFlag6496 = denseOn ? 1 : 0; int tw6496 = sw, th6496 = sh; [cb addCompletedHandler:^(id<MTLCommandBuffer> _Nonnull cbuf6496) { (void)cbuf6496; PXMeasureMVStats6496(bufC6496, dFlag6496, tw6496, th6496); }]; } } // 6496 MV-Diagnose
                                     _texPrevIn = srcTex; // 6421 Pingpong statt Blit-Kopie (Vorframe-Textur direkt, gleiche Pixel)
                                     useTemp = YES;
+                                    g_upscalePath6701 = 4;
                                     if (ptOn6525) { ptT1_6525 = CFAbsoluteTimeGetCurrent(); PXPT6525Commit6525(cb, 2); rendCb1 = cb; cb = [_queue commandBuffer]; } else { rendCb1 = cb; [cb commit]; cb = [_queue commandBuffer]; } // 6413 aus 6412: Stufen-Split Temporal|Spatial (6525 diag)
                                                                     }
                             }
@@ -16648,19 +16656,50 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     }
                     BOOL shed6487 = NO; // 6487 unter Druck optionale Stage-2-Paesse ueberspringen (Kernrekonstruktion bleibt)
                     { NSUserDefaults *udS6487 = [NSUserDefaults standardUserDefaults]; int shedOn6487 = [udS6487 objectForKey:@"px.stage2Shed"] ? (int)[udS6487 integerForKey:@"px.stage2Shed"] : 0; if (shedOn6487 != 0) { shed6487 = g_piperPressure6482; } if (shed6487) g_pShed6487++; g_shedLast6487 = shed6487 ? 1 : 0; g_shedFrame6487 = shed6487 ? 1 : 0; } // 6502: Druck kommt nur aus Perf-Tick-Hysterese
-                    if (!useTemp || _tOut1080) { // 6370: 1080p-Zwischenstufe -> Spatial aufs Panel
-                        _scaler.colorTexture = (useTemp && _tOut1080) ? _texTempOut : srcTex; // 6370
-                        _scaler.outputTexture = _texRcas;
-                        if (spatialModeScaler) g_tLogScalerMode = 1; // A63.0 Spatial-Kontrollpfad aktiv
-                        [_scaler encodeToCommandBuffer:cb];
-                        // A64.20: V2-Init Pre-Kernel in denselben CB (Runtime-Flag px.a64Mode; nur 10-Bit-HDR/BGR10A2/Spatial/2732x1537)
-                        if (tenBit && spatialModeScaler && !useTemp && _intermediateFormat == MTLPixelFormatBGR10A2Unorm && _texRcas && outW == 2732 && outH == 1537 && storeW == 2732 && storeH == 1537) {
-                            int a64SlotTmp = -1;
-                            a64Req = [self a64PrepareFrame:cb yTex:yTex cTex:cTex spatial:_texRcas entryMt:a64EntryMt slotOut:&a64SlotTmp];
-                            a64Slot = a64SlotTmp;
-                        }
-                    }
-                    // IQ-091 6784 (ChatGPT Build 2): Detail-Rekonstruktion nach dem Upscaler (vor Post/RCAS)
+        if (!useTemp || _tOut1080) { // 6370: 1080p-Zwischenstufe -> Spatial aufs Panel
+            if (easuOn && _easuPipe) { // 6702: FSR1 EASU (kantenadaptiv) im gemeinsamen Pfad -> Detail/RCAS/Store laufen danach
+                g_upscalePath6701 = 1;
+                float c0e[4] = { (float)sw / (float)outW, (float)sh / (float)outH,
+                    0.5f * (float)sw / (float)outW - 0.5f,
+                    0.5f * (float)sh / (float)outH - 0.5f };
+                float c1e[4] = { 1.0f / (float)sw, 1.0f / (float)sh,
+                    1.0f / (float)sw, -1.0f / (float)sh };
+                float c2e[4] = { -1.0f / (float)sw, 2.0f / (float)sh,
+                    1.0f / (float)sw, 2.0f / (float)sh };
+                float c3e[4] = { 0.0f, 4.0f / (float)sh, 0.0f, 0.0f };
+                uint32_t eze[2] = { (uint32_t)outW, (uint32_t)outH };
+                enc = [cb computeCommandEncoder];
+                [enc setTexture:srcTex atIndex:0];
+                [enc setTexture:_texRcas atIndex:1];
+                [enc setBytes:c0e length:sizeof(c0e) atIndex:0];
+                [enc setBytes:c1e length:sizeof(c1e) atIndex:1];
+                [enc setBytes:c2e length:sizeof(c2e) atIndex:2];
+                [enc setBytes:c3e length:sizeof(c3e) atIndex:3];
+                [enc setBytes:&eze length:sizeof(eze) atIndex:4];
+                [self dispatch:enc pipe:_easuPipe w:outW h:outH];
+                [enc endEncoding];
+            } else {
+                _scaler.colorTexture = (useTemp && _tOut1080) ? _texTempOut : srcTex; // 6370
+                _scaler.outputTexture = _texRcas;
+                if (spatialModeScaler) g_tLogScalerMode = 1; // A63.0 Spatial-Kontrollpfad aktiv
+                if (g_upscalePath6701 == 0) g_upscalePath6701 = 3; // 6701
+                [_scaler encodeToCommandBuffer:cb];
+                // A64.20: V2-Init Pre-Kernel in denselben CB (Runtime-Flag px.a64Mode; nur 10-Bit-HDR/BGR10A2/Spatial/2732x1537)
+                if (tenBit && spatialModeScaler && !useTemp && _intermediateFormat == MTLPixelFormatBGR10A2Unorm && _texRcas && outW == 2732 && outH == 1537 && storeW == 2732 && storeH == 1537) {
+                    int a64SlotTmp = -1;
+                    a64Req = [self a64PrepareFrame:cb yTex:yTex cTex:cTex spatial:_texRcas entryMt:a64EntryMt slotOut:&a64SlotTmp];
+                    a64Slot = a64SlotTmp;
+                }
+            }
+        }
+                    // IQ-091 6701: Diagnose Upscaler-Pfad/Format (Hot-Modus: perf.json kommt aus der Alt-Binary)
+        { static CFAbsoluteTime lastDiag6701 = 0; CFAbsoluteTime nowD6701 = CFAbsoluteTimeGetCurrent();
+          if (nowD6701 - lastDiag6701 > 0.4) { lastDiag6701 = nowD6701;
+            NSString *dp6701 = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/pxdiag.txt"];
+            NSString *ds6701 = [NSString stringWithFormat:@"up=%d tenBit=%d lin=%d fmt=%d sw=%d sh=%d out=%dx%d eager=%d easuPipe=%d\n", g_upscalePath6701, tenBit ? 1 : 0, g_linActive6455, (int)_intermediateFormat, sw, sh, outW, outH, [[NSUserDefaults standardUserDefaults] boolForKey:@"px.easu"] ? 1 : 0, _easuPipe != nil ? 1 : 0];
+            [ds6701 writeToFile:dp6701 atomically:YES encoding:NSUTF8StringEncoding error:nil];
+          } }
+        // IQ-091 6784 (ChatGPT Build 2): Detail-Rekonstruktion nach dem Upscaler (vor Post/RCAS)
                     {
                         NSUserDefaults *udD = [NSUserDefaults standardUserDefaults];
                         BOOL detOn = [udD objectForKey:@"px.detailEn"] ? [udD boolForKey:@"px.detailEn"] : YES;
@@ -20602,6 +20641,7 @@ static void PXPerfTickSample(void) {
         @"dbgLeadMs": @(g_dbgLeadMs6501), @"dbgTbRelMs": @(g_dbgTbRel6501 * 1000.0), // 6501 Zeitbasis-Vorlauf
         @"dbgFmt": @(g_dbgFmtFail6467), @"dbgSbuf": @(g_dbgSbufFail6467), @"dbgTbFail": @(g_dbgTbFail6467), @"dbgAnc": @(g_dbgAncFail6467), // 6467 Exit-Zaehler
         @"linActive": @(g_linActive6455), // 6455
+@"srcTenBit": @(g_srcTenBit6701), @"interFmt": @(g_interFmt6701), @"upPath": @(g_upscalePath6701), // 6701
         @"shadowLift": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.shadowLift"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.shadowLift"] : 0.0), // 6331
         @"paperWhite": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.paperWhite"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.paperWhite"] : 0.0), // 6333
         @"detailAmt": @([[NSUserDefaults standardUserDefaults] objectForKey:@"px.detailAmt"] ? [[NSUserDefaults standardUserDefaults] floatForKey:@"px.detailAmt"] : 0.0), // 6337
