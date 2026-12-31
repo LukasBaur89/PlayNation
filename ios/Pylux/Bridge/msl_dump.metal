@@ -3777,7 +3777,7 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
         if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(src.sample(lin, uv, level(0.0)), gid); return; } }
     }
     if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(src.sample(lin, uv, level(0.0)), gid); return; }
-    float popS = clamp(p0.y, 0.0, 0.12);
+    float popS = clamp(p6.w, 0.0, 0.12); // IQ-091 6772: alter Tiefen-Scale-Pop separat steuerbar (vorher = fgBoost -> immer an, verschmierte Kanten)
     float popW = 0.0;
     float3 c;
     if (popS > 0.0005) {

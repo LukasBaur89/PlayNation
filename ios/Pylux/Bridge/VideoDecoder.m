@@ -1996,7 +1996,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"        if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(src.sample(lin, uv, level(0.0)), gid); return; } }\n"
         @"    }\n"
         @"    if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(src.sample(lin, uv, level(0.0)), gid); return; }\n"
-        @"    float popS = clamp(p0.y, 0.0, 0.12);\n"
+        @"    float popS = clamp(p6.w, 0.0, 0.12); // IQ-091 6772: alter Tiefen-Scale-Pop separat steuerbar (vorher = fgBoost -> immer an, verschmierte Kanten)\n"
         @"    float popW = 0.0;\n"
         @"    float3 c;\n"
         @"    if (popS > 0.0005) {\n"
@@ -6811,6 +6811,8 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"o3d.fastsam"] || [k isEqualToString:@"px.o3d.fastsam"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.fastsam"];
             { pxFsLog([NSString stringWithFormat:@"PARSE fastsam=%d overlay=%@", [v intValue], [ud2 objectForKey:@"px.o3d.fsOverlay"] ?: @"?"]); }
+        } else if ([k isEqualToString:@"o3d.popScale"] || [k isEqualToString:@"px.o3d.popScale"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0f; if (f > 0.12f) f = 0.12f; [ud2 setFloat:f forKey:@"px.o3d.popScale"]; pxFsLog([NSString stringWithFormat:@"PARSE popScale=%.3f", f]);
         } else if ([k isEqualToString:@"o3d.fgShift"] || [k isEqualToString:@"px.o3d.fgShift"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.5f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.fgShift"]; pxFsLog([NSString stringWithFormat:@"PARSE fgShift=%.3f", f]);
         } else if ([k isEqualToString:@"o3d.nrmLight"] || [k isEqualToString:@"px.o3d.nrmLight"]) {
@@ -14114,6 +14116,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dGrade = [dpUD objectForKey:@"px.o3d.grade"] ? [dpUD floatForKey:@"px.o3d.grade"] : 0.08f;
                         float o3dContrast = [dpUD objectForKey:@"px.o3d.contrast"] ? [dpUD floatForKey:@"px.o3d.contrast"] : 0.05f;
                         float o3dTemp = [dpUD objectForKey:@"px.o3d.temp"] ? [dpUD floatForKey:@"px.o3d.temp"] : 0.03f;
+                        float o3dPopS = [dpUD objectForKey:@"px.o3d.popScale"] ? [dpUD floatForKey:@"px.o3d.popScale"] : 0.0f;
+                        if (!isfinite(o3dPopS) || o3dPopS < 0.0f) o3dPopS = 0.0f; if (o3dPopS > 0.12f) o3dPopS = 0.12f;
                         float o3dFgShift = [dpUD objectForKey:@"px.o3d.fgShift"] ? [dpUD floatForKey:@"px.o3d.fgShift"] : 0.5f;
                         if (!isfinite(o3dFgShift) || o3dFgShift < 0.0f) o3dFgShift = 0.5f; if (o3dFgShift > 1.0f) o3dFgShift = 1.0f;
                         float o3dNrmLight = [dpUD objectForKey:@"px.o3d.nrmLight"] ? [dpUD floatForKey:@"px.o3d.nrmLight"] : 0.0f;
@@ -14534,7 +14538,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setBytes:o3s5 length:sizeof(o3s5) atIndex:7];
                             [enc setTexture:_o3dSegTex atIndex:12];
                             [enc setTexture:_o3dNvTex atIndex:13];
-                            float o3s6[4] = { o3dLayerDx / 960.0f, o3dLayerDy / 540.0f, (o3dFast && _o3dSegTex && !o3dFsOverlay) ? 1.0f : 0.0f, 0.0f };
+                            float o3s6[4] = { o3dLayerDx / 960.0f, o3dLayerDy / 540.0f, (o3dFast && _o3dSegTex && !o3dFsOverlay) ? 1.0f : 0.0f, o3dPopS };
                             [enc setBytes:o3s6 length:sizeof(o3s6) atIndex:8];
                             float o3s7[4] = { gFsAlignX, gFsAlignY, gFsAlignConf, o3dFsOverlay ? 1.0f : 0.0f };
                             [enc setBytes:o3s7 length:sizeof(o3s7) atIndex:9];
@@ -14669,7 +14673,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [cenc setBytes:c3s5 length:sizeof(c3s5) atIndex:7];
                                 [cenc setTexture:_o3dSegTex atIndex:12];
                                 [cenc setTexture:_o3dNvTex atIndex:13];
-                                float c3s6[4] = { 0.0f, 0.0f, (o3dFast && _o3dSegTex && !o3dFsOverlay && !o3dMaskFg) ? 1.0f : 0.0f, 0.0f };
+                                float c3s6[4] = { 0.0f, 0.0f, (o3dFast && _o3dSegTex && !o3dFsOverlay && !o3dMaskFg) ? 1.0f : 0.0f, o3dPopS };
                                 [cenc setBytes:c3s6 length:sizeof(c3s6) atIndex:8];
                                 float c3s7[4] = { gFsAlignX, gFsAlignY, gFsAlignConf, o3dFsOverlay ? 1.0f : 0.0f };
                                 [cenc setBytes:c3s7 length:sizeof(c3s7) atIndex:9];
