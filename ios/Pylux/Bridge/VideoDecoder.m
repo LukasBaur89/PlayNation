@@ -10430,9 +10430,10 @@ static int pxMsLoadWeights(void) {
     NSString *wp = [[NSBundle mainBundle] pathForResource:@"mobile_sam_pe" ofType:@"json"];
     if (!wp) { pxFsLog(@"MS ERR no pe json"); return 0; }
     NSData *d = [NSData dataWithContentsOfFile:wp];
-    if (!d) return 0;
-    NSDictionary *j = [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL];
-    if (![j isKindOfClass:[NSDictionary class]]) return 0;
+    if (!d) { pxFsLog(@"MS ERR pe data nil"); return 0; }
+    NSError *jerr = nil;
+    NSDictionary *j = [NSJSONSerialization JSONObjectWithData:d options:0 error:&jerr];
+    if (![j isKindOfClass:[NSDictionary class]]) { pxFsLog([NSString stringWithFormat:@"MS ERR pe json: %@", jerr ? (jerr.localizedDescription ?: @"?") : @"notdict"]); return 0; }
     NSArray *gm = j[@"gaussian_matrix"];
     NSArray *pe = j[@"point_embeddings"];
     NSArray *np = j[@"not_a_point_embed"];
@@ -10482,7 +10483,9 @@ static void pxMsRun(CVPixelBufferRef pb, int fid) {
     @autoreleasepool {
         @try {
             CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
-            if (!pxMsEnsureModels()) return;
+            pxFsLog([NSString stringWithFormat:@"MS enter fid=%d", fid]);
+            if (!pxMsEnsureModels()) { pxFsLog(@"MS ERR ensureModels 0"); return; }
+            pxFsLog([NSString stringWithFormat:@"MS models ok %.0fms", (CFAbsoluteTimeGetCurrent() - t0) * 1000.0]);
             CIImage *ci = [CIImage imageWithCVPixelBuffer:pb];
             CGFloat sw = ci.extent.size.width, sh = ci.extent.size.height;
             if (sw < 8.0 || sh < 8.0) { atomic_fetch_add(&gFsErrN, 1); return; }
@@ -10527,8 +10530,10 @@ static void pxMsRun(CVPixelBufferRef pb, int fid) {
             NSError *err = nil;
             MLDictionaryFeatureProvider *fp = [[MLDictionaryFeatureProvider alloc] initWithDictionary:@{ @"image": [MLFeatureValue featureValueWithMultiArray:inArr] } error:&err];
             if (!fp) { atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"MS ERR provider enc"); return; }
+            pxFsLog([NSString stringWithFormat:@"MS pre ok %.0fms", (CFAbsoluteTimeGetCurrent() - t0) * 1000.0]);
             id<MLFeatureProvider> outE = [gMsEnc predictionFromFeatures:fp options:[[MLPredictionOptions alloc] init] error:&err];
             if (!outE) { atomic_fetch_add(&gFsErrN, 1); pxFsLog([NSString stringWithFormat:@"MS ERR enc: %@", err ? (err.localizedDescription ?: @"?") : @"nil"]); return; }
+            pxFsLog([NSString stringWithFormat:@"MS enc ok %.0fms", (CFAbsoluteTimeGetCurrent() - t0) * 1000.0]);
             MLMultiArray *emb = [[outE featureValueForName:@"image_embeddings"] multiArrayValue];
             if (!emb) { atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"MS ERR emb nil"); return; }
             CFAbsoluteTime t2 = CFAbsoluteTimeGetCurrent();
