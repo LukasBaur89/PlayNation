@@ -3437,6 +3437,7 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
                       texture2d<float, access::sample> blackTex [[texture(4)]],
                       texture2d<float, access::sample> nvT [[texture(5)]],
                       texture2d<float, access::sample> segT [[texture(6)]],
+                      texture2d<float, access::sample> popT [[texture(7)]],
                       constant float4 &p0 [[buffer(0)]],
                       constant float4 &p1 [[buffer(1)]],
                       constant float4 *hudRects [[buffer(2)]],
@@ -3448,10 +3449,15 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5) / float2(1920.0, 1080.0);
     int hm = int(hudMask.x + 0.5);
-    for (int hi = 0; hi < 4; ++hi) {
-        if (((hm >> hi) & 1) != 0) {
-            float4 r = hudRects[hi];
-            if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(srcOrig.sample(lin, uv, level(0.0)), gid); return; }
+    // 6713: HUD-Bypass nur, wenn danach eine FG-Schicht darueber gelegt wird (hudMask.y = 1). Ohne FG-Schicht
+    // (px.o3d.mesh=0, keine Maske) wuerde der ungewarpete HUD-Kasten als sichtbares Rechteck ("Fenster")
+    // neben dem gewarpten Bild stehen -> dann wird die HUD-Zone genauso gewarpt wie alles andere.
+    if (hudMask.y > 0.5) {
+        for (int hi = 0; hi < 4; ++hi) {
+            if (((hm >> hi) & 1) != 0) {
+                float4 r = hudRects[hi];
+                if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(srcOrig.sample(lin, uv, level(0.0)), gid); return; }
+            }
         }
     }
     if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(srcOrig.sample(lin, uv, level(0.0)), gid); return; }
@@ -3463,14 +3469,19 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
     // IQ-091 6767c (ChatGPT Soft-Depth-Pop): zusaetzlicher Versatz fuer nahe Tiefenregionen (p3 = popXY, dStart, dFull)
     float pt3 = clamp((clamp(db.b, 0.0, 1.0) - p3.z) / max(p3.w - p3.z, 0.01), 0.0, 1.0);
     float popS3 = pt3 * pt3 * (3.0 - 2.0 * pt3);
-    float2 popOff3 = p3.xy * popS3;
-    // 6712 Immersion: radialer Tiefen-Pop ("Dolly"). Nahe Tiefenschichten (dn > popD0..popD1) werden um
+    // 6713 Kantenflimmern: Pop-/Radial-Staerke aus der STABILEN Pop-Maske (px_o3d_pop: 3x3-geglaettete Tiefe,
+    // Hysterese, Kanten-Guard) statt pixelweisem dn. dn-Rauschen an Silhouetten/Tiefenkanten liess die
+    // Versatzstaerke frame-zu-frame springen -> Kanten flimmerten. Maske aktiv, wenn hudMask.z > 0.5.
+    float popS = popS3;
+    if (hudMask.z > 0.5) popS = clamp(popT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);
+    float2 popOff3 = p3.xy * popS;
+    // 6712 Immersion: radialer Tiefen-Pop ("Dolly"). Nahe Tiefenschichten werden um
     // radK (p2.w, 0..0.08) um einen Punkt leicht unter der Bildmitte nach aussen skaliert: man steht einen
     // Schritt weiter IN der Szene, hohe/nahe Strukturen (Gebaeude oben, Baeume, Strassenkanten) wirken
     // praesenter. Nur aktiv, wenn kein FG-Mesh/FastSAM darueber liegt (sonst muesste das Mesh mitziehen).
     float radK = clamp(p2.w, 0.0, 0.10);
     float2 ctrR = float2(0.5, 0.58) * W;
-    float2 radOff = (pPx - ctrR) * (radK * popS3);
+    float2 radOff = (pPx - ctrR) * (radK * popS);
     // IQ-091 6766t (ChatGPT): Parallax-Tiefenkurve d' = d^gamma (p0.w), mehr Staffelung im Mittelgrund ohne mehr Maximalversatz
     float pg = clamp(p0.w, 0.2, 2.0);
     // IQ-091 6774 (ChatGPT): Rand-Feather - Verschiebung an den Bildraendern auf 0 ausblenden (keine Randstreifen)

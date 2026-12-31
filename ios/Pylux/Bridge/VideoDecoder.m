@@ -1656,6 +1656,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                      texture2d<float, access::sample> blackTex [[texture(4)]],\n"
         @"                      texture2d<float, access::sample> nvT [[texture(5)]],\n"
         @"                      texture2d<float, access::sample> segT [[texture(6)]],\n"
+        @"                      texture2d<float, access::sample> popT [[texture(7)]],\n"
         @"                      constant float4 &p0 [[buffer(0)]],\n"
         @"                      constant float4 &p1 [[buffer(1)]],\n"
         @"                      constant float4 *hudRects [[buffer(2)]],\n"
@@ -1667,10 +1668,15 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
         @"    float2 uv = (float2(gid) + 0.5) / float2(1920.0, 1080.0);\n"
         @"    int hm = int(hudMask.x + 0.5);\n"
-        @"    for (int hi = 0; hi < 4; ++hi) {\n"
-        @"        if (((hm >> hi) & 1) != 0) {\n"
-        @"            float4 r = hudRects[hi];\n"
-        @"            if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(srcOrig.sample(lin, uv, level(0.0)), gid); return; }\n"
+        @"    // 6713: HUD-Bypass nur, wenn danach eine FG-Schicht darueber gelegt wird (hudMask.y = 1). Ohne FG-Schicht\n"
+        @"    // (px.o3d.mesh=0, keine Maske) wuerde der ungewarpete HUD-Kasten als sichtbares Rechteck (\"Fenster\")\n"
+        @"    // neben dem gewarpten Bild stehen -> dann wird die HUD-Zone genauso gewarpt wie alles andere.\n"
+        @"    if (hudMask.y > 0.5) {\n"
+        @"        for (int hi = 0; hi < 4; ++hi) {\n"
+        @"            if (((hm >> hi) & 1) != 0) {\n"
+        @"                float4 r = hudRects[hi];\n"
+        @"                if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(srcOrig.sample(lin, uv, level(0.0)), gid); return; }\n"
+        @"            }\n"
         @"        }\n"
         @"    }\n"
         @"    if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(srcOrig.sample(lin, uv, level(0.0)), gid); return; }\n"
@@ -1682,14 +1688,19 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    // IQ-091 6767c (ChatGPT Soft-Depth-Pop): zusaetzlicher Versatz fuer nahe Tiefenregionen (p3 = popXY, dStart, dFull)\n"
         @"    float pt3 = clamp((clamp(db.b, 0.0, 1.0) - p3.z) / max(p3.w - p3.z, 0.01), 0.0, 1.0);\n"
         @"    float popS3 = pt3 * pt3 * (3.0 - 2.0 * pt3);\n"
-        @"    float2 popOff3 = p3.xy * popS3;\n"
-        @"    // 6712 Immersion: radialer Tiefen-Pop (\"Dolly\"). Nahe Tiefenschichten (dn > popD0..popD1) werden um\n"
+        @"    // 6713 Kantenflimmern: Pop-/Radial-Staerke aus der STABILEN Pop-Maske (px_o3d_pop: 3x3-geglaettete Tiefe,\n"
+        @"    // Hysterese, Kanten-Guard) statt pixelweisem dn. dn-Rauschen an Silhouetten/Tiefenkanten liess die\n"
+        @"    // Versatzstaerke frame-zu-frame springen -> Kanten flimmerten. Maske aktiv, wenn hudMask.z > 0.5.\n"
+        @"    float popS = popS3;\n"
+        @"    if (hudMask.z > 0.5) popS = clamp(popT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);\n"
+        @"    float2 popOff3 = p3.xy * popS;\n"
+        @"    // 6712 Immersion: radialer Tiefen-Pop (\"Dolly\"). Nahe Tiefenschichten werden um\n"
         @"    // radK (p2.w, 0..0.08) um einen Punkt leicht unter der Bildmitte nach aussen skaliert: man steht einen\n"
         @"    // Schritt weiter IN der Szene, hohe/nahe Strukturen (Gebaeude oben, Baeume, Strassenkanten) wirken\n"
         @"    // praesenter. Nur aktiv, wenn kein FG-Mesh/FastSAM darueber liegt (sonst muesste das Mesh mitziehen).\n"
         @"    float radK = clamp(p2.w, 0.0, 0.10);\n"
         @"    float2 ctrR = float2(0.5, 0.58) * W;\n"
-        @"    float2 radOff = (pPx - ctrR) * (radK * popS3);\n"
+        @"    float2 radOff = (pPx - ctrR) * (radK * popS);\n"
         @"    // IQ-091 6766t (ChatGPT): Parallax-Tiefenkurve d' = d^gamma (p0.w), mehr Staffelung im Mittelgrund ohne mehr Maximalversatz\n"
         @"    float pg = clamp(p0.w, 0.2, 2.0);\n"
         @"    // IQ-091 6774 (ChatGPT): Rand-Feather - Verschiebung an den Bildraendern auf 0 ausblenden (keine Randstreifen)\n"
@@ -6944,6 +6955,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.0f; if (f < -12.0f) f = -12.0f; if (f > 12.0f) f = 12.0f; [ud2 setFloat:f forKey:@"px.o3d.popY"];
         } else if ([k isEqualToString:@"o3d.radial"] || [k isEqualToString:@"px.o3d.radial"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0f; if (f > 0.08f) f = 0.08f; [ud2 setFloat:f forKey:@"px.o3d.radial"]; // 6712 Immersion: radialer Tiefen-Pop (Dolly), 0 = aus, ~0.02-0.03 sanft
+        } else if ([k isEqualToString:@"o3d.popStable"] || [k isEqualToString:@"px.o3d.popStable"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.popStable"]; // 6713: Pop/Radial aus stabiler Pop-Maske (Default 1)
         } else if ([k isEqualToString:@"o3d.popD0"] || [k isEqualToString:@"px.o3d.popD0"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.45f; if (f < 0.0f) f = 0.0f; if (f > 0.9f) f = 0.9f; [ud2 setFloat:f forKey:@"px.o3d.popD0"];
         } else if ([k isEqualToString:@"o3d.popD1"] || [k isEqualToString:@"px.o3d.popD1"]) {
@@ -14395,6 +14408,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (!isfinite(o3dAoGain) || o3dAoGain < 0.0f) o3dAoGain = 1.5f; if (o3dAoGain > 4.0f) o3dAoGain = 4.0f;
                         float o3dRadial6712 = [dpUD objectForKey:@"px.o3d.radial"] ? [dpUD floatForKey:@"px.o3d.radial"] : 0.0f; // 6712 Immersion: radialer Tiefen-Pop (0 = aus)
                         if (!isfinite(o3dRadial6712) || o3dRadial6712 < 0.0f) o3dRadial6712 = 0.0f; if (o3dRadial6712 > 0.08f) o3dRadial6712 = 0.08f;
+                        BOOL o3dPopStable6713 = [dpUD objectForKey:@"px.o3d.popStable"] ? [dpUD boolForKey:@"px.o3d.popStable"] : YES; // 6713: Pop-/Radial-Staerke aus stabiler Pop-Maske (Hysterese/Edge-Guard) statt rohem dn -> weniger Kantenflimmern; Default AN
                         float o3dPopS = [dpUD objectForKey:@"px.o3d.popScale"] ? [dpUD floatForKey:@"px.o3d.popScale"] : 0.0f;
                         if (!isfinite(o3dPopS) || o3dPopS < 0.0f) o3dPopS = 0.0f; if (o3dPopS > 0.12f) o3dPopS = 0.12f;
                         float o3dFgShift = [dpUD objectForKey:@"px.o3d.fgShift"] ? [dpUD floatForKey:@"px.o3d.fgShift"] : 0.5f;
@@ -14598,7 +14612,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setBuffer:_layerStatsBuf offset:0 atIndex:0]; [enc setBuffer:_o3dDnBuf offset:0 atIndex:1];
                             [enc setTexture:_o3dDbgTex atIndex:2]; [enc setBytes:o3pp length:sizeof(o3pp) atIndex:2];
                             [self dispatch:enc pipe:_o3dPrepPipe w:960 h:540]; [enc endEncoding];
-                            BOOL o3dNeedPopMaps = o3dStaticOn && ((o3dFast && !o3dFsOverlay) || o3dFgBoost > 0.0005f);
+                            BOOL o3dNeedPopMaps = o3dStaticOn && ((o3dFast && !o3dFsOverlay) || o3dFgBoost > 0.0005f || o3dPopStable6713); // 6713: stabile Pop-Maske auch im Ein-Schicht-Warp
                             if (o3dNeedPopMaps) { // IQ-091 6760: stabile Pop-Maske (Hysterese-EMA, Totzone) statt pixelweisem dn
                                 id<MTLTexture> o3ppPrev = _o3dPopFlip ? _o3dPopB : _o3dPopA;
                                 id<MTLTexture> o3ppDst = _o3dPopFlip ? _o3dPopA : _o3dPopB;
@@ -14902,8 +14916,11 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:4];
                         [enc setTexture:_o3dNvTex atIndex:5];
                         [enc setTexture:(_o3dSegTex ? _o3dSegTex : _o3dDbgTex) atIndex:6];
+                        [enc setTexture:(_o3dPopCur ? _o3dPopCur : _o3dDbgTex) atIndex:7]; // 6713: stabile Pop-Maske (R16F, 960x540)
+                        // 6713: hudMaskBg.x = HUD-Bits, .y = HUD-Bypass nur mit FG-Schicht (sonst sichtbares Rechteck), .z = stabile Pop-Maske aktiv
+                        float hudMaskBg6713[4] = { hudMaskF[0], (o3dMaskFg || o3dMeshOn) ? 1.0f : 0.0f, (o3dPopStable6713 && _o3dPopCur) ? 1.0f : 0.0f, 0.0f };
                         [enc setBytes:o3dBg0 length:sizeof(o3dBg0) atIndex:0]; [enc setBytes:o3dBg1 length:sizeof(o3dBg1) atIndex:1];
-                        [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:3];
+                        [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskBg6713 length:sizeof(hudMaskBg6713) atIndex:3];
                         float o3dBg2[4] = { o3dCubic ? 1.0f : 0.0f, 1.0f, o3dMaskFg ? 1.0f : 0.0f, (!o3dMaskFg && !o3dMeshOn) ? o3dRadial6712 : 0.0f }; // 6712: radialer Tiefen-Pop nur im Ein-Schicht-Warp (mesh=0, ohne Maske)
                         [enc setBytes:o3dBg2 length:sizeof(o3dBg2) atIndex:4];
                         float o3dBg3[4] = { o3dPopX, o3dPopY, o3dPopD0, o3dPopD1 };
