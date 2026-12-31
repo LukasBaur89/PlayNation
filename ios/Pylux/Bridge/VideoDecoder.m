@@ -10958,7 +10958,8 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
                         // IQ-091 6777: alle Instanzen (1..4) schuetzen, nicht nur die Haupt-Instanz (Objektränder!)
                         if (irow && (irow[x] < 1 || irow[x] > 4)) a = 0;
                         float bx = ((float)x + 0.5f) / 960.0f;
-                        if ((bx < 0.26f && by > 0.66f) || (bx < 0.26f && by < 0.09f) || (bx > 0.74f && by < 0.12f)) a = 0; // HUD-Zonen (Minimap + Banner links unten)
+                        // IQ-091 6778: KEIN HUD-Ausschluss mehr in der Maske - die HUD-Zone (Minimap+Banner) ist im BG-Warp
+                        // und im Static-Shader pixelgenau geschuetzt; ein Masken-Ausschluss schnitt Objekte (z.B. Auto) rechteckig ab -> Naht.
                         size_t o = ((size_t)y * 960 + (size_t)x) * 4;
                         buf[o] = a; buf[o + 1] = a; buf[o + 2] = a; buf[o + 3] = 255;
                         if (a > 127) { sumA += 1.0f; sumX += bx; sumY += by; }
