@@ -10457,24 +10457,32 @@ static int pxMsLoadWeights(void) {
 
 static int pxMsEnsureModels(void) {
     if (gMsEnc && gMsDec && gMsWeightsOk) return 1;
-    if (!pxMsLoadWeights()) return 0;
+    { static _Atomic int sOnce = 0; if (atomic_exchange(&sOnce, 1) == 0) pxFsLog(@"MS ensure enter"); }
+    if (!pxMsLoadWeights()) { pxFsLog(@"MS ERR weights load"); return 0; }
+    { static _Atomic int sOnce = 0; if (atomic_exchange(&sOnce, 1) == 0) pxFsLog(@"MS weights ok"); }
     MLModelConfiguration *cfg = [[MLModelConfiguration alloc] init];
     cfg.computeUnits = MLComputeUnitsAll;
     if (!gMsEnc) {
         NSString *p = [[NSBundle mainBundle] pathForResource:@"mobile_sam_encoder" ofType:@"mlpackage"];
         if (!p) { pxFsLog(@"MS ERR no encoder"); return 0; }
+        { static _Atomic int sOnce = 0; if (atomic_exchange(&sOnce, 1) == 0) pxFsLog(@"MS compile enc..."); }
         NSURL *cu = [MLModel compileModelAtURL:[NSURL fileURLWithPath:p] error:NULL];
         if (!cu) { pxFsLog(@"MS ERR compile encoder"); return 0; }
+        { static _Atomic int sOnce = 0; if (atomic_exchange(&sOnce, 1) == 0) pxFsLog(@"MS compile enc done, loading..."); }
         gMsEnc = [MLModel modelWithContentsOfURL:cu configuration:cfg error:NULL];
         if (!gMsEnc) { pxFsLog(@"MS ERR load encoder"); return 0; }
+        { static _Atomic int sOnce = 0; if (atomic_exchange(&sOnce, 1) == 0) pxFsLog(@"MS load enc ok"); }
     }
     if (!gMsDec) {
         NSString *p = [[NSBundle mainBundle] pathForResource:@"mobile_sam_decoder" ofType:@"mlpackage"];
         if (!p) { pxFsLog(@"MS ERR no decoder"); return 0; }
+        { static _Atomic int sOnce = 0; if (atomic_exchange(&sOnce, 1) == 0) pxFsLog(@"MS compile dec..."); }
         NSURL *cu = [MLModel compileModelAtURL:[NSURL fileURLWithPath:p] error:NULL];
         if (!cu) { pxFsLog(@"MS ERR compile decoder"); return 0; }
+        { static _Atomic int sOnce = 0; if (atomic_exchange(&sOnce, 1) == 0) pxFsLog(@"MS compile dec done, loading..."); }
         gMsDec = [MLModel modelWithContentsOfURL:cu configuration:cfg error:NULL];
         if (!gMsDec) { pxFsLog(@"MS ERR load decoder"); return 0; }
+        { static _Atomic int sOnce = 0; if (atomic_exchange(&sOnce, 1) == 0) pxFsLog(@"MS load dec ok"); }
     }
     return (gMsEnc && gMsDec) ? 1 : 0;
 }
