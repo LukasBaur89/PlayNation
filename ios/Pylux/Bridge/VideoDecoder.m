@@ -13121,6 +13121,17 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 int32_t dpHave = PXDepthParallaxCopyLatestV2(_dpDepthCopy, &dpW, &dpH, &dpGen, &dpCopied, &dpHX, &dpHY, &dpTrk, &dpHZ, &dpJobID); // IQ-031: jobID fuer Luma-Zuordnung
                 sDpGenLast = dpGen; // IQ-059 (6715): Generationswert persistieren, sonst ist dpCopied immer 1 (15Hz-Gating unwirksam)
                 BOOL depthReady = (_dpDepthTex && dpHave && dpW == PX_DP_W && dpH == PX_DP_H);
+                { static double sDpDiagT = 0.0; double ntDp = CACurrentMediaTime();
+                  if (ntDp - sDpDiagT > 2.0) {
+                      sDpDiagT = ntDp;
+                      NSString *dl = [NSString stringWithFormat:@"depthReady=%d dpHave=%d dpTex=%d dpW=%d dpH=%d dpCopied=%d combPipe=%d immOut=%d immPipe=%d sw=%d sh=%d combined=%d immersion=%d tdp=%d cut=%d",
+                          depthReady ? 1 : 0, dpHave, _dpDepthTex ? 1 : 0, dpW, dpH, dpCopied, _combPipe ? 1 : 0, _immOutTex ? 1 : 0, _immPipe ? 1 : 0, sw, sh,
+                          ([dpUD objectForKey:@"px.combined"] ? [dpUD boolForKey:@"px.combined"] : NO) ? 1 : 0,
+                          ([dpUD objectForKey:@"px.immersion"] ? [dpUD boolForKey:@"px.immersion"] : NO) ? 1 : 0,
+                          ([dpUD objectForKey:@"px.tdp"] ? [dpUD boolForKey:@"px.tdp"] : NO) ? 1 : 0,
+                          _lastCutFlag ? 1 : 0];
+                      [[dl stringByAppendingString:@"\n"] writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/o3ddiag.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                  } }
                 if (depthReady && dpCopied) {
                     [_dpDepthTex replaceRegion:MTLRegionMake2D(0, 0, PX_DP_W, PX_DP_H) mipmapLevel:0 withBytes:_dpDepthCopy bytesPerRow:PX_DP_W * 2];
                     // IQ-025: Szenenbewegungsmass (MAD der Tiefe, 15 Hz) fuer Motion-Cut (Randfall: schnelle Schnitte/Schwenks)
