@@ -9836,7 +9836,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 }
                 nMask++;
                 float areaFrac = sumA / (float)(GW * GH);
-                if (areaFrac < 0.015f || areaFrac > 0.18f) { if (sc > bjSc) { bjStage = 2; bjSc = sc; bjArea = areaFrac; bjCx = sumX / fmaxf(sumA, 1.0f); bjCy = sumY / fmaxf(sumA, 1.0f); bjRatio = ratio; bjBot = bottom; } continue; }
+                if (areaFrac < 0.015f || areaFrac > 0.35f) { if (sc > bjSc) { bjStage = 2; bjSc = sc; bjArea = areaFrac; bjCx = sumX / fmaxf(sumA, 1.0f); bjCy = sumY / fmaxf(sumA, 1.0f); bjRatio = ratio; bjBot = bottom; } continue; }
                 nArea++;
                 float mcx = sumX / fmaxf(sumA, 1.0f), mcy = sumY / fmaxf(sumA, 1.0f);
                 if (mcx < 0.25f || mcx > 0.75f || mcy < 0.45f || mcy > 0.90f) { if (sc > bjSc) { bjStage = 3; bjSc = sc; bjArea = areaFrac; bjCx = mcx; bjCy = mcy; } continue; }
@@ -9849,7 +9849,9 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 float sArea = 1.0f - fminf(1.0f, fabsf(areaFrac - 0.06f) / 0.10f);
                 float pdx = mcx - 0.50f, pdy = mcy - 0.60f;
                 float sPos = expf(-(pdx * pdx + pdy * pdy) / (2.0f * 0.14f * 0.14f));
-                int seedOn = cand[(int)(seedY * GH) * GW + (int)(seedX * GW)] ? 1 : 0;
+                int seedOn = 0;
+                { int sx0 = (int)(seedX * GW), sy0 = (int)(seedY * GH);
+                  for (int sj = -3; sj <= 3 && !seedOn; ++sj) for (int si = -3; si <= 3; ++si) { int xx = sx0 + si, yy = sy0 + sj; if (xx >= 0 && xx < GW && yy >= 0 && yy < GH && cand[yy * GW + xx]) { seedOn = 1; break; } } }
                 float sTrack = 0.0f;
                 if (prevOk) {
                     int inter = 0, uni = 0;
