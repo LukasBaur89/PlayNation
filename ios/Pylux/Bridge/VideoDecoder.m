@@ -6540,6 +6540,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.fill"];
         } else if ([k isEqualToString:@"o3d.static"] || [k isEqualToString:@"px.o3d.static"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.static"];
+        } else if ([k isEqualToString:@"o3d.combo"] || [k isEqualToString:@"px.o3d.combo"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.combo"];
         } else if ([k isEqualToString:@"o3d.relief"] || [k isEqualToString:@"px.o3d.relief"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.5f; if (f > 1.5f) f = 1.5f; [ud2 setFloat:f forKey:@"px.o3d.relief"];
         } else if ([k isEqualToString:@"o3d.lightK"] || [k isEqualToString:@"px.o3d.lightK"]) {
@@ -10321,7 +10323,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
     // IQ-080 Orbit-3D (O3D)
     id<MTLComputePipelineState> _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe, _o3dGainPipe, _o3dStaticPipe, _o3dShadowSeedPipe, _o3dBlurHPipe, _o3dBlurVPipe, _o3dEdgePipe, _o3dEdgeShadowPipe, _o3dEshBlurPipe, _o3dAoPipe, _o3dBloomPrePipe, _o3dBloomBlurPipe, _o3dLumBlurPipe, _o3dPopPipe, _o3dStabPipe;
     id<MTLRenderPipelineState> _o3dMeshPSO;
-    id<MTLTexture> _o3dOutTex, _o3dDepthTex, _o3dMinA, _o3dMinB, _o3dDbgTex, _o3dPyr[5], _o3dUp[4];
+    id<MTLTexture> _o3dOutTex, _o3dOutTexB, _o3dDepthTex, _o3dMinA, _o3dMinB, _o3dDbgTex, _o3dPyr[5], _o3dUp[4];
     id<MTLTexture> _o3dPopA, _o3dPopB, _o3dPopCur;
     BOOL _o3dPopFlip, _o3dPopPrimed;
     id<MTLTexture> _o3dShEA, _o3dShEB;
@@ -13256,6 +13258,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         BOOL o3dDiscard = [dpUD objectForKey:@"px.o3d.discard"] ? [dpUD boolForKey:@"px.o3d.discard"] : YES;
                         BOOL o3dFillOn = [dpUD objectForKey:@"px.o3d.fill"] ? [dpUD boolForKey:@"px.o3d.fill"] : YES;
                         BOOL o3dStaticOn = [dpUD objectForKey:@"px.o3d.static"] ? [dpUD boolForKey:@"px.o3d.static"] : NO;
+                        // IQ-091 6766q: Combo = statischer Tiefen-Parallax (fester virtueller Offset) + statischer O3D-Look obendrauf
+                        BOOL o3dComboOn = o3dStaticOn && ([dpUD objectForKey:@"px.o3d.combo"] ? [dpUD boolForKey:@"px.o3d.combo"] : NO);
                         float o3dRelief = [dpUD objectForKey:@"px.o3d.relief"] ? [dpUD floatForKey:@"px.o3d.relief"] : 0.5f;
                         float o3dLightK = [dpUD objectForKey:@"px.o3d.lightK"] ? [dpUD floatForKey:@"px.o3d.lightK"] : 60.0f;
                         float o3dShadowAmt = [dpUD objectForKey:@"px.o3d.shadow"] ? [dpUD floatForKey:@"px.o3d.shadow"] : 0.0f;
@@ -13665,7 +13669,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 }
                             } else { gFsAlignConf = 0.0f; }
                         } else { gFsAlignConf = 0.0f; }
-                        if (o3dStaticOn) {
+                        if (o3dStaticOn && !o3dComboOn) {
                             float o3s0[4] = { o3dHaze, o3dFgBoost, o3dShadowMul, o3dRim };
                             enc = [cb computeCommandEncoder];
                             [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_o3dDbgTex atIndex:1]; [enc setTexture:_o3dGainCur atIndex:2]; [enc setTexture:_o3dOutTex atIndex:3];
@@ -13740,7 +13744,43 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [o3re setFragmentTexture:srcOrig atIndex:0];
                         [o3re drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:(NSUInteger)(959 * 539 * 6) indexType:MTLIndexTypeUInt32 indexBuffer:_o3dIdx indexBufferOffset:0];
                         [o3re endEncoding];
-                        srcTex = _o3dOutTex; combinedOn = YES;
+                        if (o3dComboOn) {
+                            // IQ-091 6766q: statischer O3D-Look (Relief/SSAO/Clarity/BG-Tonung/...) auf das Parallax-Bild
+                            if (!_o3dOutTexB) {
+                                MTLTextureDescriptor *o3tb = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:1920 height:1080 mipmapped:NO];
+                                o3tb.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; o3tb.storageMode = MTLStorageModePrivate;
+                                _o3dOutTexB = [_device newTextureWithDescriptor:o3tb];
+                            }
+                            if (_o3dOutTexB) {
+                                float c3s0[4] = { o3dHaze, o3dFgBoost, o3dShadowMul, o3dRim };
+                                id<MTLComputeCommandEncoder> cenc = [cb computeCommandEncoder];
+                                [cenc setTexture:_o3dOutTex atIndex:0]; [cenc setTexture:_o3dDbgTex atIndex:1]; [cenc setTexture:_o3dGainCur atIndex:2]; [cenc setTexture:_o3dOutTexB atIndex:3];
+                                [cenc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:4]; [cenc setTexture:_o3dShadowCur atIndex:5]; [cenc setTexture:_o3dBloomA atIndex:6]; [cenc setTexture:_o3dAtmA atIndex:7]; [cenc setTexture:_o3dMinA atIndex:8]; [cenc setTexture:(_o3dPopCur ? _o3dPopCur : _o3dPopA) atIndex:9]; [cenc setTexture:_o3dUp[0] atIndex:10]; [cenc setTexture:_o3dBgA2 atIndex:11];
+                                [cenc setBytes:c3s0 length:sizeof(c3s0) atIndex:0];
+                                [cenc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:1]; [cenc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:2];
+                                float c3p1[4] = { o3dChroma, 0.02f, 0.98f, o3dDof };
+                                [cenc setBytes:c3p1 length:sizeof(c3p1) atIndex:3];
+                                float c3sm2[4] = { o3dContactAmt, o3dCastAmt, o3dSharp, 0.0f };
+                                [cenc setBytes:c3sm2 length:sizeof(c3sm2) atIndex:4];
+                                float c3s3[4] = { o3dBgDim, o3dBgDesat, o3dVignette, o3dInter };
+                                [cenc setBytes:c3s3 length:sizeof(c3s3) atIndex:5];
+                                float c3s4[4] = { o3dSsao, o3dBloom, o3dClarity, o3dGrade };
+                                [cenc setBytes:c3s4 length:sizeof(c3s4) atIndex:6];
+                                float c3s5[4] = { o3dContrast, o3dTemp, 0.0f, 0.0f };
+                                [cenc setBytes:c3s5 length:sizeof(c3s5) atIndex:7];
+                                [cenc setTexture:_o3dSegTex atIndex:12];
+                                [cenc setTexture:_o3dNvTex atIndex:13];
+                                float c3s6[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+                                [cenc setBytes:c3s6 length:sizeof(c3s6) atIndex:8];
+                                float c3s7[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+                                [cenc setBytes:c3s7 length:sizeof(c3s7) atIndex:9];
+                                [self dispatch:cenc pipe:_o3dStaticPipe w:1920 h:1080]; [cenc endEncoding];
+                                srcTex = _o3dOutTexB;
+                            } else { srcTex = _o3dOutTex; }
+                        } else {
+                            srcTex = _o3dOutTex;
+                        }
+                        combinedOn = YES;
                         atomic_store(&g_o3dOn, 1); atomic_fetch_add(&g_o3dN, 1);
                         atomic_store(&g_o3dExMilli, (int)lrintf(exmm * 1000.0f)); atomic_store(&g_o3dEyMilli, (int)lrintf(eymm * 1000.0f));
                         { float o3q05 = 0.0f, o3q95 = 0.0f;
