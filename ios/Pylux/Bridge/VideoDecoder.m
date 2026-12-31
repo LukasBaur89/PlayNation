@@ -9848,6 +9848,7 @@ static int gFsMaskReloaded = 0;
 static uint8_t gFsPendMask[64 * 48]; // IQ-091 6766p: Pending-Maske fuer IoU-Bestaetigung (statt Kandidatenindex)
 static _Atomic int gFsFrameId = 0; // IQ-091 6766w: Frame-Zaehler fuer Masken-Alter (Build 2A)
 static float gFsLastPendIou = 0.0f;
+static _Atomic uint64_t gVisGenApplied = 0; // IQ-091 6769: Vision-Maskenquelle (PXFG3DMask*)
 
 static void pxFsLog(NSString *line) {
     @try {
@@ -9863,6 +9864,8 @@ static void pxFsResetState(void) {
     atomic_store(&gFsLastScoreM, 0);
     gFsPendBest = -1; gFsPendCount = 0; gFsMissCount = 0; gFsLastPendIou = 0.0f;
     gFsPrevArea = 0.05f; gFsPrevCx = 0.5f; gFsPrevCy = 0.6f;
+    atomic_store(&gVisGenApplied, 0);
+    PXFG3DMaskInvalidate();
 }
 
 static dispatch_queue_t pxFsQueue(void) {
@@ -10685,6 +10688,181 @@ static void pxMsRun(CVPixelBufferRef pb, int fid) {
     }
 }
 
+
+
+// ===================== IQ-091 6769: Vision-Instanzmaske als Maskenquelle (ersetzt MobileSAM-Worker) =====================
+// Nutzt die in der App gebaute Vision-Bridge (VisionFlow.swift: PXFG3DMaskSubmit/SnapshotRetain/Busy/Invalidate).
+// Kein CoreML-Modell-Laden im Hot-Patch (MobileSAM-Load hing im MLModel-Load und legte CoreML/ANE lahm).
+// Liefert 960x540 Alpha (weich) + ID-Map (bis 4 Instanzen, TTL-Hold) -> gleiche Maske wie FastSAM/MobileSAM in gFsMaskPending.
+#define PX_VIS_SLOTS 16
+static _Atomic int gVisN = 0, gVisErr = 0, gVisEmpty = 0;
+static CVPixelBufferRef gVisPB = NULL;
+static uint8_t gVisLuma[PX_VIS_SLOTS][480 * 270];
+static int gVisLumaFid[PX_VIS_SLOTS];
+
+static void pxVisMakeLuma(CVPixelBufferRef pb, int fid) {
+    if (!gFsCI) gFsCI = [CIContext contextWithOptions:@{ kCIContextUseSoftwareRenderer: @NO }];
+    if (!gFsCS) gFsCS = CGColorSpaceCreateDeviceRGB();
+    static CVPixelBufferRef sLumaPB = NULL;
+    if (!sLumaPB) {
+        NSDictionary *la = @{ (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+                              (id)kCVPixelBufferWidthKey: @480, (id)kCVPixelBufferHeightKey: @270,
+                              (id)kCVPixelBufferIOSurfacePropertiesKey: @{} };
+        CVPixelBufferCreate(kCFAllocatorDefault, 480, 270, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)la, &sLumaPB);
+    }
+    if (!sLumaPB) return;
+    CIImage *ci = [CIImage imageWithCVPixelBuffer:pb];
+    CGFloat sw = ci.extent.size.width;
+    if (sw < 8.0) return;
+    CGFloat sc = 480.0 / sw;
+    CIImage *ct = [ci imageByApplyingTransform:CGAffineTransformMakeScale(sc, sc)];
+    [gFsCI render:ct toCVPixelBuffer:sLumaPB bounds:CGRectMake(0, 0, 480, 270) colorSpace:gFsCS];
+    CVPixelBufferLockBaseAddress(sLumaPB, kCVPixelBufferLock_ReadOnly);
+    const uint8_t *lb = (const uint8_t *)CVPixelBufferGetBaseAddress(sLumaPB);
+    size_t lbpr = CVPixelBufferGetBytesPerRow(sLumaPB);
+    if (lb) {
+        int slot = fid & (PX_VIS_SLOTS - 1);
+        uint8_t *dst = gVisLuma[slot];
+        for (int y = 0; y < 270; ++y) {
+            const uint8_t *row = lb + (size_t)y * lbpr;
+            uint8_t *dr = dst + (size_t)y * 480;
+            for (int x = 0; x < 480; ++x) dr[x] = (uint8_t)((row[x * 4 + 2] * 54 + row[x * 4 + 1] * 183 + row[x * 4] * 19) >> 8);
+        }
+        gVisLumaFid[slot] = fid;
+    }
+    CVPixelBufferUnlockBaseAddress(sLumaPB, kCVPixelBufferLock_ReadOnly);
+}
+
+static void pxVisRun(CVPixelBufferRef pb, int fid) {
+    @autoreleasepool {
+        @try {
+            CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+            CIImage *ci = [CIImage imageWithCVPixelBuffer:pb];
+            CGFloat sw = ci.extent.size.width, sh = ci.extent.size.height;
+            if (sw < 8.0 || sh < 8.0) return;
+            if (!gFsCI) gFsCI = [CIContext contextWithOptions:@{ kCIContextUseSoftwareRenderer: @NO }];
+            if (!gFsCS) gFsCS = CGColorSpaceCreateDeviceRGB();
+            // --- 1) Submit: aktuellen Frame als 960x540 BGRA an die Vision-Bridge (nur wenn frei) ---
+            if (PXFG3DMaskBusy() == 0) {
+                if (!gVisPB) {
+                    NSDictionary *va = @{ (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+                                          (id)kCVPixelBufferWidthKey: @960, (id)kCVPixelBufferHeightKey: @540,
+                                          (id)kCVPixelBufferIOSurfacePropertiesKey: @{} };
+                    CVPixelBufferCreate(kCFAllocatorDefault, 960, 540, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)va, &gVisPB);
+                }
+                if (gVisPB) {
+                    CGFloat sc = 960.0 / sw;
+                    CIImage *ct = [ci imageByApplyingTransform:CGAffineTransformMakeScale(sc, sc)];
+                    [gFsCI render:ct toCVPixelBuffer:gVisPB bounds:CGRectMake(0, 0, 960, 540) colorSpace:gFsCS];
+                    pxVisMakeLuma(pb, fid);
+                    PXFG3DMaskSubmit(gVisPB, fid, 4);
+                }
+            }
+            // --- 2) Snapshot: Ergebnis frueherer Submits ---
+            int32_t snapValid = 0, snapCount = 0, snapFrame = 0, rawW = 0, rawH = 0;
+            uint64_t snapGen = 0; uint32_t rawFmt = 0;
+            float snapAreas[4] = {0.0f, 0.0f, 0.0f, 0.0f}, snapMs = 0.0f, snapAgeMs = 9999.0f;
+            void *idPtr = NULL, *alphaPtr = NULL;
+            int32_t snap = PXFG3DMaskSnapshotRetain(&snapGen, &snapFrame, &snapValid, &snapCount,
+                                                    snapAreas, &snapMs, &snapAgeMs, &rawFmt, &rawW, &rawH,
+                                                    &idPtr, &alphaPtr, fid, 24);
+            CVPixelBufferRef maskIdPB = (CVPixelBufferRef)idPtr;
+            CVPixelBufferRef maskAlphaPB = (CVPixelBufferRef)alphaPtr;
+            if (snap != 1 || snapValid != 1) {
+                if (maskIdPB) CVPixelBufferRelease(maskIdPB);
+                if (maskAlphaPB) CVPixelBufferRelease(maskAlphaPB);
+                return;
+            }
+            if ((uint64_t)snapGen == atomic_load(&gVisGenApplied)) {
+                if (maskIdPB) CVPixelBufferRelease(maskIdPB);
+                if (maskAlphaPB) CVPixelBufferRelease(maskAlphaPB);
+                return;
+            }
+            atomic_store(&gVisGenApplied, snapGen);
+            if (snapCount <= 0 || !maskAlphaPB) {
+                atomic_fetch_add(&gVisEmpty, 1);
+                atomic_store(&gFsPrevValid, 0);
+                atomic_store(&gFsMaskClear, 1);
+                pxFsLog([NSString stringWithFormat:@"VIS empty mfid=%d gen=%llu age=%d vms=%.0f", snapFrame, snapGen, fid - snapFrame, snapMs]);
+                if (maskIdPB) CVPixelBufferRelease(maskIdPB);
+                if (maskAlphaPB) CVPixelBufferRelease(maskAlphaPB);
+                return;
+            }
+            int aw = (int)CVPixelBufferGetWidth(maskAlphaPB), ah = (int)CVPixelBufferGetHeight(maskAlphaPB);
+            uint32_t afmt = CVPixelBufferGetPixelFormatType(maskAlphaPB);
+            if (aw != 960 || ah != 540 || afmt != kCVPixelFormatType_OneComponent8) {
+                atomic_fetch_add(&gVisErr, 1);
+                pxFsLog([NSString stringWithFormat:@"VIS ERR alpha fmt=%u %dx%d", afmt, aw, ah]);
+                if (maskIdPB) CVPixelBufferRelease(maskIdPB);
+                if (maskAlphaPB) CVPixelBufferRelease(maskAlphaPB);
+                return;
+            }
+            uint8_t *buf = (uint8_t *)calloc((size_t)960 * 540 * 4, 1);
+            if (!buf) {
+                if (maskIdPB) CVPixelBufferRelease(maskIdPB);
+                if (maskAlphaPB) CVPixelBufferRelease(maskAlphaPB);
+                return;
+            }
+            CVPixelBufferLockBaseAddress(maskAlphaPB, kCVPixelBufferLock_ReadOnly);
+            const uint8_t *ab = (const uint8_t *)CVPixelBufferGetBaseAddress(maskAlphaPB);
+            size_t abpr = CVPixelBufferGetBytesPerRow(maskAlphaPB);
+            float sumA = 0.0f, sumX = 0.0f, sumY = 0.0f;
+            if (ab) {
+                for (int y = 0; y < 540; ++y) {
+                    const uint8_t *arow = ab + (size_t)y * abpr;
+                    float by = ((float)y + 0.5f) / 540.0f;
+                    for (int x = 0; x < 960; ++x) {
+                        uint8_t a = arow[x];
+                        float bx = ((float)x + 0.5f) / 960.0f;
+                        if ((bx < 0.22f && by > 0.74f) || (bx < 0.26f && by < 0.09f) || (bx > 0.74f && by < 0.12f)) a = 0; // HUD-Zonen
+                        size_t o = ((size_t)y * 960 + (size_t)x) * 4;
+                        buf[o] = a; buf[o + 1] = a; buf[o + 2] = a; buf[o + 3] = 255;
+                        if (a > 127) { sumA += 1.0f; sumX += bx; sumY += by; }
+                    }
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(maskAlphaPB, kCVPixelBufferLock_ReadOnly);
+            if (maskIdPB) CVPixelBufferRelease(maskIdPB);
+            CVPixelBufferRelease(maskAlphaPB);
+            uint8_t grid[64 * 48];
+            memset(grid, 0, sizeof(grid));
+            for (int gy = 0; gy < 48; ++gy) {
+                for (int gx = 0; gx < 64; ++gx) {
+                    int px = (int)(((float)gx + 0.5f) / 64.0f * 960.0f);
+                    int py = (int)(((float)gy + 0.5f) / 48.0f * 540.0f);
+                    if (px > 959) px = 959;
+                    if (py > 539) py = 539;
+                    grid[gy * 64 + gx] = buf[((size_t)py * 960 + (size_t)px) * 4] > 127 ? 1 : 0;
+                }
+            }
+            { NSString *pth = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/fsmask.pgm"];
+              FILE *fp = fopen(pth.UTF8String, "wb");
+              if (fp) { fprintf(fp, "P5\n960 540\n255\n"); for (int k6 = 0; k6 < 960 * 540; ++k6) fputc(buf[k6 * 4], fp); fclose(fp); }
+            }
+            memcpy(gFsPrevMask, grid, sizeof(gFsPrevMask));
+            gFsPrevArea = sumA / (960.0f * 540.0f);
+            gFsPrevCx = sumX / fmaxf(sumA, 1.0f);
+            gFsPrevCy = sumY / fmaxf(sumA, 1.0f);
+            gFsMissCount = 0; gFsPendBest = -1; gFsPendCount = 0;
+            uintptr_t oldp = atomic_exchange(&gFsMaskPending, (uintptr_t)buf);
+            if (oldp) free((void *)oldp);
+            atomic_store(&gFsMaskNew, 1);
+            atomic_store(&gFsPrevValid, 1);
+            atomic_fetch_add(&gFsInfN, 1);
+            atomic_fetch_add(&gVisN, 1);
+            int ls = snapFrame & (PX_VIS_SLOTS - 1);
+            if (snapFrame > 0 && gVisLumaFid[ls] == snapFrame) {
+                int slot = (atomic_load(&gFsShotLumaIdx) + 1) & 1;
+                memcpy(gFsShotLuma[slot], gVisLuma[ls], (size_t)480 * 270);
+                atomic_store(&gFsShotLumaIdx, slot);
+            }
+            pxFsLog([NSString stringWithFormat:@"VIS fid=%d mfid=%d age=%d gen=%llu n=%d areas=%.3f/%.3f/%.3f/%.3f vms=%.0f ageMs=%.0f area=%.4f c=(%.2f,%.2f) wms=%.0f", fid, snapFrame, fid - snapFrame, snapGen, snapCount, snapAreas[0], snapAreas[1], snapAreas[2], snapAreas[3], snapMs, snapAgeMs, gFsPrevArea, gFsPrevCx, gFsPrevCy, (CFAbsoluteTimeGetCurrent() - t0) * 1000.0]);
+        } @catch (NSException *ex) {
+            atomic_fetch_add(&gVisErr, 1);
+            pxFsLog([NSString stringWithFormat:@"VIS EXC %@: %@", ex.name ?: @"?", ex.reason ?: @"?"]);
+        }
+    }
+}
 
 @implementation PXFSRRenderer {
     id<MTLDevice> _device;
@@ -14177,11 +14355,11 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             if (o3dFast && src && !atomic_load(&gFsBusy)) {
                                 double nowFs = CACurrentMediaTime();
                                 static double sFsLast = 0.0;
-                                if (nowFs - sFsLast > 0.18) { sFsLast = nowFs;
+                                if (nowFs - sFsLast > 0.045) { sFsLast = nowFs;
                                     if (atomic_exchange(&gFsBusy, 1) == 0) {
                                         int fidFs = atomic_load(&gFsFrameId);
                                         CVPixelBufferRef pbFs = CVPixelBufferRetain(src);
-                                        dispatch_async(pxFsQueue(), ^{ pxMsRun(pbFs, fidFs); CVPixelBufferRelease(pbFs); atomic_store(&gFsBusy, 0); });
+                                        dispatch_async(pxFsQueue(), ^{ pxVisRun(pbFs, fidFs); CVPixelBufferRelease(pbFs); atomic_store(&gFsBusy, 0); });
                                     }
                                 }
                             }
