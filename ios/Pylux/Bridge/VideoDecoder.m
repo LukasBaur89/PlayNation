@@ -2045,6 +2045,26 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float4 db = dbg.sample(lin, uv, level(0.0));\n"
         @"    float dn = clamp(db.b, 0.0, 1.0);\n"
         @"    float3 rgb = c * clamp(gt.r, 0.5, 1.5);\n"
+        @"    // IQ-091 6770 (ChatGPT Build 1): Depth-Normal Lighting - Normalen aus Tiefengradient (960er dbg),\n"
+        @"    // dezentes gerichtetes Licht von oben-links, Kantenschutz an Tiefenspruengen, nur Formvariation (flach = 0).\n"
+        @"    {\n"
+        @"        float nlk = clamp(p5.z, 0.0, 0.25);\n"
+        @"        if (nlk > 0.0005) {\n"
+        @"            float2 dtx = 1.0 / float2(960.0, 540.0);\n"
+        @"            float dL = clamp(dbg.sample(lin, uv - float2(dtx.x, 0.0), level(0.0)).b, 0.0, 1.0);\n"
+        @"            float dR = clamp(dbg.sample(lin, uv + float2(dtx.x, 0.0), level(0.0)).b, 0.0, 1.0);\n"
+        @"            float dU = clamp(dbg.sample(lin, uv - float2(0.0, dtx.y), level(0.0)).b, 0.0, 1.0);\n"
+        @"            float dD = clamp(dbg.sample(lin, uv + float2(0.0, dtx.y), level(0.0)).b, 0.0, 1.0);\n"
+        @"            float gxN = dR - dL; float gyN = dD - dU;\n"
+        @"            float egN = max(fabs(gxN), fabs(gyN));\n"
+        @"            float guardN = 1.0 - smoothstep(0.03, 0.10, egN);\n"
+        @"            float kN = clamp(p5.w, 1.0, 200.0);\n"
+        @"            float3 nN = normalize(float3(-gxN * kN, -gyN * kN, 1.0));\n"
+        @"            float3 lN = normalize(float3(-0.42, -0.55, 0.72));\n"
+        @"            float lamN = clamp(dot(nN, lN) - lN.z, -0.45, 0.45);\n"
+        @"            rgb *= (1.0 + nlk * guardN * lamN);\n"
+        @"        }\n"
+        @"    }\n"
         @"    // IQ-086: Kontrast-adaptives Schaerfen (CAS-artig, Luma, auf Nachbarschafts-Min/Max geklemmt -> keine Halos, kein Rauschen)\n"
         @"    float shk = clamp(p2.z, 0.0, 1.5) * (1.0 - 0.7 * popW);\n"
         @"    if (shk > 0.001) {\n"
@@ -6765,6 +6785,10 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"o3d.fastsam"] || [k isEqualToString:@"px.o3d.fastsam"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.fastsam"];
             { pxFsLog([NSString stringWithFormat:@"PARSE fastsam=%d overlay=%@", [v intValue], [ud2 objectForKey:@"px.o3d.fsOverlay"] ?: @"?"]); }
+        } else if ([k isEqualToString:@"o3d.nrmLight"] || [k isEqualToString:@"px.o3d.nrmLight"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0f; if (f > 0.25f) f = 0.25f; [ud2 setFloat:f forKey:@"px.o3d.nrmLight"]; pxFsLog([NSString stringWithFormat:@"PARSE nrmLight=%.3f", f]);
+        } else if ([k isEqualToString:@"o3d.nrmK"] || [k isEqualToString:@"px.o3d.nrmK"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 1.0f) f = 45.0f; if (f > 200.0f) f = 200.0f; [ud2 setFloat:f forKey:@"px.o3d.nrmK"];
         } else if ([k isEqualToString:@"o3d.layerShiftX"] || [k isEqualToString:@"px.o3d.layerShiftX"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 1.5f; if (f < -16.0f) f = -16.0f; if (f > 16.0f) f = 16.0f; [ud2 setFloat:f forKey:@"px.o3d.layerShiftX"];
         } else if ([k isEqualToString:@"o3d.layerShiftY"] || [k isEqualToString:@"px.o3d.layerShiftY"]) {
@@ -14039,6 +14063,10 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dGrade = [dpUD objectForKey:@"px.o3d.grade"] ? [dpUD floatForKey:@"px.o3d.grade"] : 0.08f;
                         float o3dContrast = [dpUD objectForKey:@"px.o3d.contrast"] ? [dpUD floatForKey:@"px.o3d.contrast"] : 0.05f;
                         float o3dTemp = [dpUD objectForKey:@"px.o3d.temp"] ? [dpUD floatForKey:@"px.o3d.temp"] : 0.03f;
+                        float o3dNrmLight = [dpUD objectForKey:@"px.o3d.nrmLight"] ? [dpUD floatForKey:@"px.o3d.nrmLight"] : 0.0f;
+                        float o3dNrmK = [dpUD objectForKey:@"px.o3d.nrmK"] ? [dpUD floatForKey:@"px.o3d.nrmK"] : 45.0f;
+                        if (!isfinite(o3dNrmLight) || o3dNrmLight < 0.0f) o3dNrmLight = 0.0f; if (o3dNrmLight > 0.25f) o3dNrmLight = 0.25f;
+                        if (!isfinite(o3dNrmK) || o3dNrmK < 1.0f) o3dNrmK = 45.0f; if (o3dNrmK > 200.0f) o3dNrmK = 200.0f;
                         BOOL o3dFast = [dpUD objectForKey:@"px.o3d.fastsam"] ? [dpUD boolForKey:@"px.o3d.fastsam"] : NO;
                         float o3dLayerDx = [dpUD objectForKey:@"px.o3d.layerShiftX"] ? [dpUD floatForKey:@"px.o3d.layerShiftX"] : 1.5f;
                         float o3dLayerDy = [dpUD objectForKey:@"px.o3d.layerShiftY"] ? [dpUD floatForKey:@"px.o3d.layerShiftY"] : -1.5f;
@@ -14449,7 +14477,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setBytes:o3s3 length:sizeof(o3s3) atIndex:5];
                             float o3s4[4] = { o3dSsao, o3dBloom, o3dClarity, o3dGrade };
                             [enc setBytes:o3s4 length:sizeof(o3s4) atIndex:6];
-                            float o3s5[4] = { o3dContrast, o3dTemp, 0.0f, 0.0f };
+                            float o3s5[4] = { o3dContrast, o3dTemp, o3dNrmLight, o3dNrmK };
                             [enc setBytes:o3s5 length:sizeof(o3s5) atIndex:7];
                             [enc setTexture:_o3dSegTex atIndex:12];
                             [enc setTexture:_o3dNvTex atIndex:13];
@@ -14564,7 +14592,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [cenc setBytes:c3s3 length:sizeof(c3s3) atIndex:5];
                                 float c3s4[4] = { o3dSsao, o3dBloom, o3dClarity, o3dGrade };
                                 [cenc setBytes:c3s4 length:sizeof(c3s4) atIndex:6];
-                                float c3s5[4] = { o3dContrast, o3dTemp, 0.0f, 0.0f };
+                                float c3s5[4] = { o3dContrast, o3dTemp, o3dNrmLight, o3dNrmK };
                                 [cenc setBytes:c3s5 length:sizeof(c3s5) atIndex:7];
                                 [cenc setTexture:_o3dSegTex atIndex:12];
                                 [cenc setTexture:_o3dNvTex atIndex:13];

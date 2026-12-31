@@ -3826,6 +3826,26 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     float4 db = dbg.sample(lin, uv, level(0.0));
     float dn = clamp(db.b, 0.0, 1.0);
     float3 rgb = c * clamp(gt.r, 0.5, 1.5);
+    // IQ-091 6770 (ChatGPT Build 1): Depth-Normal Lighting - Normalen aus Tiefengradient (960er dbg),
+    // dezentes gerichtetes Licht von oben-links, Kantenschutz an Tiefenspruengen, nur Formvariation (flach = 0).
+    {
+        float nlk = clamp(p5.z, 0.0, 0.25);
+        if (nlk > 0.0005) {
+            float2 dtx = 1.0 / float2(960.0, 540.0);
+            float dL = clamp(dbg.sample(lin, uv - float2(dtx.x, 0.0), level(0.0)).b, 0.0, 1.0);
+            float dR = clamp(dbg.sample(lin, uv + float2(dtx.x, 0.0), level(0.0)).b, 0.0, 1.0);
+            float dU = clamp(dbg.sample(lin, uv - float2(0.0, dtx.y), level(0.0)).b, 0.0, 1.0);
+            float dD = clamp(dbg.sample(lin, uv + float2(0.0, dtx.y), level(0.0)).b, 0.0, 1.0);
+            float gxN = dR - dL; float gyN = dD - dU;
+            float egN = max(fabs(gxN), fabs(gyN));
+            float guardN = 1.0 - smoothstep(0.03, 0.10, egN);
+            float kN = clamp(p5.w, 1.0, 200.0);
+            float3 nN = normalize(float3(-gxN * kN, -gyN * kN, 1.0));
+            float3 lN = normalize(float3(-0.42, -0.55, 0.72));
+            float lamN = clamp(dot(nN, lN) - lN.z, -0.45, 0.45);
+            rgb *= (1.0 + nlk * guardN * lamN);
+        }
+    }
     // IQ-086: Kontrast-adaptives Schaerfen (CAS-artig, Luma, auf Nachbarschafts-Min/Max geklemmt -> keine Halos, kein Rauschen)
     float shk = clamp(p2.z, 0.0, 1.5) * (1.0 - 0.7 * popW);
     if (shk > 0.001) {
