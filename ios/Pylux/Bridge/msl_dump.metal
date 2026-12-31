@@ -4287,11 +4287,7 @@ kernel void px_o3d_detail(texture2d<float, access::sample> src [[texture(0)]],
     yl += dot(src.sample(lin, uv + float2(-1.8, 0.0) * tx, level(0.0)).rgb, W3);
     yl += dot(src.sample(lin, uv + float2(0.0,  1.8) * tx, level(0.0)).rgb, W3);
     yl += dot(src.sample(lin, uv + float2(0.0, -1.8) * tx, level(0.0)).rgb, W3);
-    yl += dot(src.sample(lin, uv + float2( 1.27,  1.27) * tx, level(0.0)).rgb, W3);
-    yl += dot(src.sample(lin, uv + float2(-1.27,  1.27) * tx, level(0.0)).rgb, W3);
-    yl += dot(src.sample(lin, uv + float2( 1.27, -1.27) * tx, level(0.0)).rgb, W3);
-    yl += dot(src.sample(lin, uv + float2(-1.27, -1.27) * tx, level(0.0)).rgb, W3);
-    yl *= 0.125;
+    yl *= 0.25; // 6705: 4 Achsentaps statt 8 (9 statt 13 Samples/Pixel, Kosten ~-30%)
     float D = ys - yl;
     float aD = fabs(D);
     float w = smoothstep(0.0015, 0.018, aD);
@@ -4302,4 +4298,94 @@ kernel void px_o3d_detail(texture2d<float, access::sample> src [[texture(0)]],
     float3 outC = c * ((Yn + delta) / Yn);
     outC = max(outC, float3(0.0));
     dst.write(float4(outC, 1.0), gid);
+}
+
+
+// 6706: Temporale Detailband-Akkumulation (nur statische Pixel, ohne MV; Vorzeichen-Konsistenz + Luma-Gate gegen Ghosting)
+// 6709 v2 (weichere Kanten, gleiche Texturstaerke, gleiche 9 Samples):
+//  - Kantengewichteter Achsentiefpass: Taps jenseits einer starken Luma-Kante zaehlen weniger -> kein Ueberspreizen/Halo
+//  - Weiche Gates: Luma-Gate als smoothstep, Vorzeichen-Kohaerenz stetig (statt harter Abschaltung)
+//  - Kantengerichtete Stabilisierung: an starken Kanten History-Nachbarn entlang der KANTENTANGENTE mitteln
+//    (beruhigt Flimmern/Stufigkeit entlang der Kante, ohne quer zur Kante zu verwischen)
+//  - Datenabhaengige, weiche Delta-Grenze: an harten Kanten und in lokal sehr flachen Bereichen kleiner
+//    (kein Overshoot an Kanten, kein Rauschen in Flaechen), in ruhiger Textur weiter bis maxD (p0.y)
+kernel void px_o3d_tdet(texture2d<float, access::sample> src [[texture(0)]],
+                        texture2d<float, access::write> dst [[texture(1)]],
+                        texture2d<float, access::read> hist [[texture(2)]],
+                        texture2d<float, access::write> histOut [[texture(3)]],
+                        constant float4 &p0 [[buffer(0)]],
+                        constant float4 &p1 [[buffer(1)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    uint W = dst.get_width(); uint H = dst.get_height();
+    if (gid.x >= W || gid.y >= H) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 uv = (float2(gid) + 0.5) / float2(float(W), float(H));
+    float2 tx = 1.0 / float2(float(W), float(H));
+    float3 W3 = float3(0.2126, 0.7152, 0.0722);
+    float3 c = src.sample(lin, uv, level(0.0)).rgb;
+    float Y = dot(c, W3);
+    // 6709: Der Mittelwert der 4 Diagonal-Taps bei (+-0.7,+-0.7)px hat exakt die Bilinear-Gewichte
+    // eines EINZELNEN Bilinear-Samples bei +(0.7,0.7)px: (0.09 Mitte, 0.21 R, 0.21 D, 0.49 RD)
+    // -> 1 Sample statt 4, mathematisch dasselbe Detailband (3 Samples/Pixel gespart).
+    float ys = dot(src.sample(lin, uv + float2(0.7, 0.7) * tx, level(0.0)).rgb, W3);
+    float yL = dot(src.sample(lin, uv + float2(-1.8, 0.0) * tx, level(0.0)).rgb, W3);
+    float yR = dot(src.sample(lin, uv + float2( 1.8, 0.0) * tx, level(0.0)).rgb, W3);
+    float yU = dot(src.sample(lin, uv + float2(0.0, -1.8) * tx, level(0.0)).rgb, W3);
+    float yD = dot(src.sample(lin, uv + float2(0.0,  1.8) * tx, level(0.0)).rgb, W3);
+    // Kantengewichteter Achsentiefpass (Luma-Bilateral, sigma 0.030)
+    float inv2s2 = 1.0 / (2.0 * 0.030 * 0.030);
+    float dL = yL - Y; float dR = yR - Y; float dU = yU - Y; float dD = yD - Y;
+    float wL = exp(-(dL * dL) * inv2s2);
+    float wR = exp(-(dR * dR) * inv2s2);
+    float wU = exp(-(dU * dU) * inv2s2);
+    float wD = exp(-(dD * dD) * inv2s2);
+    float yl = (wL * yL + wR * yR + wU * yU + wD * yD) / max(wL + wR + wU + wD, 1e-6);
+    float D = ys - yl;
+    float4 h = hist.read(gid);
+    float Dp = h.r; float Yp = h.g;
+    float alpha = p0.z; float thr = p0.w;
+    int2 gi = int2(gid);
+    int2 glm = int2((int)W - 1, (int)H - 1);
+    // Weiche Gates: Luma-Naehe + Vorzeichen-Kohaerenz (stetig)
+    float lumaOK = 1.0 - smoothstep(thr * 0.6, thr * 2.2, fabs(Y - Yp));
+    float dm = fabs(D) * fabs(Dp);
+    float coh = (dm > 1e-10) ? clamp((D * Dp) / dm, 0.0, 1.0) : 0.0;
+    coh = coh * coh * (3.0 - 2.0 * coh);
+    float aT = alpha * lumaOK * coh;
+    float Dacc = (p1.x > 0.5f) ? mix(D, Dp, aT) : D;
+    // Kantenstaerke + Tangente aus den 4 Achsentaps
+    float gx = yR - yL; float gy = yD - yU;
+    float gm = sqrt(gx * gx + gy * gy);
+    float edgeAmt = smoothstep(0.025, 0.11, gm);
+    if (p1.x > 0.5f && edgeAmt > 0.02) {
+        float2 tang = float2(-gy, gx) / max(gm, 1e-5);
+        // ganzzahlige Nachbarn entlang der Tangente: Hauptachse 1px, Nebenachse nur bei deutlichem Anteil (>0.4) mit
+        float2 o1 = float2((fabs(tang.x) > 0.4) ? ((tang.x >= 0.0) ? 1.0 : -1.0) : 0.0,
+                           (fabs(tang.y) > 0.4) ? ((tang.y >= 0.0) ? 1.0 : -1.0) : 0.0);
+        float2 o2 = -o1;
+        float4 ha = hist.read(uint2(clamp(gi + int2(o1), int2(0), glm)));
+        float4 hb = hist.read(uint2(clamp(gi + int2(o2), int2(0), glm)));
+        float wa = 1.0 - smoothstep(thr * 0.6, thr * 2.2, fabs(Y - ha.g));
+        float wb = 1.0 - smoothstep(thr * 0.6, thr * 2.2, fabs(Y - hb.g));
+        // nur Nachbarn mit gleichem Vorzeichen des Detailbands mitteln
+        float sa = (Dacc * ha.r > 0.0) ? wa : 0.0;
+        float sb = (Dacc * hb.r > 0.0) ? wb : 0.0;
+        float wn = (sa + sb) * edgeAmt;
+        float Dnb = (sa * ha.r + sb * hb.r) / max(sa + sb, 1e-5);
+        Dacc = mix(Dacc, Dnb, 0.35 * wn);
+    }
+    // Datenabhaengige, weiche Grenze: Kanten/Overshoot-Schutz + Rauschbremse in sehr flachen Bereichen
+    float rmax = max(max(yL, yR), max(max(yU, yD), Y));
+    float rmin = min(min(yL, yR), min(min(yU, yD), Y));
+    float rng = rmax - rmin;
+    float lim = p0.y * (1.0 - 0.40 * edgeAmt);
+    lim = min(lim, max(0.0045, 0.55 * rng));
+    float aD = fabs(Dacc);
+    float w = smoothstep(0.0015f, 0.018f, aD);
+    float delta = clamp(p0.x * Dacc * w, -lim, lim);
+    float Yn = max(Y, 1e-4f);
+    float3 outC = c * ((Yn + delta) / Yn);
+    outC = max(outC, float3(0.0f));
+    dst.write(float4(outC, 1.0f), gid);
+    histOut.write(float4(Dacc, Y, 0.0f, 1.0f), gid);
 }
