@@ -6,13 +6,13 @@
     "type": "coreml",
     "path": "mobile_sam_encoder.mlpackage",
     "precision": "fp16",
-    "hash": "5769c5d9be8c8467feff932e7f52b34fe7adbbfc598203aa0b275595137d264a"
+    "hash": "a451364fadaf8a4fbebf6d6e0fb47723842d4c89ed8915a0e669b69682ebf31d"
   },
   "decoder": {
     "type": "coreml",
     "path": "mobile_sam_decoder.mlpackage",
     "precision": "fp16",
-    "hash": "be174e174a1c04b4e0d6767709013062da81074e4423d2568595a1fc9a146b9a"
+    "hash": "b63662fd42ebc4e49744e3aef197cf370f5416193e90cde0f54fbf268f92fb3f"
   },
   "normalize": {
     "mean": [
