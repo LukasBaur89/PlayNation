@@ -9804,7 +9804,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
             uint8_t cand[GW * GH];
             for (int i = 0; i < N; ++i) {
                 float sc = pxFsRead(psc, dsc, (size_t)i);
-                if (sc < 0.30f) continue;
+                if (sc < (prevOk ? 0.20f : 0.30f)) continue;
                 nSc++;
                 float bx = pxFsRead(pbx, dbx, (size_t)i);
                 float by = pxFsRead(pbx, dbx, (size_t)N + (size_t)i);
@@ -9816,9 +9816,10 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 float boxArea = nw * nh;
                 if (boxArea <= 0.0004f) continue;
                 float bottom = ny + nh * 0.5f;
-                if (bottom < 0.65f) continue;
+                if (!prevOk && bottom < 0.65f) continue;
                 float ratio = (bw > 1.0f) ? (bh / bw) : 0.0f;
-                if (ratio < 1.5f || ratio > 3.5f) { if (bjStage < 1 && sc > bjSc) { bjStage = 1; bjSc = sc; bjRatio = ratio; bjBot = bottom; } continue; }
+                float rLo = prevOk ? 0.8f : 1.5f; float rHi = prevOk ? 4.0f : 3.5f;
+                if (ratio < rLo || ratio > rHi) { if (bjStage < 1 && sc > bjSc) { bjStage = 1; bjSc = sc; bjRatio = ratio; bjBot = bottom; } continue; }
                 nBox++;
                 float coefT[32];
                 for (int c = 0; c < C; ++c) coefT[c] = pxFsRead(pco, dco, (size_t)c * N + (size_t)i);
@@ -9836,13 +9837,14 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 }
                 nMask++;
                 float areaFrac = sumA / (float)(GW * GH);
-                if (areaFrac < 0.015f || areaFrac > 0.35f) { if (sc > bjSc) { bjStage = 2; bjSc = sc; bjArea = areaFrac; bjCx = sumX / fmaxf(sumA, 1.0f); bjCy = sumY / fmaxf(sumA, 1.0f); bjRatio = ratio; bjBot = bottom; } continue; }
+                float aHi = prevOk ? 0.50f : 0.35f;
+                if (areaFrac < 0.015f || areaFrac > aHi) { if (sc > bjSc) { bjStage = 2; bjSc = sc; bjArea = areaFrac; bjCx = sumX / fmaxf(sumA, 1.0f); bjCy = sumY / fmaxf(sumA, 1.0f); bjRatio = ratio; bjBot = bottom; } continue; }
                 nArea++;
                 float mcx = sumX / fmaxf(sumA, 1.0f), mcy = sumY / fmaxf(sumA, 1.0f);
-                if (mcx < 0.25f || mcx > 0.75f || mcy < 0.45f || mcy > 0.90f) { if (sc > bjSc) { bjStage = 3; bjSc = sc; bjArea = areaFrac; bjCx = mcx; bjCy = mcy; } continue; }
+                if (!prevOk && (mcx < 0.25f || mcx > 0.75f || mcy < 0.45f || mcy > 0.90f)) { if (sc > bjSc) { bjStage = 3; bjSc = sc; bjArea = areaFrac; bjCx = mcx; bjCy = mcy; } continue; }
                 nPos++;
                 float fill = areaFrac / boxArea;
-                if (fill < 0.25f || fill > 0.85f) { if (sc > bjSc) { bjStage = 4; bjSc = sc; bjArea = areaFrac; bjCx = mcx; bjCy = mcy; bjFill = fill; } continue; }
+                if (prevOk ? (fill > 4.0f || fill <= 0.0f) : (fill < 0.25f || fill > 0.85f)) { if (sc > bjSc) { bjStage = 4; bjSc = sc; bjArea = areaFrac; bjCx = mcx; bjCy = mcy; bjFill = fill; } continue; }
                 nFill++;
                 float sModel = fminf(1.0f, sc);
                 float sShape = 1.0f - fminf(1.0f, fabsf(ratio - 2.0f) / 1.5f);
@@ -9878,15 +9880,15 @@ static void pxFsRun(CVPixelBufferRef pb) {
                     gFsPendCount = 0; gFsPendBest = -1;
                 } else {
                     gFsMissCount++;
-                    if (gFsMissCount >= 2) atomic_store(&gFsMaskClear, 1);
+                    if (gFsMissCount >= 3) atomic_store(&gFsMaskClear, 1);
                     pxFsLog([NSString stringWithFormat:@"pending new=%d pri=%.2f cnt=%d", bestNew, bestNewPri, gFsPendCount]);
                     return;
                 }
             }
             if (best < 0) {
                 gFsMissCount++;
-                if (gFsMissCount == 2) atomic_store(&gFsMaskClear, 1);
-                if (gFsMissCount >= 3) atomic_store(&gFsPrevValid, 0);
+                if (gFsMissCount == 3) atomic_store(&gFsMaskClear, 1);
+                if (gFsMissCount >= 4) atomic_store(&gFsPrevValid, 0);
                 atomic_store(&gFsLastScoreM, 0);
                 pxFsLog([NSString stringWithFormat:@"no candidate miss=%d n=[sc%d box%d mask%d area%d pos%d fill%d gate%d] rej stage=%d sc=%.2f area=%.2f c=(%.2f,%.2f) ratio=%.2f bot=%.2f fill=%.2f seed=%d", gFsMissCount, nSc, nBox, nMask, nArea, nPos, nFill, nGate, bjStage, bjSc, bjArea, bjCx, bjCy, bjRatio, bjBot, bjFill, bjSeed]);
                 return;
