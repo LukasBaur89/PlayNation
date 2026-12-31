@@ -95,6 +95,27 @@ Screenshots 6709/6710: `shot_6709.png` (Strasse), `shot_6710.png` (Graffiti-Wand
 - Verbleibende ToDos: Immersion-A/B im Gameplay (radial 0.025 + haze 0.04 aktuell aktiv, unbewertet),
   links Event-Log des Nutzers auswerten.
 
+### 6713 (01.01.): Nutzer-Feedback „Kanten flimmern; links unten ein kleines Fenster"
+- **Fenster unten links = HUD-Rect-Bypass in `px_o3d_bg`.** `hudRectArr[0]` ist immer das HUD-Rechteck
+  (0, 0.73, 0.18, 1.0); der BG-Warp schrieb dort ungewarpete Originalpixel hin und kehrte zurueck. Mit
+  `mesh=1` deckte das FG-Mesh die Zone zu; mit `mesh=0` + Radial/Pop blieb die Kante zwischen ungewarpetem
+  HUD-Kasten und gewarpter Umgebung als Rechteck stehen (besonders an der Letterbox-Kante der Cutscene,
+  Screenshot `c_jan1_bl3.jpg`: Rechteck x 0..~490 px, y ~1441..1515).
+  Fix: HUD-Bypass nur noch mit FG-Schicht: `hudMaskBg.y = (o3dMaskFg || o3dMeshOn)`; Kernel prueft
+  `hudMask.y > 0.5`. Ohne FG-Schicht wird die HUD-Zone genauso gewarpt wie alles andere.
+- **Kantenflimmern**: Pop-/Radial-Staerke kam aus rohem `dn` (pro Pixel, pro Frame) — Tiefen-Rauschen an
+  Silhouetten liess den Versatz frame-zu-frame springen. Fix: im Ein-Schicht-Warp (`mesh=0`) kommt die
+  Staerke jetzt aus der **stabilen Pop-Maske** `px_o3d_pop` (3×3-geglaettete Tiefe, Hysterese, Kanten-Guard;
+  existierte seit 6760, lief aber nur mit fastsam/fgBoost). `px.o3d.popStable` (Default 1) → `o3dNeedPopMaps`
+  auch ohne fastsam/fgBoost; `popT` als `texture(7)` in `px_o3d_bg`; Flag `hudMask.z`; `popS = popT(uv)` statt
+  `smoothstep(popD0,popD1,dn)`; `popOff3 = popXY*popS`, `radOff = (p−ctrR)*radK*popS`. Damit ist der Versatz
+  pro Region konstant (nur an Kanten weiche 0/1-Rampe), kein dn-Flackern mehr. Schwelle ueber
+  `px.o3d.popLo/popHi` (Default 0.64/0.94 → on ab dn≈0.86) einstellbar.
+- **Stick-Ring-Befund 00:47–00:50 (Gameplay, `stick_ring_events.txt`)**: `sent` ist immer exakt die
+  Deadzone-Abbildung von `raw` (z. B. rawL −0.50,+0.98 → sentL −0.52,−1.00); bei 00:48:17 hielt der Nutzer
+  ~2.6 s links-oben (rawLx −0.50..−0.90) plus rechter Stick — normales Lenken. Kein Abschnitt mit
+  „links haengt, Y≈0, konstant" gefunden (`scan_const.py`). Vorfall also noch nicht im Ring; Watcher laeuft.
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
