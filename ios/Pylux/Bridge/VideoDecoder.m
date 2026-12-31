@@ -1289,21 +1289,24 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float p = prev.sample(lin, uv, level(0.0)).r;\n"
         @"    if (!isfinite(p)) p = c;\n"
         @"    float a = clamp(p0.x, 0.01, 1.0);\n"
-        @"    float g = max(p0.z, 0.005);\n"
-        @"    float diff = fabs(c - p);\n"
-        @"    float k = smoothstep(g * 0.5, g, diff);\n"
-        @"    // Kanten-Guard: lokale Tiefenstreuung (3x3-Kreuz) -> an harten Tiefenkanten keine Historie\n"
-        @"    uint xm = (gid.x > 0u) ? gid.x - 1u : gid.x;\n"
-        @"    uint xp = (gid.x < 959u) ? gid.x + 1u : gid.x;\n"
-        @"    uint ym = (gid.y > 0u) ? gid.y - 1u : gid.y;\n"
-        @"    uint yp = (gid.y < 539u) ? gid.y + 1u : gid.y;\n"
-        @"    float cL = cur.read(uint2(xm, gid.y)).r; if (!isfinite(cL)) cL = c;\n"
-        @"    float cR = cur.read(uint2(xp, gid.y)).r; if (!isfinite(cR)) cR = c;\n"
-        @"    float cU = cur.read(uint2(gid.x, ym)).r; if (!isfinite(cU)) cU = c;\n"
-        @"    float cD = cur.read(uint2(gid.x, yp)).r; if (!isfinite(cD)) cD = c;\n"
-        @"    float spread = max(max(cL, cR), max(cU, cD)) - min(min(cL, cR), min(cU, cD));\n"
-        @"    float kEdge = smoothstep(g * 0.5, g, spread);\n"
-        @"    k = max(k, kEdge);\n"
+        @"    float k = 0.0;\n"
+        @"    if (p0.z > 0.0005) {\n"
+        @"        float g = max(p0.z, 0.005);\n"
+        @"        float diff = fabs(c - p);\n"
+        @"        k = smoothstep(g * 0.5, g, diff);\n"
+        @"        // Kanten-Guard: lokale Tiefenstreuung (3x3-Kreuz) -> an harten Tiefenkanten keine Historie\n"
+        @"        uint xm = (gid.x > 0u) ? gid.x - 1u : gid.x;\n"
+        @"        uint xp = (gid.x < 959u) ? gid.x + 1u : gid.x;\n"
+        @"        uint ym = (gid.y > 0u) ? gid.y - 1u : gid.y;\n"
+        @"        uint yp = (gid.y < 539u) ? gid.y + 1u : gid.y;\n"
+        @"        float cL = cur.read(uint2(xm, gid.y)).r; if (!isfinite(cL)) cL = c;\n"
+        @"        float cR = cur.read(uint2(xp, gid.y)).r; if (!isfinite(cR)) cR = c;\n"
+        @"        float cU = cur.read(uint2(gid.x, ym)).r; if (!isfinite(cU)) cU = c;\n"
+        @"        float cD = cur.read(uint2(gid.x, yp)).r; if (!isfinite(cD)) cD = c;\n"
+        @"        float spread = max(max(cL, cR), max(cU, cD)) - min(min(cL, cR), min(cU, cD));\n"
+        @"        float kEdge = smoothstep(g * 0.5, g, spread);\n"
+        @"        k = max(k, kEdge);\n"
+        @"    }\n"
         @"    float hw = (p0.y > 0.5) ? ((1.0 - a) * (1.0 - k)) : 0.0;\n"
         @"    float o = c * (1.0 - hw) + p * hw;\n"
         @"    outT.write(float4(o, 0.0, 0.0, 1.0), gid);\n"
@@ -1595,6 +1598,30 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    dst.write(r, gid);\n"
         @"}\n"
         @"\n"
+        @"// IQ-091 6766v (ChatGPT-Plan Build 3): Bikubisches Catmull-Rom-Sampling mit nur 4 Bilinear-Fetches\n"
+        @"// (2 Samples pro Achse mit Gewichts-Zerlegung c1*lerp(p0,p1,u1)+c2*lerp(p2,p3,u2)) -> weniger Texturverlust beim Warp\n"
+        @"inline float3 pxO3dCubicRGB(texture2d<float, access::sample> t, sampler s, float2 uv, float2 texSize) {\n"
+        @"    float2 pos = uv * texSize - 0.5;\n"
+        @"    float2 base = floor(pos);\n"
+        @"    float2 f = pos - base;\n"
+        @"    float2 f2 = f * f; float2 f3 = f2 * f;\n"
+        @"    float2 w0 = -0.5 * f3 + f2 - 0.5 * f;\n"
+        @"    float2 w1 = 1.5 * f3 - 2.5 * f2 + 1.0;\n"
+        @"    float2 w2 = -1.5 * f3 + 2.0 * f2 + 0.5 * f;\n"
+        @"    float2 w3 = 0.5 * f3 - 0.5 * f2;\n"
+        @"    float2 c1 = w0 + w1;\n"
+        @"    float2 c2 = w2 + w3;\n"
+        @"    float2 u1 = float2((fabs(c1.x) > 1e-5) ? (w1.x / c1.x) : 0.5, (fabs(c1.y) > 1e-5) ? (w1.y / c1.y) : 0.5);\n"
+        @"    float2 u2 = float2((fabs(c2.x) > 1e-5) ? (w3.x / c2.x) : 0.5, (fabs(c2.y) > 1e-5) ? (w3.y / c2.y) : 0.5);\n"
+        @"    float2 x1 = float2((base.x - 0.5 + u1.x) / texSize.x, (base.y - 0.5 + u1.y) / texSize.y);\n"
+        @"    float2 x2 = float2((base.x + 1.5 + u2.x) / texSize.x, (base.y + 1.5 + u2.y) / texSize.y);\n"
+        @"    float3 sA = t.sample(s, float2(x1.x, x1.y), level(0.0)).rgb;\n"
+        @"    float3 sB = t.sample(s, float2(x2.x, x1.y), level(0.0)).rgb;\n"
+        @"    float3 sC = t.sample(s, float2(x1.x, x2.y), level(0.0)).rgb;\n"
+        @"    float3 sD = t.sample(s, float2(x2.x, x2.y), level(0.0)).rgb;\n"
+        @"    return c1.x * c1.y * sA + c2.x * c1.y * sB + c1.x * c2.y * sC + c2.x * c2.y * sD;\n"
+        @"}\n"
+        @"\n"
         @"// (7) Hintergrund-Schicht (1920x1080): Tiefen-Parallaxe + freigelegte Bereiche\n"
         @"//     aus der inpainted Plate (fill0) statt aus dem Original (kein Doppelbild).\n"
         @"kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],\n"
@@ -1606,6 +1633,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                      constant float4 &p1 [[buffer(1)]],\n"
         @"                      constant float4 *hudRects [[buffer(2)]],\n"
         @"                      constant float4 &hudMask [[buffer(3)]],\n"
+        @"                      constant float4 &p2 [[buffer(4)]],\n"
         @"                      uint2 gid [[thread_position_in_grid]]) {\n"
         @"    if (gid.x >= 1920u || gid.y >= 1080u) return;\n"
         @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -1636,7 +1664,9 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float2 uq = clamp(q / W, float2(0.0), float2(1.0));\n"
         @"    float4 ds = dbg.sample(lin, uq);\n"
         @"    float mq = (fillOn > 0.5) ? clamp(ds.g, 0.0, 1.0) : 0.0;\n"
-        @"    float3 cs = srcOrig.sample(lin, uq, level(0.0)).rgb;\n"
+        @"    float3 cs;\n"
+        @"    if (p2.x > 0.5) cs = pxO3dCubicRGB(srcOrig, lin, uq, W);\n"
+        @"    else cs = srcOrig.sample(lin, uq, level(0.0)).rgb;\n"
         @"    float4 fl = fill0.sample(lin, uq, level(0.0));\n"
         @"    float3 cf = fl.rgb / max(fl.a, 0.05);\n"
         @"    float3 col = mix(cs, cf, mq);\n"
@@ -1706,9 +1736,12 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    PXO3DVOut o; o.pos = v.clip; o.uv = v.uv;\n"
         @"    return o;\n"
         @"}\n"
-        @"fragment float4 px_o3d_fs(PXO3DVOut in [[stage_in]], texture2d<float> source [[texture(0)]]) {\n"
+        @"fragment float4 px_o3d_fs(PXO3DVOut in [[stage_in]], texture2d<float> source [[texture(0)]],\n"
+        @"                          constant float4 &p0 [[buffer(0)]]) {\n"
         @"    constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);\n"
-        @"    return source.sample(s, clamp(in.uv, float2(0.0), float2(1.0)), level(0.0));\n"
+        @"    float2 uv2 = clamp(in.uv, float2(0.0), float2(1.0));\n"
+        @"    if (p0.x > 0.5) return float4(pxO3dCubicRGB(source, s, uv2, float2(p0.y, p0.z)), 1.0);\n"
+        @"    return source.sample(s, uv2, level(0.0));\n"
         @"}\n"
         @"\n"
         @"// (10) Diagnose-Dump: Modus 0=Farbe, 1=Grau (.r), 2=Rohteile (r,g,b), 3=Fill unpremult\n"
@@ -6591,7 +6624,9 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"o3d.parallaxGamma"] || [k isEqualToString:@"px.o3d.parallaxGamma"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.3f) f = 1.0f; if (f > 1.6f) f = 1.6f; [ud2 setFloat:f forKey:@"px.o3d.parallaxGamma"];
         } else if ([k isEqualToString:@"o3d.depthGuard"] || [k isEqualToString:@"px.o3d.depthGuard"]) {
-            float f = [v floatValue]; if (!isfinite(f) || f < 0.02f) f = 0.08f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.o3d.depthGuard"];
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.08f; if (f > 0.5f) f = 0.5f; [ud2 setFloat:f forKey:@"px.o3d.depthGuard"];
+        } else if ([k isEqualToString:@"o3d.cubic"] || [k isEqualToString:@"px.o3d.cubic"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.cubic"];
         } else if ([k isEqualToString:@"o3d.relief"] || [k isEqualToString:@"px.o3d.relief"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.5f; if (f > 1.5f) f = 1.5f; [ud2 setFloat:f forKey:@"px.o3d.relief"];
         } else if ([k isEqualToString:@"o3d.lightK"] || [k isEqualToString:@"px.o3d.lightK"]) {
@@ -13317,7 +13352,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dParaGamma = [dpUD objectForKey:@"px.o3d.parallaxGamma"] ? [dpUD floatForKey:@"px.o3d.parallaxGamma"] : 1.0f;
                         if (!isfinite(o3dParaGamma) || o3dParaGamma < 0.3f) o3dParaGamma = 1.0f; if (o3dParaGamma > 1.6f) o3dParaGamma = 1.6f;
                         float o3dDepthGuard = [dpUD objectForKey:@"px.o3d.depthGuard"] ? [dpUD floatForKey:@"px.o3d.depthGuard"] : 0.08f;
-                        if (!isfinite(o3dDepthGuard) || o3dDepthGuard < 0.02f) o3dDepthGuard = 0.08f; if (o3dDepthGuard > 0.5f) o3dDepthGuard = 0.5f;
+                        if (!isfinite(o3dDepthGuard) || o3dDepthGuard < 0.0f) o3dDepthGuard = 0.08f; if (o3dDepthGuard > 0.5f) o3dDepthGuard = 0.5f;
+                        BOOL o3dCubic = [dpUD objectForKey:@"px.o3d.cubic"] ? [dpUD boolForKey:@"px.o3d.cubic"] : NO;
                         float o3dRelief = [dpUD objectForKey:@"px.o3d.relief"] ? [dpUD floatForKey:@"px.o3d.relief"] : 0.5f;
                         float o3dLightK = [dpUD objectForKey:@"px.o3d.lightK"] ? [dpUD floatForKey:@"px.o3d.lightK"] : 60.0f;
                         float o3dShadowAmt = [dpUD objectForKey:@"px.o3d.shadow"] ? [dpUD floatForKey:@"px.o3d.shadow"] : 0.0f;
@@ -13808,6 +13844,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:4];
                         [enc setBytes:o3dBg0 length:sizeof(o3dBg0) atIndex:0]; [enc setBytes:o3dBg1 length:sizeof(o3dBg1) atIndex:1];
                         [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:3];
+                        float o3dBg2[4] = { o3dCubic ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
+                        [enc setBytes:o3dBg2 length:sizeof(o3dBg2) atIndex:4];
                         [self dispatch:enc pipe:_o3dBgPipe w:1920 h:1080]; [enc endEncoding];
                         float o3dV0[4] = { exPx, eyPx, o3dD, 0.0f };
                         float o3dV1[4] = { 1920.0f, 1080.0f, 960.0f, 540.0f };
@@ -13823,6 +13861,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [o3re setRenderPipelineState:_o3dMeshPSO]; [o3re setDepthStencilState:_meshDepthState];
                         [o3re setVertexBuffer:_o3dVerts offset:0 atIndex:0];
                         [o3re setFragmentTexture:srcOrig atIndex:0];
+                        float o3dFs0[4] = { o3dCubic ? 1.0f : 0.0f, 1920.0f, 1080.0f, 0.0f };
+                        [o3re setFragmentBytes:o3dFs0 length:sizeof(o3dFs0) atIndex:0];
                         [o3re drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:(NSUInteger)(959 * 539 * 6) indexType:MTLIndexTypeUInt32 indexBuffer:_o3dIdx indexBufferOffset:0];
                         [o3re endEncoding];
                         if (o3dComboOn) {

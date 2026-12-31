@@ -3071,21 +3071,24 @@ kernel void px_o3d_depth_ema(texture2d<float, access::read> cur [[texture(0)]],
     float p = prev.sample(lin, uv, level(0.0)).r;
     if (!isfinite(p)) p = c;
     float a = clamp(p0.x, 0.01, 1.0);
-    float g = max(p0.z, 0.005);
-    float diff = fabs(c - p);
-    float k = smoothstep(g * 0.5, g, diff);
-    // Kanten-Guard: lokale Tiefenstreuung (3x3-Kreuz) -> an harten Tiefenkanten keine Historie
-    uint xm = (gid.x > 0u) ? gid.x - 1u : gid.x;
-    uint xp = (gid.x < 959u) ? gid.x + 1u : gid.x;
-    uint ym = (gid.y > 0u) ? gid.y - 1u : gid.y;
-    uint yp = (gid.y < 539u) ? gid.y + 1u : gid.y;
-    float cL = cur.read(uint2(xm, gid.y)).r; if (!isfinite(cL)) cL = c;
-    float cR = cur.read(uint2(xp, gid.y)).r; if (!isfinite(cR)) cR = c;
-    float cU = cur.read(uint2(gid.x, ym)).r; if (!isfinite(cU)) cU = c;
-    float cD = cur.read(uint2(gid.x, yp)).r; if (!isfinite(cD)) cD = c;
-    float spread = max(max(cL, cR), max(cU, cD)) - min(min(cL, cR), min(cU, cD));
-    float kEdge = smoothstep(g * 0.5, g, spread);
-    k = max(k, kEdge);
+    float k = 0.0;
+    if (p0.z > 0.0005) {
+        float g = max(p0.z, 0.005);
+        float diff = fabs(c - p);
+        k = smoothstep(g * 0.5, g, diff);
+        // Kanten-Guard: lokale Tiefenstreuung (3x3-Kreuz) -> an harten Tiefenkanten keine Historie
+        uint xm = (gid.x > 0u) ? gid.x - 1u : gid.x;
+        uint xp = (gid.x < 959u) ? gid.x + 1u : gid.x;
+        uint ym = (gid.y > 0u) ? gid.y - 1u : gid.y;
+        uint yp = (gid.y < 539u) ? gid.y + 1u : gid.y;
+        float cL = cur.read(uint2(xm, gid.y)).r; if (!isfinite(cL)) cL = c;
+        float cR = cur.read(uint2(xp, gid.y)).r; if (!isfinite(cR)) cR = c;
+        float cU = cur.read(uint2(gid.x, ym)).r; if (!isfinite(cU)) cU = c;
+        float cD = cur.read(uint2(gid.x, yp)).r; if (!isfinite(cD)) cD = c;
+        float spread = max(max(cL, cR), max(cU, cD)) - min(min(cL, cR), min(cU, cD));
+        float kEdge = smoothstep(g * 0.5, g, spread);
+        k = max(k, kEdge);
+    }
     float hw = (p0.y > 0.5) ? ((1.0 - a) * (1.0 - k)) : 0.0;
     float o = c * (1.0 - hw) + p * hw;
     outT.write(float4(o, 0.0, 0.0, 1.0), gid);
@@ -3377,6 +3380,30 @@ kernel void px_o3d_pp_up(texture2d<float, access::sample> coarse [[texture(0)]],
     dst.write(r, gid);
 }
 
+// IQ-091 6766v (ChatGPT-Plan Build 3): Bikubisches Catmull-Rom-Sampling mit nur 4 Bilinear-Fetches
+// (2 Samples pro Achse mit Gewichts-Zerlegung c1*lerp(p0,p1,u1)+c2*lerp(p2,p3,u2)) -> weniger Texturverlust beim Warp
+inline float3 pxO3dCubicRGB(texture2d<float, access::sample> t, sampler s, float2 uv, float2 texSize) {
+    float2 pos = uv * texSize - 0.5;
+    float2 base = floor(pos);
+    float2 f = pos - base;
+    float2 f2 = f * f; float2 f3 = f2 * f;
+    float2 w0 = -0.5 * f3 + f2 - 0.5 * f;
+    float2 w1 = 1.5 * f3 - 2.5 * f2 + 1.0;
+    float2 w2 = -1.5 * f3 + 2.0 * f2 + 0.5 * f;
+    float2 w3 = 0.5 * f3 - 0.5 * f2;
+    float2 c1 = w0 + w1;
+    float2 c2 = w2 + w3;
+    float2 u1 = float2((fabs(c1.x) > 1e-5) ? (w1.x / c1.x) : 0.5, (fabs(c1.y) > 1e-5) ? (w1.y / c1.y) : 0.5);
+    float2 u2 = float2((fabs(c2.x) > 1e-5) ? (w3.x / c2.x) : 0.5, (fabs(c2.y) > 1e-5) ? (w3.y / c2.y) : 0.5);
+    float2 x1 = float2((base.x - 0.5 + u1.x) / texSize.x, (base.y - 0.5 + u1.y) / texSize.y);
+    float2 x2 = float2((base.x + 1.5 + u2.x) / texSize.x, (base.y + 1.5 + u2.y) / texSize.y);
+    float3 sA = t.sample(s, float2(x1.x, x1.y), level(0.0)).rgb;
+    float3 sB = t.sample(s, float2(x2.x, x1.y), level(0.0)).rgb;
+    float3 sC = t.sample(s, float2(x1.x, x2.y), level(0.0)).rgb;
+    float3 sD = t.sample(s, float2(x2.x, x2.y), level(0.0)).rgb;
+    return c1.x * c1.y * sA + c2.x * c1.y * sB + c1.x * c2.y * sC + c2.x * c2.y * sD;
+}
+
 // (7) Hintergrund-Schicht (1920x1080): Tiefen-Parallaxe + freigelegte Bereiche
 //     aus der inpainted Plate (fill0) statt aus dem Original (kein Doppelbild).
 kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
@@ -3388,6 +3415,7 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
                       constant float4 &p1 [[buffer(1)]],
                       constant float4 *hudRects [[buffer(2)]],
                       constant float4 &hudMask [[buffer(3)]],
+                      constant float4 &p2 [[buffer(4)]],
                       uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 1920u || gid.y >= 1080u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
@@ -3418,7 +3446,9 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
     float2 uq = clamp(q / W, float2(0.0), float2(1.0));
     float4 ds = dbg.sample(lin, uq);
     float mq = (fillOn > 0.5) ? clamp(ds.g, 0.0, 1.0) : 0.0;
-    float3 cs = srcOrig.sample(lin, uq, level(0.0)).rgb;
+    float3 cs;
+    if (p2.x > 0.5) cs = pxO3dCubicRGB(srcOrig, lin, uq, W);
+    else cs = srcOrig.sample(lin, uq, level(0.0)).rgb;
     float4 fl = fill0.sample(lin, uq, level(0.0));
     float3 cf = fl.rgb / max(fl.a, 0.05);
     float3 col = mix(cs, cf, mq);
@@ -3488,9 +3518,12 @@ vertex PXO3DVOut px_o3d_vs(const device PXO3DVert *verts [[buffer(0)]], uint vid
     PXO3DVOut o; o.pos = v.clip; o.uv = v.uv;
     return o;
 }
-fragment float4 px_o3d_fs(PXO3DVOut in [[stage_in]], texture2d<float> source [[texture(0)]]) {
+fragment float4 px_o3d_fs(PXO3DVOut in [[stage_in]], texture2d<float> source [[texture(0)]],
+                          constant float4 &p0 [[buffer(0)]]) {
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
-    return source.sample(s, clamp(in.uv, float2(0.0), float2(1.0)), level(0.0));
+    float2 uv2 = clamp(in.uv, float2(0.0), float2(1.0));
+    if (p0.x > 0.5) return float4(pxO3dCubicRGB(source, s, uv2, float2(p0.y, p0.z)), 1.0);
+    return source.sample(s, uv2, level(0.0));
 }
 
 // (10) Diagnose-Dump: Modus 0=Farbe, 1=Grau (.r), 2=Rohteile (r,g,b), 3=Fill unpremult
