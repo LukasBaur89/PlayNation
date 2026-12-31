@@ -10112,34 +10112,11 @@ static void pxFsRun(CVPixelBufferRef pb, int fid) {
                 if (isCont) {
                     if (pri > bestPri) { bestPri = pri; best = i; bestSc = sc; bestArea = areaFrac; bestCx = mcx; bestCy = mcy; bestTrk = sTrack; bestSeed = seedOn; memcpy(gFsCandBest, cand, sizeof(cand)); }
                 } else if (!prevOk) {
-                    // IQ-091 6766w (ChatGPT Build 2A): ROI/Seed-Kandidat - Seed-Treffer (ROI +-2 Zellen), Flaeche 0.3%..25%, sonst Score-Ranking
-                    if (!seedOn) continue;
-                    if (areaFrac < 0.003f || areaFrac > 0.25f) continue;
-                    // IQ-091 6766y (ChatGPT): Seed (ROI +-2 Zellen) muss in einer Komponente liegen, die >=60% der Maskenflaeche ausmacht
-                    {
-                        uint8_t lab[GW * GH]; memset(lab, 0, sizeof(lab));
-                        int stk[GW * GH];
-                        int total = 0, seedCompSz = 0;
-                        int sxi = (int)(seedX * (float)GW), syi = (int)(seedY * (float)GH);
-                        for (int q0 = 0; q0 < GW * GH; ++q0) {
-                            if (!cand[q0] || lab[q0]) continue;
-                            int sp = 0; stk[sp++] = q0; lab[q0] = 1; int sz = 0; int hasSeed = 0;
-                            while (sp > 0) {
-                                int p = stk[--sp]; sz++;
-                                int px = p % GW, py = p / GW;
-                                if (abs(px - sxi) <= 2 && abs(py - syi) <= 2) hasSeed = 1;
-                                if (px > 0) { int q = p - 1; if (cand[q] && !lab[q]) { lab[q] = 1; stk[sp++] = q; } }
-                                if (px < GW - 1) { int q = p + 1; if (cand[q] && !lab[q]) { lab[q] = 1; stk[sp++] = q; } }
-                                if (py > 0) { int q = p - GW; if (cand[q] && !lab[q]) { lab[q] = 1; stk[sp++] = q; } }
-                                if (py < GH - 1) { int q = p + GW; if (cand[q] && !lab[q]) { lab[q] = 1; stk[sp++] = q; } }
-                            }
-                            total += sz;
-                            if (hasSeed && sz > seedCompSz) seedCompSz = sz;
-                        }
-                        nIseed++;
-                        if (seedCompSz < 10) { nInoseed++; continue; }
-                        nIok++;
-                    }
+                    // IQ-091 6767a: Personen-Geometrie (bewaehrt aus 6766h): Ratio 1.5-3.5, Unterkante>=0.65, Flaeche 1.5-25%, Fill 0.25-0.85, Position
+                    if (!rbOk || !aOk || !pOk || !fOk) continue;
+                    if (areaFrac < 0.015f || areaFrac > 0.25f) continue;
+                    nIseed++;
+                    nIok++;
                     float priN = pri;
                     if (gFsPendBest >= 0) {
                         int pi4 = 0, pu4 = 0;
@@ -10209,45 +10186,42 @@ static void pxFsRun(CVPixelBufferRef pb, int fid) {
                     mLo[y * MW + x] = (uint8_t)(a * 255.0f + 0.5f);
                 }
             }
-            // IQ-091 6766z: Maske = zusammenhaengende Komponente, die den ROI-Seed enthaelt (restliche Splitter verwerfen)
+            // IQ-091 6767a: groesste zusammenhaengende Komponente behalten (verstreute Splitter entfernen)
             {
-                uint8_t *keep = (uint8_t *)calloc((size_t)MW * MH, 1);
+                uint8_t *seen = (uint8_t *)calloc((size_t)MW * MH, 1);
                 int *stack = (int *)malloc(sizeof(int) * (size_t)MW * MH);
-                int sxs = (int)(gFsSeedX * (float)MW), sys = (int)(gFsSeedY * (float)MH);
-                int start = -1;
-                if (keep && stack) {
-                    for (int r2 = 0; r2 <= 6 && start < 0; ++r2) {
-                        for (int dy2 = -r2; dy2 <= r2 && start < 0; ++dy2) {
-                            for (int dx2 = -r2; dx2 <= r2; ++dx2) {
-                                if (abs(dx2) != r2 && abs(dy2) != r2) continue;
-                                int xx = sxs + dx2, yy = sys + dy2;
-                                if (xx >= 0 && xx < MW && yy >= 0 && yy < MH && mLo[yy * MW + xx] >= 128) { start = yy * MW + xx; break; }
-                            }
-                        }
-                    }
-                    if (start >= 0) {
-                        int sp = 0; stack[sp++] = start; keep[start] = 1; int sz = 0;
+                if (seen && stack) {
+                    int bestSize = 0; int bestStart = -1;
+                    for (int s0 = 0; s0 < MW * MH; ++s0) {
+                        if (seen[s0] || mLo[s0] < 128) continue;
+                        int sp = 0; stack[sp++] = s0; seen[s0] = 1; int sz = 0;
                         while (sp > 0) {
                             int p = stack[--sp]; ++sz;
                             int px = p % MW, py = p / MW;
-                            if (px > 0) { int q = p - 1; if (!keep[q] && mLo[q] >= 128) { keep[q] = 1; stack[sp++] = q; } }
-                            if (px < MW - 1) { int q = p + 1; if (!keep[q] && mLo[q] >= 128) { keep[q] = 1; stack[sp++] = q; } }
-                            if (py > 0) { int q = p - MW; if (!keep[q] && mLo[q] >= 128) { keep[q] = 1; stack[sp++] = q; } }
-                            if (py < MH - 1) { int q = p + MW; if (!keep[q] && mLo[q] >= 128) { keep[q] = 1; stack[sp++] = q; } }
+                            if (px > 0) { int q = p - 1; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
+                            if (px < MW - 1) { int q = p + 1; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
+                            if (py > 0) { int q = p - MW; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
+                            if (py < MH - 1) { int q = p + MW; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
                         }
-                        atomic_store(&gFsLastScoreM, sz * 100);
+                        if (sz > bestSize) { bestSize = sz; bestStart = s0; }
                     }
-                    for (int k2 = 0; k2 < MW * MH; ++k2) if (!keep[k2]) mLo[k2] = 0;
+                    memset(seen, 0, (size_t)MW * MH);
+                    if (bestStart >= 0) {
+                        int sp = 0; stack[sp++] = bestStart; seen[bestStart] = 1;
+                        while (sp > 0) {
+                            int p = stack[--sp];
+                            int px = p % MW, py = p / MW;
+                            if (px > 0) { int q = p - 1; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
+                            if (px < MW - 1) { int q = p + 1; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
+                            if (py > 0) { int q = p - MW; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
+                            if (py < MH - 1) { int q = p + MW; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
+                        }
+                    }
+                    for (int k2 = 0; k2 < MW * MH; ++k2) if (!seen[k2]) mLo[k2] = 0;
+                    atomic_store(&gFsLastScoreM, bestSize * 100);
                 }
-                if (keep) free(keep);
+                if (seen) free(seen);
                 if (stack) free(stack);
-                if (start < 0) {
-                    free(mLo);
-                    atomic_store(&gFsPrevValid, 0); atomic_store(&gFsMaskClear, 1);
-                    atomic_store(&gFsLastScoreM, 0);
-                    pxFsLog([NSString stringWithFormat:@"REJ no seed comp fid=%d best=%d", fid, best]);
-                    return;
-                }
             }
             uint8_t *buf = (uint8_t *)calloc((size_t)960 * 540 * 4, 1);
             if (!buf) { free(mLo); atomic_fetch_add(&gFsErrN, 1); return; }
