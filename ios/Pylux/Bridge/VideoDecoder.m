@@ -1563,12 +1563,19 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                            texture2d<float, access::sample> srcOrig [[texture(1)]],\n"
         @"                            texture2d<float, access::write> nvOut [[texture(2)]],\n"
         @"                            texture2d<float, access::sample> meanT [[texture(3)]],\n"
+        @"                            constant float4 &p0 [[buffer(0)]],\n"
         @"                            uint2 gid [[thread_position_in_grid]]) {\n"
         @"    if (gid.x >= 960u || gid.y >= 540u) return;\n"
         @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
         @"    uint2 s = jumpT.read(uint2(gid.x / 2u, gid.y / 2u)).xy;\n"
         @"    float3 col;\n"
-        @"    if (s.x == 65535u) {\n"
+        @"    // IQ-091 6766x: Fill-Distanz begrenzen (p0.x in 960er-Pixeln); zu weit -> mittlere BG-Farbe statt fremder Textur\n"
+        @"    int tooFar = 0;\n"
+        @"    if (s.x != 65535u && p0.x > 0.5f) {\n"
+        @"        float dd = length(float2((float)gid.x, (float)gid.y) - float2((float)s.x, (float)s.y));\n"
+        @"        if (dd > p0.x) tooFar = 1;\n"
+        @"    }\n"
+        @"    if (s.x == 65535u || tooFar) {\n"
         @"        col = meanT.sample(lin, float2(0.5, 0.5), level(0.0)).rgb;\n"
         @"    } else {\n"
         @"        float2 suv = (float2((float)s.x, (float)s.y) + 0.5) / float2(960.0, 540.0);\n"
@@ -6635,6 +6642,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.cubic"];
         } else if ([k isEqualToString:@"o3d.fsOverlay"] || [k isEqualToString:@"px.o3d.fsOverlay"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.fsOverlay"];
+        } else if ([k isEqualToString:@"o3d.fsFillMax"] || [k isEqualToString:@"px.o3d.fsFillMax"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.5f) f = 3.0f; if (f > 8.0f) f = 8.0f; [ud2 setFloat:f forKey:@"px.o3d.fsFillMax"];
         } else if ([k isEqualToString:@"o3d.relief"] || [k isEqualToString:@"px.o3d.relief"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.5f; if (f > 1.5f) f = 1.5f; [ud2 setFloat:f forKey:@"px.o3d.relief"];
         } else if ([k isEqualToString:@"o3d.lightK"] || [k isEqualToString:@"px.o3d.lightK"]) {
@@ -9810,6 +9819,15 @@ static void pxFsLog(NSString *line) {
     } @catch (NSException *e) { (void)e; }
 }
 
+// IQ-091 6766x: Zustand bei FastSAM-Aus/Szenenwechsel zuruecksetzen (keine alten Masken/Identitaeten weiterfuehren)
+static void pxFsResetState(void) {
+    atomic_store(&gFsPrevValid, 0);
+    atomic_store(&gFsMaskClear, 1);
+    atomic_store(&gFsLastScoreM, 0);
+    gFsPendBest = -1; gFsPendCount = 0; gFsMissCount = 0; gFsLastPendIou = 0.0f;
+    gFsPrevArea = 0.05f; gFsPrevCx = 0.5f; gFsPrevCy = 0.6f;
+}
+
 static dispatch_queue_t pxFsQueue(void) {
     static dispatch_queue_t q = NULL;
     static dispatch_once_t once;
@@ -10077,6 +10095,30 @@ static void pxFsRun(CVPixelBufferRef pb, int fid) {
                     // IQ-091 6766w (ChatGPT Build 2A): ROI/Seed-Kandidat - Seed-Treffer (ROI +-2 Zellen), Flaeche 0.3%..25%, sonst Score-Ranking
                     if (!seedOn) continue;
                     if (areaFrac < 0.003f || areaFrac > 0.25f) continue;
+                    // IQ-091 6766x: Seed muss in der GROESSTEN Komponente liegen und diese >=80% der Maskenflaeche sein
+                    {
+                        uint8_t lab[GW * GH]; memset(lab, 0, sizeof(lab));
+                        int stk[GW * GH];
+                        int bestCompSz = 0, total = 0, seedCompSz = 0;
+                        int sxi = (int)(seedX * (float)GW), syi = (int)(seedY * (float)GH);
+                        for (int q0 = 0; q0 < GW * GH; ++q0) {
+                            if (!cand[q0] || lab[q0]) continue;
+                            int sp = 0; stk[sp++] = q0; lab[q0] = 1; int sz = 0; int hasSeed = 0;
+                            while (sp > 0) {
+                                int p = stk[--sp]; sz++;
+                                int px = p % GW, py = p / GW;
+                                if (abs(px - sxi) <= 1 && abs(py - syi) <= 1) hasSeed = 1;
+                                if (px > 0) { int q = p - 1; if (cand[q] && !lab[q]) { lab[q] = 1; stk[sp++] = q; } }
+                                if (px < GW - 1) { int q = p + 1; if (cand[q] && !lab[q]) { lab[q] = 1; stk[sp++] = q; } }
+                                if (py > 0) { int q = p - GW; if (cand[q] && !lab[q]) { lab[q] = 1; stk[sp++] = q; } }
+                                if (py < GH - 1) { int q = p + GW; if (cand[q] && !lab[q]) { lab[q] = 1; stk[sp++] = q; } }
+                            }
+                            total += sz;
+                            if (sz > bestCompSz) bestCompSz = sz;
+                            if (hasSeed && sz > seedCompSz) seedCompSz = sz;
+                        }
+                        if (seedCompSz == 0 || seedCompSz != bestCompSz || bestCompSz * 10 < total * 8) continue;
+                    }
                     float priN = pri;
                     if (gFsPendBest >= 0) {
                         int pi4 = 0, pu4 = 0;
@@ -10179,6 +10221,23 @@ static void pxFsRun(CVPixelBufferRef pb, int fid) {
                     }
                     for (int k2 = 0; k2 < MW * MH; ++k2) if (!seen[k2]) mLo[k2] = 0;
                     atomic_store(&gFsLastScoreM, bestSize * 100);
+                    { // IQ-091 6766x: Seed (ROI) muss in der behaltenen groessten Komponente liegen
+                        int sxs = (int)(gFsSeedX * (float)MW), sys = (int)(gFsSeedY * (float)MH);
+                        int hit = 0;
+                        for (int dy2 = -3; dy2 <= 3 && !hit; ++dy2) {
+                            for (int dx2 = -3; dx2 <= 3; ++dx2) {
+                                int xx = sxs + dx2, yy = sys + dy2;
+                                if (xx >= 0 && xx < MW && yy >= 0 && yy < MH && mLo[yy * MW + xx] >= 128) { hit = 1; break; }
+                            }
+                        }
+                        if (!hit) {
+                            free(seen); free(stack); free(mLo);
+                            atomic_store(&gFsPrevValid, 0); atomic_store(&gFsMaskClear, 1);
+                            atomic_store(&gFsLastScoreM, 0);
+                            pxFsLog([NSString stringWithFormat:@"REJ seed not in comp fid=%d best=%d", fid, best]);
+                            return;
+                        }
+                    }
                 }
                 if (seen) free(seen);
                 if (stack) free(stack);
@@ -10307,6 +10366,11 @@ static void pxFsRun(CVPixelBufferRef pb, int fid) {
                 }
             }
             free(mLo);
+            { // IQ-091 6766x: Masken-Dump (P5 PGM 960x540) fuer Diagnose
+                NSString *pth = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/fsmask.pgm"];
+                FILE *fp = fopen(pth.UTF8String, "wb");
+                if (fp) { fprintf(fp, "P5\n960 540\n255\n"); for (int k6 = 0; k6 < 960 * 540; ++k6) fputc(buf[k6 * 4], fp); fclose(fp); }
+            }
             { // IQ-091 6766o: 480x270 Luma des Snapshot-Frames fuer Masken-Alignment im Render-Thread
                 CVPixelBufferRef lpb = NULL;
                 NSDictionary *lattrs = @{ (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
@@ -13431,9 +13495,10 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     }
                     BOOL o3dWanted = ([dpUD objectForKey:@"px.orbit3d"] ? [dpUD boolForKey:@"px.orbit3d"] : NO) && sw == 1920 && sh == 1080 && _depthRefinedTex && _o3dMeshPSO && _o3dMinHPipe && _o3dMinVPipe && _o3dPrepPipe && _o3dDownPipe && _o3dPpDownPipe && _o3dPpUpPipe && _o3dBgPipe && _o3dVertPipe && _o3dIdxPipe && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _layerHistBuf && _layerStatsBuf && _o3dGainPipe && _o3dStaticPipe && _o3dShadowSeedPipe && _o3dBlurHPipe && _o3dBlurVPipe && _o3dEdgePipe && _o3dEdgeShadowPipe && _o3dEshBlurPipe && _o3dAoPipe && _o3dBloomPrePipe && _o3dBloomBlurPipe && _o3dLumBlurPipe && _o3dPopPipe && _o3dStabPipe && _o3dBgDownPipe && _o3dMeanPipe && _o3dJfInitPipe && _o3dJfStepPipe && _o3dJfFillPipe && !_lastCutFlag;
                     static BOOL sO3dWasOn = NO; static double sO3dPhase = 0.0, sO3dLastT = 0.0;
-                    if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; _o3dGainPrimed = NO; _o3dShPrimed = NO; _o3dPopPrimed = NO; _o3dShEPrimed = NO; _o3dDepthEmaPrimed = NO; atomic_store(&g_o3dOn, 0); }
+                    if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; _o3dGainPrimed = NO; _o3dShPrimed = NO; _o3dPopPrimed = NO; _o3dShEPrimed = NO; _o3dDepthEmaPrimed = NO; atomic_store(&g_o3dOn, 0); pxFsResetState(); }
                     if (o3dWanted) {
                         atomic_fetch_add(&gFsFrameId, 1);
+                        { static BOOL sFsWasOnX = NO; if (!o3dFast && sFsWasOnX) pxFsResetState(); sFsWasOnX = o3dFast; }
                         float o3dAx = [dpUD objectForKey:@"px.o3d.orbitX"] ? [dpUD floatForKey:@"px.o3d.orbitX"] : 14.0f;
                         float o3dAy = [dpUD objectForKey:@"px.o3d.orbitY"] ? [dpUD floatForKey:@"px.o3d.orbitY"] : 5.0f;
                         float o3dPer = [dpUD objectForKey:@"px.o3d.period"] ? [dpUD floatForKey:@"px.o3d.period"] : 9.0f;
@@ -13460,6 +13525,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (!isfinite(o3dDepthGuard) || o3dDepthGuard < 0.0f) o3dDepthGuard = 0.08f; if (o3dDepthGuard > 0.5f) o3dDepthGuard = 0.5f;
                         BOOL o3dCubic = [dpUD objectForKey:@"px.o3d.cubic"] ? [dpUD boolForKey:@"px.o3d.cubic"] : NO;
                         BOOL o3dFsOverlay = [dpUD objectForKey:@"px.o3d.fsOverlay"] ? [dpUD boolForKey:@"px.o3d.fsOverlay"] : NO;
+                        float o3dFsFillMax = [dpUD objectForKey:@"px.o3d.fsFillMax"] ? [dpUD floatForKey:@"px.o3d.fsFillMax"] : 3.0f;
+                        if (!isfinite(o3dFsFillMax) || o3dFsFillMax < 0.5f) o3dFsFillMax = 3.0f; if (o3dFsFillMax > 8.0f) o3dFsFillMax = 8.0f;
                         float o3dRelief = [dpUD objectForKey:@"px.o3d.relief"] ? [dpUD floatForKey:@"px.o3d.relief"] : 0.5f;
                         float o3dLightK = [dpUD objectForKey:@"px.o3d.lightK"] ? [dpUD floatForKey:@"px.o3d.lightK"] : 60.0f;
                         float o3dShadowAmt = [dpUD objectForKey:@"px.o3d.shadow"] ? [dpUD floatForKey:@"px.o3d.shadow"] : 0.0f;
@@ -13749,6 +13816,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                         }
                                         enc = [cb computeCommandEncoder];
                                         [enc setTexture:jCur atIndex:0]; [enc setTexture:srcOrig atIndex:1]; [enc setTexture:_o3dNvTex atIndex:2]; [enc setTexture:_o3dMeanTex atIndex:3];
+                                        float o3jfM[4] = { o3dFsFillMax, 0.0f, 0.0f, 0.0f };
+                                        [enc setBytes:o3jfM length:sizeof(o3jfM) atIndex:0];
                                         [self dispatch:enc pipe:_o3dJfFillPipe w:960 h:540]; [enc endEncoding];
                                     }
                                 }

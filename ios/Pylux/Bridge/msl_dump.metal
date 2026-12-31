@@ -3345,12 +3345,19 @@ kernel void px_o3d_jfa_fill(texture2d<uint, access::read> jumpT [[texture(0)]],
                             texture2d<float, access::sample> srcOrig [[texture(1)]],
                             texture2d<float, access::write> nvOut [[texture(2)]],
                             texture2d<float, access::sample> meanT [[texture(3)]],
+                            constant float4 &p0 [[buffer(0)]],
                             uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 960u || gid.y >= 540u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
     uint2 s = jumpT.read(uint2(gid.x / 2u, gid.y / 2u)).xy;
     float3 col;
-    if (s.x == 65535u) {
+    // IQ-091 6766x: Fill-Distanz begrenzen (p0.x in 960er-Pixeln); zu weit -> mittlere BG-Farbe statt fremder Textur
+    int tooFar = 0;
+    if (s.x != 65535u && p0.x > 0.5f) {
+        float dd = length(float2((float)gid.x, (float)gid.y) - float2((float)s.x, (float)s.y));
+        if (dd > p0.x) tooFar = 1;
+    }
+    if (s.x == 65535u || tooFar) {
         col = meanT.sample(lin, float2(0.5, 0.5), level(0.0)).rgb;
     } else {
         float2 suv = (float2((float)s.x, (float)s.y) + 0.5) / float2(960.0, 540.0);
