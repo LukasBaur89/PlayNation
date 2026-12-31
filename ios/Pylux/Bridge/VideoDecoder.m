@@ -2518,6 +2518,53 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    outC = max(outC, float3(0.0));\n"
         @"    dst.write(float4(outC, 1.0), gid);\n"
         @"}\n"
+        @"\n"
+        @"\n"
+        @"// 6706: Temporale Detailband-Akkumulation (nur statische Pixel, ohne MV; Vorzeichen-Konsistenz + Luma-Gate gegen Ghosting)\n"
+        @"kernel void px_o3d_tdet(texture2d<float, access::sample> src [[texture(0)]],\n"
+        @"                        texture2d<float, access::write> dst [[texture(1)]],\n"
+        @"                        texture2d<float, access::read> hist [[texture(2)]],\n"
+        @"                        texture2d<float, access::write> histOut [[texture(3)]],\n"
+        @"                        constant float4 &p0 [[buffer(0)]],\n"
+        @"                        constant float4 &p1 [[buffer(1)]],\n"
+        @"                        uint2 gid [[thread_position_in_grid]]) {\n"
+        @"    uint W = dst.get_width(); uint H = dst.get_height();\n"
+        @"    if (gid.x >= W || gid.y >= H) return;\n"
+        @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+        @"    float2 uv = (float2(gid) + 0.5) / float2(float(W), float(H));\n"
+        @"    float2 tx = 1.0 / float2(float(W), float(H));\n"
+        @"    float3 W3 = float3(0.2126, 0.7152, 0.0722);\n"
+        @"    float3 c = src.sample(lin, uv, level(0.0)).rgb;\n"
+        @"    float ys = 0.0;\n"
+        @"    ys += dot(src.sample(lin, uv + float2( 0.7,  0.7) * tx, level(0.0)).rgb, W3);\n"
+        @"    ys += dot(src.sample(lin, uv + float2(-0.7,  0.7) * tx, level(0.0)).rgb, W3);\n"
+        @"    ys += dot(src.sample(lin, uv + float2( 0.7, -0.7) * tx, level(0.0)).rgb, W3);\n"
+        @"    ys += dot(src.sample(lin, uv + float2(-0.7, -0.7) * tx, level(0.0)).rgb, W3);\n"
+        @"    ys *= 0.25;\n"
+        @"    float yl = 0.0;\n"
+        @"    yl += dot(src.sample(lin, uv + float2( 1.8, 0.0) * tx, level(0.0)).rgb, W3);\n"
+        @"    yl += dot(src.sample(lin, uv + float2(-1.8, 0.0) * tx, level(0.0)).rgb, W3);\n"
+        @"    yl += dot(src.sample(lin, uv + float2(0.0,  1.8) * tx, level(0.0)).rgb, W3);\n"
+        @"    yl += dot(src.sample(lin, uv + float2(0.0, -1.8) * tx, level(0.0)).rgb, W3);\n"
+        @"    yl *= 0.25;\n"
+        @"    float Y = dot(c, W3);\n"
+        @"    float D = ys - yl;\n"
+        @"    float4 h = hist.read(gid);\n"
+        @"    float Dp = h.r; float Yp = h.g;\n"
+        @"    float alpha = p0.z; float thr = p0.w;\n"
+        @"    float Dacc = D;\n"
+        @"    if (p1.x > 0.5f && fabs(Y - Yp) < thr && (D * Dp) > 0.0f) {\n"
+        @"        Dacc = mix(D, Dp, alpha);\n"
+        @"    }\n"
+        @"    float aD = fabs(Dacc);\n"
+        @"    float w = smoothstep(0.0015f, 0.018f, aD);\n"
+        @"    float delta = clamp(p0.x * Dacc * w, -p0.y, p0.y);\n"
+        @"    float Yn = max(Y, 1e-4f);\n"
+        @"    float3 outC = c * ((Yn + delta) / Yn);\n"
+        @"    outC = max(outC, float3(0.0f));\n"
+        @"    dst.write(float4(outC, 1.0f), gid);\n"
+        @"    histOut.write(float4(Dacc, Y, 0.0f, 1.0f), gid);\n"
+        @"}\n"
         @"";
 }
 // <<< PX_ORBIT3D_SHADER
@@ -11233,9 +11280,10 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
     BOOL _l3dHaveSourceMask; uint64_t _l3dMaskGenApplied; double _l3dLastMaskSubmitT; int _l3dMaskSubmitsLocal;
     BOOL _l3dDnReady;
     // IQ-080 Orbit-3D (O3D)
-    id<MTLComputePipelineState> _o3dDetailPipe, _o3dGtaoPipe, _o3dFgCompPipe, _o3dDepthEmaPipe, _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe, _o3dGainPipe, _o3dStaticPipe, _o3dShadowSeedPipe, _o3dBlurHPipe, _o3dBlurVPipe, _o3dEdgePipe, _o3dEdgeShadowPipe, _o3dEshBlurPipe, _o3dAoPipe, _o3dBloomPrePipe, _o3dBloomBlurPipe, _o3dLumBlurPipe, _o3dPopPipe, _o3dStabPipe;
+    id<MTLComputePipelineState> _o3dTDetPipe, _o3dDetailPipe, _o3dGtaoPipe, _o3dFgCompPipe, _o3dDepthEmaPipe, _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe, _o3dGainPipe, _o3dStaticPipe, _o3dShadowSeedPipe, _o3dBlurHPipe, _o3dBlurVPipe, _o3dEdgePipe, _o3dEdgeShadowPipe, _o3dEshBlurPipe, _o3dAoPipe, _o3dBloomPrePipe, _o3dBloomBlurPipe, _o3dLumBlurPipe, _o3dPopPipe, _o3dStabPipe;
     id<MTLRenderPipelineState> _o3dMeshPSO;
-    id<MTLTexture> _o3dOutTex, _o3dOutTexB, _o3dOutTexC, _o3dDetScratch, _o3dDepthTex, _o3dDepthEmaA, _o3dDepthEmaB, _o3dDepthEmaCur, _o3dMinA, _o3dMinB, _o3dDbgTex, _o3dPyr[5], _o3dUp[4];
+    id<MTLTexture> _o3dOutTex, _o3dOutTexB, _o3dOutTexC, _o3dDetScratch, _o3dTDetHistA, _o3dTDetHistB, _o3dDepthTex, _o3dDepthEmaA, _o3dDepthEmaB, _o3dDepthEmaCur, _o3dMinA, _o3dMinB, _o3dDbgTex, _o3dPyr[5], _o3dUp[4];
+    int _o3dTDetHistIdx; BOOL _o3dTDetInit; // 6706 temporale Detail-History
     BOOL _o3dDepthEmaPrimed;
     id<MTLTexture> _o3dPopA, _o3dPopB, _o3dPopCur;
     BOOL _o3dPopFlip, _o3dPopPrimed;
@@ -11709,6 +11757,7 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
             _o3dStaticPipe = [self pipeline:dpLib name:@"px_o3d_static"];
             _o3dFgCompPipe = [self pipeline:dpLib name:@"px_o3d_fgcomp"];
             _o3dDetailPipe = [self pipeline:dpLib name:@"px_o3d_detail"];
+    _o3dTDetPipe = [self pipeline:dpLib name:@"px_o3d_tdet"]; // 6706
             _o3dShadowSeedPipe = [self pipeline:dpLib name:@"px_o3d_shadow_seed"];
             _o3dBlurHPipe = [self pipeline:dpLib name:@"px_o3d_blur_h"];
             _o3dBlurVPipe = [self pipeline:dpLib name:@"px_o3d_blur_v"];
@@ -16731,12 +16780,39 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 _o3dDetScratch = [_device newTextureWithDescriptor:dd];
                             }
                             if (_o3dDetScratch) {
-                                float dp0[4] = { 0.20f * detAmt, 0.025f, 1.0f, 0.0f };
-                                id<MTLComputeCommandEncoder> denc = [cb computeCommandEncoder];
-                                [denc setTexture:_texRcas atIndex:0]; [denc setTexture:_o3dDetScratch atIndex:1];
-                                [denc setBytes:dp0 length:sizeof(dp0) atIndex:0];
-                                [self dispatch:denc pipe:_o3dDetailPipe w:outW h:outH]; [denc endEncoding];
-                                detOut6705 = _o3dDetScratch; // 6705: kein Blit; RCAS/Gate lesen direkt die Detail-Ausgabe
+                                BOOL tdetDone6706 = NO;
+                                if (_o3dTDetPipe) {
+                                    if (!_o3dTDetHistA || _o3dTDetHistA.width != (NSUInteger)outW || _o3dTDetHistA.height != (NSUInteger)outH) {
+                                        _o3dTDetHistA = nil; _o3dTDetHistB = nil;
+                                        MTLTextureDescriptor *hd6706 = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG32Float width:(NSUInteger)outW height:(NSUInteger)outH mipmapped:NO];
+                                        hd6706.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; hd6706.storageMode = MTLStorageModePrivate;
+                                        _o3dTDetHistA = [_device newTextureWithDescriptor:hd6706];
+                                        _o3dTDetHistB = [_device newTextureWithDescriptor:hd6706];
+                                        _o3dTDetInit = NO; _o3dTDetHistIdx = 0;
+                                    }
+                                    if (_o3dTDetHistA && _o3dTDetHistB) {
+                                        id<MTLTexture> hR6706 = (_o3dTDetHistIdx == 0) ? _o3dTDetHistA : _o3dTDetHistB;
+                                        id<MTLTexture> hW6706 = (_o3dTDetHistIdx == 0) ? _o3dTDetHistB : _o3dTDetHistA;
+                                        float dp6706[4] = { 0.20f * detAmt, 0.025f, 0.55f, 0.012f };
+                                        float di6706[4] = { _o3dTDetInit ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
+                                        id<MTLComputeCommandEncoder> tdenc = [cb computeCommandEncoder];
+                                        [tdenc setTexture:_texRcas atIndex:0]; [tdenc setTexture:_o3dDetScratch atIndex:1];
+                                        [tdenc setTexture:hR6706 atIndex:2]; [tdenc setTexture:hW6706 atIndex:3];
+                                        [tdenc setBytes:dp6706 length:sizeof(dp6706) atIndex:0];
+                                        [tdenc setBytes:di6706 length:sizeof(di6706) atIndex:1];
+                                        [self dispatch:tdenc pipe:_o3dTDetPipe w:outW h:outH]; [tdenc endEncoding];
+                                        _o3dTDetHistIdx = (_o3dTDetHistIdx == 0) ? 1 : 0; _o3dTDetInit = YES;
+                                        detOut6705 = _o3dDetScratch; tdetDone6706 = YES;
+                                    }
+                                }
+                                if (!tdetDone6706) {
+                                    float dp0[4] = { 0.20f * detAmt, 0.025f, 1.0f, 0.0f };
+                                    id<MTLComputeCommandEncoder> denc = [cb computeCommandEncoder];
+                                    [denc setTexture:_texRcas atIndex:0]; [denc setTexture:_o3dDetScratch atIndex:1];
+                                    [denc setBytes:dp0 length:sizeof(dp0) atIndex:0];
+                                    [self dispatch:denc pipe:_o3dDetailPipe w:outW h:outH]; [denc endEncoding];
+                                    detOut6705 = _o3dDetScratch;
+                                }
                             }
                         }
                     }
