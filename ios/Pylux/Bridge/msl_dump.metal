@@ -3450,22 +3450,22 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
     // IQ-091 6766t (ChatGPT): Parallax-Tiefenkurve d' = d^gamma (p0.w), mehr Staffelung im Mittelgrund ohne mehr Maximalversatz
     float pg = clamp(p0.w, 0.2, 2.0);
     // IQ-091 6774 (ChatGPT): Rand-Feather - Verschiebung an den Bildraendern auf 0 ausblenden (keine Randstreifen)
-    float2 ef = smoothstep(float2(0.0), float2(0.012), uv) * smoothstep(float2(0.0), float2(0.012), float2(1.0) - uv);
+    float2 ef = smoothstep(float2(0.0), float2(0.030), uv) * smoothstep(float2(0.0), float2(0.030), float2(1.0) - uv);
     float wEdge = clamp(min(ef.x, ef.y), 0.0, 1.0);
-    // IQ-091 6774 (ChatGPT): Masken-Warp-Schutz - innerhalb der Vision-Maske (+3px Rand) Verschiebung aussetzen
+    // IQ-091 6775: Masken-Warp-Schutz mit WEICHEM, breitem Auslauf (2.5px- und 7px-Ring):
+    // in der Maske w=0 (Original), 4px ausserhalb ~0.45, ab ~9px voll -> keine sichtbare Kante um die Figur
     float prot = 0.0;
     if (p2.z > 0.5) {
         float2 txb = 1.0 / float2(960.0, 540.0);
-        prot = max(prot, segT.sample(lin, uv, level(0.0)).r);
-        prot = max(prot, segT.sample(lin, uv + float2(3.0 * txb.x, 0.0), level(0.0)).r);
-        prot = max(prot, segT.sample(lin, uv - float2(3.0 * txb.x, 0.0), level(0.0)).r);
-        prot = max(prot, segT.sample(lin, uv + float2(0.0, 3.0 * txb.y), level(0.0)).r);
-        prot = max(prot, segT.sample(lin, uv - float2(0.0, 3.0 * txb.y), level(0.0)).r);
-        prot = max(prot, segT.sample(lin, uv + float2(2.1 * txb.x, 2.1 * txb.y), level(0.0)).r);
-        prot = max(prot, segT.sample(lin, uv - float2(2.1 * txb.x, 2.1 * txb.y), level(0.0)).r);
-        prot = max(prot, segT.sample(lin, uv + float2(2.1 * txb.x, -2.1 * txb.y), level(0.0)).r);
-        prot = max(prot, segT.sample(lin, uv - float2(2.1 * txb.x, 2.1 * txb.y), level(0.0)).r);
-        prot = smoothstep(0.2, 0.8, prot);
+        float mN = segT.sample(lin, uv, level(0.0)).r;
+        float mW = 0.0;
+        float2 oN[8] = { float2(2.5, 0.0), float2(-2.5, 0.0), float2(0.0, 2.5), float2(0.0, -2.5), float2(1.8, 1.8), float2(-1.8, 1.8), float2(1.8, -1.8), float2(-1.8, -1.8) };
+        float2 oW[8] = { float2(7.0, 0.0), float2(-7.0, 0.0), float2(0.0, 7.0), float2(0.0, -7.0), float2(4.95, 4.95), float2(-4.95, 4.95), float2(4.95, -4.95), float2(-4.95, -4.95) };
+        for (int pi = 0; pi < 8; ++pi) {
+            mN = max(mN, segT.sample(lin, uv + oN[pi] * txb, level(0.0)).r);
+            mW = max(mW, segT.sample(lin, uv + oW[pi] * txb, level(0.0)).r);
+        }
+        prot = smoothstep(0.05, 0.95, clamp(mN + 0.55 * mW, 0.0, 1.0));
     }
     float wprot = (1.0 - prot) * wEdge;
     float r0 = pow(clamp(db.r, 0.0, 1.0), pg);
@@ -3589,7 +3589,7 @@ kernel void px_o3d_fgcomp(texture2d<float, access::sample> bgT [[texture(0)]],
     float2 suv = uv + d;
     float m = 0.0;
     if (suv.x >= 0.0 && suv.x <= 1.0 && suv.y >= 0.0 && suv.y <= 1.0) m = clamp(pxO3dCubicRGB(segT, lin, clamp(suv - al, float2(0.0), float2(1.0)), float2(960.0, 540.0)).r, 0.0, 1.0);
-    m = smoothstep(0.35, 0.65, m);
+    m = smoothstep(0.30, 0.72, m);
     float3 bg = bgT.sample(lin, uv, level(0.0)).rgb;
     float3 fg = pxO3dCubicRGB(srcOrig, lin, clamp(suv, float2(0.0), float2(1.0)), float2(1920.0, 1080.0));
     dst.write(float4(mix(bg, fg, m), 1.0), gid);
