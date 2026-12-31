@@ -6811,6 +6811,8 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"o3d.fastsam"] || [k isEqualToString:@"px.o3d.fastsam"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.fastsam"];
             { pxFsLog([NSString stringWithFormat:@"PARSE fastsam=%d overlay=%@", [v intValue], [ud2 objectForKey:@"px.o3d.fsOverlay"] ?: @"?"]); }
+        } else if ([k isEqualToString:@"o3d.fgShift"] || [k isEqualToString:@"px.o3d.fgShift"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.5f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.fgShift"]; pxFsLog([NSString stringWithFormat:@"PARSE fgShift=%.3f", f]);
         } else if ([k isEqualToString:@"o3d.nrmLight"] || [k isEqualToString:@"px.o3d.nrmLight"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0f; if (f > 0.25f) f = 0.25f; [ud2 setFloat:f forKey:@"px.o3d.nrmLight"]; pxFsLog([NSString stringWithFormat:@"PARSE nrmLight=%.3f", f]);
         } else if ([k isEqualToString:@"o3d.nrmK"] || [k isEqualToString:@"px.o3d.nrmK"]) {
@@ -14102,6 +14104,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dGrade = [dpUD objectForKey:@"px.o3d.grade"] ? [dpUD floatForKey:@"px.o3d.grade"] : 0.08f;
                         float o3dContrast = [dpUD objectForKey:@"px.o3d.contrast"] ? [dpUD floatForKey:@"px.o3d.contrast"] : 0.05f;
                         float o3dTemp = [dpUD objectForKey:@"px.o3d.temp"] ? [dpUD floatForKey:@"px.o3d.temp"] : 0.03f;
+                        float o3dFgShift = [dpUD objectForKey:@"px.o3d.fgShift"] ? [dpUD floatForKey:@"px.o3d.fgShift"] : 0.5f;
+                        if (!isfinite(o3dFgShift) || o3dFgShift < 0.0f) o3dFgShift = 0.5f; if (o3dFgShift > 1.0f) o3dFgShift = 1.0f;
                         float o3dNrmLight = [dpUD objectForKey:@"px.o3d.nrmLight"] ? [dpUD floatForKey:@"px.o3d.nrmLight"] : 0.0f;
                         float o3dNrmK = [dpUD objectForKey:@"px.o3d.nrmK"] ? [dpUD floatForKey:@"px.o3d.nrmK"] : 45.0f;
                         if (!isfinite(o3dNrmLight) || o3dNrmLight < 0.0f) o3dNrmLight = 0.0f; if (o3dNrmLight > 0.25f) o3dNrmLight = 0.25f;
@@ -14602,7 +14606,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (o3dMaskFg) {
                             // IQ-091 6771: FG-Ebene = scharfer Masken-Layer ueber dem gewarpten BG (einheitlicher Near-Versatz)
                             float kN = o3dNear / fmaxf(o3dD - o3dNear, 1.0f);
-                            float fg0[4] = { (exPx / 1920.0f) * kN, (eyPx / 1080.0f) * kN, gFsAlignX, gFsAlignY };
+                            float fg0[4] = { (exPx / 1920.0f) * kN * o3dFgShift, (eyPx / 1080.0f) * kN * o3dFgShift, gFsAlignX, gFsAlignY };
                             enc = [cb computeCommandEncoder];
                             [enc setTexture:_o3dOutTex atIndex:0]; [enc setTexture:srcOrig atIndex:1]; [enc setTexture:_o3dSegTex atIndex:2]; [enc setTexture:_o3dOutTexC atIndex:3];
                             [enc setBytes:fg0 length:sizeof(fg0) atIndex:0];
