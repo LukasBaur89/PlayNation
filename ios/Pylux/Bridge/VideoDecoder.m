@@ -13012,16 +13012,6 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                          && _oldrLayerTex && _oldrConfTex && _oldrUvTex && _oldrStatusTex && _oldrConflictTex && _oldrEgTex && _oldrPackedTex
                          && _fillGuidePipe && _depthFullTex && _validFullTex && _oldrHistBuf && _oldrThreshBuf && _oldrCtrBuf;
             BOOL engOn = warpCfg || cineCfg || shadeCfg || stereoCfg || edgeCfg || immCfg || tempCfg || layerCfg || guideCfg || meshCfg || oldrCfg;
-            { static double sEngDiagT = 0.0; double ntEng = CACurrentMediaTime();
-              if (ntEng - sEngDiagT > 2.0) {
-                  sEngDiagT = ntEng;
-                  NSString *dl = [NSString stringWithFormat:@"engOn=%d warp=%d imm=%d guide=%d mesh=%d tenBit=%d magic=%d uiBypass=%d sw=%d sh=%d dpExtract=%d immPipe=%d guideAB=%d depthGuide=%d combined=%d",
-                      engOn ? 1 : 0, warpCfg ? 1 : 0, immCfg ? 1 : 0, guideCfg ? 1 : 0, meshCfg ? 1 : 0, tenBit ? 1 : 0, magic ? 1 : 0, uiBypass ? 1 : 0, sw, sh,
-                      _dpExtractPipe ? 1 : 0, _immPipe ? 1 : 0, _guideABPipe ? 1 : 0,
-                      ([dpUD objectForKey:@"px.depthGuide"] ? [dpUD boolForKey:@"px.depthGuide"] : NO) ? 1 : 0,
-                      ([dpUD objectForKey:@"px.combined"] ? [dpUD boolForKey:@"px.combined"] : NO) ? 1 : 0];
-                  [[dl stringByAppendingString:@"\n"] writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/o3ddiag.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
-              } }
             if (engOn != _dpActiveLast) { _dpActiveLast = engOn; PXDepthParallaxSetActive(engOn ? 1 : 0); }
             BOOL dpTrackWant = dpCfg; // IQ-061 (6717): FF3D startet keine Kamera (nur Legacy px.depthParallax)
             if (dpTrackWant != _dpTrackLast) { _dpTrackLast = dpTrackWant; PXDepthParallaxSetTracking(dpTrackWant ? 1 : 0); }
@@ -13139,37 +13129,6 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 int32_t dpHave = PXDepthParallaxCopyLatestV2(_dpDepthCopy, &dpW, &dpH, &dpGen, &dpCopied, &dpHX, &dpHY, &dpTrk, &dpHZ, &dpJobID); // IQ-031: jobID fuer Luma-Zuordnung
                 sDpGenLast = dpGen; // IQ-059 (6715): Generationswert persistieren, sonst ist dpCopied immer 1 (15Hz-Gating unwirksam)
                 BOOL depthReady = (_dpDepthTex && dpHave && dpW == PX_DP_W && dpH == PX_DP_H);
-                { static double sDpDiagT = 0.0; double ntDp = CACurrentMediaTime();
-                  if (ntDp - sDpDiagT > 2.0) {
-                      sDpDiagT = ntDp;
-                      static _Atomic int sMainProbeN = 0;
-                      { static _Atomic int sCmProbeStarted = 0;
-                        if (atomic_exchange(&sCmProbeStarted, 1) == 0) {
-                            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                                NSString *path = [[NSBundle mainBundle] pathForResource:@"DepthAnythingV2SmallF16" ofType:@"mlmodelc"];
-                                NSString *res = @"no bundle url";
-                                if (path) {
-                                    CFAbsoluteTime tt = CFAbsoluteTimeGetCurrent();
-                                    NSError *e = nil;
-                                    MLModelConfiguration *c = [[MLModelConfiguration alloc] init];
-                                    c.computeUnits = MLComputeUnitsCPUAndNeuralEngine;
-                                    MLModel *m = [MLModel modelWithContentsOfURL:[NSURL fileURLWithPath:path] configuration:c error:&e];
-                                    double ms = (CFAbsoluteTimeGetCurrent() - tt) * 1000.0;
-                                    res = m ? [NSString stringWithFormat:@"loaded ok %.0fms", ms] : [NSString stringWithFormat:@"FAIL %.0fms err=%@", ms, e ? (e.localizedDescription ?: @"?") : @"nil"];
-                                }
-                                NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/o3dcoreml.txt"];
-                                [[res stringByAppendingString:@"\n"] writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:nil];
-                            });
-                        } }
-                      if (engOn) PXDepthParallaxSetActive(1);
-                      dispatch_async(dispatch_get_main_queue(), ^{ atomic_fetch_add(&sMainProbeN, 1); });
-                      int32_t stInN = 0, stEN = 0, stMS = -1, stFaces = 0; float stEma = 0.0f, stLast = 0.0f, stLoad = 0.0f; uint32_t stFmt = 0;
-                      PXDepthParallaxStats(&stEma, &stLast, &stInN, &stEN, &stMS, &stLoad, &stFmt, &stFaces);
-                      NSString *dl = [NSString stringWithFormat:@"depthReady=%d dpHave=%d dpTex=%d dpW=%d dpH=%d dpCopied=%d sw=%d sh=%d cut=%d dpStats inN=%d eN=%d mState=%d lMs=%.0f inMs=%.0f fmt=%u submitN=%d mainProbe=%d",
-                          depthReady ? 1 : 0, dpHave, _dpDepthTex ? 1 : 0, dpW, dpH, dpCopied, sw, sh, _lastCutFlag ? 1 : 0,
-                          stInN, stEN, stMS, stLoad, stEma, stFmt, (int)atomic_load(&g_dpSubN), (int)atomic_load(&sMainProbeN)];
-                      [[dl stringByAppendingString:@"\n"] writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/o3ddiag.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
-                  } }
                 if (depthReady && dpCopied) {
                     [_dpDepthTex replaceRegion:MTLRegionMake2D(0, 0, PX_DP_W, PX_DP_H) mipmapLevel:0 withBytes:_dpDepthCopy bytesPerRow:PX_DP_W * 2];
                     // IQ-025: Szenenbewegungsmass (MAD der Tiefe, 15 Hz) fuer Motion-Cut (Randfall: schnelle Schnitte/Schwenks)
@@ -13798,17 +13757,6 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         atomic_store(&g_l3dOn, 0); atomic_store(&g_l3dBackend, 0); atomic_store(&g_l3dPoseValid, 0);
                     }
                     BOOL o3dWanted = ([dpUD objectForKey:@"px.orbit3d"] ? [dpUD boolForKey:@"px.orbit3d"] : NO) && sw == 1920 && sh == 1080 && _depthRefinedTex && _o3dMeshPSO && _o3dMinHPipe && _o3dMinVPipe && _o3dPrepPipe && _o3dDownPipe && _o3dPpDownPipe && _o3dPpUpPipe && _o3dBgPipe && _o3dVertPipe && _o3dIdxPipe && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _layerHistBuf && _layerStatsBuf && _o3dGainPipe && _o3dStaticPipe && _o3dShadowSeedPipe && _o3dBlurHPipe && _o3dBlurVPipe && _o3dEdgePipe && _o3dEdgeShadowPipe && _o3dEshBlurPipe && _o3dAoPipe && _o3dBloomPrePipe && _o3dBloomBlurPipe && _o3dLumBlurPipe && _o3dPopPipe && _o3dStabPipe && _o3dBgDownPipe && _o3dMeanPipe && _o3dJfInitPipe && _o3dJfStepPipe && _o3dJfFillPipe && !_lastCutFlag;
-                    { static double sO3dDiagT = 0.0;
-                      double ntD = CACurrentMediaTime();
-                      if (ntD - sO3dDiagT > 2.0) {
-                          sO3dDiagT = ntD;
-                          NSString *dl = [NSString stringWithFormat:@"o3dWanted=%d orbit=%d sw=%d sh=%d cut=%d depthRef=%d meshPSO=%d staticPipe=%d combo=%d fast=%d ov=%d",
-                              o3dWanted ? 1 : 0, [dpUD boolForKey:@"px.orbit3d"] ? 1 : 0, sw, sh, _lastCutFlag ? 1 : 0, _depthRefinedTex ? 1 : 0, _o3dMeshPSO ? 1 : 0, _o3dStaticPipe ? 1 : 0,
-                              ([dpUD objectForKey:@"px.o3d.combo"] ? [dpUD boolForKey:@"px.o3d.combo"] : NO) ? 1 : 0,
-                              ([dpUD objectForKey:@"px.o3d.fastsam"] ? [dpUD boolForKey:@"px.o3d.fastsam"] : NO) ? 1 : 0,
-                              ([dpUD objectForKey:@"px.o3d.fsOverlay"] ? [dpUD boolForKey:@"px.o3d.fsOverlay"] : NO) ? 1 : 0];
-                          [[dl stringByAppendingString:@"\n"] writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/o3ddiag.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
-                      } }
                     static BOOL sO3dWasOn = NO; static double sO3dPhase = 0.0, sO3dLastT = 0.0;
                     if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; _o3dGainPrimed = NO; _o3dShPrimed = NO; _o3dPopPrimed = NO; _o3dShEPrimed = NO; _o3dDepthEmaPrimed = NO; atomic_store(&g_o3dOn, 0); pxFsResetState(); }
                     if (o3dWanted) {
