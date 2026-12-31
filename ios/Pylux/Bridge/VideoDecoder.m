@@ -9818,6 +9818,7 @@ static void PXWriteTexJPEG(id<MTLTexture> tex, int idx) {
 @end
 
 static int g_linActive6455 = 0; // 6455 Live-Beweis Lin-Pfad
+extern int32_t PXDepthParallaxStats(float *, float *, int32_t *, int32_t *, int32_t *, float *, uint32_t *, int32_t *);
 // ===================== IQ-091 6766: FastSAM 2.5D Layer-Prototyp (ObjC/CoreML, asynchron) =====================
 #import <CoreML/CoreML.h>
 #include <math.h>
@@ -13134,12 +13135,11 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 { static double sDpDiagT = 0.0; double ntDp = CACurrentMediaTime();
                   if (ntDp - sDpDiagT > 2.0) {
                       sDpDiagT = ntDp;
-                      NSString *dl = [NSString stringWithFormat:@"depthReady=%d dpHave=%d dpTex=%d dpW=%d dpH=%d dpCopied=%d combPipe=%d immOut=%d immPipe=%d sw=%d sh=%d combined=%d immersion=%d tdp=%d cut=%d",
-                          depthReady ? 1 : 0, dpHave, _dpDepthTex ? 1 : 0, dpW, dpH, dpCopied, _combPipe ? 1 : 0, _immOutTex ? 1 : 0, _immPipe ? 1 : 0, sw, sh,
-                          ([dpUD objectForKey:@"px.combined"] ? [dpUD boolForKey:@"px.combined"] : NO) ? 1 : 0,
-                          ([dpUD objectForKey:@"px.immersion"] ? [dpUD boolForKey:@"px.immersion"] : NO) ? 1 : 0,
-                          ([dpUD objectForKey:@"px.tdp"] ? [dpUD boolForKey:@"px.tdp"] : NO) ? 1 : 0,
-                          _lastCutFlag ? 1 : 0];
+                      int32_t stInN = 0, stEN = 0, stMS = -1, stFaces = 0; float stEma = 0.0f, stLast = 0.0f, stLoad = 0.0f; uint32_t stFmt = 0;
+                      PXDepthParallaxStats(&stEma, &stLast, &stInN, &stEN, &stMS, &stLoad, &stFmt, &stFaces);
+                      NSString *dl = [NSString stringWithFormat:@"depthReady=%d dpHave=%d dpTex=%d dpW=%d dpH=%d dpCopied=%d sw=%d sh=%d cut=%d | dpStats inN=%d eN=%d mState=%d lMs=%.0f inMs=%.0f fmt=%u | submitN=%d",
+                          depthReady ? 1 : 0, dpHave, _dpDepthTex ? 1 : 0, dpW, dpH, dpCopied, sw, sh, _lastCutFlag ? 1 : 0,
+                          stInN, stEN, stMS, stLoad, stEma, stFmt, (int)atomic_load(&g_dpSubN)];
                       [[dl stringByAppendingString:@"\n"] writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/o3ddiag.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
                   } }
                 if (depthReady && dpCopied) {
