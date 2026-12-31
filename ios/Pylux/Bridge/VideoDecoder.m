@@ -13483,7 +13483,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     }
                 }
                 // IQ-041: HUD-Rects frueh parsen (wird von P1-Histogramm, OLDR-Klassifikation, Layern, Mesh und Composite genutzt)
-                float hudRectArr[16] = {0.0f, 0.66f, 0.26f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+                float hudRectArr[16] = {0.0f, 0.73f, 0.18f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
                 int hudBits = ([dpUD objectForKey:@"px.depthHudMask"] ? [dpUD boolForKey:@"px.depthHudMask"] : YES) ? 1 : 0;
                 for (int hz = 0; hz < 3; ++hz) {
                     NSString *hs = [dpUD stringForKey:[NSString stringWithFormat:@"px.hudRect%d", hz + 1]];
