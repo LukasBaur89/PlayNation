@@ -474,6 +474,19 @@ def build(work):
             shutil.rmtree(model_dst)
         shutil.copytree(model_src, model_dst, ignore=shutil.ignore_patterns('._*'))
         print('    FastSAM_s.mlpackage ins Bundle kopiert', flush=True)
+    for ms_item in ('mobile_sam_encoder.mlpackage', 'mobile_sam_decoder.mlpackage'):
+        ms_src = os.path.join(HERE, 'models', ms_item)
+        ms_dst = os.path.join(appdir, ms_item)
+        if os.path.isdir(ms_src):
+            if os.path.exists(ms_dst):
+                shutil.rmtree(ms_dst)
+            shutil.copytree(ms_src, ms_dst, ignore=shutil.ignore_patterns('._*'))
+            print('    %s ins Bundle kopiert' % ms_item, flush=True)
+    ms_pe_src = os.path.join(HERE, 'models', 'mobile_sam_pe.json')
+    ms_pe_dst = os.path.join(appdir, 'mobile_sam_pe.json')
+    if os.path.isfile(ms_pe_src):
+        shutil.copy2(ms_pe_src, ms_pe_dst)
+        print('    mobile_sam_pe.json ins Bundle kopiert', flush=True)
     os.makedirs(os.path.join(appdir, 'Frameworks'), exist_ok=True)
     shutil.copyfile(dylib, os.path.join(appdir, 'Frameworks', DYLIB_NAME))
     added = patch_load(os.path.join(appdir, 'PlayNation'), '@executable_path/Frameworks/' + DYLIB_NAME)

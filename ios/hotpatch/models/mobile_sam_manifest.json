@@ -1,0 +1,29 @@
+{
+  "name": "mobile_sam",
+  "version": "1.0.0",
+  "input_size": 1024,
+  "encoder": {
+    "type": "coreml",
+    "path": "mobile_sam_encoder.mlpackage",
+    "precision": "fp16",
+    "hash": "5769c5d9be8c8467feff932e7f52b34fe7adbbfc598203aa0b275595137d264a"
+  },
+  "decoder": {
+    "type": "coreml",
+    "path": "mobile_sam_decoder.mlpackage",
+    "precision": "fp16",
+    "hash": "be174e174a1c04b4e0d6767709013062da81074e4423d2568595a1fc9a146b9a"
+  },
+  "normalize": {
+    "mean": [
+      123.675,
+      116.28,
+      103.53
+    ],
+    "std": [
+      58.395,
+      57.12,
+      57.375
+    ]
+  }
+}

@@ -10417,6 +10417,253 @@ static void pxFsRun(CVPixelBufferRef pb, int fid) {
 }
 // ===================== Ende FastSAM-Block =====================
 
+// ===================== IQ-091 6768: MobileSAM (CoreML Encoder+Decoder + PromptEncoder in C) =====================
+static MLModel *gMsEnc = nil, *gMsDec = nil;
+static int gMsWeightsOk = 0;
+static float gMsGauss[2 * 128];
+static float gMsPointEmb[4 * 256];
+static float gMsNotPoint[256];
+static float gMsNoMask[256];
+
+static int pxMsLoadWeights(void) {
+    if (gMsWeightsOk) return 1;
+    NSString *wp = [[NSBundle mainBundle] pathForResource:@"mobile_sam_pe" ofType:@"json"];
+    if (!wp) { pxFsLog(@"MS ERR no pe json"); return 0; }
+    NSData *d = [NSData dataWithContentsOfFile:wp];
+    if (!d) return 0;
+    NSDictionary *j = [NSJSONSerialization JSONObjectWithData:d options:0 error:NULL];
+    if (![j isKindOfClass:[NSDictionary class]]) return 0;
+    NSArray *gm = j[@"gaussian_matrix"];
+    NSArray *pe = j[@"point_embeddings"];
+    NSArray *np = j[@"not_a_point_embed"];
+    NSArray *nm = j[@"no_mask_embed"];
+    if (![gm isKindOfClass:[NSArray class]] || gm.count < 2) return 0;
+    for (int r = 0; r < 2; ++r) {
+        NSArray *row = gm[r];
+        if (![row isKindOfClass:[NSArray class]] || row.count < 128) return 0;
+        for (int c = 0; c < 128; ++c) gMsGauss[r * 128 + c] = [row[c] floatValue];
+    }
+    if (![pe isKindOfClass:[NSArray class]] || pe.count < 4) return 0;
+    for (int r = 0; r < 4; ++r) {
+        NSArray *row = pe[r];
+        if (![row isKindOfClass:[NSArray class]] || row.count < 256) return 0;
+        for (int c = 0; c < 256; ++c) gMsPointEmb[r * 256 + c] = [row[c] floatValue];
+    }
+    for (int c = 0; c < 256; ++c) { gMsNotPoint[c] = [np[c] floatValue]; gMsNoMask[c] = [nm[c] floatValue]; }
+    gMsWeightsOk = 1;
+    return 1;
+}
+
+static int pxMsEnsureModels(void) {
+    if (gMsEnc && gMsDec && gMsWeightsOk) return 1;
+    if (!pxMsLoadWeights()) return 0;
+    MLModelConfiguration *cfg = [[MLModelConfiguration alloc] init];
+    cfg.computeUnits = MLComputeUnitsAll;
+    if (!gMsEnc) {
+        NSString *p = [[NSBundle mainBundle] pathForResource:@"mobile_sam_encoder" ofType:@"mlpackage"];
+        if (!p) { pxFsLog(@"MS ERR no encoder"); return 0; }
+        NSURL *cu = [MLModel compileModelAtURL:[NSURL fileURLWithPath:p] error:NULL];
+        if (!cu) { pxFsLog(@"MS ERR compile encoder"); return 0; }
+        gMsEnc = [MLModel modelWithContentsOfURL:cu configuration:cfg error:NULL];
+        if (!gMsEnc) { pxFsLog(@"MS ERR load encoder"); return 0; }
+    }
+    if (!gMsDec) {
+        NSString *p = [[NSBundle mainBundle] pathForResource:@"mobile_sam_decoder" ofType:@"mlpackage"];
+        if (!p) { pxFsLog(@"MS ERR no decoder"); return 0; }
+        NSURL *cu = [MLModel compileModelAtURL:[NSURL fileURLWithPath:p] error:NULL];
+        if (!cu) { pxFsLog(@"MS ERR compile decoder"); return 0; }
+        gMsDec = [MLModel modelWithContentsOfURL:cu configuration:cfg error:NULL];
+        if (!gMsDec) { pxFsLog(@"MS ERR load decoder"); return 0; }
+    }
+    return (gMsEnc && gMsDec) ? 1 : 0;
+}
+
+static void pxMsRun(CVPixelBufferRef pb, int fid) {
+    @autoreleasepool {
+        @try {
+            CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+            if (!pxMsEnsureModels()) return;
+            CIImage *ci = [CIImage imageWithCVPixelBuffer:pb];
+            CGFloat sw = ci.extent.size.width, sh = ci.extent.size.height;
+            if (sw < 8.0 || sh < 8.0) { atomic_fetch_add(&gFsErrN, 1); return; }
+            const int MS = 1024;
+            CVPixelBufferRef inPB = NULL;
+            NSDictionary *attrs = @{ (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+                                     (id)kCVPixelBufferWidthKey: @(MS), (id)kCVPixelBufferHeightKey: @(MS),
+                                     (id)kCVPixelBufferIOSurfacePropertiesKey: @{} };
+            if (CVPixelBufferCreate(kCFAllocatorDefault, MS, MS, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)attrs, &inPB) != kCVReturnSuccess || !inPB) { atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"MS ERR inPB"); return; }
+            CGFloat sc = (CGFloat)MS / fmax(sw, sh);
+            CGFloat dw = sw * sc, dh = sh * sc;
+            CGFloat padX = ((CGFloat)MS - dw) * 0.5, padY = ((CGFloat)MS - dh) * 0.5;
+            CGAffineTransform tf = CGAffineTransformMakeScale(sc, sc);
+            tf.tx = padX; tf.ty = padY;
+            CIImage *ciT = [ci imageByApplyingTransform:tf];
+            CIImage *bgM = [[CIImage imageWithColor:[CIColor colorWithRed:0 green:0 blue:0]] imageByCroppingToRect:CGRectMake(0, 0, MS, MS)];
+            CIImage *comp = [ciT imageByCompositingOverImage:bgM];
+            [gFsCI render:comp toCVPixelBuffer:inPB bounds:CGRectMake(0, 0, MS, MS) colorSpace:gFsCS];
+            MLMultiArray *inArr = [[MLMultiArray alloc] initWithShape:@[@1, @3, @(MS), @(MS)] dataType:MLMultiArrayDataTypeFloat32 error:NULL];
+            if (!inArr) { CVPixelBufferRelease(inPB); atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"MS ERR inArr"); return; }
+            float *dstA = (float *)inArr.dataPointer;
+            const size_t chan = (size_t)MS * (size_t)MS;
+            CVPixelBufferLockBaseAddress(inPB, kCVPixelBufferLock_ReadOnly);
+            const uint8_t *bpA = (const uint8_t *)CVPixelBufferGetBaseAddress(inPB);
+            size_t bprA = CVPixelBufferGetBytesPerRow(inPB);
+            if (bpA) {
+                const float invR = 1.0f / 58.395f, invG = 1.0f / 57.12f, invB = 1.0f / 57.375f;
+                for (int y = 0; y < MS; ++y) {
+                    const uint8_t *row = bpA + (size_t)y * bprA;
+                    size_t off = (size_t)y * (size_t)MS;
+                    for (int x = 0; x < MS; ++x) {
+                        size_t idx = off + (size_t)x;
+                        dstA[idx] = ((float)row[x * 4 + 2] - 123.675f) * invR;
+                        dstA[chan + idx] = ((float)row[x * 4 + 1] - 116.28f) * invG;
+                        dstA[2 * chan + idx] = ((float)row[x * 4] - 103.53f) * invB;
+                    }
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(inPB, kCVPixelBufferLock_ReadOnly);
+            CVPixelBufferRelease(inPB);
+            CFAbsoluteTime t1 = CFAbsoluteTimeGetCurrent();
+            NSError *err = nil;
+            MLDictionaryFeatureProvider *fp = [[MLDictionaryFeatureProvider alloc] initWithDictionary:@{ @"image": [MLFeatureValue featureValueWithMultiArray:inArr] } error:&err];
+            if (!fp) { atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"MS ERR provider enc"); return; }
+            id<MLFeatureProvider> outE = [gMsEnc predictionFromFeatures:fp options:[[MLPredictionOptions alloc] init] error:&err];
+            if (!outE) { atomic_fetch_add(&gFsErrN, 1); pxFsLog([NSString stringWithFormat:@"MS ERR enc: %@", err ? (err.localizedDescription ?: @"?") : @"nil"]); return; }
+            MLMultiArray *emb = [[outE featureValueForName:@"image_embeddings"] multiArrayValue];
+            if (!emb) { atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"MS ERR emb nil"); return; }
+            CFAbsoluteTime t2 = CFAbsoluteTimeGetCurrent();
+            // Prompt: 1 positiver Seed-Punkt + Padding-Token
+            float sxModel = (float)(gFsSeedX * (float)sw) * (float)sc + (float)padX;
+            float syModel = (float)(gFsSeedY * (float)sh) * (float)sc + (float)padY;
+            float nxp = (sxModel + 0.5f) / (float)MS, nyp = (syModel + 0.5f) / (float)MS;
+            float nxs = 2.0f * nxp - 1.0f, nys = 2.0f * nyp - 1.0f;
+            MLMultiArray *sparse = [[MLMultiArray alloc] initWithShape:@[@1, @2, @256] dataType:MLMultiArrayDataTypeFloat32 error:NULL];
+            if (!sparse) { atomic_fetch_add(&gFsErrN, 1); return; }
+            float *sp = (float *)sparse.dataPointer;
+            for (int j = 0; j < 128; ++j) {
+                float val = nxs * gMsGauss[j] + nys * gMsGauss[128 + j];
+                float ang = val * 6.28318530718f;
+                sp[j] = sinf(ang);
+                sp[128 + j] = cosf(ang);
+            }
+            for (int c = 0; c < 256; ++c) sp[c] += gMsPointEmb[256 + c];
+            for (int c = 0; c < 256; ++c) sp[256 + c] = gMsNotPoint[c];
+            MLMultiArray *dense = [[MLMultiArray alloc] initWithShape:@[@1, @256, @64, @64] dataType:MLMultiArrayDataTypeFloat32 error:NULL];
+            if (!dense) { atomic_fetch_add(&gFsErrN, 1); return; }
+            float *dp = (float *)dense.dataPointer;
+            for (int c = 0; c < 256; ++c) {
+                float v = gMsNoMask[c];
+                float *rowd = dp + (size_t)c * 4096;
+                for (int k = 0; k < 4096; ++k) rowd[k] = v;
+            }
+            MLDictionaryFeatureProvider *fpd = [[MLDictionaryFeatureProvider alloc] initWithDictionary:@{
+                @"image_embeddings": [MLFeatureValue featureValueWithMultiArray:emb],
+                @"sparse_embeddings": [MLFeatureValue featureValueWithMultiArray:sparse],
+                @"dense_embeddings": [MLFeatureValue featureValueWithMultiArray:dense] } error:&err];
+            if (!fpd) { atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"MS ERR provider dec"); return; }
+            id<MLFeatureProvider> outD = [gMsDec predictionFromFeatures:fpd options:[[MLPredictionOptions alloc] init] error:&err];
+            if (!outD) { atomic_fetch_add(&gFsErrN, 1); pxFsLog([NSString stringWithFormat:@"MS ERR dec: %@", err ? (err.localizedDescription ?: @"?") : @"nil"]); return; }
+            MLMultiArray *masks = [[outD featureValueForName:@"masks"] multiArrayValue];
+            MLMultiArray *ious = [[outD featureValueForName:@"iou_predictions"] multiArrayValue];
+            if (!masks || !ious) { atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"MS ERR outputs nil"); return; }
+            const float *mp = (const float *)masks.dataPointer;
+            const float *ip = (const float *)ious.dataPointer;
+            int pick = 0; float bestIou = ip[0];
+            for (int k = 1; k < 3; ++k) if (ip[k] > bestIou) { bestIou = ip[k]; pick = k; }
+            CFAbsoluteTime t3 = CFAbsoluteTimeGetCurrent();
+            const float *mk = mp + (size_t)pick * 256u * 256u;
+            uint8_t *buf = (uint8_t *)calloc((size_t)960 * 540 * 4, 1);
+            if (!buf) { atomic_fetch_add(&gFsErrN, 1); return; }
+            uint8_t grid[64 * 48];
+            memset(grid, 0, sizeof(grid));
+            float sumA = 0.0f, sumX = 0.0f, sumY = 0.0f;
+            for (int y = 0; y < 540; ++y) {
+                float iy = ((float)y + 0.5f) / 540.0f * (float)sh;
+                float my = iy * (float)sc + (float)padY;
+                float ly = my * 0.25f - 0.5f;
+                int y0 = (int)floorf(ly); float fy = ly - (float)y0;
+                int ya = y0 < 0 ? 0 : (y0 > 255 ? 255 : y0);
+                int yb = (y0 + 1) < 0 ? 0 : ((y0 + 1) > 255 ? 255 : (y0 + 1));
+                float by = ((float)y + 0.5f) / 540.0f;
+                for (int x = 0; x < 960; ++x) {
+                    float ix = ((float)x + 0.5f) / 960.0f * (float)sw;
+                    float mx = ix * (float)sc + (float)padX;
+                    float lx = mx * 0.25f - 0.5f;
+                    int x0 = (int)floorf(lx); float fx = lx - (float)x0;
+                    int xa = x0 < 0 ? 0 : (x0 > 255 ? 255 : x0);
+                    int xb = (x0 + 1) < 0 ? 0 : ((x0 + 1) > 255 ? 255 : (x0 + 1));
+                    float v00 = mk[ya * 256 + xa], v10 = mk[ya * 256 + xb], v01 = mk[yb * 256 + xa], v11 = mk[yb * 256 + xb];
+                    float lo = (v00 * (1.0f - fx) + v10 * fx) * (1.0f - fy) + (v01 * (1.0f - fx) + v11 * fx) * fy;
+                    float a = 1.0f / (1.0f + expf(-fmaxf(-30.0f, fminf(30.0f, lo))));
+                    float bx = ((float)x + 0.5f) / 960.0f;
+                    if ((bx < 0.22f && by > 0.74f) || (bx < 0.26f && by < 0.09f) || (bx > 0.74f && by < 0.12f)) a = 0.0f;
+                    uint8_t ab = (uint8_t)(a * 255.0f + 0.5f);
+                    size_t o = ((size_t)y * 960 + (size_t)x) * 4;
+                    buf[o] = ab; buf[o + 1] = ab; buf[o + 2] = ab; buf[o + 3] = 255;
+                    if (ab > 127) { sumA += 1.0f; sumX += bx; sumY += by; }
+                }
+            }
+            for (int gy = 0; gy < 48; ++gy) {
+                for (int gx = 0; gx < 64; ++gx) {
+                    int px = (int)(((float)gx + 0.5f) / 64.0f * 960.0f);
+                    int py = (int)(((float)gy + 0.5f) / 48.0f * 540.0f);
+                    if (px > 959) px = 959;
+                    if (py > 539) py = 539;
+                    grid[gy * 64 + gx] = buf[((size_t)py * 960 + (size_t)px) * 4] > 127 ? 1 : 0;
+                }
+            }
+            { NSString *pth = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/fsmask.pgm"];
+              FILE *fp = fopen(pth.UTF8String, "wb");
+              if (fp) { fprintf(fp, "P5\n960 540\n255\n"); for (int k6 = 0; k6 < 960 * 540; ++k6) fputc(buf[k6 * 4], fp); fclose(fp); }
+            }
+            { // 480x270 Luma des Snapshot-Frames fuer Masken-Alignment im Render-Thread
+                CVPixelBufferRef lpb = NULL;
+                NSDictionary *lattrs = @{ (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+                                          (id)kCVPixelBufferWidthKey: @480, (id)kCVPixelBufferHeightKey: @270,
+                                          (id)kCVPixelBufferIOSurfacePropertiesKey: @{} };
+                if (CVPixelBufferCreate(kCFAllocatorDefault, 480, 270, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)lattrs, &lpb) == kCVReturnSuccess && lpb) {
+                    CIImage *ciL = [CIImage imageWithCVPixelBuffer:pb];
+                    CGFloat lw = ciL.extent.size.width;
+                    if (lw > 8.0) {
+                        CGFloat ls = 480.0 / lw;
+                        CIImage *ciLT = [ciL imageByApplyingTransform:CGAffineTransformMakeScale(ls, ls)];
+                        [gFsCI render:ciLT toCVPixelBuffer:lpb bounds:CGRectMake(0, 0, 480, 270) colorSpace:gFsCS];
+                        CVPixelBufferLockBaseAddress(lpb, kCVPixelBufferLock_ReadOnly);
+                        const uint8_t *lb = (const uint8_t *)CVPixelBufferGetBaseAddress(lpb);
+                        size_t lbpr = CVPixelBufferGetBytesPerRow(lpb);
+                        if (lb) {
+                            int slot = (atomic_load(&gFsShotLumaIdx) + 1) & 1;
+                            uint8_t *ld = gFsShotLuma[slot];
+                            for (int ly2 = 0; ly2 < 270; ++ly2) {
+                                const uint8_t *row = lb + (size_t)ly2 * lbpr;
+                                for (int lx2 = 0; lx2 < 480; ++lx2) ld[ly2 * 480 + lx2] = (uint8_t)((row[lx2 * 4 + 2] * 54 + row[lx2 * 4 + 1] * 183 + row[lx2 * 4] * 19) >> 8);
+                            }
+                            atomic_store(&gFsShotLumaIdx, slot);
+                        }
+                        CVPixelBufferUnlockBaseAddress(lpb, kCVPixelBufferLock_ReadOnly);
+                    }
+                    CVPixelBufferRelease(lpb);
+                }
+            }
+            memcpy(gFsPrevMask, grid, sizeof(gFsPrevMask));
+            gFsPrevArea = sumA / (960.0f * 540.0f);
+            gFsPrevCx = sumX / fmaxf(sumA, 1.0f);
+            gFsPrevCy = sumY / fmaxf(sumA, 1.0f);
+            gFsMissCount = 0; gFsPendBest = -1; gFsPendCount = 0;
+            uintptr_t oldp = atomic_exchange(&gFsMaskPending, (uintptr_t)buf);
+            if (oldp) free((void *)oldp);
+            atomic_store(&gFsMaskNew, 1);
+            atomic_store(&gFsPrevValid, 1);
+            atomic_fetch_add(&gFsInfN, 1);
+            { int ageF = atomic_load(&gFsFrameId) - fid; if (ageF < 0) ageF = 0;
+              pxFsLog([NSString stringWithFormat:@"MS fid=%d age=%d iou=(%.2f,%.2f,%.2f) pick=%d area=%.4f c=(%.2f,%.2f) ms=%.0f/%.0f/%.0f/%.0f", fid, ageF, ip[0], ip[1], ip[2], pick, gFsPrevArea, gFsPrevCx, gFsPrevCy, (t1 - t0) * 1000.0, (t2 - t1) * 1000.0, (t3 - t2) * 1000.0, (CFAbsoluteTimeGetCurrent() - t0) * 1000.0]); }
+        } @catch (NSException *ex) {
+            atomic_fetch_add(&gFsErrN, 1);
+            pxFsLog([NSString stringWithFormat:@"MS EXC %@: %@", ex.name ?: @"?", ex.reason ?: @"?"]);
+        }
+    }
+}
+
 
 @implementation PXFSRRenderer {
     id<MTLDevice> _device;
@@ -13913,7 +14160,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     if (atomic_exchange(&gFsBusy, 1) == 0) {
                                         int fidFs = atomic_load(&gFsFrameId);
                                         CVPixelBufferRef pbFs = CVPixelBufferRetain(src);
-                                        dispatch_async(pxFsQueue(), ^{ pxFsRun(pbFs, fidFs); CVPixelBufferRelease(pbFs); atomic_store(&gFsBusy, 0); });
+                                        dispatch_async(pxFsQueue(), ^{ pxMsRun(pbFs, fidFs); CVPixelBufferRelease(pbFs); atomic_store(&gFsBusy, 0); });
                                     }
                                 }
                             }
