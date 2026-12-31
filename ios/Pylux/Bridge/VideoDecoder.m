@@ -9797,6 +9797,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
             int best = -1; float bestPri = 0.0f; float bestSc = 0.0f; float bestArea = 0.0f; float bestCx = 0.5f, bestCy = 0.5f; float bestTrk = 0.0f; int bestSeed = 0;
             int bestNew = -1; float bestNewPri = 0.0f, bestNewSc = 0.0f, bestNewArea = 0.0f, bestNewCx = 0.5f, bestNewCy = 0.5f, bestNewTrk = 0.0f; int bestNewSeed = 0;
             uint8_t candNew[64 * 48];
+            int nSc = 0, nBox = 0, nMask = 0, nArea = 0, nPos = 0, nFill = 0, nGate = 0; float bjSc = 0, bjArea = 0, bjCx = 0, bjCy = 0, bjRatio = 0, bjBot = 0, bjFill = 0; int bjSeed = 0, bjStage = 0;
             const int GW = 64, GH = 48;
             const float seedX = gFsSeedX, seedY = gFsSeedY;
             int prevOk = atomic_load(&gFsPrevValid);
@@ -9804,6 +9805,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
             for (int i = 0; i < N; ++i) {
                 float sc = pxFsRead(psc, dsc, (size_t)i);
                 if (sc < 0.30f) continue;
+                nSc++;
                 float bx = pxFsRead(pbx, dbx, (size_t)i);
                 float by = pxFsRead(pbx, dbx, (size_t)N + (size_t)i);
                 float bw = pxFsRead(pbx, dbx, (size_t)2 * N + (size_t)i);
@@ -9816,7 +9818,8 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 float bottom = ny + nh * 0.5f;
                 if (bottom < 0.65f) continue;
                 float ratio = (bw > 1.0f) ? (bh / bw) : 0.0f;
-                if (ratio < 1.5f || ratio > 3.5f) continue;
+                if (ratio < 1.5f || ratio > 3.5f) { if (bjStage < 1 && sc > bjSc) { bjStage = 1; bjSc = sc; bjRatio = ratio; bjBot = bottom; } continue; }
+                nBox++;
                 float coefT[32];
                 for (int c = 0; c < C; ++c) coefT[c] = pxFsRead(pco, dco, (size_t)c * N + (size_t)i);
                 float sumA = 0.0f, sumX = 0.0f, sumY = 0.0f;
@@ -9831,13 +9834,16 @@ static void pxFsRun(CVPixelBufferRef pb) {
                         if (on) { sumA += 1.0f; sumX += apx; sumY += bpv; }
                     }
                 }
+                nMask++;
                 float areaFrac = sumA / (float)(GW * GH);
-                if (areaFrac < 0.015f || areaFrac > 0.18f) continue;
+                if (areaFrac < 0.015f || areaFrac > 0.18f) { if (sc > bjSc) { bjStage = 2; bjSc = sc; bjArea = areaFrac; bjCx = sumX / fmaxf(sumA, 1.0f); bjCy = sumY / fmaxf(sumA, 1.0f); bjRatio = ratio; bjBot = bottom; } continue; }
+                nArea++;
                 float mcx = sumX / fmaxf(sumA, 1.0f), mcy = sumY / fmaxf(sumA, 1.0f);
-                if (mcx < 0.25f || mcx > 0.75f) continue;
-                if (mcy < 0.45f || mcy > 0.90f) continue;
+                if (mcx < 0.25f || mcx > 0.75f || mcy < 0.45f || mcy > 0.90f) { if (sc > bjSc) { bjStage = 3; bjSc = sc; bjArea = areaFrac; bjCx = mcx; bjCy = mcy; } continue; }
+                nPos++;
                 float fill = areaFrac / boxArea;
-                if (fill < 0.25f || fill > 0.85f) continue;
+                if (fill < 0.25f || fill > 0.85f) { if (sc > bjSc) { bjStage = 4; bjSc = sc; bjArea = areaFrac; bjCx = mcx; bjCy = mcy; bjFill = fill; } continue; }
+                nFill++;
                 float sModel = fminf(1.0f, sc);
                 float sShape = 1.0f - fminf(1.0f, fabsf(ratio - 2.0f) / 1.5f);
                 float sArea = 1.0f - fminf(1.0f, fabsf(areaFrac - 0.06f) / 0.10f);
@@ -9854,6 +9860,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 }
                 // Gating/Lock (ChatGPT): Vorspur-Kandidat (IoU>=0.15) direkt; anderer Kandidat nur mit Seed-Treffer und 2x Bestaetigung
                 float pri = 0.25f * sModel + 0.15f * sShape + 0.15f * sArea + 0.10f * sPos + 0.35f * sTrack + (seedOn ? 0.08f : 0.0f);
+                if (!(prevOk && sTrack >= 0.15f) && !seedOn) { nGate++; if (sc > bjSc) { bjStage = 5; bjSc = sc; bjArea = areaFrac; bjCx = mcx; bjCy = mcy; bjFill = fill; bjRatio = ratio; bjBot = bottom; bjSeed = seedOn; } }
                 int isCont = (prevOk && sTrack >= 0.15f);
                 if (isCont) {
                     if (pri > bestPri) { bestPri = pri; best = i; bestSc = sc; bestArea = areaFrac; bestCx = mcx; bestCy = mcy; bestTrk = sTrack; bestSeed = seedOn; memcpy(gFsCandBest, cand, sizeof(cand)); }
@@ -9879,7 +9886,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 if (gFsMissCount == 2) atomic_store(&gFsMaskClear, 1);
                 if (gFsMissCount >= 3) atomic_store(&gFsPrevValid, 0);
                 atomic_store(&gFsLastScoreM, 0);
-                pxFsLog([NSString stringWithFormat:@"no candidate miss=%d", gFsMissCount]);
+                pxFsLog([NSString stringWithFormat:@"no candidate miss=%d n=[sc%d box%d mask%d area%d pos%d fill%d gate%d] rej stage=%d sc=%.2f area=%.2f c=(%.2f,%.2f) ratio=%.2f bot=%.2f fill=%.2f seed=%d", gFsMissCount, nSc, nBox, nMask, nArea, nPos, nFill, nGate, bjStage, bjSc, bjArea, bjCx, bjCy, bjRatio, bjBot, bjFill, bjSeed]);
                 return;
             }
             gFsMissCount = 0; gFsPendCount = 0; gFsPendBest = -1;
