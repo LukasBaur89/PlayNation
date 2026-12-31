@@ -3070,6 +3070,22 @@ kernel void px_o3d_depth_ema(texture2d<float, access::read> cur [[texture(0)]],
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
     float p = prev.sample(lin, uv, level(0.0)).r;
     if (!isfinite(p)) p = c;
+    // IQ-091 6782: Neighborhood-Clamping (TAA-Stil) - die Historie darf nicht aus dem lokalen 3x3-Bereich
+    // des aktuellen Bildes laufen. Glaettet (weniger Flimmern) UND verhindert Nachziehen/Nachschatten.
+    {
+        int ix = int(gid.x), iy = int(gid.y);
+        float mn = c, mx = c;
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                int qx = min(max(ix + dx, 0), 959), qy = min(max(iy + dy, 0), 539);
+                float v = cur.read(uint2(uint(qx), uint(qy))).r;
+                if (!isfinite(v)) v = c;
+                mn = min(mn, v); mx = max(mx, v);
+            }
+        }
+        float tol = 0.008;
+        p = clamp(p, mn - tol, mx + tol);
+    }
     float a = clamp(p0.x, 0.01, 1.0);
     float k = 0.0;
     if (p0.z > 0.0005) {
