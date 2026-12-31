@@ -9704,6 +9704,7 @@ static uint8_t gFsShotLuma[2][480 * 270];
 static _Atomic int gFsShotLumaIdx = 0;
 static float gFsAlignX = 0.0f, gFsAlignY = 0.0f, gFsAlignConf = 0.0f;
 static int gFsMaskReloaded = 0;
+static uint8_t gFsPendMask[64 * 48]; // IQ-091 6766p: Pending-Maske fuer IoU-Bestaetigung (statt Kandidatenindex)
 
 static void pxFsLog(NSString *line) {
     @try {
@@ -9978,7 +9979,14 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 } else if (!prevOk) {
                     // ChatGPT 6766n: Seed ist kein Init-Filter mehr; harte Filter unveraendert (area 0.015-0.25, ratio/bottom, pos, fill)
                     if (!aOk || !pOk || !fOk) continue;
-                    if (pri > bestNewPri) {
+                    float priN = pri;
+                    if (gFsPendBest >= 0) {
+                        int pi4 = 0, pu4 = 0;
+                        for (int k4 = 0; k4 < GW * GH; ++k4) { int a4 = cand[k4], b4 = gFsPendMask[k4]; if (a4 && b4) pi4++; if (a4 || b4) pu4++; }
+                        float iouP = (pu4 > 0) ? ((float)pi4 / (float)pu4) : 0.0f;
+                        if (iouP >= 0.40f) priN = 2.0f + iouP; // ChatGPT 6766p: Kandidat per Masken-IoU zuordnen, nicht per Score/Index
+                    }
+                    if (priN > bestNewPri) {
                         bestNewPri = pri; bestNew = i; bestNewSc = sc; bestNewArea = areaFrac; bestNewCx = mcx; bestNewCy = mcy; bestNewTrk = sTrack; bestNewSeed = seedOn;
                         memcpy(candNew, cand, sizeof(candNew));
                         { float btx = nx, bty = ny + 0.15f * nh;
@@ -9988,9 +9996,18 @@ static void pxFsRun(CVPixelBufferRef pb) {
             }
             int acceptedNew = 0;
             if (best < 0 && !prevOk && bestNew >= 0) {
-                float dc = (gFsPendBest == bestNew) ? sqrtf((bestNewCx - gFsPendCx) * (bestNewCx - gFsPendCx) + (bestNewCy - gFsPendCy) * (bestNewCy - gFsPendCy)) : 1.0f;
-                if (gFsPendBest == bestNew && dc <= 0.05f && bestNewArea >= gFsPendArea * 0.8f && bestNewArea <= gFsPendArea * 1.25f) gFsPendCount++; else gFsPendCount = 1;
+                // ChatGPT 6766p: Konsistenz = Masken-IoU>=0.40 AND Flaeche 0.75-1.25 AND Schwerpunkt<=0.05 (nicht Kandidatenindex)
+                float pendIou = 0.0f;
+                if (gFsPendBest >= 0) {
+                    int pi5 = 0, pu5 = 0;
+                    for (int k5 = 0; k5 < GW * GH; ++k5) { int a5 = candNew[k5], b5 = gFsPendMask[k5]; if (a5 && b5) pi5++; if (a5 || b5) pu5++; }
+                    pendIou = (pu5 > 0) ? ((float)pi5 / (float)pu5) : 0.0f;
+                }
+                float dc = (gFsPendBest >= 0) ? sqrtf((bestNewCx - gFsPendCx) * (bestNewCx - gFsPendCx) + (bestNewCy - gFsPendCy) * (bestNewCy - gFsPendCy)) : 1.0f;
+                int arOk = (bestNewArea >= gFsPendArea * 0.75f && bestNewArea <= gFsPendArea * 1.25f);
+                if (gFsPendBest >= 0 && pendIou >= 0.40f && arOk && dc <= 0.05f) gFsPendCount++; else gFsPendCount = 1;
                 gFsPendBest = bestNew; gFsPendCx = bestNewCx; gFsPendCy = bestNewCy; gFsPendArea = bestNewArea;
+                memcpy(gFsPendMask, candNew, sizeof(gFsPendMask));
                 if (gFsPendCount >= 3) {
                     best = bestNew; bestPri = bestNewPri; bestSc = bestNewSc; bestArea = bestNewArea; bestCx = bestNewCx; bestCy = bestNewCy; bestTrk = bestNewTrk; bestSeed = bestNewSeed;
                     memcpy(gFsCandBest, candNew, sizeof(gFsCandBest));
@@ -9999,7 +10016,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
                     // Waehrend der Bestaetigung: Layer aus (keine alte Maske zeigen), Miss-Zaehler nicht mitzaehlen
                     atomic_store(&gFsMaskClear, 1);
                     gFsMissCount = 0;
-                    pxFsLog([NSString stringWithFormat:@"pending new=%d pc=%d area=%.3f c=(%.2f,%.2f) bs=(%.2f,%.2f) pd=%.1f", bestNew, gFsPendCount, bestNewArea, bestNewCx, bestNewCy, bestNewPx, bestNewPy, bestNewPd]);
+                    pxFsLog([NSString stringWithFormat:@"pending new=%d pc=%d iou=%.2f area=%.3f c=(%.2f,%.2f) bs=(%.2f,%.2f) pd=%.1f", bestNew, gFsPendCount, pendIou, bestNewArea, bestNewCx, bestNewCy, bestNewPx, bestNewPy, bestNewPd]);
                     return;
                 }
             }
