@@ -2192,7 +2192,10 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    }\n"
         @"    // IQ-089 A: SSAO (Tiefen-Okklusion: Falten/Kontakte/Unterseiten abdunkeln)\n"
         @"    float aoS = clamp(aoT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);\n"
-        @"    rgb *= (1.0 - clamp(p4.x, 0.0, 0.7) * aoS);\n"
+        @"    // IQ-091 6781: AO-Bewegungs-Gate (p2.w): Tiefe kommt mit ~15 Hz/Verzoegerung -> bei Bewegung AO ausblenden,\n"
+        @"    // damit kein Nachschatten entsteht; im Stand/Slow-Motion voll aktiv.\n"
+        @"    float aoGate = clamp(p2.w, 0.0, 1.0);\n"
+        @"    rgb *= (1.0 - clamp(p4.x, 0.0, 0.7) * aoS * aoGate);\n"
         @"    // IQ-089 D: Clarity - grossflaechiger Mitteltone-Kontrast, begrenzt (keine Halos)\n"
         @"    float cly = clamp(p4.z, 0.0, 1.5);\n"
         @"    if (cly > 0.001) {\n"
@@ -14187,6 +14190,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dContrast = [dpUD objectForKey:@"px.o3d.contrast"] ? [dpUD floatForKey:@"px.o3d.contrast"] : 0.05f;
                         float o3dTemp = [dpUD objectForKey:@"px.o3d.temp"] ? [dpUD floatForKey:@"px.o3d.temp"] : 0.03f;
                         BOOL o3dAoNew = [dpUD objectForKey:@"px.o3d.aoNew"] ? [dpUD boolForKey:@"px.o3d.aoNew"] : YES;
+                        float o3dMadNow = (float)atomic_load(&g_immMotionM) / 1000.0f;
+                        float o3dAoGate = 1.0f - fmaxf(0.0f, fminf(1.0f, (o3dMadNow - 0.02f) / 0.08f));
                         float o3dAoGain = [dpUD objectForKey:@"px.o3d.aoGain"] ? [dpUD floatForKey:@"px.o3d.aoGain"] : 1.5f;
                         if (!isfinite(o3dAoGain) || o3dAoGain < 0.0f) o3dAoGain = 1.5f; if (o3dAoGain > 4.0f) o3dAoGain = 4.0f;
                         float o3dPopS = [dpUD objectForKey:@"px.o3d.popScale"] ? [dpUD floatForKey:@"px.o3d.popScale"] : 0.0f;
@@ -14604,7 +14609,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:1]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:2];
                             float o3p1[4] = { o3dChroma, 0.02f, 0.98f, o3dDof };
                             [enc setBytes:o3p1 length:sizeof(o3p1) atIndex:3];
-                            float o3sm2[4] = { o3dContactAmt, o3dCastAmt, o3dSharp, 0.0f };
+                            float o3sm2[4] = { o3dContactAmt, o3dCastAmt, o3dSharp, o3dAoGate };
                             [enc setBytes:o3sm2 length:sizeof(o3sm2) atIndex:4];
                             float o3s3[4] = { o3dBgDim, o3dBgDesat, o3dVignette, o3dInter };
                             [enc setBytes:o3s3 length:sizeof(o3s3) atIndex:5];
@@ -14739,7 +14744,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 [cenc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:1]; [cenc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:2];
                                 float c3p1[4] = { o3dChroma, 0.02f, 0.98f, o3dDof };
                                 [cenc setBytes:c3p1 length:sizeof(c3p1) atIndex:3];
-                                float c3sm2[4] = { o3dContactAmt, o3dCastAmt, o3dSharp, 0.0f };
+                                float c3sm2[4] = { o3dContactAmt, o3dCastAmt, o3dSharp, o3dAoGate };
                                 [cenc setBytes:c3sm2 length:sizeof(c3sm2) atIndex:4];
                                 float c3s3[4] = { o3dBgDim, o3dBgDesat, o3dVignette, o3dInter };
                                 [cenc setBytes:c3s3 length:sizeof(c3s3) atIndex:5];

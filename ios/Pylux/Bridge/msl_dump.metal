@@ -3973,7 +3973,10 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     }
     // IQ-089 A: SSAO (Tiefen-Okklusion: Falten/Kontakte/Unterseiten abdunkeln)
     float aoS = clamp(aoT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);
-    rgb *= (1.0 - clamp(p4.x, 0.0, 0.7) * aoS);
+    // IQ-091 6781: AO-Bewegungs-Gate (p2.w): Tiefe kommt mit ~15 Hz/Verzoegerung -> bei Bewegung AO ausblenden,
+    // damit kein Nachschatten entsteht; im Stand/Slow-Motion voll aktiv.
+    float aoGate = clamp(p2.w, 0.0, 1.0);
+    rgb *= (1.0 - clamp(p4.x, 0.0, 0.7) * aoS * aoGate);
     // IQ-089 D: Clarity - grossflaechiger Mitteltone-Kontrast, begrenzt (keine Halos)
     float cly = clamp(p4.z, 0.0, 1.5);
     if (cly > 0.001) {
