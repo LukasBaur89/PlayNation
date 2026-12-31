@@ -9802,9 +9802,12 @@ static void pxFsRun(CVPixelBufferRef pb) {
             const float seedX = gFsSeedX, seedY = gFsSeedY;
             int prevOk = atomic_load(&gFsPrevValid);
             uint8_t cand[GW * GH]; uint8_t candNew[GW * GH];
+            int nS0 = 0, nS1 = 0, nS2 = 0, nS3 = 0, nS4 = 0, nS5 = 0;
+            float bjSc = 0.0f, bjArea = 0.0f, bjCx = 0.5f, bjCy = 0.5f, bjRat = 0.0f, bjBot = 0.0f, bjFill = 0.0f; int bjSeed = 0, bjFail = 1;
             for (int i = 0; i < N; ++i) {
                 float sc = pxFsRead(psc, dsc, (size_t)i);
                 if (sc < 0.30f) continue;
+                nS0++; if (sc > bjSc) { bjSc = sc; bjFail = 1; bjSeed = 0; bjArea = 0; bjCx = 0; bjCy = 0; bjRat = 0; bjBot = 0; bjFill = 0; }
                 float bx = pxFsRead(pbx, dbx, (size_t)i), by = pxFsRead(pbx, dbx, (size_t)N + (size_t)i);
                 float bw = pxFsRead(pbx, dbx, (size_t)2 * N + (size_t)i), bh = pxFsRead(pbx, dbx, (size_t)3 * N + (size_t)i);
                 float nx = bx / 640.0f, ny = (by - 140.0f) / 360.0f;
@@ -9813,6 +9816,9 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 if (boxArea <= 0.0004f) continue;
                 float ratio = (bw > 1.0f) ? (bh / bw) : 0.0f;
                 float bottom = ny + nh * 0.5f;
+                if (sc >= bjSc - 1e-6f) { bjRat = ratio; bjBot = bottom; }
+                int rbOk = (ratio >= 1.5f && ratio <= 3.5f && bottom >= 0.65f);
+                if (rbOk) { nS1++; if (sc >= bjSc - 1e-6f) bjFail = 2; }
                 float coefT[32];
                 for (int c = 0; c < C; ++c) coefT[c] = pxFsRead(pco, dco, (size_t)c * N + (size_t)i);
                 float sumA = 0.0f, sumX = 0.0f, sumY = 0.0f;
@@ -9829,10 +9835,18 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 }
                 float areaFrac = sumA / (float)(GW * GH);
                 if (areaFrac < 0.010f || areaFrac > 0.40f) continue;
+                nS2++; if (sc >= bjSc - 1e-6f) { bjArea = areaFrac; if (rbOk) bjFail = 3; }
                 float mcx = sumX / fmaxf(sumA, 1.0f), mcy = sumY / fmaxf(sumA, 1.0f);
+                if (sc >= bjSc - 1e-6f) { bjCx = mcx; bjCy = mcy; bjArea = areaFrac; }
                 int seedOn = 0;
                 { int sx0 = (int)(seedX * GW), sy0 = (int)(seedY * GH);
                   for (int sj = -1; sj <= 1 && !seedOn; ++sj) for (int si = -1; si <= 1; ++si) { int xx = sx0 + si, yy = sy0 + sj; if (xx >= 0 && xx < GW && yy >= 0 && yy < GH && cand[yy * GW + xx]) { seedOn = 1; break; } } }
+                if (seedOn) nS5++;
+                { int pOk = (mcx >= 0.25f && mcx <= 0.75f && mcy >= 0.45f && mcy <= 0.90f); if (pOk) { nS3++; if (sc >= bjSc - 1e-6f && rbOk) bjFail = 4; }
+                  float fillDbg = (boxArea > 1e-6f) ? (areaFrac / boxArea) : 0.0f;
+                  int fOk = (fillDbg >= 0.25f && fillDbg <= 0.85f);
+                  if (fOk) { nS4++; if (sc >= bjSc - 1e-6f) { bjFill = fillDbg; bjFail = seedOn ? 0 : 5; } } else if (sc >= bjSc - 1e-6f) bjFill = fillDbg;
+                  if (sc >= bjSc - 1e-6f) bjSeed = seedOn; }
                 float sTrack = 0.0f;
                 if (prevOk) {
                     int inter = 0, uni = 0;
@@ -9876,7 +9890,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 if (gFsMissCount >= 2) atomic_store(&gFsMaskClear, 1);
                 if (gFsMissCount >= 3) { atomic_store(&gFsPrevValid, 0); gFsPendCount = 0; gFsPendBest = -1; }
                 atomic_store(&gFsLastScoreM, 0);
-                pxFsLog([NSString stringWithFormat:@"no candidate miss=%d prev=%d new=%d pc=%d", gFsMissCount, prevOk, bestNew, gFsPendCount]);
+                pxFsLog([NSString stringWithFormat:@"no candidate miss=%d prev=%d new=%d pc=%d n=[s%d rb%d a%d p%d f%d seed%d] bj sc=%.2f fail=%d area=%.2f c=(%.2f,%.2f) r=%.2f bot=%.2f fill=%.2f seed=%d", gFsMissCount, prevOk, bestNew, gFsPendCount, nS0, nS1, nS2, nS3, nS4, nS5, bjSc, bjFail, bjArea, bjCx, bjCy, bjRat, bjBot, bjFill, bjSeed]);
                 return;
             }
             gFsMissCount = 0;
