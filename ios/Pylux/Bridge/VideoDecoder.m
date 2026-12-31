@@ -1654,6 +1654,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                      constant float4 *hudRects [[buffer(2)]],\n"
         @"                      constant float4 &hudMask [[buffer(3)]],\n"
         @"                      constant float4 &p2 [[buffer(4)]],\n"
+        @"                      constant float4 &p3 [[buffer(5)]],\n"
         @"                      uint2 gid [[thread_position_in_grid]]) {\n"
         @"    if (gid.x >= 1920u || gid.y >= 1080u) return;\n"
         @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -1671,14 +1672,17 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float2 E = p0.xy; float D = max(p0.z, 50.0);\n"
         @"    float zNear = p1.x; float zFar = p1.y; float zoom = max(p1.z, 1.0); float fillOn = p1.w;\n"
         @"    float4 db = dbg.sample(lin, uv);\n"
+        @"    // IQ-091 6767c (ChatGPT Soft-Depth-Pop): zusaetzlicher Versatz fuer nahe Tiefenregionen (p3 = popXY, dStart, dFull)\n"
+        @"    float pt3 = clamp((clamp(db.b, 0.0, 1.0) - p3.z) / max(p3.w - p3.z, 0.01), 0.0, 1.0);\n"
+        @"    float2 popOff3 = p3.xy * (pt3 * pt3 * (3.0 - 2.0 * pt3));\n"
         @"    // IQ-091 6766t (ChatGPT): Parallax-Tiefenkurve d' = d^gamma (p0.w), mehr Staffelung im Mittelgrund ohne mehr Maximalversatz\n"
         @"    float pg = clamp(p0.w, 0.2, 2.0);\n"
         @"    float r0 = pow(clamp(db.r, 0.0, 1.0), pg);\n"
         @"    float z0 = mix(zFar, zNear, r0);\n"
-        @"    float2 q = pPx + E * (z0 / max(D - z0, 1.0));\n"
+        @"    float2 q = pPx + E * (z0 / max(D - z0, 1.0)) + popOff3;\n"
         @"    float r1 = pow(clamp(dbg.sample(lin, clamp(q / W, float2(0.0), float2(1.0))).r, 0.0, 1.0), pg);\n"
         @"    float z1 = mix(zFar, zNear, r1);\n"
-        @"    q = pPx + E * (z1 / max(D - z1, 1.0));\n"
+        @"    q = pPx + E * (z1 / max(D - z1, 1.0)) + popOff3;\n"
         @"    float2 c = W * 0.5;\n"
         @"    q = c + (q - c) / zoom;\n"
         @"    float2 uq = clamp(q / W, float2(0.0), float2(1.0));\n"
@@ -1705,6 +1709,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                         constant float4 &p0 [[buffer(2)]],\n"
         @"                         constant float4 &p1 [[buffer(3)]],\n"
         @"                         constant float4 &p2 [[buffer(4)]],\n"
+        @"                         constant float4 &p3 [[buffer(5)]],\n"
         @"                         uint2 gid [[thread_position_in_grid]]) {\n"
         @"    uint gw = uint(max(p1.z, 2.0)); uint gh = uint(max(p1.w, 2.0));\n"
         @"    if (gid.x >= gw || gid.y >= gh) return;\n"
@@ -1718,7 +1723,10 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float z = mix(p2.y, p2.x, pow(dn, pg));\n"
         @"    float2 S = uv * float2(W, H);\n"
         @"    float k = z / max(D - z, 1.0);\n"
-        @"    float2 O = S - p0.xy * k;\n"
+        @"    // IQ-091 6767c: Soft-Depth-Pop - zusaetzlicher Versatz fuer nahe Tiefen (p3 = popXY px, dStart, dFull)\n"
+        @"    float pt3 = clamp((dn - p3.z) / max(p3.w - p3.z, 0.01), 0.0, 1.0);\n"
+        @"    float2 popOff3 = p3.xy * (pt3 * pt3 * (3.0 - 2.0 * pt3));\n"
+        @"    float2 O = S - p0.xy * k - popOff3;\n"
         @"    float camDist = D - z;\n"
         @"    float2 ndc = float2(2.0 * O.x / W - 1.0, 1.0 - 2.0 * O.y / H);\n"
         @"    float z01 = clamp((camDist - 200.0) / 400.0, 0.0, 1.0);\n"
@@ -6663,6 +6671,14 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.fsOverlay"];
         } else if ([k isEqualToString:@"o3d.fsFillMax"] || [k isEqualToString:@"px.o3d.fsFillMax"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.5f) f = 3.0f; if (f > 8.0f) f = 8.0f; [ud2 setFloat:f forKey:@"px.o3d.fsFillMax"];
+        } else if ([k isEqualToString:@"o3d.popX"] || [k isEqualToString:@"px.o3d.popX"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.0f; if (f < -12.0f) f = -12.0f; if (f > 12.0f) f = 12.0f; [ud2 setFloat:f forKey:@"px.o3d.popX"];
+        } else if ([k isEqualToString:@"o3d.popY"] || [k isEqualToString:@"px.o3d.popY"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.0f; if (f < -12.0f) f = -12.0f; if (f > 12.0f) f = 12.0f; [ud2 setFloat:f forKey:@"px.o3d.popY"];
+        } else if ([k isEqualToString:@"o3d.popD0"] || [k isEqualToString:@"px.o3d.popD0"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.45f; if (f < 0.0f) f = 0.0f; if (f > 0.9f) f = 0.9f; [ud2 setFloat:f forKey:@"px.o3d.popD0"];
+        } else if ([k isEqualToString:@"o3d.popD1"] || [k isEqualToString:@"px.o3d.popD1"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.80f; if (f < 0.05f) f = 0.05f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.popD1"];
         } else if ([k isEqualToString:@"o3d.relief"] || [k isEqualToString:@"px.o3d.relief"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.5f; if (f > 1.5f) f = 1.5f; [ud2 setFloat:f forKey:@"px.o3d.relief"];
         } else if ([k isEqualToString:@"o3d.lightK"] || [k isEqualToString:@"px.o3d.lightK"]) {
@@ -13513,6 +13529,15 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         BOOL o3dFsOverlay = [dpUD objectForKey:@"px.o3d.fsOverlay"] ? [dpUD boolForKey:@"px.o3d.fsOverlay"] : NO;
                         float o3dFsFillMax = [dpUD objectForKey:@"px.o3d.fsFillMax"] ? [dpUD floatForKey:@"px.o3d.fsFillMax"] : 3.0f;
                         if (!isfinite(o3dFsFillMax) || o3dFsFillMax < 0.5f) o3dFsFillMax = 3.0f; if (o3dFsFillMax > 8.0f) o3dFsFillMax = 8.0f;
+                        // IQ-091 6767c (ChatGPT Soft-Depth-Pop): zusaetzlicher Versatz fuer nahe Tiefenregionen
+                        float o3dPopX = [dpUD objectForKey:@"px.o3d.popX"] ? [dpUD floatForKey:@"px.o3d.popX"] : 0.0f;
+                        float o3dPopY = [dpUD objectForKey:@"px.o3d.popY"] ? [dpUD floatForKey:@"px.o3d.popY"] : 0.0f;
+                        float o3dPopD0 = [dpUD objectForKey:@"px.o3d.popD0"] ? [dpUD floatForKey:@"px.o3d.popD0"] : 0.45f;
+                        float o3dPopD1 = [dpUD objectForKey:@"px.o3d.popD1"] ? [dpUD floatForKey:@"px.o3d.popD1"] : 0.80f;
+                        if (!isfinite(o3dPopX)) o3dPopX = 0.0f; if (o3dPopX < -12.0f) o3dPopX = -12.0f; if (o3dPopX > 12.0f) o3dPopX = 12.0f;
+                        if (!isfinite(o3dPopY)) o3dPopY = 0.0f; if (o3dPopY < -12.0f) o3dPopY = -12.0f; if (o3dPopY > 12.0f) o3dPopY = 12.0f;
+                        if (!isfinite(o3dPopD0) || o3dPopD0 < 0.0f) o3dPopD0 = 0.45f; if (o3dPopD0 > 0.9f) o3dPopD0 = 0.9f;
+                        if (!isfinite(o3dPopD1) || o3dPopD1 < 0.05f) o3dPopD1 = 0.80f; if (o3dPopD1 > 1.0f) o3dPopD1 = 1.0f;
                         float o3dRelief = [dpUD objectForKey:@"px.o3d.relief"] ? [dpUD floatForKey:@"px.o3d.relief"] : 0.5f;
                         float o3dLightK = [dpUD objectForKey:@"px.o3d.lightK"] ? [dpUD floatForKey:@"px.o3d.lightK"] : 60.0f;
                         float o3dShadowAmt = [dpUD objectForKey:@"px.o3d.shadow"] ? [dpUD floatForKey:@"px.o3d.shadow"] : 0.0f;
@@ -14035,13 +14060,16 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:3];
                         float o3dBg2[4] = { o3dCubic ? 1.0f : 0.0f, 1.0f, 0.0f, 0.0f };
                         [enc setBytes:o3dBg2 length:sizeof(o3dBg2) atIndex:4];
+                        float o3dBg3[4] = { o3dPopX, o3dPopY, o3dPopD0, o3dPopD1 };
+                        [enc setBytes:o3dBg3 length:sizeof(o3dBg3) atIndex:5];
                         [self dispatch:enc pipe:_o3dBgPipe w:1920 h:1080]; [enc endEncoding];
                         float o3dV0[4] = { exPx, eyPx, o3dD, 0.0f };
                         float o3dV1[4] = { 1920.0f, 1080.0f, 960.0f, 540.0f };
                         float o3dV2[4] = { o3dNear, o3dFar, o3dParaGamma, 0.0f };
+                        float o3dV3[4] = { o3dPopX, o3dPopY, o3dPopD0, o3dPopD1 };
                         enc = [cb computeCommandEncoder];
                         [enc setBuffer:_o3dDnBuf offset:0 atIndex:0]; [enc setBuffer:_o3dVerts offset:0 atIndex:1];
-                        [enc setBytes:o3dV0 length:sizeof(o3dV0) atIndex:2]; [enc setBytes:o3dV1 length:sizeof(o3dV1) atIndex:3]; [enc setBytes:o3dV2 length:sizeof(o3dV2) atIndex:4];
+                        [enc setBytes:o3dV0 length:sizeof(o3dV0) atIndex:2]; [enc setBytes:o3dV1 length:sizeof(o3dV1) atIndex:3]; [enc setBytes:o3dV2 length:sizeof(o3dV2) atIndex:4]; [enc setBytes:o3dV3 length:sizeof(o3dV3) atIndex:5];
                         [self dispatch:enc pipe:_o3dVertPipe w:960 h:540]; [enc endEncoding];
                         MTLRenderPassDescriptor *o3rp = [MTLRenderPassDescriptor renderPassDescriptor];
                         o3rp.colorAttachments[0].texture = _o3dOutTex; o3rp.colorAttachments[0].loadAction = MTLLoadActionLoad; o3rp.colorAttachments[0].storeAction = MTLStoreActionStore;

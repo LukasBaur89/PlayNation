@@ -3436,6 +3436,7 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
                       constant float4 *hudRects [[buffer(2)]],
                       constant float4 &hudMask [[buffer(3)]],
                       constant float4 &p2 [[buffer(4)]],
+                      constant float4 &p3 [[buffer(5)]],
                       uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 1920u || gid.y >= 1080u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
@@ -3453,14 +3454,17 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
     float2 E = p0.xy; float D = max(p0.z, 50.0);
     float zNear = p1.x; float zFar = p1.y; float zoom = max(p1.z, 1.0); float fillOn = p1.w;
     float4 db = dbg.sample(lin, uv);
+    // IQ-091 6767c (ChatGPT Soft-Depth-Pop): zusaetzlicher Versatz fuer nahe Tiefenregionen (p3 = popXY, dStart, dFull)
+    float pt3 = clamp((clamp(db.b, 0.0, 1.0) - p3.z) / max(p3.w - p3.z, 0.01), 0.0, 1.0);
+    float2 popOff3 = p3.xy * (pt3 * pt3 * (3.0 - 2.0 * pt3));
     // IQ-091 6766t (ChatGPT): Parallax-Tiefenkurve d' = d^gamma (p0.w), mehr Staffelung im Mittelgrund ohne mehr Maximalversatz
     float pg = clamp(p0.w, 0.2, 2.0);
     float r0 = pow(clamp(db.r, 0.0, 1.0), pg);
     float z0 = mix(zFar, zNear, r0);
-    float2 q = pPx + E * (z0 / max(D - z0, 1.0));
+    float2 q = pPx + E * (z0 / max(D - z0, 1.0)) + popOff3;
     float r1 = pow(clamp(dbg.sample(lin, clamp(q / W, float2(0.0), float2(1.0))).r, 0.0, 1.0), pg);
     float z1 = mix(zFar, zNear, r1);
-    q = pPx + E * (z1 / max(D - z1, 1.0));
+    q = pPx + E * (z1 / max(D - z1, 1.0)) + popOff3;
     float2 c = W * 0.5;
     q = c + (q - c) / zoom;
     float2 uq = clamp(q / W, float2(0.0), float2(1.0));
@@ -3487,6 +3491,7 @@ kernel void px_o3d_verts(const device float *dnIn [[buffer(0)]],
                          constant float4 &p0 [[buffer(2)]],
                          constant float4 &p1 [[buffer(3)]],
                          constant float4 &p2 [[buffer(4)]],
+                         constant float4 &p3 [[buffer(5)]],
                          uint2 gid [[thread_position_in_grid]]) {
     uint gw = uint(max(p1.z, 2.0)); uint gh = uint(max(p1.w, 2.0));
     if (gid.x >= gw || gid.y >= gh) return;
@@ -3500,7 +3505,10 @@ kernel void px_o3d_verts(const device float *dnIn [[buffer(0)]],
     float z = mix(p2.y, p2.x, pow(dn, pg));
     float2 S = uv * float2(W, H);
     float k = z / max(D - z, 1.0);
-    float2 O = S - p0.xy * k;
+    // IQ-091 6767c: Soft-Depth-Pop - zusaetzlicher Versatz fuer nahe Tiefen (p3 = popXY px, dStart, dFull)
+    float pt3 = clamp((dn - p3.z) / max(p3.w - p3.z, 0.01), 0.0, 1.0);
+    float2 popOff3 = p3.xy * (pt3 * pt3 * (3.0 - 2.0 * pt3));
+    float2 O = S - p0.xy * k - popOff3;
     float camDist = D - z;
     float2 ndc = float2(2.0 * O.x / W - 1.0, 1.0 - 2.0 * O.y / H);
     float z01 = clamp((camDist - 200.0) / 400.0, 0.0, 1.0);
