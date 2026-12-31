@@ -2238,6 +2238,47 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float ao = clamp(occ / max(wsum, 1.0) * 4.0, 0.0, 1.0);\n"
         @"    aoOut.write(float4(ao, 0.0, 0.0, 1.0), gid);\n"
         @"}\n"
+        @"\n"
+        @"// IQ-091 6773 (ChatGPT-Recherche GTAO): AO gegen lokale Tiefen-Ebene (Normalen aus Tiefengradient, kantengeschuetzt).\n"
+        @"// Okklusion = Ueberschuss des Nachbarn ueber die lokale Ebene; 2 Ringe (3px, 9px @960), 8 Richtungen, feste Muster (kein Rauschen).\n"
+        @"kernel void px_o3d_gtao(texture2d<float, access::read> dbg [[texture(0)]],\n"
+        @"                        texture2d<float, access::write> aoOut [[texture(1)]],\n"
+        @"                        constant float4 &p0 [[buffer(0)]],\n"
+        @"                        uint2 gid [[thread_position_in_grid]]) {\n"
+        @"    if (gid.x >= 960u || gid.y >= 540u) return;\n"
+        @"    int ix = int(gid.x), iy = int(gid.y);\n"
+        @"    float c = clamp(dbg.read(uint2(uint(ix), uint(iy))).b, 0.0, 1.0);\n"
+        @"    float dL = clamp(dbg.read(uint2(uint(max(ix - 1, 0)), uint(iy))).b, 0.0, 1.0);\n"
+        @"    float dR = clamp(dbg.read(uint2(uint(min(ix + 1, 959)), uint(iy))).b, 0.0, 1.0);\n"
+        @"    float dU = clamp(dbg.read(uint2(uint(ix), uint(max(iy - 1, 0)))).b, 0.0, 1.0);\n"
+        @"    float dD = clamp(dbg.read(uint2(uint(ix), uint(min(iy + 1, 539)))).b, 0.0, 1.0);\n"
+        @"    float sx = (dR - dL) * 0.5;\n"
+        @"    float sy = (dD - dU) * 0.5;\n"
+        @"    float edge = max(max(fabs(dR - dL), fabs(dD - dU)), max(fabs(c - dL), fabs(c - dR)));\n"
+        @"    float kEdge = 1.0 - smoothstep(p0.y, p0.z, edge);\n"
+        @"    sx *= kEdge; sy *= kEdge;\n"
+        @"    float occ = 0.0; float wsum = 0.0;\n"
+        @"    for (int ring = 0; ring < 2; ++ring) {\n"
+        @"        int ro = (ring == 0) ? 3 : 9;\n"
+        @"        float rw = (ring == 0) ? 1.0 : 0.55;\n"
+        @"        for (int k = 0; k < 8; ++k) {\n"
+        @"            float ang = (float(k) + 0.5 * float(ring)) * 0.7853982;\n"
+        @"            int ox = int(round(cos(ang) * float(ro)));\n"
+        @"            int oy = int(round(sin(ang) * float(ro)));\n"
+        @"            if (ox == 0 && oy == 0) continue;\n"
+        @"            int qx = min(max(ix + ox, 0), 959);\n"
+        @"            int qy = min(max(iy + oy, 0), 539);\n"
+        @"            float dS = clamp(dbg.read(uint2(uint(qx), uint(qy))).b, 0.0, 1.0);\n"
+        @"            float dPred = c + sx * float(ox) + sy * float(oy);\n"
+        @"            float d = dS - dPred - 0.010;\n"
+        @"            occ += rw * clamp(d * 6.0, 0.0, 1.0);\n"
+        @"            wsum += rw;\n"
+        @"        }\n"
+        @"    }\n"
+        @"    float ao = clamp(occ / max(wsum, 1e-3) * clamp(p0.x, 0.0, 4.0), 0.0, 1.0);\n"
+        @"    aoOut.write(float4(ao, 0.0, 0.0, 1.0), gid);\n"
+        @"}\n"
+        @"\n"
         @"kernel void px_o3d_bloom_pre(texture2d<float, access::sample> src [[texture(0)]],\n"
         @"                             texture2d<float, access::write> dst [[texture(1)]],\n"
         @"                             constant float4 &p0 [[buffer(0)]],\n"
@@ -6811,6 +6852,10 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"o3d.fastsam"] || [k isEqualToString:@"px.o3d.fastsam"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.fastsam"];
             { pxFsLog([NSString stringWithFormat:@"PARSE fastsam=%d overlay=%@", [v intValue], [ud2 objectForKey:@"px.o3d.fsOverlay"] ?: @"?"]); }
+        } else if ([k isEqualToString:@"o3d.aoNew"] || [k isEqualToString:@"px.o3d.aoNew"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.aoNew"]; pxFsLog([NSString stringWithFormat:@"PARSE aoNew=%d", [v intValue] != 0 ? 1 : 0]);
+        } else if ([k isEqualToString:@"o3d.aoGain"] || [k isEqualToString:@"px.o3d.aoGain"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 1.5f; if (f > 4.0f) f = 4.0f; [ud2 setFloat:f forKey:@"px.o3d.aoGain"];
         } else if ([k isEqualToString:@"o3d.popScale"] || [k isEqualToString:@"px.o3d.popScale"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0f; if (f > 0.12f) f = 0.12f; [ud2 setFloat:f forKey:@"px.o3d.popScale"]; pxFsLog([NSString stringWithFormat:@"PARSE popScale=%.3f", f]);
         } else if ([k isEqualToString:@"o3d.fgShift"] || [k isEqualToString:@"px.o3d.fgShift"]) {
@@ -11104,7 +11149,7 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
     BOOL _l3dHaveSourceMask; uint64_t _l3dMaskGenApplied; double _l3dLastMaskSubmitT; int _l3dMaskSubmitsLocal;
     BOOL _l3dDnReady;
     // IQ-080 Orbit-3D (O3D)
-    id<MTLComputePipelineState> _o3dFgCompPipe, _o3dDepthEmaPipe, _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe, _o3dGainPipe, _o3dStaticPipe, _o3dShadowSeedPipe, _o3dBlurHPipe, _o3dBlurVPipe, _o3dEdgePipe, _o3dEdgeShadowPipe, _o3dEshBlurPipe, _o3dAoPipe, _o3dBloomPrePipe, _o3dBloomBlurPipe, _o3dLumBlurPipe, _o3dPopPipe, _o3dStabPipe;
+    id<MTLComputePipelineState> _o3dGtaoPipe, _o3dFgCompPipe, _o3dDepthEmaPipe, _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe, _o3dGainPipe, _o3dStaticPipe, _o3dShadowSeedPipe, _o3dBlurHPipe, _o3dBlurVPipe, _o3dEdgePipe, _o3dEdgeShadowPipe, _o3dEshBlurPipe, _o3dAoPipe, _o3dBloomPrePipe, _o3dBloomBlurPipe, _o3dLumBlurPipe, _o3dPopPipe, _o3dStabPipe;
     id<MTLRenderPipelineState> _o3dMeshPSO;
     id<MTLTexture> _o3dOutTex, _o3dOutTexB, _o3dOutTexC, _o3dDepthTex, _o3dDepthEmaA, _o3dDepthEmaB, _o3dDepthEmaCur, _o3dMinA, _o3dMinB, _o3dDbgTex, _o3dPyr[5], _o3dUp[4];
     BOOL _o3dDepthEmaPrimed;
@@ -11586,6 +11631,7 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
             _o3dEdgeShadowPipe = [self pipeline:dpLib name:@"px_o3d_edgeshadow"];
             _o3dEshBlurPipe = [self pipeline:dpLib name:@"px_o3d_eshblur"];
             _o3dAoPipe = [self pipeline:dpLib name:@"px_o3d_ao"];
+            _o3dGtaoPipe = [self pipeline:dpLib name:@"px_o3d_gtao"];
             _o3dBloomPrePipe = [self pipeline:dpLib name:@"px_o3d_bloom_pre"];
             _o3dBloomBlurPipe = [self pipeline:dpLib name:@"px_o3d_bloom_blur"];
             _o3dLumBlurPipe = [self pipeline:dpLib name:@"px_o3d_lumblur"];
@@ -14116,6 +14162,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dGrade = [dpUD objectForKey:@"px.o3d.grade"] ? [dpUD floatForKey:@"px.o3d.grade"] : 0.08f;
                         float o3dContrast = [dpUD objectForKey:@"px.o3d.contrast"] ? [dpUD floatForKey:@"px.o3d.contrast"] : 0.05f;
                         float o3dTemp = [dpUD objectForKey:@"px.o3d.temp"] ? [dpUD floatForKey:@"px.o3d.temp"] : 0.03f;
+                        BOOL o3dAoNew = [dpUD objectForKey:@"px.o3d.aoNew"] ? [dpUD boolForKey:@"px.o3d.aoNew"] : YES;
+                        float o3dAoGain = [dpUD objectForKey:@"px.o3d.aoGain"] ? [dpUD floatForKey:@"px.o3d.aoGain"] : 1.5f;
+                        if (!isfinite(o3dAoGain) || o3dAoGain < 0.0f) o3dAoGain = 1.5f; if (o3dAoGain > 4.0f) o3dAoGain = 4.0f;
                         float o3dPopS = [dpUD objectForKey:@"px.o3d.popScale"] ? [dpUD floatForKey:@"px.o3d.popScale"] : 0.0f;
                         if (!isfinite(o3dPopS) || o3dPopS < 0.0f) o3dPopS = 0.0f; if (o3dPopS > 0.12f) o3dPopS = 0.12f;
                         float o3dFgShift = [dpUD objectForKey:@"px.o3d.fgShift"] ? [dpUD floatForKey:@"px.o3d.fgShift"] : 0.5f;
@@ -14369,7 +14418,10 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 }
                                 enc = [cb computeCommandEncoder];
                                 [enc setTexture:_o3dDbgTex atIndex:0]; [enc setTexture:_o3dMinA atIndex:1];
-                                [self dispatch:enc pipe:_o3dAoPipe w:960 h:540]; [enc endEncoding];
+                                float o3aoP[4] = { o3dAoGain, 0.04f, 0.12f, 1.0f };
+                                [enc setBytes:o3aoP length:sizeof(o3aoP) atIndex:0];
+                                id<MTLComputePipelineState> o3aoPipeSel = (o3dAoNew && _o3dGtaoPipe) ? _o3dGtaoPipe : _o3dAoPipe;
+                                [self dispatch:enc pipe:o3aoPipeSel w:960 h:540]; [enc endEncoding];
                                 if (o3dBloom > 0.001f) {
                                 float o3bl0[4] = { o3dBloomThr, 0.0f, 0.0f, 0.0f };
                                 enc = [cb computeCommandEncoder];

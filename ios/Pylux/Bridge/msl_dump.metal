@@ -4019,6 +4019,47 @@ kernel void px_o3d_ao(texture2d<float, access::read> dbg [[texture(0)]],
     float ao = clamp(occ / max(wsum, 1.0) * 4.0, 0.0, 1.0);
     aoOut.write(float4(ao, 0.0, 0.0, 1.0), gid);
 }
+
+// IQ-091 6773 (ChatGPT-Recherche GTAO): AO gegen lokale Tiefen-Ebene (Normalen aus Tiefengradient, kantengeschuetzt).
+// Okklusion = Ueberschuss des Nachbarn ueber die lokale Ebene; 2 Ringe (3px, 9px @960), 8 Richtungen, feste Muster (kein Rauschen).
+kernel void px_o3d_gtao(texture2d<float, access::read> dbg [[texture(0)]],
+                        texture2d<float, access::write> aoOut [[texture(1)]],
+                        constant float4 &p0 [[buffer(0)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    int ix = int(gid.x), iy = int(gid.y);
+    float c = clamp(dbg.read(uint2(uint(ix), uint(iy))).b, 0.0, 1.0);
+    float dL = clamp(dbg.read(uint2(uint(max(ix - 1, 0)), uint(iy))).b, 0.0, 1.0);
+    float dR = clamp(dbg.read(uint2(uint(min(ix + 1, 959)), uint(iy))).b, 0.0, 1.0);
+    float dU = clamp(dbg.read(uint2(uint(ix), uint(max(iy - 1, 0)))).b, 0.0, 1.0);
+    float dD = clamp(dbg.read(uint2(uint(ix), uint(min(iy + 1, 539)))).b, 0.0, 1.0);
+    float sx = (dR - dL) * 0.5;
+    float sy = (dD - dU) * 0.5;
+    float edge = max(max(fabs(dR - dL), fabs(dD - dU)), max(fabs(c - dL), fabs(c - dR)));
+    float kEdge = 1.0 - smoothstep(p0.y, p0.z, edge);
+    sx *= kEdge; sy *= kEdge;
+    float occ = 0.0; float wsum = 0.0;
+    for (int ring = 0; ring < 2; ++ring) {
+        int ro = (ring == 0) ? 3 : 9;
+        float rw = (ring == 0) ? 1.0 : 0.55;
+        for (int k = 0; k < 8; ++k) {
+            float ang = (float(k) + 0.5 * float(ring)) * 0.7853982;
+            int ox = int(round(cos(ang) * float(ro)));
+            int oy = int(round(sin(ang) * float(ro)));
+            if (ox == 0 && oy == 0) continue;
+            int qx = min(max(ix + ox, 0), 959);
+            int qy = min(max(iy + oy, 0), 539);
+            float dS = clamp(dbg.read(uint2(uint(qx), uint(qy))).b, 0.0, 1.0);
+            float dPred = c + sx * float(ox) + sy * float(oy);
+            float d = dS - dPred - 0.010;
+            occ += rw * clamp(d * 6.0, 0.0, 1.0);
+            wsum += rw;
+        }
+    }
+    float ao = clamp(occ / max(wsum, 1e-3) * clamp(p0.x, 0.0, 4.0), 0.0, 1.0);
+    aoOut.write(float4(ao, 0.0, 0.0, 1.0), gid);
+}
+
 kernel void px_o3d_bloom_pre(texture2d<float, access::sample> src [[texture(0)]],
                              texture2d<float, access::write> dst [[texture(1)]],
                              constant float4 &p0 [[buffer(0)]],
