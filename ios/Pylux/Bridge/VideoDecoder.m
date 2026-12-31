@@ -13004,6 +13004,16 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                          && _oldrLayerTex && _oldrConfTex && _oldrUvTex && _oldrStatusTex && _oldrConflictTex && _oldrEgTex && _oldrPackedTex
                          && _fillGuidePipe && _depthFullTex && _validFullTex && _oldrHistBuf && _oldrThreshBuf && _oldrCtrBuf;
             BOOL engOn = warpCfg || cineCfg || shadeCfg || stereoCfg || edgeCfg || immCfg || tempCfg || layerCfg || guideCfg || meshCfg || oldrCfg;
+            { static double sEngDiagT = 0.0; double ntEng = CACurrentMediaTime();
+              if (ntEng - sEngDiagT > 2.0) {
+                  sEngDiagT = ntEng;
+                  NSString *dl = [NSString stringWithFormat:@"engOn=%d warp=%d imm=%d guide=%d mesh=%d tenBit=%d magic=%d uiBypass=%d sw=%d sh=%d dpExtract=%d immPipe=%d guideAB=%d depthGuide=%d combined=%d",
+                      engOn ? 1 : 0, warpCfg ? 1 : 0, immCfg ? 1 : 0, guideCfg ? 1 : 0, meshCfg ? 1 : 0, tenBit ? 1 : 0, magic ? 1 : 0, uiBypass ? 1 : 0, sw, sh,
+                      _dpExtractPipe ? 1 : 0, _immPipe ? 1 : 0, _guideABPipe ? 1 : 0,
+                      ([dpUD objectForKey:@"px.depthGuide"] ? [dpUD boolForKey:@"px.depthGuide"] : NO) ? 1 : 0,
+                      ([dpUD objectForKey:@"px.combined"] ? [dpUD boolForKey:@"px.combined"] : NO) ? 1 : 0];
+                  [[dl stringByAppendingString:@"\n"] writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/o3ddiag.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+              } }
             if (engOn != _dpActiveLast) { _dpActiveLast = engOn; PXDepthParallaxSetActive(engOn ? 1 : 0); }
             BOOL dpTrackWant = dpCfg; // IQ-061 (6717): FF3D startet keine Kamera (nur Legacy px.depthParallax)
             if (dpTrackWant != _dpTrackLast) { _dpTrackLast = dpTrackWant; PXDepthParallaxSetTracking(dpTrackWant ? 1 : 0); }
