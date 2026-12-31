@@ -3809,9 +3809,9 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 uv = (float2(gid) + 0.5) / float2(1920.0, 1080.0);
     int hm = int(hudMask.x + 0.5);
-    for (int hi = 0; hi < 4; ++hi) {
-        if (((hm >> hi) & 1) != 0) { float4 r = hudRects[hi]; if (uv.x >= r.x && uv.x <= r.z && uv.y >= r.y && uv.y <= r.w) { dst.write(src.sample(lin, uv, level(0.0)), gid); return; } }
-    }
+    // IQ-091 6783: KEIN HUD-Fruehreturn mehr im Static-Look. Der Bypass nahm die HUD-Zone (unten links, 0..0.18 x 0.73..1.0)
+    // komplett aus dem Look (Grading/Kontrast/Vignette/BG-Tonung) heraus -> sichtbares Ton-Rechteck ("verschobenes Rechteck").
+    // Der HUD-Schutz gegen Verschiebung sitzt weiterhin im BG-Warp (dort wird das Originalpixel durchgereicht).
     if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(src.sample(lin, uv, level(0.0)), gid); return; }
     float popS = clamp(p6.w, 0.0, 0.12); // IQ-091 6772: alter Tiefen-Scale-Pop separat steuerbar (vorher = fgBoost -> immer an, verschmierte Kanten)
     float popW = 0.0;
