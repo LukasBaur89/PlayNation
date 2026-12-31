@@ -14303,7 +14303,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dTemp = [dpUD objectForKey:@"px.o3d.temp"] ? [dpUD floatForKey:@"px.o3d.temp"] : 0.03f;
                         BOOL o3dAoNew = [dpUD objectForKey:@"px.o3d.aoNew"] ? [dpUD boolForKey:@"px.o3d.aoNew"] : YES;
                         float o3dMadNow = (float)atomic_load(&g_immMotionM) / 1000.0f;
-                        float o3dAoGate = 1.0f - fmaxf(0.0f, fminf(1.0f, (o3dMadNow - 0.02f) / 0.08f));
+                        float o3dAoGate = 1.0f; // 6707: AO-Bewegungs-Gate aus (GTAO bleibt ueber die nachbarschafts-geclampte Tiefen-EMA auch in Bewegung aktiv)
                         float o3dAoGain = [dpUD objectForKey:@"px.o3d.aoGain"] ? [dpUD floatForKey:@"px.o3d.aoGain"] : 1.5f;
                         if (!isfinite(o3dAoGain) || o3dAoGain < 0.0f) o3dAoGain = 1.5f; if (o3dAoGain > 4.0f) o3dAoGain = 4.0f;
                         float o3dPopS = [dpUD objectForKey:@"px.o3d.popScale"] ? [dpUD floatForKey:@"px.o3d.popScale"] : 0.0f;
