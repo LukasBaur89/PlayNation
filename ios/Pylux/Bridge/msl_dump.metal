@@ -3302,11 +3302,18 @@ kernel void px_o3d_jfa_init(texture2d<float, access::sample> maskT [[texture(0)]
         for (int i = 0; i < 2; ++i) {
             int px = int(gid.x) * 2 + i, py = int(gid.y) * 2 + j;
             float2 uv = (float2(px, py) + 0.5) / float2(960.0, 540.0) - float2(p0.x, p0.y);
-            float m0 = maskT.sample(ns, uv, level(0.0)).r;
-            float m1 = maskT.sample(ns, uv + float2(2.0 * tx.x, 0.0), level(0.0)).r;
-            float m2 = maskT.sample(ns, uv - float2(2.0 * tx.x, 0.0), level(0.0)).r;
-            float m3 = maskT.sample(ns, uv + float2(0.0, 2.0 * tx.y), level(0.0)).r;
-            float m4 = maskT.sample(ns, uv - float2(0.0, 2.0 * tx.y), level(0.0)).r;
+            // IQ-091 6766z: Kanal waehlbar (p0.z: 0 = .r FastSAM-Maske, 1 = .g Near-Maske aus dbg)
+            float ch = step(0.5, p0.z);
+            float4 q0 = maskT.sample(ns, uv, level(0.0));
+            float4 q1 = maskT.sample(ns, uv + float2(2.0 * tx.x, 0.0), level(0.0));
+            float4 q2 = maskT.sample(ns, uv - float2(2.0 * tx.x, 0.0), level(0.0));
+            float4 q3 = maskT.sample(ns, uv + float2(0.0, 2.0 * tx.y), level(0.0));
+            float4 q4 = maskT.sample(ns, uv - float2(0.0, 2.0 * tx.y), level(0.0));
+            float m0 = mix(q0.r, q0.g, ch);
+            float m1 = mix(q1.r, q1.g, ch);
+            float m2 = mix(q2.r, q2.g, ch);
+            float m3 = mix(q3.r, q3.g, ch);
+            float m4 = mix(q4.r, q4.g, ch);
             float mxv = max(max(max(m0, m1), max(m2, m3)), m4);
             if (mxv < 0.5) {
                 float2 dd = float2((float)px - (float(gid.x) * 2.0 + 0.5), (float)py - (float(gid.y) * 2.0 + 0.5));
@@ -3352,18 +3359,23 @@ kernel void px_o3d_jfa_fill(texture2d<uint, access::read> jumpT [[texture(0)]],
     uint2 s = jumpT.read(uint2(gid.x / 2u, gid.y / 2u)).xy;
     float3 col;
     // IQ-091 6766x: Fill-Distanz begrenzen (p0.x in 960er-Pixeln); zu weit -> mittlere BG-Farbe statt fremder Textur
-    int tooFar = 0;
-    if (s.x != 65535u && p0.x > 0.5f) {
-        float dd = length(float2((float)gid.x, (float)gid.y) - float2((float)s.x, (float)s.y));
-        if (dd > p0.x) tooFar = 1;
+    // IQ-091 6766z: Konfidenz (alpha) = 1 - dist/maxDist bei gueltigem nahen Seed, 0 bei zu weit/ungueltig
+    float dist = 1e9;
+    if (s.x != 65535u) dist = length(float2((float)gid.x, (float)gid.y) - float2((float)s.x, (float)s.y));
+    int valid = (s.x != 65535u) ? 1 : 0;
+    float conf = 1.0;
+    if (valid && p0.x > 0.5f) {
+        if (dist > p0.x) valid = 0;
+        else conf = clamp(1.0 - dist / p0.x, 0.0, 1.0);
     }
-    if (s.x == 65535u || tooFar) {
+    if (!valid) {
         col = meanT.sample(lin, float2(0.5, 0.5), level(0.0)).rgb;
+        conf = 0.0;
     } else {
         float2 suv = (float2((float)s.x, (float)s.y) + 0.5) / float2(960.0, 540.0);
         col = srcOrig.sample(lin, suv, level(0.0)).rgb;
     }
-    nvOut.write(float4(col, 1.0), gid);
+    nvOut.write(float4(col, conf), gid);
 }
 
 // (6b) Push-Pull Push: eigene Farbe + (1-alpha) * groebere Fuellung; bei leerer Fuellung globale mittlere BG-Farbe
@@ -3418,6 +3430,7 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
                       texture2d<float, access::sample> fill0 [[texture(2)]],
                       texture2d<float, access::write> dst [[texture(3)]],
                       texture2d<float, access::sample> blackTex [[texture(4)]],
+                      texture2d<float, access::sample> nvT [[texture(5)]],
                       constant float4 &p0 [[buffer(0)]],
                       constant float4 &p1 [[buffer(1)]],
                       constant float4 *hudRects [[buffer(2)]],
@@ -3458,6 +3471,12 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
     else cs = srcOrig.sample(lin, uq, level(0.0)).rgb;
     float4 fl = fill0.sample(lin, uq, level(0.0));
     float3 cf = fl.rgb / max(fl.a, 0.05);
+    if (p2.y > 0.5) {
+        // IQ-091 6766z: scharfer JFA-Nearest-Valid-Fill wo nah (Konfidenz in nv.a), Pyramide nur als Fallback
+        float4 nv = nvT.sample(lin, uq, level(0.0));
+        float nvc = clamp(nv.a, 0.0, 1.0);
+        cf = mix(cf, nv.rgb, nvc);
+    }
     float3 col = mix(cs, cf, mq);
     dst.write(float4(col, 1.0), gid);
 }

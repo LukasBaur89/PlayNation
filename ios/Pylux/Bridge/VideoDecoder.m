@@ -1520,11 +1520,18 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"        for (int i = 0; i < 2; ++i) {\n"
         @"            int px = int(gid.x) * 2 + i, py = int(gid.y) * 2 + j;\n"
         @"            float2 uv = (float2(px, py) + 0.5) / float2(960.0, 540.0) - float2(p0.x, p0.y);\n"
-        @"            float m0 = maskT.sample(ns, uv, level(0.0)).r;\n"
-        @"            float m1 = maskT.sample(ns, uv + float2(2.0 * tx.x, 0.0), level(0.0)).r;\n"
-        @"            float m2 = maskT.sample(ns, uv - float2(2.0 * tx.x, 0.0), level(0.0)).r;\n"
-        @"            float m3 = maskT.sample(ns, uv + float2(0.0, 2.0 * tx.y), level(0.0)).r;\n"
-        @"            float m4 = maskT.sample(ns, uv - float2(0.0, 2.0 * tx.y), level(0.0)).r;\n"
+        @"            // IQ-091 6766z: Kanal waehlbar (p0.z: 0 = .r FastSAM-Maske, 1 = .g Near-Maske aus dbg)\n"
+        @"            float ch = step(0.5, p0.z);\n"
+        @"            float4 q0 = maskT.sample(ns, uv, level(0.0));\n"
+        @"            float4 q1 = maskT.sample(ns, uv + float2(2.0 * tx.x, 0.0), level(0.0));\n"
+        @"            float4 q2 = maskT.sample(ns, uv - float2(2.0 * tx.x, 0.0), level(0.0));\n"
+        @"            float4 q3 = maskT.sample(ns, uv + float2(0.0, 2.0 * tx.y), level(0.0));\n"
+        @"            float4 q4 = maskT.sample(ns, uv - float2(0.0, 2.0 * tx.y), level(0.0));\n"
+        @"            float m0 = mix(q0.r, q0.g, ch);\n"
+        @"            float m1 = mix(q1.r, q1.g, ch);\n"
+        @"            float m2 = mix(q2.r, q2.g, ch);\n"
+        @"            float m3 = mix(q3.r, q3.g, ch);\n"
+        @"            float m4 = mix(q4.r, q4.g, ch);\n"
         @"            float mxv = max(max(max(m0, m1), max(m2, m3)), m4);\n"
         @"            if (mxv < 0.5) {\n"
         @"                float2 dd = float2((float)px - (float(gid.x) * 2.0 + 0.5), (float)py - (float(gid.y) * 2.0 + 0.5));\n"
@@ -1570,18 +1577,23 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    uint2 s = jumpT.read(uint2(gid.x / 2u, gid.y / 2u)).xy;\n"
         @"    float3 col;\n"
         @"    // IQ-091 6766x: Fill-Distanz begrenzen (p0.x in 960er-Pixeln); zu weit -> mittlere BG-Farbe statt fremder Textur\n"
-        @"    int tooFar = 0;\n"
-        @"    if (s.x != 65535u && p0.x > 0.5f) {\n"
-        @"        float dd = length(float2((float)gid.x, (float)gid.y) - float2((float)s.x, (float)s.y));\n"
-        @"        if (dd > p0.x) tooFar = 1;\n"
+        @"    // IQ-091 6766z: Konfidenz (alpha) = 1 - dist/maxDist bei gueltigem nahen Seed, 0 bei zu weit/ungueltig\n"
+        @"    float dist = 1e9;\n"
+        @"    if (s.x != 65535u) dist = length(float2((float)gid.x, (float)gid.y) - float2((float)s.x, (float)s.y));\n"
+        @"    int valid = (s.x != 65535u) ? 1 : 0;\n"
+        @"    float conf = 1.0;\n"
+        @"    if (valid && p0.x > 0.5f) {\n"
+        @"        if (dist > p0.x) valid = 0;\n"
+        @"        else conf = clamp(1.0 - dist / p0.x, 0.0, 1.0);\n"
         @"    }\n"
-        @"    if (s.x == 65535u || tooFar) {\n"
+        @"    if (!valid) {\n"
         @"        col = meanT.sample(lin, float2(0.5, 0.5), level(0.0)).rgb;\n"
+        @"        conf = 0.0;\n"
         @"    } else {\n"
         @"        float2 suv = (float2((float)s.x, (float)s.y) + 0.5) / float2(960.0, 540.0);\n"
         @"        col = srcOrig.sample(lin, suv, level(0.0)).rgb;\n"
         @"    }\n"
-        @"    nvOut.write(float4(col, 1.0), gid);\n"
+        @"    nvOut.write(float4(col, conf), gid);\n"
         @"}\n"
         @"\n"
         @"// (6b) Push-Pull Push: eigene Farbe + (1-alpha) * groebere Fuellung; bei leerer Fuellung globale mittlere BG-Farbe\n"
@@ -1636,6 +1648,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                      texture2d<float, access::sample> fill0 [[texture(2)]],\n"
         @"                      texture2d<float, access::write> dst [[texture(3)]],\n"
         @"                      texture2d<float, access::sample> blackTex [[texture(4)]],\n"
+        @"                      texture2d<float, access::sample> nvT [[texture(5)]],\n"
         @"                      constant float4 &p0 [[buffer(0)]],\n"
         @"                      constant float4 &p1 [[buffer(1)]],\n"
         @"                      constant float4 *hudRects [[buffer(2)]],\n"
@@ -1676,6 +1689,12 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    else cs = srcOrig.sample(lin, uq, level(0.0)).rgb;\n"
         @"    float4 fl = fill0.sample(lin, uq, level(0.0));\n"
         @"    float3 cf = fl.rgb / max(fl.a, 0.05);\n"
+        @"    if (p2.y > 0.5) {\n"
+        @"        // IQ-091 6766z: scharfer JFA-Nearest-Valid-Fill wo nah (Konfidenz in nv.a), Pyramide nur als Fallback\n"
+        @"        float4 nv = nvT.sample(lin, uq, level(0.0));\n"
+        @"        float nvc = clamp(nv.a, 0.0, 1.0);\n"
+        @"        cf = mix(cf, nv.rgb, nvc);\n"
+        @"    }\n"
         @"    float3 col = mix(cs, cf, mq);\n"
         @"    dst.write(float4(col, 1.0), gid);\n"
         @"}\n"
@@ -10118,8 +10137,7 @@ static void pxFsRun(CVPixelBufferRef pb, int fid) {
                             if (hasSeed && sz > seedCompSz) seedCompSz = sz;
                         }
                         nIseed++;
-                        if (seedCompSz == 0) { nInoseed++; continue; }
-                        if (seedCompSz * 10 < total * 6) { nIlt60++; continue; }
+                        if (seedCompSz < 10) { nInoseed++; continue; }
                         nIok++;
                     }
                     float priN = pri;
@@ -10191,59 +10209,45 @@ static void pxFsRun(CVPixelBufferRef pb, int fid) {
                     mLo[y * MW + x] = (uint8_t)(a * 255.0f + 0.5f);
                 }
             }
-            // ---- Nur groesste zusammenhaengende Komponente behalten (entfernt verstreute Flecken)
+            // IQ-091 6766z: Maske = zusammenhaengende Komponente, die den ROI-Seed enthaelt (restliche Splitter verwerfen)
             {
-                uint8_t *seen = (uint8_t *)calloc((size_t)MW * MH, 1);
+                uint8_t *keep = (uint8_t *)calloc((size_t)MW * MH, 1);
                 int *stack = (int *)malloc(sizeof(int) * (size_t)MW * MH);
-                if (seen && stack) {
-                    int bestSize = 0; int bestStart = -1;
-                    for (int s0 = 0; s0 < MW * MH; ++s0) {
-                        if (seen[s0] || mLo[s0] < 128) continue;
-                        int sp = 0; stack[sp++] = s0; seen[s0] = 1; int sz = 0;
+                int sxs = (int)(gFsSeedX * (float)MW), sys = (int)(gFsSeedY * (float)MH);
+                int start = -1;
+                if (keep && stack) {
+                    for (int r2 = 0; r2 <= 6 && start < 0; ++r2) {
+                        for (int dy2 = -r2; dy2 <= r2 && start < 0; ++dy2) {
+                            for (int dx2 = -r2; dx2 <= r2; ++dx2) {
+                                if (abs(dx2) != r2 && abs(dy2) != r2) continue;
+                                int xx = sxs + dx2, yy = sys + dy2;
+                                if (xx >= 0 && xx < MW && yy >= 0 && yy < MH && mLo[yy * MW + xx] >= 128) { start = yy * MW + xx; break; }
+                            }
+                        }
+                    }
+                    if (start >= 0) {
+                        int sp = 0; stack[sp++] = start; keep[start] = 1; int sz = 0;
                         while (sp > 0) {
                             int p = stack[--sp]; ++sz;
                             int px = p % MW, py = p / MW;
-                            if (px > 0) { int q = p - 1; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
-                            if (px < MW - 1) { int q = p + 1; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
-                            if (py > 0) { int q = p - MW; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
-                            if (py < MH - 1) { int q = p + MW; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
+                            if (px > 0) { int q = p - 1; if (!keep[q] && mLo[q] >= 128) { keep[q] = 1; stack[sp++] = q; } }
+                            if (px < MW - 1) { int q = p + 1; if (!keep[q] && mLo[q] >= 128) { keep[q] = 1; stack[sp++] = q; } }
+                            if (py > 0) { int q = p - MW; if (!keep[q] && mLo[q] >= 128) { keep[q] = 1; stack[sp++] = q; } }
+                            if (py < MH - 1) { int q = p + MW; if (!keep[q] && mLo[q] >= 128) { keep[q] = 1; stack[sp++] = q; } }
                         }
-                        if (sz > bestSize) { bestSize = sz; bestStart = s0; }
+                        atomic_store(&gFsLastScoreM, sz * 100);
                     }
-                    memset(seen, 0, (size_t)MW * MH);
-                    if (bestStart >= 0) {
-                        int sp = 0; stack[sp++] = bestStart; seen[bestStart] = 1;
-                        while (sp > 0) {
-                            int p = stack[--sp];
-                            int px = p % MW, py = p / MW;
-                            if (px > 0) { int q = p - 1; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
-                            if (px < MW - 1) { int q = p + 1; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
-                            if (py > 0) { int q = p - MW; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
-                            if (py < MH - 1) { int q = p + MW; if (!seen[q] && mLo[q] >= 128) { seen[q] = 1; stack[sp++] = q; } }
-                        }
-                    }
-                    for (int k2 = 0; k2 < MW * MH; ++k2) if (!seen[k2]) mLo[k2] = 0;
-                    atomic_store(&gFsLastScoreM, bestSize * 100);
-                    { // IQ-091 6766x: Seed (ROI) muss in der behaltenen groessten Komponente liegen
-                        int sxs = (int)(gFsSeedX * (float)MW), sys = (int)(gFsSeedY * (float)MH);
-                        int hit = 0;
-                        for (int dy2 = -3; dy2 <= 3 && !hit; ++dy2) {
-                            for (int dx2 = -3; dx2 <= 3; ++dx2) {
-                                int xx = sxs + dx2, yy = sys + dy2;
-                                if (xx >= 0 && xx < MW && yy >= 0 && yy < MH && mLo[yy * MW + xx] >= 128) { hit = 1; break; }
-                            }
-                        }
-                        if (!hit) {
-                            free(seen); free(stack); free(mLo);
-                            atomic_store(&gFsPrevValid, 0); atomic_store(&gFsMaskClear, 1);
-                            atomic_store(&gFsLastScoreM, 0);
-                            pxFsLog([NSString stringWithFormat:@"REJ seed not in comp fid=%d best=%d", fid, best]);
-                            return;
-                        }
-                    }
+                    for (int k2 = 0; k2 < MW * MH; ++k2) if (!keep[k2]) mLo[k2] = 0;
                 }
-                if (seen) free(seen);
+                if (keep) free(keep);
                 if (stack) free(stack);
+                if (start < 0) {
+                    free(mLo);
+                    atomic_store(&gFsPrevValid, 0); atomic_store(&gFsMaskClear, 1);
+                    atomic_store(&gFsLastScoreM, 0);
+                    pxFsLog([NSString stringWithFormat:@"REJ no seed comp fid=%d best=%d", fid, best]);
+                    return;
+                }
             }
             uint8_t *buf = (uint8_t *)calloc((size_t)960 * 540 * 4, 1);
             if (!buf) { free(mLo); atomic_fetch_add(&gFsErrN, 1); return; }
@@ -14016,14 +14020,40 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setTexture:o3dCoarse atIndex:0]; [enc setTexture:_o3dPyr[li] atIndex:1]; [enc setTexture:_o3dUp[li] atIndex:2]; [enc setTexture:_o3dMeanTex atIndex:3]; [enc setBytes:o3dDp length:sizeof(o3dDp) atIndex:0];
                             [self dispatch:enc pipe:_o3dPpUpPipe w:o3dPWs[li] h:o3dPHs[li]]; [enc endEncoding];
                         }
+                        { // IQ-091 6766z: mittlere BG-Farbe + JFA-Nearest-Valid (Maske = dbg.g) fuer scharfen Kanten-Fill
+                            enc = [cb computeCommandEncoder];
+                            [enc setTexture:_o3dPyr[4] atIndex:0]; [enc setTexture:_o3dMeanTex atIndex:1];
+                            [self dispatch:enc pipe:_o3dMeanPipe w:1 h:1]; [enc endEncoding];
+                            float o3jfA[4] = { 0.0f, 0.0f, 1.0f, 0.0f };
+                            enc = [cb computeCommandEncoder];
+                            [enc setTexture:_o3dDbgTex atIndex:0]; [enc setTexture:_o3dJfA atIndex:1];
+                            [enc setBytes:o3jfA length:sizeof(o3jfA) atIndex:0];
+                            [self dispatch:enc pipe:_o3dJfInitPipe w:480 h:270]; [enc endEncoding];
+                            id<MTLTexture> jwCur = _o3dJfA; id<MTLTexture> jwNxt = _o3dJfB;
+                            static const int o3dJfaW[9] = { 256, 128, 64, 32, 16, 8, 4, 2, 1 };
+                            for (int jwi = 0; jwi < 9; ++jwi) {
+                                float o3jw[4] = { (float)o3dJfaW[jwi], 0.0f, 0.0f, 0.0f };
+                                enc = [cb computeCommandEncoder];
+                                [enc setTexture:jwCur atIndex:0]; [enc setTexture:jwNxt atIndex:1];
+                                [enc setBytes:o3jw length:sizeof(o3jw) atIndex:0];
+                                [self dispatch:enc pipe:_o3dJfStepPipe w:480 h:270]; [enc endEncoding];
+                                id<MTLTexture> tmpJW = jwCur; jwCur = jwNxt; jwNxt = tmpJW;
+                            }
+                            enc = [cb computeCommandEncoder];
+                            [enc setTexture:jwCur atIndex:0]; [enc setTexture:srcOrig atIndex:1]; [enc setTexture:_o3dNvTex atIndex:2]; [enc setTexture:_o3dMeanTex atIndex:3];
+                            float o3jwM[4] = { o3dFsFillMax, 0.0f, 0.0f, 0.0f };
+                            [enc setBytes:o3jwM length:sizeof(o3jwM) atIndex:0];
+                            [self dispatch:enc pipe:_o3dJfFillPipe w:960 h:540]; [enc endEncoding];
+                        }
                         float o3dBg0[4] = { exPx, eyPx, o3dD, o3dParaGamma };
                         float o3dBg1[4] = { o3dNear, o3dFar, o3dBgZoom, o3dFillOn ? 1.0f : 0.0f };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_o3dDbgTex atIndex:1]; [enc setTexture:_o3dUp[0] atIndex:2]; [enc setTexture:_o3dOutTex atIndex:3];
                         [enc setTexture:(_blackValid ? _blackTex : _blackZeroTex) atIndex:4];
+                        [enc setTexture:_o3dNvTex atIndex:5];
                         [enc setBytes:o3dBg0 length:sizeof(o3dBg0) atIndex:0]; [enc setBytes:o3dBg1 length:sizeof(o3dBg1) atIndex:1];
                         [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskF length:sizeof(hudMaskF) atIndex:3];
-                        float o3dBg2[4] = { o3dCubic ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
+                        float o3dBg2[4] = { o3dCubic ? 1.0f : 0.0f, 1.0f, 0.0f, 0.0f };
                         [enc setBytes:o3dBg2 length:sizeof(o3dBg2) atIndex:4];
                         [self dispatch:enc pipe:_o3dBgPipe w:1920 h:1080]; [enc endEncoding];
                         float o3dV0[4] = { exPx, eyPx, o3dD, 0.0f };
