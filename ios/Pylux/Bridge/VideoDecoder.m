@@ -16692,12 +16692,12 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 }
             }
         }
-                    // IQ-091 6701: Diagnose Upscaler-Pfad/Format (Hot-Modus: perf.json kommt aus der Alt-Binary)
-        { static CFAbsoluteTime lastDiag6701 = 0; CFAbsoluteTime nowD6701 = CFAbsoluteTimeGetCurrent();
-          if (nowD6701 - lastDiag6701 > 0.4) { lastDiag6701 = nowD6701;
-            NSString *dp6701 = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/pxdiag.txt"];
-            NSString *ds6701 = [NSString stringWithFormat:@"up=%d tenBit=%d lin=%d fmt=%d sw=%d sh=%d out=%dx%d eager=%d easuPipe=%d\n", g_upscalePath6701, tenBit ? 1 : 0, g_linActive6455, (int)_intermediateFormat, sw, sh, outW, outH, [[NSUserDefaults standardUserDefaults] boolForKey:@"px.easu"] ? 1 : 0, _easuPipe != nil ? 1 : 0];
-            [ds6701 writeToFile:dp6701 atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                    // IQ-091 6701: Diagnose Upscaler-Pfad/Format - nur bei Aenderung schreiben (kein File-IO pro Frame, sonst Ruckler)
+        { static NSString *lastDiagStr6701 = nil;
+          NSString *ds6701 = [NSString stringWithFormat:@"up=%d tenBit=%d lin=%d fmt=%d sw=%d sh=%d out=%dx%d eager=%d easuPipe=%d\n", g_upscalePath6701, tenBit ? 1 : 0, g_linActive6455, (int)_intermediateFormat, sw, sh, outW, outH, [[NSUserDefaults standardUserDefaults] boolForKey:@"px.easu"] ? 1 : 0, _easuPipe != nil ? 1 : 0];
+          if (![ds6701 isEqualToString:lastDiagStr6701]) {
+            lastDiagStr6701 = ds6701;
+            [ds6701 writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/pxdiag.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
           } }
         // IQ-091 6784 (ChatGPT Build 2): Detail-Rekonstruktion nach dem Upscaler (vor Post/RCAS)
                     {
