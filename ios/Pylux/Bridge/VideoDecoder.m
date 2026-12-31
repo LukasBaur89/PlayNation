@@ -13135,6 +13135,24 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                   if (ntDp - sDpDiagT > 2.0) {
                       sDpDiagT = ntDp;
                       static _Atomic int sMainProbeN = 0;
+                      { static _Atomic int sCmProbeStarted = 0;
+                        if (atomic_exchange(&sCmProbeStarted, 1) == 0) {
+                            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                                NSString *path = [[NSBundle mainBundle] pathForResource:@"DepthAnythingV2SmallF16" ofType:@"mlmodelc"];
+                                NSString *res = @"no bundle url";
+                                if (path) {
+                                    CFAbsoluteTime tt = CFAbsoluteTimeGetCurrent();
+                                    NSError *e = nil;
+                                    MLModelConfiguration *c = [[MLModelConfiguration alloc] init];
+                                    c.computeUnits = MLComputeUnitsCPUAndNeuralEngine;
+                                    MLModel *m = [MLModel modelWithContentsOfURL:[NSURL fileURLWithPath:path] configuration:c error:&e];
+                                    double ms = (CFAbsoluteTimeGetCurrent() - tt) * 1000.0;
+                                    res = m ? [NSString stringWithFormat:@"loaded ok %.0fms", ms] : [NSString stringWithFormat:@"FAIL %.0fms err=%@", ms, e ? (e.localizedDescription ?: @"?") : @"nil"];
+                                }
+                                NSString *p = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/o3dcoreml.txt"];
+                                [[res stringByAppendingString:@"\n"] writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                            });
+                        } }
                       if (engOn) PXDepthParallaxSetActive(1);
                       dispatch_async(dispatch_get_main_queue(), ^{ atomic_fetch_add(&sMainProbeN, 1); });
                       int32_t stInN = 0, stEN = 0, stMS = -1, stFaces = 0; float stEma = 0.0f, stLast = 0.0f, stLoad = 0.0f; uint32_t stFmt = 0;
