@@ -13134,12 +13134,14 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 { static double sDpDiagT = 0.0; double ntDp = CACurrentMediaTime();
                   if (ntDp - sDpDiagT > 2.0) {
                       sDpDiagT = ntDp;
-                      if (engOn) PXDepthParallaxSetActive(1); // IQ-091 6768g: Aktivierung erzwingen (Diagnose)
+                      static _Atomic int sMainProbeN = 0;
+                      if (engOn) PXDepthParallaxSetActive(1);
+                      dispatch_async(dispatch_get_main_queue(), ^{ atomic_fetch_add(&sMainProbeN, 1); });
                       int32_t stInN = 0, stEN = 0, stMS = -1, stFaces = 0; float stEma = 0.0f, stLast = 0.0f, stLoad = 0.0f; uint32_t stFmt = 0;
                       PXDepthParallaxStats(&stEma, &stLast, &stInN, &stEN, &stMS, &stLoad, &stFmt, &stFaces);
-                      NSString *dl = [NSString stringWithFormat:@"depthReady=%d dpHave=%d dpTex=%d dpW=%d dpH=%d dpCopied=%d sw=%d sh=%d cut=%d | dpStats inN=%d eN=%d mState=%d lMs=%.0f inMs=%.0f fmt=%u | submitN=%d",
+                      NSString *dl = [NSString stringWithFormat:@"depthReady=%d dpHave=%d dpTex=%d dpW=%d dpH=%d dpCopied=%d sw=%d sh=%d cut=%d dpStats inN=%d eN=%d mState=%d lMs=%.0f inMs=%.0f fmt=%u submitN=%d mainProbe=%d",
                           depthReady ? 1 : 0, dpHave, _dpDepthTex ? 1 : 0, dpW, dpH, dpCopied, sw, sh, _lastCutFlag ? 1 : 0,
-                          stInN, stEN, stMS, stLoad, stEma, stFmt, (int)atomic_load(&g_dpSubN)];
+                          stInN, stEN, stMS, stLoad, stEma, stFmt, (int)atomic_load(&g_dpSubN), (int)atomic_load(&sMainProbeN)];
                       [[dl stringByAppendingString:@"\n"] writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/o3ddiag.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
                   } }
                 if (depthReady && dpCopied) {
