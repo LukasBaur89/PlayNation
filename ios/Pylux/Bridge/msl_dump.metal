@@ -3196,6 +3196,7 @@ kernel void px_o3d_down(texture2d<float, access::sample> src [[texture(0)]],
                         uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 960u || gid.y >= 540u) return;
     constexpr sampler s(coord::normalized, filter::nearest, address::clamp_to_edge);
+    constexpr sampler sml(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 uv00 = (float2(gid) * 2.0 + float2(0.5, 0.5)) / float2(1920.0, 1080.0);
     float2 st = float2(1.0 / 1920.0, 1.0 / 1080.0);
     float3 c0 = src.sample(s, uv00).rgb;
@@ -3203,7 +3204,14 @@ kernel void px_o3d_down(texture2d<float, access::sample> src [[texture(0)]],
     float3 c2 = src.sample(s, uv00 + float2(0.0, st.y)).rgb;
     float3 c3 = src.sample(s, uv00 + float2(st.x, st.y)).rgb;
     float3 c = 0.25 * (c0 + c1 + c2 + c3);
-    float m = clamp(dbg.read(gid).g, 0.0, 1.0);
+    float m = 0.0;
+    if (p0.x > 0.5) {
+        // IQ-091 6766o: Maske mit Alignment-Offset (p0.yz) sampeln -> Platte folgt der aktuellen Objektposition
+        float2 uvm = (float2(gid) + 0.5) / float2(960.0, 540.0) - float2(p0.y, p0.z);
+        m = clamp(dbg.sample(sml, uvm, level(0.0)).g, 0.0, 1.0);
+    } else {
+        m = clamp(dbg.read(gid).g, 0.0, 1.0);
+    }
     float w = 1.0 - m;
     if (p0.x < 0.5) w = 1.0;
     pyr0.write(float4(c * w, w), gid);
@@ -3244,6 +3252,7 @@ kernel void px_o3d_mean(texture2d<float, access::read> src [[texture(0)]],
 // IQ-091 6766d: Jump-Flood-Nearest-Valid (ChatGPT-Rezeptur) - 480x270, 9 Jumps, Seeds als 960er-Koordinaten (65535=ungueltig)
 kernel void px_o3d_jfa_init(texture2d<float, access::sample> maskT [[texture(0)]],
                             texture2d<uint, access::write> outJump [[texture(1)]],
+                            constant float4 &p0 [[buffer(0)]],
                             uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 480u || gid.y >= 270u) return;
     constexpr sampler ns(coord::normalized, filter::nearest, address::clamp_to_edge);
@@ -3253,7 +3262,7 @@ kernel void px_o3d_jfa_init(texture2d<float, access::sample> maskT [[texture(0)]
     for (int j = 0; j < 2; ++j) {
         for (int i = 0; i < 2; ++i) {
             int px = int(gid.x) * 2 + i, py = int(gid.y) * 2 + j;
-            float2 uv = (float2(px, py) + 0.5) / float2(960.0, 540.0);
+            float2 uv = (float2(px, py) + 0.5) / float2(960.0, 540.0) - float2(p0.x, p0.y);
             float m0 = maskT.sample(ns, uv, level(0.0)).r;
             float m1 = maskT.sample(ns, uv + float2(2.0 * tx.x, 0.0), level(0.0)).r;
             float m2 = maskT.sample(ns, uv - float2(2.0 * tx.x, 0.0), level(0.0)).r;
@@ -3633,6 +3642,7 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
                           constant float4 &p4 [[buffer(6)]],
                           constant float4 &p5 [[buffer(7)]],
                           constant float4 &p6 [[buffer(8)]],
+                          constant float4 &p7 [[buffer(9)]],
                           uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 1920u || gid.y >= 1080u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
@@ -3680,15 +3690,31 @@ kernel void px_o3d_static(texture2d<float, access::sample> src [[texture(0)]],
     }
     // IQ-091 6766: FastSAM-Ebenen-Pop (p6.z = Flag): Figur mit konstanter Translation ueber Hintergrundplatte.
     // aS = verschobene Objektmaske, aH = Originalmaske; wo die Figur Platz freigibt (aH=1, aS=0) -> Platte.
+    // IQ-091 6766o: p7.xy = Masken-Alignment (Versatz Snapshot->aktueller Frame), p7.z = Konfidenz (0..1).
     if (p6.z > 0.5) {
         float2 d6 = float2(p6.x, p6.y);
+        float2 al7 = float2(p7.x, p7.y);
+        float cf7 = smoothstep(0.08, 0.35, clamp(p7.z, 0.0, 1.0));
         float2 srcS = uv - d6;
         float aS = 0.0;
-        if (srcS.x >= 0.0 && srcS.x <= 1.0 && srcS.y >= 0.0 && srcS.y <= 1.0) aS = clamp(segT.sample(lin, srcS, level(0.0)).r, 0.0, 1.0);
-        float aH = clamp(segT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);
+        if (srcS.x >= 0.0 && srcS.x <= 1.0 && srcS.y >= 0.0 && srcS.y <= 1.0) aS = clamp(segT.sample(lin, srcS - al7, level(0.0)).r, 0.0, 1.0) * cf7;
+        float aH = clamp(segT.sample(lin, uv - al7, level(0.0)).r, 0.0, 1.0) * cf7;
         float3 fgC = src.sample(lin, srcS, level(0.0)).rgb;
         float3 bgC = c;
         if (aH > 0.001) bgC = pxO3dPlate(plateT, nvT, lin, uv);
+        // IQ-091 6766o: Kontaktschatten des verschobenen Objekts auf Platte/Umgebung (Licht oben-links -> Schatten unten-rechts)
+        if (cf7 > 0.001) {
+            float2 shA = uv - d6 - al7 - float2(0.0025, 0.0045);
+            float2 shB = uv - d6 - al7 - float2(0.0050, 0.0090);
+            float sh1 = smoothstep(0.25, 0.85, clamp(segT.sample(lin, shA, level(0.0)).r, 0.0, 1.0));
+            float sh2 = smoothstep(0.25, 0.85, clamp(segT.sample(lin, shB, level(0.0)).r, 0.0, 1.0));
+            float sh = max(sh1, 0.55 * sh2) * (1.0 - aS) * cf7;
+            bgC *= (1.0 - 0.45 * sh);
+        }
+        // IQ-091 6766o: dezente FG-Anhebung (Saettigung/Helligkeit) fuer Ebenentrennung, BG bleibt unveraendert
+        float Yf7 = dot(fgC, float3(0.2126, 0.7152, 0.0722));
+        fgC = float3(Yf7) + (fgC - float3(Yf7)) * 1.08;
+        fgC = fgC * 1.02 + 0.003;
         c = mix(bgC, fgC, aS);
     }
     float4 gt = gainT.sample(lin, uv, level(0.0));

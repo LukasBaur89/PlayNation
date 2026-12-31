@@ -1414,6 +1414,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                        uint2 gid [[thread_position_in_grid]]) {\n"
         @"    if (gid.x >= 960u || gid.y >= 540u) return;\n"
         @"    constexpr sampler s(coord::normalized, filter::nearest, address::clamp_to_edge);\n"
+        @"    constexpr sampler sml(coord::normalized, filter::linear, address::clamp_to_edge);\n"
         @"    float2 uv00 = (float2(gid) * 2.0 + float2(0.5, 0.5)) / float2(1920.0, 1080.0);\n"
         @"    float2 st = float2(1.0 / 1920.0, 1.0 / 1080.0);\n"
         @"    float3 c0 = src.sample(s, uv00).rgb;\n"
@@ -1421,7 +1422,14 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float3 c2 = src.sample(s, uv00 + float2(0.0, st.y)).rgb;\n"
         @"    float3 c3 = src.sample(s, uv00 + float2(st.x, st.y)).rgb;\n"
         @"    float3 c = 0.25 * (c0 + c1 + c2 + c3);\n"
-        @"    float m = clamp(dbg.read(gid).g, 0.0, 1.0);\n"
+        @"    float m = 0.0;\n"
+        @"    if (p0.x > 0.5) {\n"
+        @"        // IQ-091 6766o: Maske mit Alignment-Offset (p0.yz) sampeln -> Platte folgt der aktuellen Objektposition\n"
+        @"        float2 uvm = (float2(gid) + 0.5) / float2(960.0, 540.0) - float2(p0.y, p0.z);\n"
+        @"        m = clamp(dbg.sample(sml, uvm, level(0.0)).g, 0.0, 1.0);\n"
+        @"    } else {\n"
+        @"        m = clamp(dbg.read(gid).g, 0.0, 1.0);\n"
+        @"    }\n"
         @"    float w = 1.0 - m;\n"
         @"    if (p0.x < 0.5) w = 1.0;\n"
         @"    pyr0.write(float4(c * w, w), gid);\n"
@@ -1462,6 +1470,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"// IQ-091 6766d: Jump-Flood-Nearest-Valid (ChatGPT-Rezeptur) - 480x270, 9 Jumps, Seeds als 960er-Koordinaten (65535=ungueltig)\n"
         @"kernel void px_o3d_jfa_init(texture2d<float, access::sample> maskT [[texture(0)]],\n"
         @"                            texture2d<uint, access::write> outJump [[texture(1)]],\n"
+        @"                            constant float4 &p0 [[buffer(0)]],\n"
         @"                            uint2 gid [[thread_position_in_grid]]) {\n"
         @"    if (gid.x >= 480u || gid.y >= 270u) return;\n"
         @"    constexpr sampler ns(coord::normalized, filter::nearest, address::clamp_to_edge);\n"
@@ -1471,7 +1480,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    for (int j = 0; j < 2; ++j) {\n"
         @"        for (int i = 0; i < 2; ++i) {\n"
         @"            int px = int(gid.x) * 2 + i, py = int(gid.y) * 2 + j;\n"
-        @"            float2 uv = (float2(px, py) + 0.5) / float2(960.0, 540.0);\n"
+        @"            float2 uv = (float2(px, py) + 0.5) / float2(960.0, 540.0) - float2(p0.x, p0.y);\n"
         @"            float m0 = maskT.sample(ns, uv, level(0.0)).r;\n"
         @"            float m1 = maskT.sample(ns, uv + float2(2.0 * tx.x, 0.0), level(0.0)).r;\n"
         @"            float m2 = maskT.sample(ns, uv - float2(2.0 * tx.x, 0.0), level(0.0)).r;\n"
@@ -1851,6 +1860,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                          constant float4 &p4 [[buffer(6)]],\n"
         @"                          constant float4 &p5 [[buffer(7)]],\n"
         @"                          constant float4 &p6 [[buffer(8)]],\n"
+        @"                          constant float4 &p7 [[buffer(9)]],\n"
         @"                          uint2 gid [[thread_position_in_grid]]) {\n"
         @"    if (gid.x >= 1920u || gid.y >= 1080u) return;\n"
         @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -1898,15 +1908,31 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    }\n"
         @"    // IQ-091 6766: FastSAM-Ebenen-Pop (p6.z = Flag): Figur mit konstanter Translation ueber Hintergrundplatte.\n"
         @"    // aS = verschobene Objektmaske, aH = Originalmaske; wo die Figur Platz freigibt (aH=1, aS=0) -> Platte.\n"
+        @"    // IQ-091 6766o: p7.xy = Masken-Alignment (Versatz Snapshot->aktueller Frame), p7.z = Konfidenz (0..1).\n"
         @"    if (p6.z > 0.5) {\n"
         @"        float2 d6 = float2(p6.x, p6.y);\n"
+        @"        float2 al7 = float2(p7.x, p7.y);\n"
+        @"        float cf7 = smoothstep(0.08, 0.35, clamp(p7.z, 0.0, 1.0));\n"
         @"        float2 srcS = uv - d6;\n"
         @"        float aS = 0.0;\n"
-        @"        if (srcS.x >= 0.0 && srcS.x <= 1.0 && srcS.y >= 0.0 && srcS.y <= 1.0) aS = clamp(segT.sample(lin, srcS, level(0.0)).r, 0.0, 1.0);\n"
-        @"        float aH = clamp(segT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);\n"
+        @"        if (srcS.x >= 0.0 && srcS.x <= 1.0 && srcS.y >= 0.0 && srcS.y <= 1.0) aS = clamp(segT.sample(lin, srcS - al7, level(0.0)).r, 0.0, 1.0) * cf7;\n"
+        @"        float aH = clamp(segT.sample(lin, uv - al7, level(0.0)).r, 0.0, 1.0) * cf7;\n"
         @"        float3 fgC = src.sample(lin, srcS, level(0.0)).rgb;\n"
         @"        float3 bgC = c;\n"
         @"        if (aH > 0.001) bgC = pxO3dPlate(plateT, nvT, lin, uv);\n"
+        @"        // IQ-091 6766o: Kontaktschatten des verschobenen Objekts auf Platte/Umgebung (Licht oben-links -> Schatten unten-rechts)\n"
+        @"        if (cf7 > 0.001) {\n"
+        @"            float2 shA = uv - d6 - al7 - float2(0.0025, 0.0045);\n"
+        @"            float2 shB = uv - d6 - al7 - float2(0.0050, 0.0090);\n"
+        @"            float sh1 = smoothstep(0.25, 0.85, clamp(segT.sample(lin, shA, level(0.0)).r, 0.0, 1.0));\n"
+        @"            float sh2 = smoothstep(0.25, 0.85, clamp(segT.sample(lin, shB, level(0.0)).r, 0.0, 1.0));\n"
+        @"            float sh = max(sh1, 0.55 * sh2) * (1.0 - aS) * cf7;\n"
+        @"            bgC *= (1.0 - 0.45 * sh);\n"
+        @"        }\n"
+        @"        // IQ-091 6766o: dezente FG-Anhebung (Saettigung/Helligkeit) fuer Ebenentrennung, BG bleibt unveraendert\n"
+        @"        float Yf7 = dot(fgC, float3(0.2126, 0.7152, 0.0722));\n"
+        @"        fgC = float3(Yf7) + (fgC - float3(Yf7)) * 1.08;\n"
+        @"        fgC = fgC * 1.02 + 0.003;\n"
         @"        c = mix(bgC, fgC, aS);\n"
         @"    }\n"
         @"    float4 gt = gainT.sample(lin, uv, level(0.0));\n"
@@ -6607,9 +6633,9 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"o3d.fastsam"] || [k isEqualToString:@"px.o3d.fastsam"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.fastsam"];
         } else if ([k isEqualToString:@"o3d.layerShiftX"] || [k isEqualToString:@"px.o3d.layerShiftX"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = 1.5f; if (f < -6.0f) f = -6.0f; if (f > 6.0f) f = 6.0f; [ud2 setFloat:f forKey:@"px.o3d.layerShiftX"];
+            float f = [v floatValue]; if (!isfinite(f)) f = 1.5f; if (f < -16.0f) f = -16.0f; if (f > 16.0f) f = 16.0f; [ud2 setFloat:f forKey:@"px.o3d.layerShiftX"];
         } else if ([k isEqualToString:@"o3d.layerShiftY"] || [k isEqualToString:@"px.o3d.layerShiftY"]) {
-            float f = [v floatValue]; if (!isfinite(f)) f = -1.5f; if (f < -6.0f) f = -6.0f; if (f > 6.0f) f = 6.0f; [ud2 setFloat:f forKey:@"px.o3d.layerShiftY"];
+            float f = [v floatValue]; if (!isfinite(f)) f = -1.5f; if (f < -16.0f) f = -16.0f; if (f > 16.0f) f = 16.0f; [ud2 setFloat:f forKey:@"px.o3d.layerShiftY"];
         } else if ([k isEqualToString:@"o3d.grade"] || [k isEqualToString:@"px.o3d.grade"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.25f; if (f > 0.8f) f = 0.8f; [ud2 setFloat:f forKey:@"px.o3d.grade"];
         }
@@ -9673,6 +9699,11 @@ static float gFsSeedX = 0.50f, gFsSeedY = 0.65f;
 static int gFsMissCount = 0, gFsPendBest = -1, gFsPendCount = 0;
 static float gFsPrevArea = 0.05f, gFsPrevCx = 0.5f, gFsPrevCy = 0.6f;
 static float gFsPendCx = 0.0f, gFsPendCy = 0.0f, gFsPendArea = 0.0f;
+// IQ-091 6766o: Masken-Alignment (Snapshot-Luma 480x270 + SAD im Render-Thread)
+static uint8_t gFsShotLuma[2][480 * 270];
+static _Atomic int gFsShotLumaIdx = 0;
+static float gFsAlignX = 0.0f, gFsAlignY = 0.0f, gFsAlignConf = 0.0f;
+static int gFsMaskReloaded = 0;
 
 static void pxFsLog(NSString *line) {
     @try {
@@ -9726,6 +9757,53 @@ static inline float pxFsMaskAt(const void *pr, MLMultiArrayDataType prDt, const 
     return a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a);
 }
 
+// IQ-091 6766o: Sucht den Versatz (dx,dy) der Maske vom Snapshot-Frame zum aktuellen Luma-Bild.
+static void pxFsComputeAlign(const uint8_t *cur) {
+    const uint8_t *shot = gFsShotLuma[atomic_load(&gFsShotLumaIdx)];
+    const int W = 480, H = 270;
+    int sx[512], sy[512]; int n = 0;
+    for (int gy = 0; gy < 48 && n < 512; ++gy) {
+        for (int gx = 0; gx < 64 && n < 512; ++gx) {
+            if (!gFsPrevMask[gy * 64 + gx]) continue;
+            sx[n] = (int)((gx + 0.5f) * (float)W / 64.0f);
+            sy[n] = (int)((gy + 0.5f) * (float)H / 48.0f);
+            n++;
+        }
+    }
+    if (n < 8) { gFsAlignConf = 0.0f; return; }
+    int step = (n > 120) ? (n / 120) : 1;
+    int m = 0;
+    for (int i = 0; i < n; i += step) { sx[m] = sx[i]; sy[m] = sy[i]; m++; }
+    const int range = 16;
+    int bestDx = 0, bestDy = 0;
+    long long bestSAD = (1LL << 60), zeroSAD = 0;
+    for (int dy = -range; dy <= range; ++dy) {
+        for (int dx = -range; dx <= range; ++dx) {
+            long long sad = 0; int cnt = 0;
+            for (int i = 0; i < m; ++i) {
+                int x = sx[i] + dx, y = sy[i] + dy;
+                if (x < 0 || x >= W || y < 0 || y >= H) continue;
+                int d = (int)cur[y * W + x] - (int)shot[sy[i] * W + sx[i]];
+                if (d < 0) d = -d;
+                sad += d; cnt++;
+            }
+            if (cnt * 4 < m * 3) continue;
+            sad = sad * m / cnt;
+            if (dx == 0 && dy == 0) zeroSAD = sad;
+            if (sad < bestSAD) { bestSAD = sad; bestDx = dx; bestDy = dy; }
+        }
+    }
+    if (bestSAD >= (1LL << 59)) { gFsAlignConf = 0.0f; return; }
+    float meanBest = (float)bestSAD / (float)m;
+    float conf = 1.0f - meanBest / 48.0f;
+    if (conf < 0.0f) conf = 0.0f;
+    if (conf > 1.0f) conf = 1.0f;
+    gFsAlignX = (float)bestDx / (float)W;
+    gFsAlignY = (float)bestDy / (float)H;
+    gFsAlignConf = conf;
+    (void)zeroSAD;
+}
+
 static int pxFsProjMask(const uint8_t *mask, int GW, int GH, float tx, float ty, float *ox, float *oy, float *odist) {
     int tx0 = (int)(tx * (float)GW), ty0 = (int)(ty * (float)GH);
     if (tx0 < 0) tx0 = 0; if (tx0 >= GW) tx0 = GW - 1;
@@ -9749,6 +9827,7 @@ static int pxFsProjMask(const uint8_t *mask, int GW, int GH, float tx, float ty,
 static void pxFsRun(CVPixelBufferRef pb) {
     @autoreleasepool {
         @try {
+            CFAbsoluteTime tFs0 = CFAbsoluteTimeGetCurrent();
             if (!gFsModel) {
                 NSString *mp = [[NSBundle mainBundle] pathForResource:@"FastSAM_s" ofType:@"mlpackage"];
                 if (!mp) { atomic_fetch_add(&gFsErrN, 1); pxFsLog(@"ERR no model in bundle"); return; }
@@ -10021,11 +10100,40 @@ static void pxFsRun(CVPixelBufferRef pb) {
                 }
             }
             free(mLo);
+            { // IQ-091 6766o: 480x270 Luma des Snapshot-Frames fuer Masken-Alignment im Render-Thread
+                CVPixelBufferRef lpb = NULL;
+                NSDictionary *lattrs = @{ (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+                                          (id)kCVPixelBufferWidthKey: @480, (id)kCVPixelBufferHeightKey: @270,
+                                          (id)kCVPixelBufferIOSurfacePropertiesKey: @{} };
+                if (CVPixelBufferCreate(kCFAllocatorDefault, 480, 270, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)lattrs, &lpb) == kCVReturnSuccess && lpb) {
+                    CIImage *ciL = [CIImage imageWithCVPixelBuffer:pb];
+                    CGFloat lw = ciL.extent.size.width, lh = ciL.extent.size.height;
+                    if (lw > 8.0 && lh > 8.0) {
+                        CGFloat ls = 480.0 / lw;
+                        CIImage *ciLT = [ciL imageByApplyingTransform:CGAffineTransformMakeScale(ls, ls)];
+                        [gFsCI render:ciLT toCVPixelBuffer:lpb bounds:CGRectMake(0, 0, 480, 270) colorSpace:gFsCS];
+                        CVPixelBufferLockBaseAddress(lpb, kCVPixelBufferLock_ReadOnly);
+                        const uint8_t *lb = (const uint8_t *)CVPixelBufferGetBaseAddress(lpb);
+                        size_t lbpr = CVPixelBufferGetBytesPerRow(lpb);
+                        if (lb) {
+                            int slot = (atomic_load(&gFsShotLumaIdx) + 1) & 1;
+                            uint8_t *ld = gFsShotLuma[slot];
+                            for (int ly = 0; ly < 270; ++ly) {
+                                const uint8_t *row = lb + (size_t)ly * lbpr;
+                                for (int lx = 0; lx < 480; ++lx) ld[ly * 480 + lx] = (uint8_t)((row[lx * 4 + 2] * 54 + row[lx * 4 + 1] * 183 + row[lx * 4] * 19) >> 8);
+                            }
+                            atomic_store(&gFsShotLumaIdx, slot);
+                        }
+                        CVPixelBufferUnlockBaseAddress(lpb, kCVPixelBufferLock_ReadOnly);
+                    }
+                    CVPixelBufferRelease(lpb);
+                }
+            }
             uintptr_t oldp = atomic_exchange(&gFsMaskPending, (uintptr_t)buf);
             if (oldp) free((void *)oldp);
             atomic_store(&gFsMaskNew, 1);
             atomic_fetch_add(&gFsInfN, 1);
-            pxFsLog([NSString stringWithFormat:@"OK best=%d score=%.2f area=%.3f c=(%.2f,%.2f) comp=%d trk=%.2f seed=%d", best, bestSc, bestArea, bestCx, bestCy, atomic_load(&gFsLastScoreM) / 100, bestTrk, bestSeed]);
+            pxFsLog([NSString stringWithFormat:@"OK best=%d score=%.2f area=%.3f c=(%.2f,%.2f) comp=%d trk=%.2f seed=%d ms=%.0f", best, bestSc, bestArea, bestCx, bestCy, atomic_load(&gFsLastScoreM) / 100, bestTrk, bestSeed, (CFAbsoluteTimeGetCurrent() - tFs0) * 1000.0]);
         } @catch (NSException *ex) {
             atomic_fetch_add(&gFsErrN, 1);
             pxFsLog([NSString stringWithFormat:@"EXC %@: %@", ex.name ?: @"?", ex.reason ?: @"?"]);
@@ -13191,8 +13299,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (!isfinite(o3dGrade) || o3dGrade < 0.0f) o3dGrade = 0.08f; if (o3dGrade > 0.8f) o3dGrade = 0.8f;
                         if (!isfinite(o3dContrast) || o3dContrast < 0.0f) o3dContrast = 0.05f; if (o3dContrast > 0.2f) o3dContrast = 0.2f;
                         if (!isfinite(o3dTemp) || o3dTemp < 0.0f) o3dTemp = 0.03f; if (o3dTemp > 0.15f) o3dTemp = 0.15f;
-                        if (!isfinite(o3dLayerDx)) o3dLayerDx = 1.5f; if (o3dLayerDx < -6.0f) o3dLayerDx = -6.0f; if (o3dLayerDx > 6.0f) o3dLayerDx = 6.0f;
-                        if (!isfinite(o3dLayerDy)) o3dLayerDy = -1.5f; if (o3dLayerDy < -6.0f) o3dLayerDy = -6.0f; if (o3dLayerDy > 6.0f) o3dLayerDy = 6.0f;
+                        if (!isfinite(o3dLayerDx)) o3dLayerDx = 1.5f; if (o3dLayerDx < -16.0f) o3dLayerDx = -16.0f; if (o3dLayerDx > 16.0f) o3dLayerDx = 16.0f;
+                        if (!isfinite(o3dLayerDy)) o3dLayerDy = -1.5f; if (o3dLayerDy < -16.0f) o3dLayerDy = -16.0f; if (o3dLayerDy > 16.0f) o3dLayerDy = 16.0f;
                         if (!isfinite(o3dInter) || o3dInter < 0.0f) o3dInter = 0.02f; if (o3dInter > 0.3f) o3dInter = 0.3f;
                         if (!isfinite(o3dShadowEma) || o3dShadowEma < 0.02f) o3dShadowEma = 1.0f; if (o3dShadowEma > 1.0f) o3dShadowEma = 1.0f;
                         if (!isfinite(o3dDof) || o3dDof < 0.0f) o3dDof = 0.0f; if (o3dDof > 1.0f) o3dDof = 1.0f;
@@ -13357,7 +13465,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 if (_o3dPopCur) {
                                     // IQ-091 6761b: Hintergrund-Platte fuer das Ebenen-Pop (BG mit Near-Maske ausgestanzt +
                                     // Push-Pull-Inpainting) -> freigelegte Bereiche zeigen Hintergrund statt Near-Guests.
-                                    float o3dnear[4] = { 1.0f, 0.0f, 0.0f, 0.0f };
+                                    float o3dnear[4] = { 1.0f, gFsAlignX, gFsAlignY, 0.0f };
                                     enc = [cb computeCommandEncoder];
                                     [enc setTexture:srcOrig atIndex:0]; [enc setTexture:((o3dFast && _o3dSegTex) ? _o3dSegTex : _o3dPopCur) atIndex:1]; [enc setTexture:_o3dPyr[0] atIndex:2];
                                     [enc setBytes:o3dnear length:sizeof(o3dnear) atIndex:0];
@@ -13384,8 +13492,10 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     }
                                     { // JFA-Nearest-Valid (ChatGPT): Seeds aus gueltiger BG-Maske, 9 Jumps, Farbe aus Original
                                         id<MTLTexture> jMask = ((o3dFast && _o3dSegTex) ? _o3dSegTex : _o3dPopCur);
+                                        float o3jfA[4] = { gFsAlignX, gFsAlignY, 0.0f, 0.0f };
                                         enc = [cb computeCommandEncoder];
                                         [enc setTexture:jMask atIndex:0]; [enc setTexture:_o3dJfA atIndex:1];
+                                        [enc setBytes:o3jfA length:sizeof(o3jfA) atIndex:0];
                                         [self dispatch:enc pipe:_o3dJfInitPipe w:480 h:270]; [enc endEncoding];
                                         id<MTLTexture> jCur = _o3dJfA; id<MTLTexture> jNxt = _o3dJfB;
                                         static const int o3dJfaSteps[9] = { 256, 128, 64, 32, 16, 8, 4, 2, 1 };
@@ -13489,11 +13599,55 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             static uint8_t *sZeroSeg = NULL;
                             if (!sZeroSeg) sZeroSeg = (uint8_t *)calloc((size_t)960 * 540 * 4, 1);
                             if (sZeroSeg) [_o3dSegTex replaceRegion:MTLRegionMake2D(0, 0, 960, 540) mipmapLevel:0 withBytes:sZeroSeg bytesPerRow:(960 * 4)];
+                            gFsMaskReloaded = 1;
                         }
                         if (_o3dSegTex && atomic_exchange(&gFsMaskNew, 0) == 1) {
                             uintptr_t bpFs = atomic_exchange(&gFsMaskPending, (uintptr_t)0);
                             if (bpFs) { uint8_t *bFs = (uint8_t *)bpFs; [_o3dSegTex replaceRegion:MTLRegionMake2D(0, 0, 960, 540) mipmapLevel:0 withBytes:bFs bytesPerRow:(960 * 4)]; free(bFs); }
+                            gFsMaskReloaded = 1;
                         }
+                        // IQ-091 6766o: Masken-Alignment (SAD gegen Snapshot-Luma), ~20 Hz, nur bei aktiver Spur
+                        if (o3dFast && _o3dSegTex) {
+                            static uint8_t *sFsCurLuma = NULL;
+                            static CIContext *sFsAlignCI = nil;
+                            static CVPixelBufferRef sFsAlignPB = NULL;
+                            static CGColorSpaceRef sFsAlignCS = NULL;
+                            if (gFsMaskReloaded) { gFsAlignX = 0.0f; gFsAlignY = 0.0f; gFsAlignConf = 0.0f; gFsMaskReloaded = 0; }
+                            if (src && atomic_load(&gFsPrevValid)) {
+                                static int sFsAlignTick = 0;
+                                if (((sFsAlignTick++) & 1) == 0) {
+                                    if (!sFsCurLuma) sFsCurLuma = (uint8_t *)malloc(480 * 270);
+                                    if (!sFsAlignCI) sFsAlignCI = [CIContext contextWithOptions:@{ kCIContextUseSoftwareRenderer: @NO }];
+                                    if (!sFsAlignCS) sFsAlignCS = CGColorSpaceCreateDeviceRGB();
+                                    if (!sFsAlignPB) {
+                                        NSDictionary *aattrs = @{ (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+                                                                  (id)kCVPixelBufferWidthKey: @480, (id)kCVPixelBufferHeightKey: @270,
+                                                                  (id)kCVPixelBufferIOSurfacePropertiesKey: @{} };
+                                        CVPixelBufferCreate(kCFAllocatorDefault, 480, 270, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)aattrs, &sFsAlignPB);
+                                    }
+                                    if (sFsCurLuma && sFsAlignCI && sFsAlignPB) {
+                                        CIImage *ciA = [CIImage imageWithCVPixelBuffer:src];
+                                        CGFloat aw = ciA.extent.size.width, ah = ciA.extent.size.height;
+                                        if (aw > 8.0 && ah > 8.0) {
+                                            CGFloat as = 480.0 / aw;
+                                            CIImage *ciAT = [ciA imageByApplyingTransform:CGAffineTransformMakeScale(as, as)];
+                                            [sFsAlignCI render:ciAT toCVPixelBuffer:sFsAlignPB bounds:CGRectMake(0, 0, 480, 270) colorSpace:sFsAlignCS];
+                                            CVPixelBufferLockBaseAddress(sFsAlignPB, kCVPixelBufferLock_ReadOnly);
+                                            const uint8_t *ab = (const uint8_t *)CVPixelBufferGetBaseAddress(sFsAlignPB);
+                                            size_t abpr = CVPixelBufferGetBytesPerRow(sFsAlignPB);
+                                            if (ab) {
+                                                for (int ly = 0; ly < 270; ++ly) {
+                                                    const uint8_t *row = ab + (size_t)ly * abpr;
+                                                    for (int lx = 0; lx < 480; ++lx) sFsCurLuma[ly * 480 + lx] = (uint8_t)((row[lx * 4 + 2] * 54 + row[lx * 4 + 1] * 183 + row[lx * 4] * 19) >> 8);
+                                                }
+                                                pxFsComputeAlign(sFsCurLuma);
+                                            }
+                                            CVPixelBufferUnlockBaseAddress(sFsAlignPB, kCVPixelBufferLock_ReadOnly);
+                                        }
+                                    }
+                                }
+                            } else { gFsAlignConf = 0.0f; }
+                        } else { gFsAlignConf = 0.0f; }
                         if (o3dStaticOn) {
                             float o3s0[4] = { o3dHaze, o3dFgBoost, o3dShadowMul, o3dRim };
                             enc = [cb computeCommandEncoder];
@@ -13515,6 +13669,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setTexture:_o3dNvTex atIndex:13];
                             float o3s6[4] = { o3dLayerDx / 960.0f, o3dLayerDy / 540.0f, (o3dFast && _o3dSegTex) ? 1.0f : 0.0f, 0.0f };
                             [enc setBytes:o3s6 length:sizeof(o3s6) atIndex:8];
+                            float o3s7[4] = { gFsAlignX, gFsAlignY, gFsAlignConf, 0.0f };
+                            [enc setBytes:o3s7 length:sizeof(o3s7) atIndex:9];
                             [self dispatch:enc pipe:_o3dStaticPipe w:1920 h:1080]; [enc endEncoding];
                             srcTex = _o3dOutTex; combinedOn = YES;
                             atomic_store(&g_o3dOn, 1); atomic_fetch_add(&g_o3dN, 1);
