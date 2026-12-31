@@ -14172,6 +14172,18 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             _o3dDepthEmaB = [_device newTextureWithDescriptor:o3ded];
                             _o3dDepthEmaCur = _o3dDepthEmaA; _o3dDepthEmaPrimed = NO;
                         }
+                        if (o3dFast && src && !atomic_load(&gFsBusy)) {
+                            // IQ-091 6769b: Vision-Masken-Worker unabhaengig von neuer Tiefe (laeuft auch, wenn die Tiefen-Engine noch nicht liefert)
+                            double nowFs = CACurrentMediaTime();
+                            static double sFsLast = 0.0;
+                            if (nowFs - sFsLast > 0.045) { sFsLast = nowFs;
+                                if (atomic_exchange(&gFsBusy, 1) == 0) {
+                                    int fidFs = atomic_load(&gFsFrameId);
+                                    CVPixelBufferRef pbFs = CVPixelBufferRetain(src);
+                                    dispatch_async(pxFsQueue(), ^{ pxVisRun(pbFs, fidFs); CVPixelBufferRelease(pbFs); atomic_store(&gFsBusy, 0); });
+                                }
+                            }
+                        }
                         BOOL o3dNewDepth = (dpCopied != 0) || tdpRan;
                         if (o3dNewDepth) {
                             { static BOOL sFsWasOnX = NO; if (!o3dFast && sFsWasOnX) pxFsResetState(); sFsWasOnX = o3dFast; }
@@ -14350,17 +14362,6 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     enc = [cb computeCommandEncoder];
                                     [enc setTexture:_o3dBgB2 atIndex:0]; [enc setTexture:_o3dBgA2 atIndex:1]; [enc setBytes:o3dBgV length:sizeof(o3dBgV) atIndex:0];
                                     [self dispatch:enc pipe:_o3dBloomBlurPipe w:480 h:270]; [enc endEncoding];
-                                }
-                            }
-                            if (o3dFast && src && !atomic_load(&gFsBusy)) {
-                                double nowFs = CACurrentMediaTime();
-                                static double sFsLast = 0.0;
-                                if (nowFs - sFsLast > 0.045) { sFsLast = nowFs;
-                                    if (atomic_exchange(&gFsBusy, 1) == 0) {
-                                        int fidFs = atomic_load(&gFsFrameId);
-                                        CVPixelBufferRef pbFs = CVPixelBufferRetain(src);
-                                        dispatch_async(pxFsQueue(), ^{ pxVisRun(pbFs, fidFs); CVPixelBufferRelease(pbFs); atomic_store(&gFsBusy, 0); });
-                                    }
                                 }
                             }
                             _o3dHaveDn = YES;
