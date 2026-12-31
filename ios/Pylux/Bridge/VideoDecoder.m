@@ -9863,6 +9863,12 @@ static void pxFsRun(CVPixelBufferRef pb) {
                     best = bestNew; bestPri = bestNewPri; bestSc = bestNewSc; bestArea = bestNewArea; bestCx = bestNewCx; bestCy = bestNewCy; bestTrk = bestNewTrk; bestSeed = bestNewSeed;
                     memcpy(gFsCandBest, candNew, sizeof(gFsCandBest));
                     gFsPendCount = 0; gFsPendBest = -1; gFsMissCount = 0;
+                } else {
+                    // Waehrend der Bestaetigung: Layer aus (keine alte Maske zeigen), Miss-Zaehler nicht mitzaehlen
+                    atomic_store(&gFsMaskClear, 1);
+                    gFsMissCount = 0;
+                    pxFsLog([NSString stringWithFormat:@"pending new=%d pc=%d area=%.3f c=(%.2f,%.2f)", bestNew, gFsPendCount, bestNewArea, bestNewCx, bestNewCy]);
+                    return;
                 }
             }
             if (best < 0) {
