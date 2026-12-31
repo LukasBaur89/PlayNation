@@ -1605,9 +1605,13 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float2 E = p0.xy; float D = max(p0.z, 50.0);\n"
         @"    float zNear = p1.x; float zFar = p1.y; float zoom = max(p1.z, 1.0); float fillOn = p1.w;\n"
         @"    float4 db = dbg.sample(lin, uv);\n"
-        @"    float z0 = mix(zFar, zNear, clamp(db.r, 0.0, 1.0));\n"
+        @"    // IQ-091 6766t (ChatGPT): Parallax-Tiefenkurve d' = d^gamma (p0.w), mehr Staffelung im Mittelgrund ohne mehr Maximalversatz\n"
+        @"    float pg = clamp(p0.w, 0.2, 2.0);\n"
+        @"    float r0 = pow(clamp(db.r, 0.0, 1.0), pg);\n"
+        @"    float z0 = mix(zFar, zNear, r0);\n"
         @"    float2 q = pPx + E * (z0 / max(D - z0, 1.0));\n"
-        @"    float z1 = mix(zFar, zNear, clamp(dbg.sample(lin, clamp(q / W, float2(0.0), float2(1.0))).r, 0.0, 1.0));\n"
+        @"    float r1 = pow(clamp(dbg.sample(lin, clamp(q / W, float2(0.0), float2(1.0))).r, 0.0, 1.0), pg);\n"
+        @"    float z1 = mix(zFar, zNear, r1);\n"
         @"    q = pPx + E * (z1 / max(D - z1, 1.0));\n"
         @"    float2 c = W * 0.5;\n"
         @"    q = c + (q - c) / zoom;\n"
@@ -1635,7 +1639,9 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float2 uv = (float2(gid) + 0.5) / float2(float(gw), float(gh));\n"
         @"    float W = p1.x; float H = p1.y;\n"
         @"    float D = max(p0.z, 50.0);\n"
-        @"    float z = mix(p2.y, p2.x, dn);\n"
+        @"    // IQ-091 6766t (ChatGPT): Parallax-Tiefenkurve d' = d^gamma (p2.z)\n"
+        @"    float pg = clamp(p2.z, 0.2, 2.0);\n"
+        @"    float z = mix(p2.y, p2.x, pow(dn, pg));\n"
         @"    float2 S = uv * float2(W, H);\n"
         @"    float k = z / max(D - z, 1.0);\n"
         @"    float2 O = S - p0.xy * k;\n"
@@ -6564,6 +6570,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.combo"];
         } else if ([k isEqualToString:@"o3d.depthEma"] || [k isEqualToString:@"px.o3d.depthEma"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.05f) f = 0.35f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.depthEma"];
+        } else if ([k isEqualToString:@"o3d.parallaxGamma"] || [k isEqualToString:@"px.o3d.parallaxGamma"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.3f) f = 1.0f; if (f > 1.6f) f = 1.6f; [ud2 setFloat:f forKey:@"px.o3d.parallaxGamma"];
         } else if ([k isEqualToString:@"o3d.relief"] || [k isEqualToString:@"px.o3d.relief"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.5f; if (f > 1.5f) f = 1.5f; [ud2 setFloat:f forKey:@"px.o3d.relief"];
         } else if ([k isEqualToString:@"o3d.lightK"] || [k isEqualToString:@"px.o3d.lightK"]) {
@@ -13286,6 +13294,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         BOOL o3dComboOn = o3dStaticOn && ([dpUD objectForKey:@"px.o3d.combo"] ? [dpUD boolForKey:@"px.o3d.combo"] : NO);
                         float o3dDepthEma = [dpUD objectForKey:@"px.o3d.depthEma"] ? [dpUD floatForKey:@"px.o3d.depthEma"] : 0.35f;
                         if (!isfinite(o3dDepthEma) || o3dDepthEma < 0.05f) o3dDepthEma = 0.35f; if (o3dDepthEma > 1.0f) o3dDepthEma = 1.0f;
+                        float o3dParaGamma = [dpUD objectForKey:@"px.o3d.parallaxGamma"] ? [dpUD floatForKey:@"px.o3d.parallaxGamma"] : 1.0f;
+                        if (!isfinite(o3dParaGamma) || o3dParaGamma < 0.3f) o3dParaGamma = 1.0f; if (o3dParaGamma > 1.6f) o3dParaGamma = 1.6f;
                         float o3dRelief = [dpUD objectForKey:@"px.o3d.relief"] ? [dpUD floatForKey:@"px.o3d.relief"] : 0.5f;
                         float o3dLightK = [dpUD objectForKey:@"px.o3d.lightK"] ? [dpUD floatForKey:@"px.o3d.lightK"] : 60.0f;
                         float o3dShadowAmt = [dpUD objectForKey:@"px.o3d.shadow"] ? [dpUD floatForKey:@"px.o3d.shadow"] : 0.0f;
@@ -13769,7 +13779,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setTexture:o3dCoarse atIndex:0]; [enc setTexture:_o3dPyr[li] atIndex:1]; [enc setTexture:_o3dUp[li] atIndex:2]; [enc setTexture:_o3dMeanTex atIndex:3]; [enc setBytes:o3dDp length:sizeof(o3dDp) atIndex:0];
                             [self dispatch:enc pipe:_o3dPpUpPipe w:o3dPWs[li] h:o3dPHs[li]]; [enc endEncoding];
                         }
-                        float o3dBg0[4] = { exPx, eyPx, o3dD, 0.0f };
+                        float o3dBg0[4] = { exPx, eyPx, o3dD, o3dParaGamma };
                         float o3dBg1[4] = { o3dNear, o3dFar, o3dBgZoom, o3dFillOn ? 1.0f : 0.0f };
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_o3dDbgTex atIndex:1]; [enc setTexture:_o3dUp[0] atIndex:2]; [enc setTexture:_o3dOutTex atIndex:3];
@@ -13779,7 +13789,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [self dispatch:enc pipe:_o3dBgPipe w:1920 h:1080]; [enc endEncoding];
                         float o3dV0[4] = { exPx, eyPx, o3dD, 0.0f };
                         float o3dV1[4] = { 1920.0f, 1080.0f, 960.0f, 540.0f };
-                        float o3dV2[4] = { o3dNear, o3dFar, 0.0f, 0.0f };
+                        float o3dV2[4] = { o3dNear, o3dFar, o3dParaGamma, 0.0f };
                         enc = [cb computeCommandEncoder];
                         [enc setBuffer:_o3dDnBuf offset:0 atIndex:0]; [enc setBuffer:_o3dVerts offset:0 atIndex:1];
                         [enc setBytes:o3dV0 length:sizeof(o3dV0) atIndex:2]; [enc setBytes:o3dV1 length:sizeof(o3dV1) atIndex:3]; [enc setBytes:o3dV2 length:sizeof(o3dV2) atIndex:4];

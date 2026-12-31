@@ -3387,9 +3387,13 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
     float2 E = p0.xy; float D = max(p0.z, 50.0);
     float zNear = p1.x; float zFar = p1.y; float zoom = max(p1.z, 1.0); float fillOn = p1.w;
     float4 db = dbg.sample(lin, uv);
-    float z0 = mix(zFar, zNear, clamp(db.r, 0.0, 1.0));
+    // IQ-091 6766t (ChatGPT): Parallax-Tiefenkurve d' = d^gamma (p0.w), mehr Staffelung im Mittelgrund ohne mehr Maximalversatz
+    float pg = clamp(p0.w, 0.2, 2.0);
+    float r0 = pow(clamp(db.r, 0.0, 1.0), pg);
+    float z0 = mix(zFar, zNear, r0);
     float2 q = pPx + E * (z0 / max(D - z0, 1.0));
-    float z1 = mix(zFar, zNear, clamp(dbg.sample(lin, clamp(q / W, float2(0.0), float2(1.0))).r, 0.0, 1.0));
+    float r1 = pow(clamp(dbg.sample(lin, clamp(q / W, float2(0.0), float2(1.0))).r, 0.0, 1.0), pg);
+    float z1 = mix(zFar, zNear, r1);
     q = pPx + E * (z1 / max(D - z1, 1.0));
     float2 c = W * 0.5;
     q = c + (q - c) / zoom;
@@ -3417,7 +3421,9 @@ kernel void px_o3d_verts(const device float *dnIn [[buffer(0)]],
     float2 uv = (float2(gid) + 0.5) / float2(float(gw), float(gh));
     float W = p1.x; float H = p1.y;
     float D = max(p0.z, 50.0);
-    float z = mix(p2.y, p2.x, dn);
+    // IQ-091 6766t (ChatGPT): Parallax-Tiefenkurve d' = d^gamma (p2.z)
+    float pg = clamp(p2.z, 0.2, 2.0);
+    float z = mix(p2.y, p2.x, pow(dn, pg));
     float2 S = uv * float2(W, H);
     float k = z / max(D - z, 1.0);
     float2 O = S - p0.xy * k;
