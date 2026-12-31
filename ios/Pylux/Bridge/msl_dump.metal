@@ -3055,6 +3055,24 @@ kernel void px_l3d_part_splat(device float4 *parts [[buffer(0)]],
 // ============================================================================
 struct PXO3DVert { float2 uv; float dn; float z; float4 clip; };
 
+// IQ-091 6766s: Zeitliche Glaettung des Parallax-Tiefenfelds (EMA) gegen Flimmern bei starkem Parallax
+kernel void px_o3d_depth_ema(texture2d<float, access::read> cur [[texture(0)]],
+                             texture2d<float, access::sample> prev [[texture(1)]],
+                             texture2d<float, access::write> outT [[texture(2)]],
+                             constant float4 &p0 [[buffer(0)]],
+                             uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 960u || gid.y >= 540u) return;
+    float c = cur.read(gid).r;
+    if (!isfinite(c)) c = 0.0;
+    float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float p = prev.sample(lin, uv, level(0.0)).r;
+    if (!isfinite(p)) p = c;
+    float a = clamp(p0.x, 0.01, 1.0);
+    float pv = (p0.y > 0.5) ? p : c;
+    outT.write(float4(mix(pv, c, a), 0.0, 0.0, 1.0), gid);
+}
+
 // (1) Lokales Tiefen-Minimum horizontal (960x540), Radius R in Texeln
 kernel void px_o3d_min_h(texture2d<float, access::read> depthIn [[texture(0)]],
                          texture2d<float, access::write> outT [[texture(1)]],

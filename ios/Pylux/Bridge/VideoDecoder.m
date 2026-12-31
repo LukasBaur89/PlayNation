@@ -1273,6 +1273,24 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"// ============================================================================\n"
         @"struct PXO3DVert { float2 uv; float dn; float z; float4 clip; };\n"
         @"\n"
+        @"// IQ-091 6766s: Zeitliche Glaettung des Parallax-Tiefenfelds (EMA) gegen Flimmern bei starkem Parallax\n"
+        @"kernel void px_o3d_depth_ema(texture2d<float, access::read> cur [[texture(0)]],\n"
+        @"                             texture2d<float, access::sample> prev [[texture(1)]],\n"
+        @"                             texture2d<float, access::write> outT [[texture(2)]],\n"
+        @"                             constant float4 &p0 [[buffer(0)]],\n"
+        @"                             uint2 gid [[thread_position_in_grid]]) {\n"
+        @"    if (gid.x >= 960u || gid.y >= 540u) return;\n"
+        @"    float c = cur.read(gid).r;\n"
+        @"    if (!isfinite(c)) c = 0.0;\n"
+        @"    float2 uv = (float2(gid) + 0.5) / float2(960.0, 540.0);\n"
+        @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+        @"    float p = prev.sample(lin, uv, level(0.0)).r;\n"
+        @"    if (!isfinite(p)) p = c;\n"
+        @"    float a = clamp(p0.x, 0.01, 1.0);\n"
+        @"    float pv = (p0.y > 0.5) ? p : c;\n"
+        @"    outT.write(float4(mix(pv, c, a), 0.0, 0.0, 1.0), gid);\n"
+        @"}\n"
+        @"\n"
         @"// (1) Lokales Tiefen-Minimum horizontal (960x540), Radius R in Texeln\n"
         @"kernel void px_o3d_min_h(texture2d<float, access::read> depthIn [[texture(0)]],\n"
         @"                         texture2d<float, access::write> outT [[texture(1)]],\n"
@@ -6544,6 +6562,8 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.static"];
         } else if ([k isEqualToString:@"o3d.combo"] || [k isEqualToString:@"px.o3d.combo"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.combo"];
+        } else if ([k isEqualToString:@"o3d.depthEma"] || [k isEqualToString:@"px.o3d.depthEma"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.05f) f = 0.35f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.depthEma"];
         } else if ([k isEqualToString:@"o3d.relief"] || [k isEqualToString:@"px.o3d.relief"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.5f; if (f > 1.5f) f = 1.5f; [ud2 setFloat:f forKey:@"px.o3d.relief"];
         } else if ([k isEqualToString:@"o3d.lightK"] || [k isEqualToString:@"px.o3d.lightK"]) {
@@ -10323,9 +10343,10 @@ static void pxFsRun(CVPixelBufferRef pb) {
     BOOL _l3dHaveSourceMask; uint64_t _l3dMaskGenApplied; double _l3dLastMaskSubmitT; int _l3dMaskSubmitsLocal;
     BOOL _l3dDnReady;
     // IQ-080 Orbit-3D (O3D)
-    id<MTLComputePipelineState> _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe, _o3dGainPipe, _o3dStaticPipe, _o3dShadowSeedPipe, _o3dBlurHPipe, _o3dBlurVPipe, _o3dEdgePipe, _o3dEdgeShadowPipe, _o3dEshBlurPipe, _o3dAoPipe, _o3dBloomPrePipe, _o3dBloomBlurPipe, _o3dLumBlurPipe, _o3dPopPipe, _o3dStabPipe;
+    id<MTLComputePipelineState> _o3dDepthEmaPipe, _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe, _o3dGainPipe, _o3dStaticPipe, _o3dShadowSeedPipe, _o3dBlurHPipe, _o3dBlurVPipe, _o3dEdgePipe, _o3dEdgeShadowPipe, _o3dEshBlurPipe, _o3dAoPipe, _o3dBloomPrePipe, _o3dBloomBlurPipe, _o3dLumBlurPipe, _o3dPopPipe, _o3dStabPipe;
     id<MTLRenderPipelineState> _o3dMeshPSO;
-    id<MTLTexture> _o3dOutTex, _o3dOutTexB, _o3dDepthTex, _o3dMinA, _o3dMinB, _o3dDbgTex, _o3dPyr[5], _o3dUp[4];
+    id<MTLTexture> _o3dOutTex, _o3dOutTexB, _o3dDepthTex, _o3dDepthEmaA, _o3dDepthEmaB, _o3dDepthEmaCur, _o3dMinA, _o3dMinB, _o3dDbgTex, _o3dPyr[5], _o3dUp[4];
+    BOOL _o3dDepthEmaPrimed;
     id<MTLTexture> _o3dPopA, _o3dPopB, _o3dPopCur;
     BOOL _o3dPopFlip, _o3dPopPrimed;
     id<MTLTexture> _o3dShEA, _o3dShEB;
@@ -10783,6 +10804,7 @@ static void pxFsRun(CVPixelBufferRef pb) {
             _ff3dStatsPipe = [self pipeline:dpLib name:@"px_ff3d_stats"];
             _ff3dCompPipe = [self pipeline:dpLib name:@"px_ff3d_comp"];
             _flickerPipe = [self pipeline:dpLib name:@"px_flicker_acc"];
+            _o3dDepthEmaPipe = [self pipeline:dpLib name:@"px_o3d_depth_ema"];
             _o3dMinHPipe = [self pipeline:dpLib name:@"px_o3d_min_h"];
             _o3dMinVPipe = [self pipeline:dpLib name:@"px_o3d_min_v"];
             _o3dPrepPipe = [self pipeline:dpLib name:@"px_o3d_prep"];
@@ -13242,7 +13264,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     }
                     BOOL o3dWanted = ([dpUD objectForKey:@"px.orbit3d"] ? [dpUD boolForKey:@"px.orbit3d"] : NO) && sw == 1920 && sh == 1080 && _depthRefinedTex && _o3dMeshPSO && _o3dMinHPipe && _o3dMinVPipe && _o3dPrepPipe && _o3dDownPipe && _o3dPpDownPipe && _o3dPpUpPipe && _o3dBgPipe && _o3dVertPipe && _o3dIdxPipe && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _layerHistBuf && _layerStatsBuf && _o3dGainPipe && _o3dStaticPipe && _o3dShadowSeedPipe && _o3dBlurHPipe && _o3dBlurVPipe && _o3dEdgePipe && _o3dEdgeShadowPipe && _o3dEshBlurPipe && _o3dAoPipe && _o3dBloomPrePipe && _o3dBloomBlurPipe && _o3dLumBlurPipe && _o3dPopPipe && _o3dStabPipe && _o3dBgDownPipe && _o3dMeanPipe && _o3dJfInitPipe && _o3dJfStepPipe && _o3dJfFillPipe && !_lastCutFlag;
                     static BOOL sO3dWasOn = NO; static double sO3dPhase = 0.0, sO3dLastT = 0.0;
-                    if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; _o3dGainPrimed = NO; _o3dShPrimed = NO; _o3dPopPrimed = NO; _o3dShEPrimed = NO; atomic_store(&g_o3dOn, 0); }
+                    if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; _o3dGainPrimed = NO; _o3dShPrimed = NO; _o3dPopPrimed = NO; _o3dShEPrimed = NO; _o3dDepthEmaPrimed = NO; atomic_store(&g_o3dOn, 0); }
                     if (o3dWanted) {
                         float o3dAx = [dpUD objectForKey:@"px.o3d.orbitX"] ? [dpUD floatForKey:@"px.o3d.orbitX"] : 14.0f;
                         float o3dAy = [dpUD objectForKey:@"px.o3d.orbitY"] ? [dpUD floatForKey:@"px.o3d.orbitY"] : 5.0f;
@@ -13262,6 +13284,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         BOOL o3dStaticOn = [dpUD objectForKey:@"px.o3d.static"] ? [dpUD boolForKey:@"px.o3d.static"] : NO;
                         // IQ-091 6766q: Combo = statischer Tiefen-Parallax (fester virtueller Offset) + statischer O3D-Look obendrauf
                         BOOL o3dComboOn = o3dStaticOn && ([dpUD objectForKey:@"px.o3d.combo"] ? [dpUD boolForKey:@"px.o3d.combo"] : NO);
+                        float o3dDepthEma = [dpUD objectForKey:@"px.o3d.depthEma"] ? [dpUD floatForKey:@"px.o3d.depthEma"] : 0.35f;
+                        if (!isfinite(o3dDepthEma) || o3dDepthEma < 0.05f) o3dDepthEma = 0.35f; if (o3dDepthEma > 1.0f) o3dDepthEma = 1.0f;
                         float o3dRelief = [dpUD objectForKey:@"px.o3d.relief"] ? [dpUD floatForKey:@"px.o3d.relief"] : 0.5f;
                         float o3dLightK = [dpUD objectForKey:@"px.o3d.lightK"] ? [dpUD floatForKey:@"px.o3d.lightK"] : 60.0f;
                         float o3dShadowAmt = [dpUD objectForKey:@"px.o3d.shadow"] ? [dpUD floatForKey:@"px.o3d.shadow"] : 0.0f;
@@ -13444,14 +13468,32 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             MTLTextureDescriptor *o3nvd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:960 height:540 mipmapped:NO];
                             o3nvd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; o3nvd.storageMode = MTLStorageModePrivate;
                             _o3dNvTex = [_device newTextureWithDescriptor:o3nvd];
+                            MTLTextureDescriptor *o3ded = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:960 height:540 mipmapped:NO];
+                            o3ded.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; o3ded.storageMode = MTLStorageModePrivate;
+                            _o3dDepthEmaA = [_device newTextureWithDescriptor:o3ded];
+                            _o3dDepthEmaB = [_device newTextureWithDescriptor:o3ded];
+                            _o3dDepthEmaCur = _o3dDepthEmaA; _o3dDepthEmaPrimed = NO;
                         }
                         BOOL o3dNewDepth = (dpCopied != 0) || tdpRan;
                         if (o3dNewDepth) {
+                            // IQ-091 6766s: Tiefenfeld zeitlich glaetten (EMA) -> stabiler Parallax, kein Flimmern
+                            id<MTLTexture> o3dDepthSrc = _depthRefinedTex;
+                            if (_o3dDepthEmaPipe && _o3dDepthEmaA && _o3dDepthEmaB) {
+                                id<MTLTexture> o3dePrev = _o3dDepthEmaPrimed ? _o3dDepthEmaCur : _o3dDepthEmaA;
+                                id<MTLTexture> o3deDst = (_o3dDepthEmaCur == _o3dDepthEmaA) ? _o3dDepthEmaB : _o3dDepthEmaA;
+                                float o3de[4] = { o3dDepthEma, _o3dDepthEmaPrimed ? 1.0f : 0.0f, 0.0f, 0.0f };
+                                enc = [cb computeCommandEncoder];
+                                [enc setTexture:_depthRefinedTex atIndex:0]; [enc setTexture:o3dePrev atIndex:1]; [enc setTexture:o3deDst atIndex:2];
+                                [enc setBytes:o3de length:sizeof(o3de) atIndex:0];
+                                [self dispatch:enc pipe:_o3dDepthEmaPipe w:960 h:540]; [enc endEncoding];
+                                _o3dDepthEmaCur = o3deDst; _o3dDepthEmaPrimed = YES;
+                                o3dDepthSrc = o3deDst;
+                            }
                             enc = [cb computeCommandEncoder];
                             [enc setBuffer:_layerHistBuf offset:0 atIndex:0];
                             [self dispatch:enc pipe:_layerHistClearPipe w:64 h:1]; [enc endEncoding];
                             enc = [cb computeCommandEncoder];
-                            [enc setTexture:_depthRefinedTex atIndex:0]; [enc setBuffer:_layerHistBuf offset:0 atIndex:0];
+                            [enc setTexture:o3dDepthSrc atIndex:0]; [enc setBuffer:_layerHistBuf offset:0 atIndex:0];
                             [enc setComputePipelineState:_layerHistPipe];
                             [enc dispatchThreadgroups:MTLSizeMake(60, 34, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)]; [enc endEncoding];
                             enc = [cb computeCommandEncoder];
@@ -13464,14 +13506,14 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                               [enc setComputePipelineState:_o3dStabPipe]; [enc dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [enc endEncoding]; }
                             float o3mh[4] = { (float)o3dFillR, 0.0f, 0.0f, 0.0f };
                             enc = [cb computeCommandEncoder];
-                            [enc setTexture:_depthRefinedTex atIndex:0]; [enc setTexture:_o3dMinA atIndex:1]; [enc setBytes:o3mh length:sizeof(o3mh) atIndex:0];
+                            [enc setTexture:o3dDepthSrc atIndex:0]; [enc setTexture:_o3dMinA atIndex:1]; [enc setBytes:o3mh length:sizeof(o3mh) atIndex:0];
                             [self dispatch:enc pipe:_o3dMinHPipe w:960 h:540]; [enc endEncoding];
                             enc = [cb computeCommandEncoder];
                             [enc setTexture:_o3dMinA atIndex:0]; [enc setTexture:_o3dMinB atIndex:1]; [enc setBytes:o3mh length:sizeof(o3mh) atIndex:0];
                             [self dispatch:enc pipe:_o3dMinVPipe w:960 h:540]; [enc endEncoding];
                             float o3pp[4] = { o3dFillT, 0.0f, 0.0f, 0.0f };
                             enc = [cb computeCommandEncoder];
-                            [enc setTexture:_depthRefinedTex atIndex:0]; [enc setTexture:_o3dMinB atIndex:1];
+                            [enc setTexture:o3dDepthSrc atIndex:0]; [enc setTexture:_o3dMinB atIndex:1];
                             [enc setBuffer:_layerStatsBuf offset:0 atIndex:0]; [enc setBuffer:_o3dDnBuf offset:0 atIndex:1];
                             [enc setTexture:_o3dDbgTex atIndex:2]; [enc setBytes:o3pp length:sizeof(o3pp) atIndex:2];
                             [self dispatch:enc pipe:_o3dPrepPipe w:960 h:540]; [enc endEncoding];
