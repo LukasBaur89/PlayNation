@@ -13134,6 +13134,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 { static double sDpDiagT = 0.0; double ntDp = CACurrentMediaTime();
                   if (ntDp - sDpDiagT > 2.0) {
                       sDpDiagT = ntDp;
+                      if (engOn) PXDepthParallaxSetActive(1); // IQ-091 6768g: Aktivierung erzwingen (Diagnose)
                       int32_t stInN = 0, stEN = 0, stMS = -1, stFaces = 0; float stEma = 0.0f, stLast = 0.0f, stLoad = 0.0f; uint32_t stFmt = 0;
                       PXDepthParallaxStats(&stEma, &stLast, &stInN, &stEN, &stMS, &stLoad, &stFmt, &stFaces);
                       NSString *dl = [NSString stringWithFormat:@"depthReady=%d dpHave=%d dpTex=%d dpW=%d dpH=%d dpCopied=%d sw=%d sh=%d cut=%d | dpStats inN=%d eN=%d mState=%d lMs=%.0f inMs=%.0f fmt=%u | submitN=%d",
