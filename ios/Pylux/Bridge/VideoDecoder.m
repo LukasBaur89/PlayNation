@@ -34,6 +34,7 @@ extern void px_nis_destroy(void *handle);
 #include <stdatomic.h>
 #include <mach/mach.h>
 #include <stdio.h>
+static void pxFsLog(NSString *line); // IQ-091 6769d: Forward-Deklaration fuer Parser-Log
 #include <string.h>
 #if __has_include("mc_interface.h")
 #import "mc_interface.h"
@@ -6773,6 +6774,7 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.03f; if (f > 0.15f) f = 0.15f; [ud2 setFloat:f forKey:@"px.o3d.temp"];
         } else if ([k isEqualToString:@"o3d.fastsam"] || [k isEqualToString:@"px.o3d.fastsam"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.fastsam"];
+            { pxFsLog([NSString stringWithFormat:@"PARSE fastsam=%d overlay=%@", [v intValue], [ud2 objectForKey:@"px.o3d.fsOverlay"] ?: @"?"]); }
         } else if ([k isEqualToString:@"o3d.layerShiftX"] || [k isEqualToString:@"px.o3d.layerShiftX"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 1.5f; if (f < -16.0f) f = -16.0f; if (f > 16.0f) f = 16.0f; [ud2 setFloat:f forKey:@"px.o3d.layerShiftX"];
         } else if ([k isEqualToString:@"o3d.layerShiftY"] || [k isEqualToString:@"px.o3d.layerShiftY"]) {
@@ -10737,6 +10739,9 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
     @autoreleasepool {
         @try {
             CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+            { static _Atomic int sEnter = 0; if (atomic_exchange(&sEnter, 1) == 0) pxFsLog(@"VIS enter"); }
+            static int sSubN = 0;
+            static double sStT = 0.0;
             CIImage *ci = [CIImage imageWithCVPixelBuffer:pb];
             CGFloat sw = ci.extent.size.width, sh = ci.extent.size.height;
             if (sw < 8.0 || sh < 8.0) return;
@@ -10756,6 +10761,7 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
                     [gFsCI render:ct toCVPixelBuffer:gVisPB bounds:CGRectMake(0, 0, 960, 540) colorSpace:gFsCS];
                     pxVisMakeLuma(pb, fid);
                     PXFG3DMaskSubmit(gVisPB, fid, 4);
+                    sSubN++;
                 }
             }
             // --- 2) Snapshot: Ergebnis frueherer Submits ---
@@ -10771,6 +10777,9 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
             if (snap != 1 || snapValid != 1) {
                 if (maskIdPB) CVPixelBufferRelease(maskIdPB);
                 if (maskAlphaPB) CVPixelBufferRelease(maskAlphaPB);
+                if (t0 - sStT > 0.5) { sStT = t0;
+                    pxFsLog([NSString stringWithFormat:@"VIS st fid=%d busy=%d snap=%d valid=%d cnt=%d sub=%d n=%d e=%d em=%d", fid, (int)PXFG3DMaskBusy(), snap, snapValid, snapCount, sSubN, atomic_load(&gVisN), atomic_load(&gVisErr), atomic_load(&gVisEmpty)]);
+                }
                 return;
             }
             if ((uint64_t)snapGen == atomic_load(&gVisGenApplied)) {
@@ -14172,6 +14181,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             _o3dDepthEmaB = [_device newTextureWithDescriptor:o3ded];
                             _o3dDepthEmaCur = _o3dDepthEmaA; _o3dDepthEmaPrimed = NO;
                         }
+                        { static int sVisDbgFast = -1; if ((int)o3dFast != sVisDbgFast) { sVisDbgFast = (int)o3dFast; pxFsLog([NSString stringWithFormat:@"O3DBLK fast=%d src=%d busy=%d eng=%d", (int)o3dFast, src ? 1 : 0, (int)atomic_load(&gFsBusy), (int)engOn]); } }
                         if (o3dFast && src && !atomic_load(&gFsBusy)) {
                             // IQ-091 6769b: Vision-Masken-Worker unabhaengig von neuer Tiefe (laeuft auch, wenn die Tiefen-Engine noch nicht liefert)
                             double nowFs = CACurrentMediaTime();
@@ -14421,6 +14431,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 }
                             } else { gFsAlignConf = 0.0f; }
                         } else { gFsAlignConf = 0.0f; }
+                        { static double sAlT = 0.0; double alNow = CACurrentMediaTime(); if (alNow - sAlT > 0.2) { sAlT = alNow;
+                            [[NSString stringWithFormat:@"al=(%.4f,%.4f)px=(%.1f,%.1f) conf=%.3f area=%.3f prevValid=%d\n", gFsAlignX, gFsAlignY, gFsAlignX * 1920.0f, gFsAlignY * 1080.0f, gFsAlignConf, gFsPrevArea, (int)atomic_load(&gFsPrevValid)] writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/o3dal.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                        } }
                         if (o3dStaticOn && !o3dComboOn) {
                             float o3s0[4] = { o3dHaze, o3dFgBoost, o3dShadowMul, o3dRim };
                             enc = [cb computeCommandEncoder];
