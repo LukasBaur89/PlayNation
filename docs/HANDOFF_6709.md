@@ -127,6 +127,24 @@ Screenshots 6709/6710: `shot_6709.png` (Strasse), `shot_6710.png` (Graffiti-Wand
 - Offen: Rueckmeldung zum Flimmern (im Standbild nicht messbar; Maske sollte es stark reduzieren, falls
   noch: `o3d.radial` runter auf 0.012–0.015, `o3d.depthEma` 0.5→0.65, `o3d.popLo/Hi` anpassen).
 
+### 6714 (01.01.): Menue-Bewegung + Controller-Aussetzer-Untersuchung
+- **Menue bewegt sich staendig** (Nutzer): Diff zweier Menue-Shots (statisches Pause-Bild) zeigt breite Aenderungen
+  im unscharfen Hintergrund + an Textkanten (mean 3.5–9, 19–44 % > 6/255). Verdacht: TDP-Tiefe + Perzentil-
+  Normalisierung (`stats_stab`) pumpen auf eingefrorenem/unscharfem Material → dn driftet → Pop-Maske/Haze/BG-Tonung/
+  Warp wandern. Fix: **Standbild-Erkennung** im Render: 48×27-Y-Raster, mittlere |ΔY| zwischen Folge-Frames
+  (10-bit auf 0..1 normiert), `frameStatic = md < 0.0012`; nach ≥ 8 identischen Frames (~0.27 s) `o3dHoldDepth6714 = YES`
+  → `o3dNewDepth = ((dpCopied||tdpRan) && !hold)` → keine Tiefen-Updates mehr (EMA/prep/pop/idx/gain/gtao/lumblur
+  uebersprungen), O3D-Texturen bleiben stehen → Menue steht still. `pxtime` hat jetzt `hold=N` (Standbild-Zaehler).
+  Bewegung → hold 0 → alles laeuft sofort weiter.
+- **Controller hat „nicht reagiert"** (Nutzer, ~01:01): Ring 01:01:04/01:01:11 zeigt: raw folgt sauber,
+  `sent` = Deadzone(raw) die ganze Zeit (Laufen mit Y=+1.00, Kamera mit rechtem Stick; Release bei 01:01:12.5,
+  danach 0). `ctrl=1` durchgehend. Scan aller Event-Ringe (`scan_frozen_nz.py`): keine langen eingefrorenen
+  Rohwerte mitten in Bewegung (nur Limit-Werte ±1.0 und Ruhe), kein `raw>0.25 & sent≈0`. Rings sind 4-s-Fenster
+  mit ~2-s-Luecken → ein Aussetzer im Luecken-Intervall waere unsichtbar. Zusaetzlich laeuft jetzt `ptime_loop.py`
+  (pxtime alle ~5 s → `ptime_log.txt`, Alarme bei gapMax>55 / fps<24 / >33ms>5). Erste Werte 01:09: gapMax 69/78 ms
+  bei fps 30 (sporadische Frame-Hitches im Stream, evtl. Ursache des „haengt kurz"-Gefuehls).
+- Offen: nach 6714 pruefen (Menue still? Screenshots gingen 01:04–01:07 nicht: rc=1, 0 Bytes — Tablet evtl. gesperrt).
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
