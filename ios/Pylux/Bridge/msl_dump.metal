@@ -4554,7 +4554,7 @@ kernel void px_o3d_tdet(texture2d<float, access::sample> src [[texture(0)]],
     float rngK = (p1.z > 0.001) ? p1.z : 0.55;
     float minL = (p1.w > 0.0001) ? p1.w : 0.0045;
     float edgeKd = (p2.w > 0.0001) ? p2.w : 0.40;
-    lim = min(p0.y * (1.0 - edgeKd * edgeAmt), max(minL, rngK * rng));
+    float lim = min(p0.y * (1.0 - edgeKd * edgeAmt), max(minL, rngK * rng));
     float aD = fabs(Dacc);
     float gLo = p2.x; float gHi = p2.y;
     if (!(gHi > gLo + 0.0002)) { gLo = 0.0015; gHi = 0.018; }
@@ -4644,4 +4644,61 @@ kernel void px_o3d_ssrt(texture2d<float, access::sample> src [[texture(0)]],
     }
     if (p0.w > 0.5) { dst.write(float4(hitDbg, fres, 1.0 - hitDbg, 1.0), gid); return; }
     dst.write(float4(col, 1.0), gid);
+}
+
+
+// 6721: Struktur-/Mikrodetail-Pass (DLSS-5-artiger Detail-Look, Single-Frame):
+// 3 Baender (1px Mikro, 2.5px Struktur, 6px lokaler Ton) bilateral, mit Halo-Deckel je Band + Aktivierungs-Gate.
+inline float2 pxO3dBilatStat(texture2d<float, access::sample> tex, sampler lin, float2 uv, float2 tx, float radiusPx, float sigma, float Yc) {
+    float inv2s2 = 1.0 / (2.0 * sigma * sigma);
+    float sum = 0.0; float ws = 0.0; float mn = Yc; float mx = Yc;
+    for (int jj = -1; jj <= 1; jj++) {
+        for (int ii = -1; ii <= 1; ii++) {
+            if (ii == 0 && jj == 0) continue;
+            float2 q = uv + float2(float(ii), float(jj)) * (radiusPx * tx);
+            float yn = dot(tex.sample(lin, clamp(q, float2(0.0), float2(1.0)), level(0.0)).rgb, float3(0.2126, 0.7152, 0.0722));
+            float dn = yn - Yc;
+            float w = exp(-(dn * dn) * inv2s2);
+            sum += yn * w; ws += w;
+            mn = min(mn, yn); mx = max(mx, yn);
+        }
+    }
+    return float2(sum / max(ws, 1e-6), mx - mn);
+}
+
+kernel void px_o3d_struct(texture2d<float, access::sample> src [[texture(0)]],
+                          texture2d<float, access::write> dst [[texture(1)]],
+                          constant float4 &p0 [[buffer(0)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    uint W = dst.get_width(); uint H = dst.get_height();
+    if (gid.x >= W || gid.y >= H) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 Wf = float2(float(W), float(H));
+    float2 uv = (float2(gid) + 0.5) / Wf;
+    float2 tx = 1.0 / Wf;
+    float3 W3 = float3(0.2126, 0.7152, 0.0722);
+    float3 c = src.sample(lin, uv, level(0.0)).rgb;
+    float Y = dot(c, W3);
+    float gain = p0.x;
+    if (gain <= 0.001) { dst.write(float4(c, 1.0), gid); return; }
+    float2 m1 = pxO3dBilatStat(src, lin, uv, tx, 1.0, 0.040, Y);
+    float2 m2 = pxO3dBilatStat(src, lin, uv, tx, 2.5, 0.060, Y);
+    float2 m3 = pxO3dBilatStat(src, lin, uv, tx, 6.0, 0.080, Y);
+    float D1 = Y - m1.x;
+    float D2 = m1.x - m2.x;
+    float D3 = m2.x - m3.x;
+    float act = fabs(D1) + 0.8 * fabs(D2) + 0.5 * fabs(D3);
+    float gate = smoothstep(0.0012, 0.0060, act);
+    float lim1 = max(0.010, 0.55 * m1.y);
+    float lim2 = max(0.012, 0.55 * m2.y);
+    float lim3 = max(0.012, 0.45 * m3.y);
+    float d1 = clamp(p0.y * D1, -lim1, lim1);
+    float d2 = clamp(p0.z * D2, -lim2, lim2);
+    float d3 = clamp(p0.w * D3, -lim3, lim3);
+    float delta = gain * gate * (d1 + d2 + d3);
+    delta = clamp(delta, -0.16, 0.16);
+    float Yn = max(Y, 1e-4);
+    float3 outC = c * ((Yn + delta) / Yn);
+    outC = max(outC, float3(0.0));
+    dst.write(float4(outC, 1.0), gid);
 }

@@ -410,6 +410,32 @@ unveraendert: contrast .04 clarity .06 grade .03 vignette .05 temp .04; detailAm
 - Naechster Ansatz falls weiterverfolgt: halbe Aufloesung (960x540) + 12-16 Schritte + Upsample, oder nur auf
   Boden-/Flaechenmaske; sonst als negativen Prototyp ablegen. Auf dem Geraet ist SSRT aus.
 
+### 6721 (01.01. ~19:xx): WICHTIGE KORREKTUR + Struktur-/Mikrodetail-Pass (DLSS-5-Detail-Look) LÄUFT
+- **Diagnose-Fehler aufgeklaert:** Seit dem Edit `detEdgeK` (6719f) fehlte in `px_o3d_tdet` die Deklaration `float lim = ...`
+  → Metal-Lib kompilierte nicht mehr (`Documents/o3d_lib_error.txt`: "use of undeclared identifier 'lim'") → ALLE O3D-Pipes
+  (inkl. tdet Detail, O3D-Warp, spaeter ssrt) waren nil! Deshalb: HF fiel von 0.05 auf 0.025, GPU 8 statt 12 ms, alle
+  ssrt/struct-Tests bit-identisch. Die „SSRT zu teuer / 0-Byte-Screenshots"-Diagnose war FALSCH: 0-Byte kam von **E: voll**
+  (7 MB frei, dvt screenshot schreibt lokal!), nicht von der GPU. Fix: `float lim = ...`; Lib meldet jetzt "OK" nach
+  `Documents/o3d_lib_error.txt` (Code schreibt OK bei Erfolg). E:\pxplay\o3d\live\*.png geloescht (~1.1 GB frei).
+- **Korrektur SSRT:** mit intakter Lib getestet: ssrt=0.3 live → GPU 14.9 ms (+2.8 ms), fps 30, kein Blockieren.
+  Visuell noch nicht bewertet; auf dem Geraet aus (`ssrt=0`).
+- **Neu 6721 `px_o3d_struct` (Struktur-/Mikrodetail-Pass nach dem TDet-Detail, vor Post):** 3 bilaterale Baender
+  (1 px Mikro/Haut/Haare, 2.5 px Struktur/Stoff/Fasern, 6 px lokaler Ton), Halo-Deckel je Band ueber lokale Spanne,
+  Aktivierungs-Gate gegen Rauschen in Flaechen, Luma-Ratio-Anwendung (kein Farbshift). Params `px.o3d.struct` (0..1),
+  `structG1/G2/G3` (Default 1.0/0.8/0.35). Kein History/Ghosting (Single-Frame, deterministisch).
+- **Messung (freeze, Stadt+Charaktere, 2732x1537):**
+  - off: HF alle 0.0360 (Bauten 0.0615, Palmen 0.0482, Auto 0.0235, Strasse 0.0278, Himmel 0.0413)
+  - struct=0.5: HF 0.0595 (**+65 %**), Diff mean 2.0, 7.7 % >6, 3.1 % >16, Halo-Proxy 3.9 %
+  - struct=1.0: HF 0.0766 (**+113 %**), Diff mean 3.7, 13.8 % >6, 6.2 % >16, Halo 8.1 %
+  - struct=1.0 G1=1.5/G2=1.1: HF 0.0877 (+143 %), Halo 10.7 % (zu viel)
+  - 1:1-Crop Fassade (SALON/PIZZA): Schrift/Fenster/Flaechen deutlich knackiger, keine sichtbaren Halos; Vollbild
+    (2 Charaktere + Strasse): Gesichter/Haare/Stoff/Strasse klar praesenter = DLSS-5-Detail-Look, kein Weichzeichnen.
+- **GPU live struct=0.7:** 12.1 ms avg / 13.5 max, fps 30, gapMax 37–38 ms → ~+1 ms. Auf dem Geraet aktiv:
+  `struct=0.7, structG1=1.0, structG2=0.8, structG3=0.35, detBand=1, detailAmt=1.5, detMax=0.04, detRngK=0.35,
+  detMin=0.006, tempScaler=0, scalerMode=1, ssrt=0, twoLayer=0, mesh=0`, Rest sauber aus.
+- Lehre: Bei „alle Varianten identisch" immer zuerst `o3d_lib_error.txt` + Plattenplatz pruefen; nicht als „GPU zu
+  langsam" oder „Hit-Logik" fehldeuten.
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)

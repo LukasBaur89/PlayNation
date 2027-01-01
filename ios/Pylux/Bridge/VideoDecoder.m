@@ -2749,7 +2749,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float rngK = (p1.z > 0.001) ? p1.z : 0.55;\n"
         @"    float minL = (p1.w > 0.0001) ? p1.w : 0.0045;\n"
         @"    float edgeKd = (p2.w > 0.0001) ? p2.w : 0.40;\n"
-        @"    lim = min(p0.y * (1.0 - edgeKd * edgeAmt), max(minL, rngK * rng));\n"
+        @"    float lim = min(p0.y * (1.0 - edgeKd * edgeAmt), max(minL, rngK * rng));\n"
         @"    float aD = fabs(Dacc);\n"
         @"    float gLo = p2.x; float gHi = p2.y;\n"
         @"    if (!(gHi > gLo + 0.0002)) { gLo = 0.0015; gHi = 0.018; }\n"
@@ -2839,6 +2839,63 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    }\n"
         @"    if (p0.w > 0.5) { dst.write(float4(hitDbg, fres, 1.0 - hitDbg, 1.0), gid); return; }\n"
         @"    dst.write(float4(col, 1.0), gid);\n"
+        @"}\n"
+        @"\n"
+        @"\n"
+        @"// 6721: Struktur-/Mikrodetail-Pass (DLSS-5-artiger Detail-Look, Single-Frame):\n"
+        @"// 3 Baender (1px Mikro, 2.5px Struktur, 6px lokaler Ton) bilateral, mit Halo-Deckel je Band + Aktivierungs-Gate.\n"
+        @"inline float2 pxO3dBilatStat(texture2d<float, access::sample> tex, sampler lin, float2 uv, float2 tx, float radiusPx, float sigma, float Yc) {\n"
+        @"    float inv2s2 = 1.0 / (2.0 * sigma * sigma);\n"
+        @"    float sum = 0.0; float ws = 0.0; float mn = Yc; float mx = Yc;\n"
+        @"    for (int jj = -1; jj <= 1; jj++) {\n"
+        @"        for (int ii = -1; ii <= 1; ii++) {\n"
+        @"            if (ii == 0 && jj == 0) continue;\n"
+        @"            float2 q = uv + float2(float(ii), float(jj)) * (radiusPx * tx);\n"
+        @"            float yn = dot(tex.sample(lin, clamp(q, float2(0.0), float2(1.0)), level(0.0)).rgb, float3(0.2126, 0.7152, 0.0722));\n"
+        @"            float dn = yn - Yc;\n"
+        @"            float w = exp(-(dn * dn) * inv2s2);\n"
+        @"            sum += yn * w; ws += w;\n"
+        @"            mn = min(mn, yn); mx = max(mx, yn);\n"
+        @"        }\n"
+        @"    }\n"
+        @"    return float2(sum / max(ws, 1e-6), mx - mn);\n"
+        @"}\n"
+        @"\n"
+        @"kernel void px_o3d_struct(texture2d<float, access::sample> src [[texture(0)]],\n"
+        @"                          texture2d<float, access::write> dst [[texture(1)]],\n"
+        @"                          constant float4 &p0 [[buffer(0)]],\n"
+        @"                          uint2 gid [[thread_position_in_grid]]) {\n"
+        @"    uint W = dst.get_width(); uint H = dst.get_height();\n"
+        @"    if (gid.x >= W || gid.y >= H) return;\n"
+        @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+        @"    float2 Wf = float2(float(W), float(H));\n"
+        @"    float2 uv = (float2(gid) + 0.5) / Wf;\n"
+        @"    float2 tx = 1.0 / Wf;\n"
+        @"    float3 W3 = float3(0.2126, 0.7152, 0.0722);\n"
+        @"    float3 c = src.sample(lin, uv, level(0.0)).rgb;\n"
+        @"    float Y = dot(c, W3);\n"
+        @"    float gain = p0.x;\n"
+        @"    if (gain <= 0.001) { dst.write(float4(c, 1.0), gid); return; }\n"
+        @"    float2 m1 = pxO3dBilatStat(src, lin, uv, tx, 1.0, 0.040, Y);\n"
+        @"    float2 m2 = pxO3dBilatStat(src, lin, uv, tx, 2.5, 0.060, Y);\n"
+        @"    float2 m3 = pxO3dBilatStat(src, lin, uv, tx, 6.0, 0.080, Y);\n"
+        @"    float D1 = Y - m1.x;\n"
+        @"    float D2 = m1.x - m2.x;\n"
+        @"    float D3 = m2.x - m3.x;\n"
+        @"    float act = fabs(D1) + 0.8 * fabs(D2) + 0.5 * fabs(D3);\n"
+        @"    float gate = smoothstep(0.0012, 0.0060, act);\n"
+        @"    float lim1 = max(0.010, 0.55 * m1.y);\n"
+        @"    float lim2 = max(0.012, 0.55 * m2.y);\n"
+        @"    float lim3 = max(0.012, 0.45 * m3.y);\n"
+        @"    float d1 = clamp(p0.y * D1, -lim1, lim1);\n"
+        @"    float d2 = clamp(p0.z * D2, -lim2, lim2);\n"
+        @"    float d3 = clamp(p0.w * D3, -lim3, lim3);\n"
+        @"    float delta = gain * gate * (d1 + d2 + d3);\n"
+        @"    delta = clamp(delta, -0.16, 0.16);\n"
+        @"    float Yn = max(Y, 1e-4);\n"
+        @"    float3 outC = c * ((Yn + delta) / Yn);\n"
+        @"    outC = max(outC, float3(0.0));\n"
+        @"    dst.write(float4(outC, 1.0), gid);\n"
         @"}\n"
         @"";
 }
@@ -7326,6 +7383,14 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.005f) f = 0.08f; if (f > 0.3f) f = 0.3f; [ud2 setFloat:f forKey:@"px.o3d.ssrtThick"];
         } else if ([k isEqualToString:@"o3d.ssrtDbg"] || [k isEqualToString:@"px.o3d.ssrtDbg"]) {
             [ud2 setInteger:((int)[v integerValue] != 0 ? 1 : 0) forKey:@"px.o3d.ssrtDbg"]; // 6720: Diagnose (R=hit, G=fres, B=kein hit)
+        } else if ([k isEqualToString:@"o3d.struct"] || [k isEqualToString:@"px.o3d.struct"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.struct"]; // 6721: Struktur-/Mikrodetail-Pass Staerke
+        } else if ([k isEqualToString:@"o3d.structG1"] || [k isEqualToString:@"px.o3d.structG1"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 1.0f; if (f < 0.0f) f = 0.0f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.o3d.structG1"];
+        } else if ([k isEqualToString:@"o3d.structG2"] || [k isEqualToString:@"px.o3d.structG2"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.8f; if (f < 0.0f) f = 0.0f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.o3d.structG2"];
+        } else if ([k isEqualToString:@"o3d.structG3"] || [k isEqualToString:@"px.o3d.structG3"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.35f; if (f < 0.0f) f = 0.0f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.o3d.structG3"];
         } else if ([k isEqualToString:@"o3d.aoNew"] || [k isEqualToString:@"px.o3d.aoNew"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.aoNew"]; pxFsLog([NSString stringWithFormat:@"PARSE aoNew=%d", [v intValue] != 0 ? 1 : 0]);
         } else if ([k isEqualToString:@"o3d.aoGain"] || [k isEqualToString:@"px.o3d.aoGain"]) {
@@ -11625,8 +11690,8 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
     BOOL _l3dHaveSourceMask; uint64_t _l3dMaskGenApplied; double _l3dLastMaskSubmitT; int _l3dMaskSubmitsLocal;
     BOOL _l3dDnReady;
     // IQ-080 Orbit-3D (O3D)
-    id<MTLComputePipelineState> _o3dTDetPipe, _o3dDetailPipe, _o3dGtaoPipe, _o3dFgCompPipe, _o3dDepthEmaPipe, _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe, _o3dGainPipe, _o3dStaticPipe, _o3dShadowSeedPipe, _o3dBlurHPipe, _o3dBlurVPipe, _o3dEdgePipe, _o3dEdgeShadowPipe, _o3dEshBlurPipe, _o3dAoPipe, _o3dBloomPrePipe, _o3dBloomBlurPipe, _o3dLumBlurPipe, _o3dPopPipe, _o3dStabPipe, _o3dSsrtPipe;
-    id<MTLTexture> _o3dSsrtTex;
+    id<MTLComputePipelineState> _o3dTDetPipe, _o3dDetailPipe, _o3dGtaoPipe, _o3dFgCompPipe, _o3dDepthEmaPipe, _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe, _o3dGainPipe, _o3dStaticPipe, _o3dShadowSeedPipe, _o3dBlurHPipe, _o3dBlurVPipe, _o3dEdgePipe, _o3dEdgeShadowPipe, _o3dEshBlurPipe, _o3dAoPipe, _o3dBloomPrePipe, _o3dBloomBlurPipe, _o3dLumBlurPipe, _o3dPopPipe, _o3dStabPipe, _o3dSsrtPipe, _o3dStructPipe;
+    id<MTLTexture> _o3dSsrtTex, _o3dStructScratch;
     id<MTLRenderPipelineState> _o3dMeshPSO;
     id<MTLTexture> _o3dOutTex, _o3dOutTexB, _o3dOutTexC, _o3dDetScratch, _o3dTDetHistA, _o3dTDetHistB, _o3dDepthTex, _o3dDepthEmaA, _o3dDepthEmaB, _o3dDepthEmaCur, _o3dMinA, _o3dMinB, _o3dDbgTex, _o3dPyr[5], _o3dUp[4];
     int _o3dTDetHistIdx; BOOL _o3dTDetInit; // 6706 temporale Detail-History
@@ -12043,6 +12108,9 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
         if (!dpLib && dpErr) {
             NSString *o3dDocs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
             if (o3dDocs.length) [dpErr.localizedDescription writeToFile:[o3dDocs stringByAppendingPathComponent:@"o3d_lib_error.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        } else if (dpLib) {
+            NSString *o3dDocs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+            if (o3dDocs.length) [@"OK" writeToFile:[o3dDocs stringByAppendingPathComponent:@"o3d_lib_error.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
         }
         if (dpLib) {
             _dpExtractPipe = [self pipeline:dpLib name:@"px_dp_extract"];
@@ -12118,6 +12186,7 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
             _o3dPopPipe = [self pipeline:dpLib name:@"px_o3d_pop"];
             _o3dStabPipe = [self pipeline:dpLib name:@"px_o3d_stats_stab"];
             _o3dSsrtPipe = [self pipeline:dpLib name:@"px_o3d_ssrt"]; // 6720 Screen-Space-Raytracing Prototyp
+            _o3dStructPipe = [self pipeline:dpLib name:@"px_o3d_struct"]; // 6721 Struktur-/Mikrodetail-Pass
             _o3dBgDownPipe = [self pipeline:dpLib name:@"px_o3d_bgdown"];
             _o3dMeanPipe = [self pipeline:dpLib name:@"px_o3d_mean"];
             _o3dJfInitPipe = [self pipeline:dpLib name:@"px_o3d_jfa_init"];
@@ -17345,6 +17414,34 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     [self dispatch:denc pipe:_o3dDetailPipe w:outW h:outH]; [denc endEncoding];
                                     detOut6705 = _o3dDetScratch;
                                 }
+                            }
+                        }
+                    }
+                    // 6721: Struktur-/Mikrodetail-Pass (DLSS-5-artiger Detail-Look) auf detOut6705
+                    {
+                        NSUserDefaults *udSt = [NSUserDefaults standardUserDefaults];
+                        float stAmt = [udSt objectForKey:@"px.o3d.struct"] ? [udSt floatForKey:@"px.o3d.struct"] : 0.0f;
+                        if (!isfinite(stAmt) || stAmt < 0.0f) stAmt = 0.0f; if (stAmt > 1.0f) stAmt = 1.0f;
+                        float stG1 = [udSt objectForKey:@"px.o3d.structG1"] ? [udSt floatForKey:@"px.o3d.structG1"] : 1.0f;
+                        float stG2 = [udSt objectForKey:@"px.o3d.structG2"] ? [udSt floatForKey:@"px.o3d.structG2"] : 0.8f;
+                        float stG3 = [udSt objectForKey:@"px.o3d.structG3"] ? [udSt floatForKey:@"px.o3d.structG3"] : 0.35f;
+                        if (!isfinite(stG1) || stG1 < 0.0f) stG1 = 1.0f; if (stG1 > 2.0f) stG1 = 2.0f;
+                        if (!isfinite(stG2) || stG2 < 0.0f) stG2 = 0.8f; if (stG2 > 2.0f) stG2 = 2.0f;
+                        if (!isfinite(stG3) || stG3 < 0.0f) stG3 = 0.35f; if (stG3 > 2.0f) stG3 = 2.0f;
+                        if (stAmt > 0.001f && _o3dStructPipe && detOut6705 && outW >= 320 && outH >= 180) {
+                            if (!_o3dStructScratch || _o3dStructScratch.width != (NSUInteger)outW || _o3dStructScratch.height != (NSUInteger)outH || _o3dStructScratch.pixelFormat != detOut6705.pixelFormat) {
+                                _o3dStructScratch = nil;
+                                MTLTextureDescriptor *sd = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:detOut6705.pixelFormat width:(NSUInteger)outW height:(NSUInteger)outH mipmapped:NO];
+                                sd.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; sd.storageMode = MTLStorageModePrivate;
+                                _o3dStructScratch = [_device newTextureWithDescriptor:sd];
+                            }
+                            if (_o3dStructScratch) {
+                                float stP[4] = { stAmt, stG1, stG2, stG3 };
+                                enc = [cb computeCommandEncoder];
+                                [enc setTexture:detOut6705 atIndex:0]; [enc setTexture:_o3dStructScratch atIndex:1];
+                                [enc setBytes:stP length:sizeof(stP) atIndex:0];
+                                [self dispatch:enc pipe:_o3dStructPipe w:outW h:outH]; [enc endEncoding];
+                                detOut6705 = _o3dStructScratch;
                             }
                         }
                     }
