@@ -15073,7 +15073,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (ptOn6525) { PXDbgSplit6708(cb, 6); cb = [_queue commandBuffer]; } // 6708 Diagnose: BG-Down/Push-Pull/JFA -> o3dBg
                         // 6719 Zwei-Layer-View-Synthesis: temporale Hintergrundplatte (Flow-Reprojektion, BG-only) aktualisieren
                         id<MTLTexture> o3dPlateC6719 = nil; id<MTLTexture> o3dPlateV6719 = nil;
-                        BOOL o3dTwoLayerOn6719 = o3dTwoLayer6719 && _bghUpdatePipe && _bghClearPipe && _bghColorA && _bghColorB && _bghDepthA && _bghDepthB && _bghValidA && _bghValidB && _bghCtrBuf && _bghFlip;
+                        BOOL o3dTwoLayerOn6719 = o3dTwoLayer6719 && _bghUpdatePipe && _bghClearPipe && _bghColorA && _bghColorB && _bghDepthA && _bghDepthB && _bghValidA && _bghValidB && _bghCtrBuf;
                         if (!o3dTwoLayer6719) { _bghPrimed = NO; _bghHasData = NO; }
                         if (o3dTwoLayerOn6719) {
                             if (tdpFlowNew && _flowTex && _confTex && _cutTex && _layerStatsBuf) {

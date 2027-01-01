@@ -325,6 +325,23 @@ unveraendert: contrast .04 clarity .06 grade .03 vignette .05 temp .04; detailAm
   - Erwartung/Testplan: live einschalten, freezen A/B `twoLayer=0/1`, Diffs + 1:1-Crops auf Doppelkonturen/Fuellmuster/
     Nachziehen; danach lfg 12 -> 18; Hintergrund-Gegenversatz erst wenn sauber. GPU-Zuwachs messen (pxtime gpuAvg).
 
+### 6719 Ergebnis (01.01. ~13:xx): lokal per Hot-Patch ueber 6718-Basis gebaut (kein GitHub)
+- Lokaler Build: `PXHOT_BASE_IPA=E:\pxplay\sr001\b6718\PlayNation-unsigned.ipa python ios/hotpatch/hot_ios.py --install`
+  (Basis = 6718-Full-Build ohne GitHub, enthaelt Swift-Fix; „installed version 6758" ist nur die Info.plist-Marketing-Version).
+  Achtung: E: war voll (0 MB) → zsign „Archive failed!"; b6713/14/17 + alte o3d\live-Shots geloescht (~930 MB frei).
+  Nach Install Start-Tap noetig (`universal-hid-service session` tap 32767 40790, bis pxdiag `up=3`).
+- Bug beim ersten Lauf: `o3dTwoLayerOn6719` war mit `_bghFlip` (anfangs NO) gegated → Platte nie aktiv (Diff 0.004). Gefixt.
+- **Freeze-A/B (gleicher Frame, zweiLayer 0 vs 1, lfg=12 px @1920)**: Diff mean 4.76/255, 16.2 % Pixel >6,
+  1.8 % >60; lfg=18: mean 5.62, 17.7 % >6. 1:1-Crops (Fuss/Rad/Speichen, `c_tl12_foot.jpg`, `c_tl18_foot.jpg`):
+  verschobene FG-Schicht sauber (Rad/Fuss/Bein 12 bzw. 18 px nach rechts, keine Doppelkonturen an Speichen/Kante).
+  Im Freeze ist die Platte an FG-Pixeln erwartungsgemaess ungueltig → Spaltfuellung = horizontale Restloch-Suche
+  (Wiederholspalte bis 12 px) → auf dieser Szene (Beton) unauffaellig; auf texturreichem Hintergrund noch pruefen.
+- **Live (twoLayer=1, lfg=12, freeze=0)**: GPU 12.6–12.8 ms (Baseline 11.8–12.0) = **+0.6–0.8 ms**, fps 30,
+  gapMax 46–62 ms. Aktuelle Quelle ist statisch (hold>0 → ws fadet auf 0) → Bewegungs-/History-Test (Platte bei
+  Kamera-/Objektbewegung, Nachziehen, Fuellmuster) steht noch aus, sobald wieder Bewegung im Stream ist.
+- Aktueller Zustand auf dem Geraet: `twoLayer=1, lfg=12, lfillR=12, freeze=0`, sonst sauber (haze/bg/bloom/contact/cast/
+  nrmLight=0, softWarp=0, popX/popY/radial=0, mesh=0).
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
