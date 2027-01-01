@@ -217,6 +217,23 @@ unveraendert: contrast .04 clarity .06 grade .03 vignette .05 temp .04; detailAm
   gelesen werden (haze/bgDim/bgDesat/ssao); bloom/contact/relief/aoGain werden im tiefen-gebundenen Prep-Block
   gerechnet und sind bei `hold` (Standbild) eingefroren → solche Parameter live testen (freeze=0).
 
+### 6716 (01.01. ~02:3x): Starkes Ton-Paket zurueckgenommen; weicher Tiefen-Warp vorbereitet
+- Nutzer auf das starke „Immersion"-Paket (haze .16, bgDim .16, bgDesat .32, bloom .12, contact .25,
+  cast .15, relief .24, aoGain 2.0, ssao .12): **„Grauschleier drueber und Nachschatten"** → sofort per Params
+  zurueckgenommen: haze/bgDim/bgDesat/bloom/contact/cast = 0, relief .12, aoGain 1.5, ssao .07, Warp 0.
+  Lehre: Dunst+Abdunklung = grauer Schleier; Kanten-Schatten haengen nach; starke Tonwerte nie ungeprueft
+  aktiv lassen. Und: die **weichen Ton-Cues (Paket 6716-soft) merkt der Nutzer gar nicht** → „Tiefe ohne Warp"
+  auf diesem Weg bringt gefuehlt nichts. Sichtbare Tiefe braucht Bewegung/Parallaxe.
+- **6716 Code (committet 98d66266, Build laeuft)**: `px.o3d.softWarp` (Default 0) — weicher Tiefen-Warp in
+  `px_o3d_bg`: Staerke `popS = smoothstep(popD0, popD1, dnSmooth)`, wobei dnSmooth = 3×3-Mittel von `dbg.b`
+  mit Abstand 4 Texeln auf dem 960er-Feld (~8 px @1080p); kein binaerer Masken-Sprung mehr → Versatzfeld
+  stetig (keine Schnittlinien), Rauschen ~3× kleiner (weniger Flimmern). Amplitude weiter ueber
+  `popX/popY` und `radial`; `hudMask.w` = softWarp-Flag, Pop-Masken-Pass wird dann uebersprungen.
+  Im Standbild (hold) fadet `sWarpScale6715` Pop/Radial weiter auf 0 (Menue sauber).
+- Naechster Schritt nach Deploy: A/B eingefroren softWarp=0 vs 1 (Amplituden z. B. pop 4/−1.5 + radial .02,
+  pop 6/−2 + radial .03; popD1 variieren) → selbst auf Linien/Flimmern pruefen, dann erst aktivieren.
+  Alternative saubere „Dolly"-Option: `px.o3d.bgZoom` (1.0–1.1, statischer Zoom um Bildmitte, 0 Linien).
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
