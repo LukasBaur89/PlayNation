@@ -1693,6 +1693,21 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    // Versatzstaerke frame-zu-frame springen -> Kanten flimmerten. Maske aktiv, wenn hudMask.z > 0.5.\n"
         @"    float popS = popS3;\n"
         @"    if (hudMask.z > 0.5) popS = clamp(popT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);\n"
+        @"    // 6716 \"weicher Tiefen-Warp\" (hudMask.w > 0.5): Staerke aus raeumlich geglaettetem dn (3x3, Abstand 4 Texel\n"
+        @"    // auf dem 960er-Tiefenfeld = ~8 px @1080p) statt binaerer Maske -> Versatzfeld ist stetig (keine harten\n"
+        @"    // Schnittkanten/Linien), Rauschen ~3x kleiner (weniger Flimmern). Amplitude ueber popX/popY/radial.\n"
+        @"    if (hudMask.w > 0.5) {\n"
+        @"        float dnS = 0.0;\n"
+        @"        float2 txb = float2(4.0 / 960.0, 4.0 / 540.0);\n"
+        @"        for (int jj = -1; jj <= 1; jj++) {\n"
+        @"            for (int ii = -1; ii <= 1; ii++) {\n"
+        @"                float2 uvn = clamp(uv + float2(float(ii), float(jj)) * txb, float2(0.0), float2(1.0));\n"
+        @"                dnS += clamp(dbg.sample(lin, uvn, level(0.0)).b, 0.0, 1.0);\n"
+        @"            }\n"
+        @"        }\n"
+        @"        dnS /= 9.0;\n"
+        @"        popS = smoothstep(p3.z, p3.w, dnS);\n"
+        @"    }\n"
         @"    float2 popOff3 = p3.xy * popS;\n"
         @"    // 6712 Immersion: radialer Tiefen-Pop (\"Dolly\"). Nahe Tiefenschichten werden um\n"
         @"    // radK (p2.w, 0..0.08) um einen Punkt leicht unter der Bildmitte nach aussen skaliert: man steht einen\n"
@@ -6957,6 +6972,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0f; if (f > 0.08f) f = 0.08f; [ud2 setFloat:f forKey:@"px.o3d.radial"]; // 6712 Immersion: radialer Tiefen-Pop (Dolly), 0 = aus, ~0.02-0.03 sanft
         } else if ([k isEqualToString:@"o3d.popStable"] || [k isEqualToString:@"px.o3d.popStable"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.popStable"]; // 6713: Pop/Radial aus stabiler Pop-Maske (Default 1)
+        } else if ([k isEqualToString:@"o3d.softWarp"] || [k isEqualToString:@"px.o3d.softWarp"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.softWarp"]; // 6716: weicher Tiefen-Warp (geglaettetes dn, keine harten Kanten), Default 0
         } else if ([k isEqualToString:@"o3d.popD0"] || [k isEqualToString:@"px.o3d.popD0"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.45f; if (f < 0.0f) f = 0.0f; if (f > 0.9f) f = 0.9f; [ud2 setFloat:f forKey:@"px.o3d.popD0"];
         } else if ([k isEqualToString:@"o3d.popD1"] || [k isEqualToString:@"px.o3d.popD1"]) {
@@ -14452,6 +14469,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dRadial6712 = [dpUD objectForKey:@"px.o3d.radial"] ? [dpUD floatForKey:@"px.o3d.radial"] : 0.0f; // 6712 Immersion: radialer Tiefen-Pop (0 = aus)
                         if (!isfinite(o3dRadial6712) || o3dRadial6712 < 0.0f) o3dRadial6712 = 0.0f; if (o3dRadial6712 > 0.08f) o3dRadial6712 = 0.08f;
                         BOOL o3dPopStable6713 = [dpUD objectForKey:@"px.o3d.popStable"] ? [dpUD boolForKey:@"px.o3d.popStable"] : YES; // 6713: Pop-/Radial-Staerke aus stabiler Pop-Maske (Hysterese/Edge-Guard) statt rohem dn -> weniger Kantenflimmern; Default AN
+                        BOOL o3dSoftWarp6716 = [dpUD objectForKey:@"px.o3d.softWarp"] ? [dpUD boolForKey:@"px.o3d.softWarp"] : NO; // 6716: weicher Tiefen-Warp (raeumlich geglaettetes dn statt binaerer Maske -> keine Linien, wenig Flimmern); Default AUS, Amplitude ueber popX/popY/radial
                         float o3dPopS = [dpUD objectForKey:@"px.o3d.popScale"] ? [dpUD floatForKey:@"px.o3d.popScale"] : 0.0f;
                         if (!isfinite(o3dPopS) || o3dPopS < 0.0f) o3dPopS = 0.0f; if (o3dPopS > 0.12f) o3dPopS = 0.12f;
                         float o3dFgShift = [dpUD objectForKey:@"px.o3d.fgShift"] ? [dpUD floatForKey:@"px.o3d.fgShift"] : 0.5f;
@@ -14655,7 +14673,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             [enc setBuffer:_layerStatsBuf offset:0 atIndex:0]; [enc setBuffer:_o3dDnBuf offset:0 atIndex:1];
                             [enc setTexture:_o3dDbgTex atIndex:2]; [enc setBytes:o3pp length:sizeof(o3pp) atIndex:2];
                             [self dispatch:enc pipe:_o3dPrepPipe w:960 h:540]; [enc endEncoding];
-                            BOOL o3dNeedPopMaps = o3dStaticOn && ((o3dFast && !o3dFsOverlay) || o3dFgBoost > 0.0005f || o3dPopStable6713); // 6713: stabile Pop-Maske auch im Ein-Schicht-Warp
+                            BOOL o3dNeedPopMaps = o3dStaticOn && ((o3dFast && !o3dFsOverlay) || o3dFgBoost > 0.0005f || (o3dPopStable6713 && !o3dSoftWarp6716)); // 6713: stabile Pop-Maske auch im Ein-Schicht-Warp; 6716: nicht beim weichen Warp
                             if (o3dNeedPopMaps) { // IQ-091 6760: stabile Pop-Maske (Hysterese-EMA, Totzone) statt pixelweisem dn
                                 id<MTLTexture> o3ppPrev = _o3dPopFlip ? _o3dPopB : _o3dPopA;
                                 id<MTLTexture> o3ppDst = _o3dPopFlip ? _o3dPopA : _o3dPopB;
@@ -14961,7 +14979,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [enc setTexture:(_o3dSegTex ? _o3dSegTex : _o3dDbgTex) atIndex:6];
                         [enc setTexture:(_o3dPopCur ? _o3dPopCur : _o3dDbgTex) atIndex:7]; // 6713: stabile Pop-Maske (R16F, 960x540)
                         // 6713: hudMaskBg.x = HUD-Bits, .y = HUD-Bypass nur mit FG-Schicht (sonst sichtbares Rechteck), .z = stabile Pop-Maske aktiv
-                        float hudMaskBg6713[4] = { hudMaskF[0], (o3dMaskFg || o3dMeshOn) ? 1.0f : 0.0f, (o3dPopStable6713 && _o3dPopCur) ? 1.0f : 0.0f, 0.0f };
+                        float hudMaskBg6713[4] = { hudMaskF[0], (o3dMaskFg || o3dMeshOn) ? 1.0f : 0.0f, (o3dPopStable6713 && !o3dSoftWarp6716 && _o3dPopCur) ? 1.0f : 0.0f, (!o3dMaskFg && !o3dMeshOn && o3dSoftWarp6716) ? 1.0f : 0.0f }; // .w = weicher Tiefen-Warp (6716, nur Ein-Schicht)
                         [enc setBytes:o3dBg0 length:sizeof(o3dBg0) atIndex:0]; [enc setBytes:o3dBg1 length:sizeof(o3dBg1) atIndex:1];
                         [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskBg6713 length:sizeof(hudMaskBg6713) atIndex:3];
                         float o3dBg2[4] = { o3dCubic ? 1.0f : 0.0f, 1.0f, o3dMaskFg ? 1.0f : 0.0f, (!o3dMaskFg && !o3dMeshOn) ? (o3dRadial6712 * sWarpScale6715) : 0.0f }; // 6712: radialer Tiefen-Pop nur im Ein-Schicht-Warp; 6715: im Standbild/Menue auf 0 gefadet

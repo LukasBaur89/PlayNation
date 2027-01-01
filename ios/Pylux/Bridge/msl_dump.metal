@@ -3474,6 +3474,21 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
     // Versatzstaerke frame-zu-frame springen -> Kanten flimmerten. Maske aktiv, wenn hudMask.z > 0.5.
     float popS = popS3;
     if (hudMask.z > 0.5) popS = clamp(popT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);
+    // 6716 "weicher Tiefen-Warp" (hudMask.w > 0.5): Staerke aus raeumlich geglaettetem dn (3x3, Abstand 4 Texel
+    // auf dem 960er-Tiefenfeld = ~8 px @1080p) statt binaerer Maske -> Versatzfeld ist stetig (keine harten
+    // Schnittkanten/Linien), Rauschen ~3x kleiner (weniger Flimmern). Amplitude ueber popX/popY/radial.
+    if (hudMask.w > 0.5) {
+        float dnS = 0.0;
+        float2 txb = float2(4.0 / 960.0, 4.0 / 540.0);
+        for (int jj = -1; jj <= 1; jj++) {
+            for (int ii = -1; ii <= 1; ii++) {
+                float2 uvn = clamp(uv + float2(float(ii), float(jj)) * txb, float2(0.0), float2(1.0));
+                dnS += clamp(dbg.sample(lin, uvn, level(0.0)).b, 0.0, 1.0);
+            }
+        }
+        dnS /= 9.0;
+        popS = smoothstep(p3.z, p3.w, dnS);
+    }
     float2 popOff3 = p3.xy * popS;
     // 6712 Immersion: radialer Tiefen-Pop ("Dolly"). Nahe Tiefenschichten werden um
     // radK (p2.w, 0..0.08) um einen Punkt leicht unter der Bildmitte nach aussen skaliert: man steht einen
