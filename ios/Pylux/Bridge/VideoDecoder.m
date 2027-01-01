@@ -1649,6 +1649,24 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"\n"
         @"// (7) Hintergrund-Schicht (1920x1080): Tiefen-Parallaxe + freigelegte Bereiche\n"
         @"//     aus der inpainted Plate (fill0) statt aus dem Original (kein Doppelbild).\n"
+        @"// 6719: bilaterale 3x3-Glaettung des normierten Tiefenfelds (dn = dbg.b, sigma 0.05) fuer stabile FG/BG-Maske\n"
+        @"inline float pxO3dDnSmooth(texture2d<float, access::sample> dbg, sampler lin, float2 uv) {\n"
+        @"    float dnCe = clamp(dbg.sample(lin, uv, level(0.0)).b, 0.0, 1.0);\n"
+        @"    float sumE = 0.0; float wsumE = 0.0;\n"
+        @"    float2 txb = float2(1.0 / 960.0, 1.0 / 540.0);\n"
+        @"    float inv2s2 = 1.0 / (2.0 * 0.05 * 0.05);\n"
+        @"    for (int jj = -1; jj <= 1; jj++) {\n"
+        @"        for (int ii = -1; ii <= 1; ii++) {\n"
+        @"            float2 uvn = clamp(uv + float2(float(ii), float(jj)) * txb, float2(0.0), float2(1.0));\n"
+        @"            float vE = clamp(dbg.sample(lin, uvn, level(0.0)).b, 0.0, 1.0);\n"
+        @"            float ddE = vE - dnCe;\n"
+        @"            float wE = exp(-(ddE * ddE) * inv2s2);\n"
+        @"            sumE += vE * wE; wsumE += wE;\n"
+        @"        }\n"
+        @"    }\n"
+        @"    return sumE / max(wsumE, 1e-5);\n"
+        @"}\n"
+        @"\n"
         @"kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],\n"
         @"                      texture2d<float, access::sample> dbg [[texture(1)]],\n"
         @"                      texture2d<float, access::sample> fill0 [[texture(2)]],\n"
@@ -1657,12 +1675,16 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                      texture2d<float, access::sample> nvT [[texture(5)]],\n"
         @"                      texture2d<float, access::sample> segT [[texture(6)]],\n"
         @"                      texture2d<float, access::sample> popT [[texture(7)]],\n"
+        @"                      texture2d<float, access::sample> plateC [[texture(8)]],\n"
+        @"                      texture2d<float, access::sample> plateV [[texture(9)]],\n"
         @"                      constant float4 &p0 [[buffer(0)]],\n"
         @"                      constant float4 &p1 [[buffer(1)]],\n"
         @"                      constant float4 *hudRects [[buffer(2)]],\n"
         @"                      constant float4 &hudMask [[buffer(3)]],\n"
         @"                      constant float4 &p2 [[buffer(4)]],\n"
         @"                      constant float4 &p3 [[buffer(5)]],\n"
+        @"                      constant float4 &q0 [[buffer(6)]],\n"
+        @"                      constant float4 &q1 [[buffer(7)]],\n"
         @"                      uint2 gid [[thread_position_in_grid]]) {\n"
         @"    if (gid.x >= 1920u || gid.y >= 1080u) return;\n"
         @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
@@ -1680,6 +1702,52 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"        }\n"
         @"    }\n"
         @"    if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(srcOrig.sample(lin, uv, level(0.0)), gid); return; }\n"
+        @"    // 6719 Zwei-Layer-View-Synthesis (Prototyp, ChatGPT-Plan): FG-Schicht (nah, Maske aus geglaettetem dn) um\n"
+        @"    // q0.y px horizontal versetzt, BG-Schicht unversetzt. Freigelegter Spalt (Quelle FG, verschobene FG deckt nicht)\n"
+        @"    // kommt aus der temporalen BG-Platte (plateC/plateV, Flow-reprojiziert), sonst lokale horizontale Restloch-Fuellung.\n"
+        @"    if (q0.x > 0.5 && q0.y > 0.05) {\n"
+        @"        float2 W2 = float2(1920.0, 1080.0);\n"
+        @"        float2 pPx2 = uv * W2;\n"
+        @"        float2 shPx = float2(q0.y, 0.0);\n"
+        @"        float2 uvS = (pPx2 - shPx) / W2;\n"
+        @"        float2 uvSc = clamp(uvS, float2(0.0), float2(1.0));\n"
+        @"        float dLo = q1.x; float dHi = max(q1.y, q1.x + 0.02);\n"
+        @"        float fillR = max(q1.z, 0.0);\n"
+        @"        float mQ = smoothstep(dLo, dHi, pxO3dDnSmooth(dbg, lin, uv));\n"
+        @"        float aFG = smoothstep(dLo, dHi, pxO3dDnSmooth(dbg, lin, uvSc));\n"
+        @"        if (uvS.x < 0.0 || uvS.x > 1.0) aFG = 0.0;\n"
+        @"        float3 c0 = srcOrig.sample(lin, uv, level(0.0)).rgb;\n"
+        @"        float3 bgc = c0;\n"
+        @"        if (mQ > 0.001) {\n"
+        @"            float3 fill = c0; float fv = 0.0;\n"
+        @"            float pv = plateV.sample(lin, uv, level(0.0)).r;\n"
+        @"            if (pv > 0.5) { fill = plateC.sample(lin, uv, level(0.0)).rgb; fv = 1.0; }\n"
+        @"            else if (fillR >= 1.0) {\n"
+        @"                int R = int(fillR + 0.5);\n"
+        @"                for (int k = 1; k <= R; ++k) {\n"
+        @"                    float xl = pPx2.x - float(k);\n"
+        @"                    if (xl >= 0.0) {\n"
+        @"                        float2 uq = float2(xl / W2.x, uv.y);\n"
+        @"                        float dq = clamp(dbg.sample(lin, uq, level(0.0)).b, 0.0, 1.0);\n"
+        @"                        if (smoothstep(dLo, dHi, dq) < 0.5) { fill = srcOrig.sample(lin, uq, level(0.0)).rgb; fv = 1.0; break; }\n"
+        @"                    }\n"
+        @"                    float xr = pPx2.x + float(k);\n"
+        @"                    if (xr <= W2.x) {\n"
+        @"                        float2 uq = float2(xr / W2.x, uv.y);\n"
+        @"                        float dq = clamp(dbg.sample(lin, uq, level(0.0)).b, 0.0, 1.0);\n"
+        @"                        if (smoothstep(dLo, dHi, dq) < 0.5) { fill = srcOrig.sample(lin, uq, level(0.0)).rgb; fv = 1.0; break; }\n"
+        @"                    }\n"
+        @"                }\n"
+        @"            }\n"
+        @"            bgc = mix(c0, fill, fv * mQ);\n"
+        @"        }\n"
+        @"        float3 fgc;\n"
+        @"        if (p2.x > 0.5) fgc = pxO3dCubicRGB(srcOrig, lin, uvSc, W2);\n"
+        @"        else fgc = srcOrig.sample(lin, uvSc, level(0.0)).rgb;\n"
+        @"        float3 col = mix(bgc, fgc, clamp(aFG, 0.0, 1.0));\n"
+        @"        dst.write(float4(col, 1.0), gid);\n"
+        @"        return;\n"
+        @"    }\n"
         @"    float2 W = float2(1920.0, 1080.0);\n"
         @"    float2 pPx = uv * W;\n"
         @"    float2 E = p0.xy; float D = max(p0.z, 50.0);\n"
@@ -3107,9 +3175,17 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "        float q67 = stats[1];\n"
     "        float layerValid = stats[4];\n"
     "        float soft = 0.08;\n"
+    "        // 6719: optionaler FG-Schwellwert aus normiertem dn (p0.w = dLo, 0 = alter q67-Modus fuer Layered-Pfad)\n"
+    "        if (p0.w > 0.05) {\n"
+    "            float qLo = (stats[10] > 0.0 || stats[11] > 0.0) ? stats[10] : stats[8];\n"
+    "            float qHi = (stats[10] > 0.0 || stats[11] > 0.0) ? stats[11] : stats[9];\n"
+    "            float sp = max(qHi - qLo, 0.05);\n"
+    "            q67 = qLo + p0.w * sp;\n"
+    "            soft = max(sp * 0.12, 0.01);\n"
+    "        }\n"
     "        float t0 = q67 - 0.5 * soft; float t1 = q67 + 0.5 * soft;\n"
     "        float d = clamp(depthRef.read(gid).r, 0.0, 1.0);\n"
-    "        bool okLayer = isfinite(q67) && q67 > 0.02 && q67 < 0.98 && layerValid > 0.5;\n"
+    "        bool okLayer = isfinite(q67) && q67 > 0.02 && q67 < 0.98 && (p0.w > 0.05 || layerValid > 0.5);\n"
     "        bool isFG = okLayer ? (smoothstep(t0, t1, d) >= 0.5) : false;\n"
     "        bool cut = p0.z > 0.5;\n"
     "        if (!cut) { float c = cutTex.sample(s, float2(0.5, 0.5)).r; if (c > 0.5) cut = true; }\n"
@@ -6981,6 +7057,12 @@ static void PXApplyLiveParams(void) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.popStable"]; // 6713: Pop/Radial aus stabiler Pop-Maske (Default 1)
         } else if ([k isEqualToString:@"o3d.softWarp"] || [k isEqualToString:@"px.o3d.softWarp"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.softWarp"]; // 6716: weicher Tiefen-Warp (geglaettetes dn, keine harten Kanten), Default 0
+        } else if ([k isEqualToString:@"o3d.twoLayer"] || [k isEqualToString:@"px.o3d.twoLayer"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.twoLayer"]; // 6719: Zwei-Layer-View-Synthesis (FG-Versatz + temporale BG-Platte), Default 0
+        } else if ([k isEqualToString:@"o3d.lfg"] || [k isEqualToString:@"px.o3d.lfg"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.0f; if (f < 0.0f) f = 0.0f; if (f > 24.0f) f = 24.0f; [ud2 setFloat:f forKey:@"px.o3d.lfg"]; // 6719: FG-Versatz px @1920 (Default 12, Test max 18)
+        } else if ([k isEqualToString:@"o3d.lfillR"] || [k isEqualToString:@"px.o3d.lfillR"]) {
+            int iv = (int)[v integerValue]; if (iv < 0) iv = 12; if (iv > 24) iv = 24; [ud2 setInteger:iv forKey:@"px.o3d.lfillR"]; // 6719: max. horizontale Restloch-Fuellung px @1920
         } else if ([k isEqualToString:@"o3d.popD0"] || [k isEqualToString:@"px.o3d.popD0"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.45f; if (f < 0.0f) f = 0.0f; if (f > 0.9f) f = 0.9f; [ud2 setFloat:f forKey:@"px.o3d.popD0"];
         } else if ([k isEqualToString:@"o3d.popD1"] || [k isEqualToString:@"px.o3d.popD1"]) {
@@ -13784,6 +13866,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                 // 2a00a) IQ-042b (6668b) Temporal Depth Propagation: 1 Pass pro Source-Frame (Propagation + optionale AI-Fusion); Stats/Align nur bei neuem AI-Depth
                 BOOL tdpCfg = ([dpUD objectForKey:@"px.tdp"] ? [dpUD boolForKey:@"px.tdp"] : NO) && depthReady && _tdpPropPipe && _tdpStatsPipe && _tdpAlignPipe && _lumaPipe && _blockPipe && _blockStructPipe && _cutPipe && _lumaStatsPipe && _blackPipe && _lumaPartialTex && _meanCurTex && _meanPrevTex && _blackTex && _tdpDepthA && _tdpDepthB && _tdpConfA && _tdpConfB && _tdpLumaA && _tdpLumaB && _tdpStatsTex && _tdpStats2Tex && _tdpAlignBuf && _flowTex && _confTex && _sadTex && _structBlockTex && _cutTex && sw >= 1 && sh >= 1;
                 BOOL tdpRan = NO; id<MTLTexture> tdpDepthOut = nil;
+                BOOL tdpFlowNew = NO; // 6719: 30-Hz-Flow/Konfidenz/Cut in diesem Frame neu berechnet (fuer BG-Historie) 
                 if (tdpCfg && !_tdpWasOn) { _tdpPrimed = NO; _tdpFlip = NO; _tdpResetPending = YES; _tdpLastAIJob = 0; _guideValid = NO; _anchorValid = NO; }
                 _tdpWasOn = tdpCfg;
                 if (!tdpCfg) { _tdpPrimed = NO; _tdpResetPending = NO; atomic_store(&g_tdpOn, 0); }
@@ -13858,6 +13941,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         enc = [cb computeCommandEncoder];
                         [enc setTexture:_confTex atIndex:0]; [enc setTexture:_sadTex atIndex:1]; [enc setTexture:_cutTex atIndex:2];
                         [self dispatch:enc pipe:_cutPipe w:1 h:1]; [enc endEncoding];
+                        tdpFlowNew = YES; // 6719
                     }
                     if ((tdpSkip & 2) == 0) {
                         enc = [cb computeCommandEncoder];
@@ -14380,7 +14464,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     if (ptOn6525) { PXDbgSplit6708(cb, 1); cb = [_queue commandBuffer]; } // 6708 Diagnose: Tiefen-Pipeline -> O3D
                     BOOL o3dWanted = ([dpUD objectForKey:@"px.orbit3d"] ? [dpUD boolForKey:@"px.orbit3d"] : NO) && sw == 1920 && sh == 1080 && _depthRefinedTex && _o3dMeshPSO && _o3dMinHPipe && _o3dMinVPipe && _o3dPrepPipe && _o3dDownPipe && _o3dPpDownPipe && _o3dPpUpPipe && _o3dBgPipe && _o3dVertPipe && _o3dIdxPipe && _layerHistClearPipe && _layerHistPipe && _ff3dStatsPipe && _layerHistBuf && _layerStatsBuf && _o3dGainPipe && _o3dStaticPipe && _o3dShadowSeedPipe && _o3dBlurHPipe && _o3dBlurVPipe && _o3dEdgePipe && _o3dEdgeShadowPipe && _o3dEshBlurPipe && _o3dAoPipe && _o3dBloomPrePipe && _o3dBloomBlurPipe && _o3dLumBlurPipe && _o3dPopPipe && _o3dStabPipe && _o3dBgDownPipe && _o3dMeanPipe && _o3dJfInitPipe && _o3dJfStepPipe && _o3dJfFillPipe && !_lastCutFlag;
                     static BOOL sO3dWasOn = NO; static double sO3dPhase = 0.0, sO3dLastT = 0.0;
-                    if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; _o3dGainPrimed = NO; _o3dShPrimed = NO; _o3dPopPrimed = NO; _o3dShEPrimed = NO; _o3dDepthEmaPrimed = NO; atomic_store(&g_o3dOn, 0); pxFsResetState(); }
+                    if (!o3dWanted) { sO3dWasOn = NO; _o3dHaveDn = NO; _o3dGainPrimed = NO; _o3dShPrimed = NO; _o3dPopPrimed = NO; _o3dShEPrimed = NO; _o3dDepthEmaPrimed = NO; _bghPrimed = NO; _bghHasData = NO; atomic_store(&g_o3dOn, 0); pxFsResetState(); } // 6719: BG-Historie bei O3D aus zuruecksetzen
                     if (o3dWanted) {
                         atomic_fetch_add(&gFsFrameId, 1);
                         float o3dAx = [dpUD objectForKey:@"px.o3d.orbitX"] ? [dpUD floatForKey:@"px.o3d.orbitX"] : 14.0f;
@@ -14479,6 +14563,13 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (!isfinite(o3dRadial6712) || o3dRadial6712 < 0.0f) o3dRadial6712 = 0.0f; if (o3dRadial6712 > 0.08f) o3dRadial6712 = 0.08f;
                         BOOL o3dPopStable6713 = [dpUD objectForKey:@"px.o3d.popStable"] ? [dpUD boolForKey:@"px.o3d.popStable"] : YES; // 6713: Pop-/Radial-Staerke aus stabiler Pop-Maske (Hysterese/Edge-Guard) statt rohem dn -> weniger Kantenflimmern; Default AN
                         BOOL o3dSoftWarp6716 = [dpUD objectForKey:@"px.o3d.softWarp"] ? [dpUD boolForKey:@"px.o3d.softWarp"] : NO; // 6716: weicher Tiefen-Warp (raeumlich geglaettetes dn statt binaerer Maske -> keine Linien, wenig Flimmern); Default AUS, Amplitude ueber popX/popY/radial
+                        // 6719 Zwei-Layer-View-Synthesis (ChatGPT-Plan): FG-Schicht um lfg px (@1920) versetzt, BG unversetzt,
+                        // freigelegte Bereiche aus temporaler BG-Platte (Flow-Reprojektion, px_bghist_update) oder lokaler Restloch-Fuellung.
+                        BOOL o3dTwoLayer6719 = [dpUD objectForKey:@"px.o3d.twoLayer"] ? [dpUD boolForKey:@"px.o3d.twoLayer"] : NO;
+                        float o3dLfg6719 = [dpUD objectForKey:@"px.o3d.lfg"] ? [dpUD floatForKey:@"px.o3d.lfg"] : 12.0f;
+                        if (!isfinite(o3dLfg6719) || o3dLfg6719 < 0.0f) o3dLfg6719 = 12.0f; if (o3dLfg6719 > 24.0f) o3dLfg6719 = 24.0f;
+                        int o3dLfillR6719 = [dpUD objectForKey:@"px.o3d.lfillR"] ? (int)[dpUD integerForKey:@"px.o3d.lfillR"] : 12;
+                        if (o3dLfillR6719 < 0) o3dLfillR6719 = 12; if (o3dLfillR6719 > 24) o3dLfillR6719 = 24;
                         float o3dPopS = [dpUD objectForKey:@"px.o3d.popScale"] ? [dpUD floatForKey:@"px.o3d.popScale"] : 0.0f;
                         if (!isfinite(o3dPopS) || o3dPopS < 0.0f) o3dPopS = 0.0f; if (o3dPopS > 0.12f) o3dPopS = 0.12f;
                         float o3dFgShift = [dpUD objectForKey:@"px.o3d.fgShift"] ? [dpUD floatForKey:@"px.o3d.fgShift"] : 0.5f;
@@ -14664,6 +14755,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             enc = [cb computeCommandEncoder];
                             [enc setBuffer:_layerHistBuf offset:0 atIndex:0]; [enc setBuffer:_layerStatsBuf offset:0 atIndex:1];
                             [enc setComputePipelineState:_ff3dStatsPipe]; [enc dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)]; [enc endEncoding];
+                            // 6719: Zwei-Layer nutzt die stabilen q05/q95 (st[10]/st[11]) direkt im bghist-Update (p0.w = dLo) -> kein layer_stats noetig
                             { // IQ-091 6760: Perzentile (q05/q95) zusaetzlich langsam nachfuehren -> kein Normalisierungs-Pumpen
                               float o3stb[4] = { 0.05f, 0.012f, 0.0f, 0.0f };
                               enc = [cb computeCommandEncoder];
@@ -14979,6 +15071,39 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         }
                         } // 6711: Ende Fill-Kette (nur mit FG-Schicht)
                         if (ptOn6525) { PXDbgSplit6708(cb, 6); cb = [_queue commandBuffer]; } // 6708 Diagnose: BG-Down/Push-Pull/JFA -> o3dBg
+                        // 6719 Zwei-Layer-View-Synthesis: temporale Hintergrundplatte (Flow-Reprojektion, BG-only) aktualisieren
+                        id<MTLTexture> o3dPlateC6719 = nil; id<MTLTexture> o3dPlateV6719 = nil;
+                        BOOL o3dTwoLayerOn6719 = o3dTwoLayer6719 && _bghUpdatePipe && _bghClearPipe && _bghColorA && _bghColorB && _bghDepthA && _bghDepthB && _bghValidA && _bghValidB && _bghCtrBuf && _bghFlip;
+                        if (!o3dTwoLayer6719) { _bghPrimed = NO; _bghHasData = NO; }
+                        if (o3dTwoLayerOn6719) {
+                            if (tdpFlowNew && _flowTex && _confTex && _cutTex && _layerStatsBuf) {
+                                id<MTLTexture> hPrevC = _bghFlip ? _bghColorB : _bghColorA;
+                                id<MTLTexture> hCurC2 = _bghFlip ? _bghColorA : _bghColorB;
+                                id<MTLTexture> hPrevD = _bghFlip ? _bghDepthB : _bghDepthA;
+                                id<MTLTexture> hCurD2 = _bghFlip ? _bghDepthA : _bghDepthB;
+                                id<MTLTexture> hPrevV = _bghFlip ? _bghValidB : _bghValidA;
+                                id<MTLTexture> hCurV2 = _bghFlip ? _bghValidA : _bghValidB;
+                                float bConfMin = [dpUD objectForKey:@"px.bgHistConfMin"] ? [dpUD floatForKey:@"px.bgHistConfMin"] : 0.5f; if (!isfinite(bConfMin)) bConfMin = 0.5f; if (bConfMin < 0.0f) bConfMin = 0.0f; if (bConfMin > 1.0f) bConfMin = 1.0f;
+                                float bDMargin = [dpUD objectForKey:@"px.bgHistDepthMargin"] ? [dpUD floatForKey:@"px.bgHistDepthMargin"] : 0.02f; if (!isfinite(bDMargin)) bDMargin = 0.02f; if (bDMargin < 0.0f) bDMargin = 0.0f; if (bDMargin > 0.5f) bDMargin = 0.5f;
+                                float bP[4] = { bConfMin, bDMargin, _bghPrimed ? 0.0f : 1.0f, o3dPopD0 }; // 6719: p0.w = dLo (FG-Schwelle aus dn)
+                                enc = [cb computeCommandEncoder];
+                                [enc setBuffer:_bghCtrBuf offset:0 atIndex:0];
+                                [self dispatch:enc pipe:_bghClearPipe w:16 h:1]; [enc endEncoding];
+                                enc = [cb computeCommandEncoder];
+                                [enc setTexture:srcOrig atIndex:0]; [enc setTexture:_depthRefinedTex atIndex:1]; [enc setTexture:hPrevC atIndex:2]; [enc setTexture:hPrevD atIndex:3]; [enc setTexture:hPrevV atIndex:4];
+                                [enc setTexture:_flowTex atIndex:5]; [enc setTexture:_confTex atIndex:6]; [enc setTexture:_cutTex atIndex:7];
+                                [enc setTexture:hCurC2 atIndex:8]; [enc setTexture:hCurD2 atIndex:9]; [enc setTexture:hCurV2 atIndex:10];
+                                [enc setBuffer:_layerStatsBuf offset:0 atIndex:0]; [enc setBuffer:_bghCtrBuf offset:0 atIndex:1]; [enc setBytes:bP length:sizeof(bP) atIndex:2];
+                                [enc setComputePipelineState:_bghUpdatePipe];
+                                [enc dispatchThreadgroups:MTLSizeMake(60, 34, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)]; [enc endEncoding];
+                                _bghFlip = !_bghFlip; _bghPrimed = YES; _bghHasData = YES;
+                                o3dPlateC6719 = hCurC2; o3dPlateV6719 = hCurV2;
+                                atomic_store(&g_bghOn, 1); atomic_fetch_add(&g_bghN, 1);
+                            } else if (_bghHasData) {
+                                o3dPlateC6719 = _bghFlip ? _bghColorB : _bghColorA;
+                                o3dPlateV6719 = _bghFlip ? _bghValidB : _bghValidA;
+                            }
+                        }
                         float o3dBg0[4] = { exPx, eyPx, o3dD, o3dParaGamma };
                         float o3dBg1[4] = { o3dNear, o3dFar, o3dBgZoom, (o3dFillOn && (o3dMaskFg || o3dMeshOn)) ? 1.0f : 0.0f }; // 6711: Fill/Cutout nur mit FG-Schicht
                         enc = [cb computeCommandEncoder];
@@ -14987,14 +15112,22 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [enc setTexture:_o3dNvTex atIndex:5];
                         [enc setTexture:(_o3dSegTex ? _o3dSegTex : _o3dDbgTex) atIndex:6];
                         [enc setTexture:(_o3dPopCur ? _o3dPopCur : _o3dDbgTex) atIndex:7]; // 6713: stabile Pop-Maske (R16F, 960x540)
+                        // 6719: Zwei-Layer-Texturen (BG-Platte + Gueltigkeit)
+                        [enc setTexture:(o3dPlateC6719 ? o3dPlateC6719 : _o3dDbgTex) atIndex:8];
+                        [enc setTexture:(o3dPlateV6719 ? o3dPlateV6719 : _o3dDbgTex) atIndex:9];
                         // 6713: hudMaskBg.x = HUD-Bits, .y = HUD-Bypass nur mit FG-Schicht (sonst sichtbares Rechteck), .z = stabile Pop-Maske aktiv
-                        float hudMaskBg6713[4] = { hudMaskF[0], (o3dMaskFg || o3dMeshOn) ? 1.0f : 0.0f, (o3dPopStable6713 && !o3dSoftWarp6716 && _o3dPopCur) ? 1.0f : 0.0f, (!o3dMaskFg && !o3dMeshOn && o3dSoftWarp6716) ? 1.0f : 0.0f }; // .w = weicher Tiefen-Warp (6716, nur Ein-Schicht)
+                        float hudMaskBg6713[4] = { hudMaskF[0], (o3dMaskFg || o3dMeshOn || o3dTwoLayerOn6719) ? 1.0f : 0.0f, (o3dPopStable6713 && !o3dSoftWarp6716 && _o3dPopCur) ? 1.0f : 0.0f, (!o3dMaskFg && !o3dMeshOn && o3dSoftWarp6716) ? 1.0f : 0.0f }; // .w = weicher Tiefen-Warp (6716, nur Ein-Schicht)
                         [enc setBytes:o3dBg0 length:sizeof(o3dBg0) atIndex:0]; [enc setBytes:o3dBg1 length:sizeof(o3dBg1) atIndex:1];
                         [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskBg6713 length:sizeof(hudMaskBg6713) atIndex:3];
                         float o3dBg2[4] = { o3dCubic ? 1.0f : 0.0f, 1.0f, o3dMaskFg ? 1.0f : 0.0f, (!o3dMaskFg && !o3dMeshOn) ? (o3dRadial6712 * sWarpScale6715) : 0.0f }; // 6712: radialer Tiefen-Pop nur im Ein-Schicht-Warp; 6715: im Standbild/Menue auf 0 gefadet
                         [enc setBytes:o3dBg2 length:sizeof(o3dBg2) atIndex:4];
                         float o3dBg3[4] = { o3dPopX * sWarpScale6715, o3dPopY * sWarpScale6715, o3dPopD0, o3dPopD1 }; // 6715: Pop im Standbild/Menue auf 0 gefadet
                         [enc setBytes:o3dBg3 length:sizeof(o3dBg3) atIndex:5];
+                        // 6719: Zwei-Layer-Parameter: q0 = {aktiv, FG-Versatz px(@1920, mit Standbild-Fade), 0, 0}; q1 = {dLo, dHi, fillR, 0}
+                        float o3dBgQ0[4] = { (o3dTwoLayerOn6719 && o3dPlateC6719 && o3dPlateV6719) ? 1.0f : 0.0f, o3dLfg6719 * sWarpScale6715, 0.0f, 0.0f };
+                        float o3dBgQ1[4] = { o3dPopD0, o3dPopD1, (float)o3dLfillR6719, 0.0f };
+                        [enc setBytes:o3dBgQ0 length:sizeof(o3dBgQ0) atIndex:6];
+                        [enc setBytes:o3dBgQ1 length:sizeof(o3dBgQ1) atIndex:7];
                         [self dispatch:enc pipe:_o3dBgPipe w:1920 h:1080]; [enc endEncoding];
                         if (ptOn6525) { PXDbgSplit6708(cb, 7); cb = [_queue commandBuffer]; } // 6708 Diagnose: o3dBg -> Vert/Mesh
                         if (o3dMaskFg) {

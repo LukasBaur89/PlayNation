@@ -303,6 +303,28 @@ unveraendert: contrast .04 clarity .06 grade .03 vignette .05 temp .04; detailAm
   artefaktbehaftet. Sauberer Endzustand aktiv: Warp aus, haze/bg/bloom/contact/cast/nrmLight 0, Detail-Pass an,
   AO/GTAO 1.5/0.07, GPU ~12.5–13.2 ms, 30 fps. Watcher (ring_loop/ptime_loop) laufen.
 
+### 6719 (01.01.): Zwei-Layer-View-Synthesis (ChatGPT-Plan, Prototyp) implementiert — Build 6719
+- Quelle: ChatGPT-Antwort auf die negativen Tests (Nachdenken+Websuche+Deep-Research aktiv, Antwort vom Nutzer zugestellt):
+  kein weiterer Einzel-Warp, kein Dolly, kein Mesh; **Zwei-Layer-View-Synthesis**: FG (Auto/Personen/nahe Palmen) eigene
+  Tiefenkarte+Alpha, BG eigene Schicht + **temporale BG-Platte** aus letzten 4–8 Frames per Optical Flow reprojiziert
+  (BG-Pixel nur geometrisch/photometrisch plausibel uebernehmen, FG darf Platte nicht ueberschreiben), getrennte Warps
+  (FG 12 px @1080p, BG 0 px, optional 2 px Gegenversatz), Disocclusion-Maske: erst BG-Platte, nur kleine Restloecher
+  max 3–4 px lokal inpainten, Alpha-Kanten nur schmal (nicht ganze Silhouette weichzeichnen). Startwerte FG 12 px,
+  max Test 18 px; Abbruch bei Doppelkonturen (Haare/Palmwedel/Auto), Fuellmustern, Nachziehen, instabiler History.
+  GPU-Ziel <= 3 ms zusaetzlich; Layer-Trennung/History bei 960x540, Komposition auf Ausgabe. Nicht gleichzeitig
+  Materialkontrast/AO aendern; Materialkontrast (kantengebunden, mittleres Luma-Band) erst danach.
+- Umsetzung (Default AUS, Params `px.o3d.twoLayer=1`, `px.o3d.lfg` px@1920 Default 12 max 24, `px.o3d.lfillR` max 24):
+  - `VideoDecoder.m`: TDP setzt `tdpFlowNew` wenn 30-Hz-Blockflow/Conf/Cut neu; O3D-Block fuehrt `px_bghist_update`
+    (vorhandene 960x540-BG-Historie: BG seedet aus src, FG traegt Historie per Flow weiter, Conf/Cut/Depth-Guard) aus
+    und uebergibt Platte (`_bghColor*`, `_bghValid*`) + `q0={aktiv, fgShift*ws,0,0}`, `q1={dLo,dHi,fillR,0}` an
+    `px_o3d_bg`; FG/BG-Schwelle im bghist-Update auf dn-dLo abgebildet (p0.w=dLo; raw = q05+dLo*(q95-q05), soft 0.12*span)
+    damit Platte und Komposition dieselbe FG-Maske nutzen; HUD-Bypass auch im Zwei-Layer; im Standbild Fade ueber ws.
+  - `o3d.metal` `px_o3d_bg`: neuer Zweig `q0.x>0.5`: M(q)=smoothstep(dLo,dHi,dnSmooth(q)); verschobene FG-Schicht
+    fgColor=src(q-sh), Deckung aFG=M(q-sh); BG-Schicht = src(q) wo Quelle BG, sonst Platte (valid) sonst horizontale
+    Restloch-Suche bis fillR; out = mix(bg, fg, aFG). `pxO3dDnSmooth` = bilaterale 3x3-Glaettung wie softWarp.
+  - Erwartung/Testplan: live einschalten, freezen A/B `twoLayer=0/1`, Diffs + 1:1-Crops auf Doppelkonturen/Fuellmuster/
+    Nachziehen; danach lfg 12 -> 18; Hintergrund-Gegenversatz erst wenn sauber. GPU-Zuwachs messen (pxtime gpuAvg).
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)

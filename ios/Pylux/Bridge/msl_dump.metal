@@ -3430,6 +3430,24 @@ inline float3 pxO3dCubicRGB(texture2d<float, access::sample> t, sampler s, float
 
 // (7) Hintergrund-Schicht (1920x1080): Tiefen-Parallaxe + freigelegte Bereiche
 //     aus der inpainted Plate (fill0) statt aus dem Original (kein Doppelbild).
+// 6719: bilaterale 3x3-Glaettung des normierten Tiefenfelds (dn = dbg.b, sigma 0.05) fuer stabile FG/BG-Maske
+inline float pxO3dDnSmooth(texture2d<float, access::sample> dbg, sampler lin, float2 uv) {
+    float dnCe = clamp(dbg.sample(lin, uv, level(0.0)).b, 0.0, 1.0);
+    float sumE = 0.0; float wsumE = 0.0;
+    float2 txb = float2(1.0 / 960.0, 1.0 / 540.0);
+    float inv2s2 = 1.0 / (2.0 * 0.05 * 0.05);
+    for (int jj = -1; jj <= 1; jj++) {
+        for (int ii = -1; ii <= 1; ii++) {
+            float2 uvn = clamp(uv + float2(float(ii), float(jj)) * txb, float2(0.0), float2(1.0));
+            float vE = clamp(dbg.sample(lin, uvn, level(0.0)).b, 0.0, 1.0);
+            float ddE = vE - dnCe;
+            float wE = exp(-(ddE * ddE) * inv2s2);
+            sumE += vE * wE; wsumE += wE;
+        }
+    }
+    return sumE / max(wsumE, 1e-5);
+}
+
 kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
                       texture2d<float, access::sample> dbg [[texture(1)]],
                       texture2d<float, access::sample> fill0 [[texture(2)]],
@@ -3438,12 +3456,16 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
                       texture2d<float, access::sample> nvT [[texture(5)]],
                       texture2d<float, access::sample> segT [[texture(6)]],
                       texture2d<float, access::sample> popT [[texture(7)]],
+                      texture2d<float, access::sample> plateC [[texture(8)]],
+                      texture2d<float, access::sample> plateV [[texture(9)]],
                       constant float4 &p0 [[buffer(0)]],
                       constant float4 &p1 [[buffer(1)]],
                       constant float4 *hudRects [[buffer(2)]],
                       constant float4 &hudMask [[buffer(3)]],
                       constant float4 &p2 [[buffer(4)]],
                       constant float4 &p3 [[buffer(5)]],
+                      constant float4 &q0 [[buffer(6)]],
+                      constant float4 &q1 [[buffer(7)]],
                       uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= 1920u || gid.y >= 1080u) return;
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
@@ -3461,6 +3483,52 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
         }
     }
     if (blackTex.sample(lin, float2(0.5, 0.5)).r > 0.5) { dst.write(srcOrig.sample(lin, uv, level(0.0)), gid); return; }
+    // 6719 Zwei-Layer-View-Synthesis (Prototyp, ChatGPT-Plan): FG-Schicht (nah, Maske aus geglaettetem dn) um
+    // q0.y px horizontal versetzt, BG-Schicht unversetzt. Freigelegter Spalt (Quelle FG, verschobene FG deckt nicht)
+    // kommt aus der temporalen BG-Platte (plateC/plateV, Flow-reprojiziert), sonst lokale horizontale Restloch-Fuellung.
+    if (q0.x > 0.5 && q0.y > 0.05) {
+        float2 W2 = float2(1920.0, 1080.0);
+        float2 pPx2 = uv * W2;
+        float2 shPx = float2(q0.y, 0.0);
+        float2 uvS = (pPx2 - shPx) / W2;
+        float2 uvSc = clamp(uvS, float2(0.0), float2(1.0));
+        float dLo = q1.x; float dHi = max(q1.y, q1.x + 0.02);
+        float fillR = max(q1.z, 0.0);
+        float mQ = smoothstep(dLo, dHi, pxO3dDnSmooth(dbg, lin, uv));
+        float aFG = smoothstep(dLo, dHi, pxO3dDnSmooth(dbg, lin, uvSc));
+        if (uvS.x < 0.0 || uvS.x > 1.0) aFG = 0.0;
+        float3 c0 = srcOrig.sample(lin, uv, level(0.0)).rgb;
+        float3 bgc = c0;
+        if (mQ > 0.001) {
+            float3 fill = c0; float fv = 0.0;
+            float pv = plateV.sample(lin, uv, level(0.0)).r;
+            if (pv > 0.5) { fill = plateC.sample(lin, uv, level(0.0)).rgb; fv = 1.0; }
+            else if (fillR >= 1.0) {
+                int R = int(fillR + 0.5);
+                for (int k = 1; k <= R; ++k) {
+                    float xl = pPx2.x - float(k);
+                    if (xl >= 0.0) {
+                        float2 uq = float2(xl / W2.x, uv.y);
+                        float dq = clamp(dbg.sample(lin, uq, level(0.0)).b, 0.0, 1.0);
+                        if (smoothstep(dLo, dHi, dq) < 0.5) { fill = srcOrig.sample(lin, uq, level(0.0)).rgb; fv = 1.0; break; }
+                    }
+                    float xr = pPx2.x + float(k);
+                    if (xr <= W2.x) {
+                        float2 uq = float2(xr / W2.x, uv.y);
+                        float dq = clamp(dbg.sample(lin, uq, level(0.0)).b, 0.0, 1.0);
+                        if (smoothstep(dLo, dHi, dq) < 0.5) { fill = srcOrig.sample(lin, uq, level(0.0)).rgb; fv = 1.0; break; }
+                    }
+                }
+            }
+            bgc = mix(c0, fill, fv * mQ);
+        }
+        float3 fgc;
+        if (p2.x > 0.5) fgc = pxO3dCubicRGB(srcOrig, lin, uvSc, W2);
+        else fgc = srcOrig.sample(lin, uvSc, level(0.0)).rgb;
+        float3 col = mix(bgc, fgc, clamp(aFG, 0.0, 1.0));
+        dst.write(float4(col, 1.0), gid);
+        return;
+    }
     float2 W = float2(1920.0, 1080.0);
     float2 pPx = uv * W;
     float2 E = p0.xy; float D = max(p0.z, 50.0);
