@@ -13174,6 +13174,16 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
         }
         if (frameStatic6714) { if (sStaticN6714 < 100000) sStaticN6714++; } else sStaticN6714 = 0;
         BOOL o3dHoldDepth6714 = (sStaticN6714 >= 8);
+        // 6715: Im Standbild (Pause-/Menue-/Kartenschirm) den Tiefen-Warp (Pop + Radial) weich auf 0 fahren.
+        // Auf 2D-UI liefert der Tiefenschaetzer beliebige "Tiefen-Inseln" -> die binaere Pop-Maske schneidet
+        // sichtbare Kanten durch Menue-Balken/Text ("Bild stimmt nicht"). Ohne Warp ist das Menue sauber;
+        // beim Weiterbewegen faehrt der Warp innerhalb ~0,3 s wieder auf 1.
+        static float sWarpScale6715 = 1.0f;
+        {
+            float tgtW6715 = o3dHoldDepth6714 ? 0.0f : 1.0f;
+            if (sWarpScale6715 < tgtW6715) { sWarpScale6715 += 0.10f; if (sWarpScale6715 > tgtW6715) sWarpScale6715 = tgtW6715; }
+            else if (sWarpScale6715 > tgtW6715) { sWarpScale6715 -= 0.06f; if (sWarpScale6715 < tgtW6715) sWarpScale6715 = tgtW6715; }
+        }
         int dnHdrA51 = (tenBit && _useLinYuv && _p010LinPipe) ? 1 : 0; // A51: HDR-Flag fuer px_denoise (PQ-Flatness; SDR unveraendert)
         BOOL a61MinA61 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.a61Minimal"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.a61Minimal"] : NO; // A61: isolierter Minimal-Rekonstruktionspfad (Prototyp)
         // A62: rein diagnostischer Feature-Probe (VTFrameProcessor Optical Flow + Low-Latency SR); veraendert den Renderpfad nicht.
@@ -14954,9 +14964,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float hudMaskBg6713[4] = { hudMaskF[0], (o3dMaskFg || o3dMeshOn) ? 1.0f : 0.0f, (o3dPopStable6713 && _o3dPopCur) ? 1.0f : 0.0f, 0.0f };
                         [enc setBytes:o3dBg0 length:sizeof(o3dBg0) atIndex:0]; [enc setBytes:o3dBg1 length:sizeof(o3dBg1) atIndex:1];
                         [enc setBytes:hudRectArr length:sizeof(hudRectArr) atIndex:2]; [enc setBytes:hudMaskBg6713 length:sizeof(hudMaskBg6713) atIndex:3];
-                        float o3dBg2[4] = { o3dCubic ? 1.0f : 0.0f, 1.0f, o3dMaskFg ? 1.0f : 0.0f, (!o3dMaskFg && !o3dMeshOn) ? o3dRadial6712 : 0.0f }; // 6712: radialer Tiefen-Pop nur im Ein-Schicht-Warp (mesh=0, ohne Maske)
+                        float o3dBg2[4] = { o3dCubic ? 1.0f : 0.0f, 1.0f, o3dMaskFg ? 1.0f : 0.0f, (!o3dMaskFg && !o3dMeshOn) ? (o3dRadial6712 * sWarpScale6715) : 0.0f }; // 6712: radialer Tiefen-Pop nur im Ein-Schicht-Warp; 6715: im Standbild/Menue auf 0 gefadet
                         [enc setBytes:o3dBg2 length:sizeof(o3dBg2) atIndex:4];
-                        float o3dBg3[4] = { o3dPopX, o3dPopY, o3dPopD0, o3dPopD1 };
+                        float o3dBg3[4] = { o3dPopX * sWarpScale6715, o3dPopY * sWarpScale6715, o3dPopD0, o3dPopD1 }; // 6715: Pop im Standbild/Menue auf 0 gefadet
                         [enc setBytes:o3dBg3 length:sizeof(o3dBg3) atIndex:5];
                         [self dispatch:enc pipe:_o3dBgPipe w:1920 h:1080]; [enc endEncoding];
                         if (ptOn6525) { PXDbgSplit6708(cb, 7); cb = [_queue commandBuffer]; } // 6708 Diagnose: o3dBg -> Vert/Mesh
@@ -16904,7 +16914,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             int nS = g_rendRingN6478; double sumS = 0, maxS = 0; int over33 = 0, over25 = 0;
             for (int iS = 0; iS < nS && iS < 240; iS++) { double vS = g_rendRing6478[iS]; sumS += vS; if (vS > maxS) maxS = vS; if (vS > 33.3) over33++; if (vS > 25.0) over25++; }
             double avgS = nS ? sumS / nS : 0;
-            NSString *st6704 = [NSString stringWithFormat:@"frames=%d fps=%.1f gapAvg=%.1fms gapMax=%.1fms late>22ms=%d gpuAvg=%.2f gpuMax=%.2f gpu>25ms=%d/%d >33ms=%d cpu=%.2f last=%.2f ov33=%llu ov40=%llu ov50=%llu sp1=%llu sp2=%llu ph=%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f dso=%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f phm=%d hold=%d\n", nF6704, fps6704, gapAvg6704, gapMax6704, lateN6704, avgS, maxS, over25, nS, over33, g_rendCpuMs, g_pSecRenderMs, (unsigned long long)g_rendOver33W6478, (unsigned long long)g_rendOver40W6478, (unsigned long long)g_rendOver50W6478, (unsigned long long)g_spike1_6441, (unsigned long long)g_spike2_6441, g_ptPhaseMs6525[0], g_ptPhaseMs6525[1], g_ptPhaseMs6525[2], g_ptPhaseMs6525[3], g_ptPhaseMs6525[4], g_ptPhaseMs6525[5], g_ptPhaseMs6525[6], g_ptPhaseMs6525[7], g_pxDbgMs6708[0], g_pxDbgMs6708[1], g_pxDbgMs6708[2], g_pxDbgMs6708[3], g_pxDbgMs6708[4], g_pxDbgMs6708[5], g_pxDbgMs6708[6], g_pxDbgMs6708[7], g_pxDbgMs6708[8], g_pxDbgMs6708[9], g_pxDbgMs6708[10], g_pxDbgMs6708[11], g_pxDbgMask6708, sStaticN6714]; // 6708: Phasen-Diagnose (nur bei px.perfPassSplit=1); 6714: hold=Standbild-Zaehler
+            NSString *st6704 = [NSString stringWithFormat:@"frames=%d fps=%.1f gapAvg=%.1fms gapMax=%.1fms late>22ms=%d gpuAvg=%.2f gpuMax=%.2f gpu>25ms=%d/%d >33ms=%d cpu=%.2f last=%.2f ov33=%llu ov40=%llu ov50=%llu sp1=%llu sp2=%llu ph=%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f dso=%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f phm=%d hold=%d ws=%.2f\n", nF6704, fps6704, gapAvg6704, gapMax6704, lateN6704, avgS, maxS, over25, nS, over33, g_rendCpuMs, g_pSecRenderMs, (unsigned long long)g_rendOver33W6478, (unsigned long long)g_rendOver40W6478, (unsigned long long)g_rendOver50W6478, (unsigned long long)g_spike1_6441, (unsigned long long)g_spike2_6441, g_ptPhaseMs6525[0], g_ptPhaseMs6525[1], g_ptPhaseMs6525[2], g_ptPhaseMs6525[3], g_ptPhaseMs6525[4], g_ptPhaseMs6525[5], g_ptPhaseMs6525[6], g_ptPhaseMs6525[7], g_pxDbgMs6708[0], g_pxDbgMs6708[1], g_pxDbgMs6708[2], g_pxDbgMs6708[3], g_pxDbgMs6708[4], g_pxDbgMs6708[5], g_pxDbgMs6708[6], g_pxDbgMs6708[7], g_pxDbgMs6708[8], g_pxDbgMs6708[9], g_pxDbgMs6708[10], g_pxDbgMs6708[11], g_pxDbgMask6708, sStaticN6714, sWarpScale6715]; // 6708: Phasen-Diagnose (nur bei px.perfPassSplit=1); 6714: hold=Standbild-Zaehler; 6715: ws=Warp-Fade (1=voll, 0=aus im Standbild)
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
               [st6704 writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/pxtime.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
             });
