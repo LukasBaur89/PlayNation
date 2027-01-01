@@ -4475,22 +4475,41 @@ kernel void px_o3d_tdet(texture2d<float, access::sample> src [[texture(0)]],
     float3 W3 = float3(0.2126, 0.7152, 0.0722);
     float3 c = src.sample(lin, uv, level(0.0)).rgb;
     float Y = dot(c, W3);
-    // 6709: Der Mittelwert der 4 Diagonal-Taps bei (+-0.7,+-0.7)px hat exakt die Bilinear-Gewichte
-    // eines EINZELNEN Bilinear-Samples bei +(0.7,0.7)px: (0.09 Mitte, 0.21 R, 0.21 D, 0.49 RD)
-    // -> 1 Sample statt 4, mathematisch dasselbe Detailband (3 Samples/Pixel gespart).
-    float ys = dot(src.sample(lin, uv + float2(0.7, 0.7) * tx, level(0.0)).rgb, W3);
+    // 1.8-px-Achsentaps: Gradient/Kantenschutz/Range (und altes Detailband)
     float yL = dot(src.sample(lin, uv + float2(-1.8, 0.0) * tx, level(0.0)).rgb, W3);
     float yR = dot(src.sample(lin, uv + float2( 1.8, 0.0) * tx, level(0.0)).rgb, W3);
     float yU = dot(src.sample(lin, uv + float2(0.0, -1.8) * tx, level(0.0)).rgb, W3);
     float yD = dot(src.sample(lin, uv + float2(0.0,  1.8) * tx, level(0.0)).rgb, W3);
-    // Kantengewichteter Achsentiefpass (Luma-Bilateral, sigma 0.030)
-    float inv2s2 = 1.0 / (2.0 * 0.030 * 0.030);
     float dL = yL - Y; float dR = yR - Y; float dU = yU - Y; float dD = yD - Y;
-    float wL = exp(-(dL * dL) * inv2s2);
-    float wR = exp(-(dR * dR) * inv2s2);
-    float wU = exp(-(dU * dU) * inv2s2);
-    float wD = exp(-(dD * dD) * inv2s2);
-    float yl = (wL * yL + wR * yR + wU * yU + wD * yD) / max(wL + wR + wU + wD, 1e-6);
+    float ys, yl;
+    if (p1.y > 0.5) {
+        // 6719e: Detailband v2 auf 1-px-Skala: Zentrum minus bilateraler 3x3-Nachbarschaftsmittel (8 Nachbarn)
+        float inv2s2b = 1.0 / (2.0 * 0.040 * 0.040);
+        float sumN = 0.0; float wsumN = 0.0;
+        for (int jj = -1; jj <= 1; jj++) {
+            for (int ii = -1; ii <= 1; ii++) {
+                if (ii == 0 && jj == 0) continue;
+                float yn = dot(src.sample(lin, uv + float2(float(ii), float(jj)) * tx, level(0.0)).rgb, W3);
+                float dn = yn - Y;
+                float wn = exp(-(dn * dn) * inv2s2b);
+                sumN += yn * wn; wsumN += wn;
+            }
+        }
+        ys = Y;
+        yl = sumN / max(wsumN, 1e-6);
+    } else {
+        // 6709: Der Mittelwert der 4 Diagonal-Taps bei (+-0.7,+-0.7)px hat exakt die Bilinear-Gewichte
+        // eines EINZELNEN Bilinear-Samples bei +(0.7,0.7)px: (0.09 Mitte, 0.21 R, 0.21 D, 0.49 RD)
+        // -> 1 Sample statt 4, mathematisch dasselbe Detailband (3 Samples/Pixel gespart).
+        ys = dot(src.sample(lin, uv + float2(0.7, 0.7) * tx, level(0.0)).rgb, W3);
+        // Kantengewichteter Achsentiefpass (Luma-Bilateral, sigma 0.030)
+        float inv2s2 = 1.0 / (2.0 * 0.030 * 0.030);
+        float wL = exp(-(dL * dL) * inv2s2);
+        float wR = exp(-(dR * dR) * inv2s2);
+        float wU = exp(-(dU * dU) * inv2s2);
+        float wD = exp(-(dD * dD) * inv2s2);
+        yl = (wL * yL + wR * yR + wU * yU + wD * yD) / max(wL + wR + wU + wD, 1e-6);
+    }
     float D = ys - yl;
     float4 h = hist.read(gid);
     float Dp = h.r; float Yp = h.g;
@@ -4530,7 +4549,10 @@ kernel void px_o3d_tdet(texture2d<float, access::sample> src [[texture(0)]],
     float rmin = min(min(yL, yR), min(min(yU, yD), Y));
     float rng = rmax - rmin;
     float lim = p0.y * (1.0 - 0.40 * edgeAmt);
-    lim = min(lim, max(0.0045, 0.55 * rng));
+    // 6719d: Deckel konfigurierbar (p1.z = rngK, p1.w = minLim); Default wie zuvor 0.55 / 0.0045
+    float rngK = (p1.z > 0.001) ? p1.z : 0.55;
+    float minL = (p1.w > 0.0001) ? p1.w : 0.0045;
+    lim = min(lim, max(minL, rngK * rng));
     float aD = fabs(Dacc);
     float w = smoothstep(0.0015f, 0.018f, aD);
     float delta = clamp(p0.x * Dacc * w, -lim, lim);

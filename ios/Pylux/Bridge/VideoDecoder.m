@@ -2670,22 +2670,41 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float3 W3 = float3(0.2126, 0.7152, 0.0722);\n"
         @"    float3 c = src.sample(lin, uv, level(0.0)).rgb;\n"
         @"    float Y = dot(c, W3);\n"
-        @"    // 6709: Der Mittelwert der 4 Diagonal-Taps bei (+-0.7,+-0.7)px hat exakt die Bilinear-Gewichte\n"
-        @"    // eines EINZELNEN Bilinear-Samples bei +(0.7,0.7)px: (0.09 Mitte, 0.21 R, 0.21 D, 0.49 RD)\n"
-        @"    // -> 1 Sample statt 4, mathematisch dasselbe Detailband (3 Samples/Pixel gespart).\n"
-        @"    float ys = dot(src.sample(lin, uv + float2(0.7, 0.7) * tx, level(0.0)).rgb, W3);\n"
+        @"    // 1.8-px-Achsentaps: Gradient/Kantenschutz/Range (und altes Detailband)\n"
         @"    float yL = dot(src.sample(lin, uv + float2(-1.8, 0.0) * tx, level(0.0)).rgb, W3);\n"
         @"    float yR = dot(src.sample(lin, uv + float2( 1.8, 0.0) * tx, level(0.0)).rgb, W3);\n"
         @"    float yU = dot(src.sample(lin, uv + float2(0.0, -1.8) * tx, level(0.0)).rgb, W3);\n"
         @"    float yD = dot(src.sample(lin, uv + float2(0.0,  1.8) * tx, level(0.0)).rgb, W3);\n"
-        @"    // Kantengewichteter Achsentiefpass (Luma-Bilateral, sigma 0.030)\n"
-        @"    float inv2s2 = 1.0 / (2.0 * 0.030 * 0.030);\n"
         @"    float dL = yL - Y; float dR = yR - Y; float dU = yU - Y; float dD = yD - Y;\n"
-        @"    float wL = exp(-(dL * dL) * inv2s2);\n"
-        @"    float wR = exp(-(dR * dR) * inv2s2);\n"
-        @"    float wU = exp(-(dU * dU) * inv2s2);\n"
-        @"    float wD = exp(-(dD * dD) * inv2s2);\n"
-        @"    float yl = (wL * yL + wR * yR + wU * yU + wD * yD) / max(wL + wR + wU + wD, 1e-6);\n"
+        @"    float ys, yl;\n"
+        @"    if (p1.y > 0.5) {\n"
+        @"        // 6719e: Detailband v2 auf 1-px-Skala: Zentrum minus bilateraler 3x3-Nachbarschaftsmittel (8 Nachbarn)\n"
+        @"        float inv2s2b = 1.0 / (2.0 * 0.040 * 0.040);\n"
+        @"        float sumN = 0.0; float wsumN = 0.0;\n"
+        @"        for (int jj = -1; jj <= 1; jj++) {\n"
+        @"            for (int ii = -1; ii <= 1; ii++) {\n"
+        @"                if (ii == 0 && jj == 0) continue;\n"
+        @"                float yn = dot(src.sample(lin, uv + float2(float(ii), float(jj)) * tx, level(0.0)).rgb, W3);\n"
+        @"                float dn = yn - Y;\n"
+        @"                float wn = exp(-(dn * dn) * inv2s2b);\n"
+        @"                sumN += yn * wn; wsumN += wn;\n"
+        @"            }\n"
+        @"        }\n"
+        @"        ys = Y;\n"
+        @"        yl = sumN / max(wsumN, 1e-6);\n"
+        @"    } else {\n"
+        @"        // 6709: Der Mittelwert der 4 Diagonal-Taps bei (+-0.7,+-0.7)px hat exakt die Bilinear-Gewichte\n"
+        @"        // eines EINZELNEN Bilinear-Samples bei +(0.7,0.7)px: (0.09 Mitte, 0.21 R, 0.21 D, 0.49 RD)\n"
+        @"        // -> 1 Sample statt 4, mathematisch dasselbe Detailband (3 Samples/Pixel gespart).\n"
+        @"        ys = dot(src.sample(lin, uv + float2(0.7, 0.7) * tx, level(0.0)).rgb, W3);\n"
+        @"        // Kantengewichteter Achsentiefpass (Luma-Bilateral, sigma 0.030)\n"
+        @"        float inv2s2 = 1.0 / (2.0 * 0.030 * 0.030);\n"
+        @"        float wL = exp(-(dL * dL) * inv2s2);\n"
+        @"        float wR = exp(-(dR * dR) * inv2s2);\n"
+        @"        float wU = exp(-(dU * dU) * inv2s2);\n"
+        @"        float wD = exp(-(dD * dD) * inv2s2);\n"
+        @"        yl = (wL * yL + wR * yR + wU * yU + wD * yD) / max(wL + wR + wU + wD, 1e-6);\n"
+        @"    }\n"
         @"    float D = ys - yl;\n"
         @"    float4 h = hist.read(gid);\n"
         @"    float Dp = h.r; float Yp = h.g;\n"
@@ -2725,7 +2744,10 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float rmin = min(min(yL, yR), min(min(yU, yD), Y));\n"
         @"    float rng = rmax - rmin;\n"
         @"    float lim = p0.y * (1.0 - 0.40 * edgeAmt);\n"
-        @"    lim = min(lim, max(0.0045, 0.55 * rng));\n"
+        @"    // 6719d: Deckel konfigurierbar (p1.z = rngK, p1.w = minLim); Default wie zuvor 0.55 / 0.0045\n"
+        @"    float rngK = (p1.z > 0.001) ? p1.z : 0.55;\n"
+        @"    float minL = (p1.w > 0.0001) ? p1.w : 0.0045;\n"
+        @"    lim = min(lim, max(minL, rngK * rng));\n"
         @"    float aD = fabs(Dacc);\n"
         @"    float w = smoothstep(0.0015f, 0.018f, aD);\n"
         @"    float delta = clamp(p0.x * Dacc * w, -lim, lim);\n"
@@ -7196,7 +7218,15 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"detailEn"] || [k isEqualToString:@"px.detailEn"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.detailEn"]; pxFsLog([NSString stringWithFormat:@"PARSE detailEn=%d", [v intValue] != 0 ? 1 : 0]);
         } else if ([k isEqualToString:@"detailAmt"] || [k isEqualToString:@"px.detailAmt"]) {
-            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 1.0f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.detailAmt"];
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 1.0f; if (f > 4.0f) f = 4.0f; [ud2 setFloat:f forKey:@"px.detailAmt"];
+        } else if ([k isEqualToString:@"detMax"] || [k isEqualToString:@"px.detMax"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.005f) f = 0.025f; if (f > 0.25f) f = 0.25f; [ud2 setFloat:f forKey:@"px.detMax"]; // 6719d: max. Detail-Delta Luma
+        } else if ([k isEqualToString:@"detRngK"] || [k isEqualToString:@"px.detRngK"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.05f) f = 0.55f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.detRngK"]; // 6719d: Delta-Deckel = detRngK * lokale Luma-Spanne
+        } else if ([k isEqualToString:@"detMin"] || [k isEqualToString:@"px.detMin"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0045f; if (f > 0.08f) f = 0.08f; [ud2 setFloat:f forKey:@"px.detMin"]; // 6719d: Mindest-Deckel in Flaechen
+        } else if ([k isEqualToString:@"detBand"] || [k isEqualToString:@"px.detBand"]) {
+            [ud2 setInteger:((int)[v integerValue] != 0 ? 1 : 0) forKey:@"px.detBand"]; // 6719e: 0 = altes 0.7/1.8-Band, 1 = 1-px-3x3-Band
         } else if ([k isEqualToString:@"o3d.aoNew"] || [k isEqualToString:@"px.o3d.aoNew"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.aoNew"]; pxFsLog([NSString stringWithFormat:@"PARSE aoNew=%d", [v intValue] != 0 ? 1 : 0]);
         } else if ([k isEqualToString:@"o3d.aoGain"] || [k isEqualToString:@"px.o3d.aoGain"]) {
@@ -17131,7 +17161,14 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         NSUserDefaults *udD = [NSUserDefaults standardUserDefaults];
                         BOOL detOn = [udD objectForKey:@"px.detailEn"] ? [udD boolForKey:@"px.detailEn"] : YES;
                         float detAmt = [udD objectForKey:@"px.detailAmt"] ? [udD floatForKey:@"px.detailAmt"] : 1.0f;
-                        if (!isfinite(detAmt) || detAmt < 0.0f) detAmt = 0.0f; if (detAmt > 2.0f) detAmt = 2.0f;
+                        if (!isfinite(detAmt) || detAmt < 0.0f) detAmt = 0.0f; if (detAmt > 4.0f) detAmt = 4.0f;
+                        // 6719d: Detail-Deckel/Limits konfigurierbar (vorher hart 0.025 / 0.55*rng / 0.0045 -> fast wirkungslos)
+                        float detMax6719d = [udD objectForKey:@"px.detMax"] ? [udD floatForKey:@"px.detMax"] : 0.025f;
+                        if (!isfinite(detMax6719d) || detMax6719d < 0.005f) detMax6719d = 0.025f; if (detMax6719d > 0.25f) detMax6719d = 0.25f;
+                        float detRngK6719d = [udD objectForKey:@"px.detRngK"] ? [udD floatForKey:@"px.detRngK"] : 0.55f;
+                        if (!isfinite(detRngK6719d) || detRngK6719d < 0.05f) detRngK6719d = 0.55f; if (detRngK6719d > 2.0f) detRngK6719d = 2.0f;
+                        float detMin6719d = [udD objectForKey:@"px.detMin"] ? [udD floatForKey:@"px.detMin"] : 0.0045f;
+                        if (!isfinite(detMin6719d) || detMin6719d < 0.0f) detMin6719d = 0.0045f; if (detMin6719d > 0.08f) detMin6719d = 0.08f;
                         if (detOn && detAmt > 0.001f && _o3dDetailPipe && _texRcas && outW >= 320 && outH >= 180) {
                             if (!_o3dDetScratch || _o3dDetScratch.width != (NSUInteger)outW || _o3dDetScratch.height != (NSUInteger)outH || _o3dDetScratch.pixelFormat != _texRcas.pixelFormat) {
                                 _o3dDetScratch = nil;
@@ -17153,8 +17190,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     if (_o3dTDetHistA && _o3dTDetHistB) {
                                         id<MTLTexture> hR6706 = (_o3dTDetHistIdx == 0) ? _o3dTDetHistA : _o3dTDetHistB;
                                         id<MTLTexture> hW6706 = (_o3dTDetHistIdx == 0) ? _o3dTDetHistB : _o3dTDetHistA;
-                                        float dp6706[4] = { 0.20f * detAmt, 0.025f, 0.55f, 0.012f };
-                                        float di6706[4] = { _o3dTDetInit ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f };
+                                        float dp6706[4] = { 0.20f * detAmt, detMax6719d, 0.55f, 0.012f };
+                                        float di6706[4] = { _o3dTDetInit ? 1.0f : 0.0f, ([udD integerForKey:@"px.detBand"] != 0) ? 1.0f : 0.0f, detRngK6719d, detMin6719d };
                                         id<MTLComputeCommandEncoder> tdenc = [cb computeCommandEncoder];
                                         [tdenc setTexture:_texRcas atIndex:0]; [tdenc setTexture:_o3dDetScratch atIndex:1];
                                         [tdenc setTexture:hR6706 atIndex:2]; [tdenc setTexture:hW6706 atIndex:3];
@@ -17166,7 +17203,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                     }
                                 }
                                 if (!tdetDone6706) {
-                                    float dp0[4] = { 0.20f * detAmt, 0.025f, 1.0f, 0.0f };
+                                    float dp0[4] = { 0.20f * detAmt, detMax6719d, 1.0f, 0.0f };
                                     id<MTLComputeCommandEncoder> denc = [cb computeCommandEncoder];
                                     [denc setTexture:_texRcas atIndex:0]; [denc setTexture:_o3dDetScratch atIndex:1];
                                     [denc setBytes:dp0 length:sizeof(dp0) atIndex:0];

@@ -378,6 +378,25 @@ unveraendert: contrast .04 clarity .06 grade .03 vignette .05 temp .04; detailAm
   verlässliche 3D-Geometrie oder View-Synthesis mit korrekten Objektmasken + Hintergrunddaten.
 - Empfehlung: sauberen Bildpfad behalten, 3D-Effekt-Entwicklung mit dieser Tiefenkarte stoppen.
 
+### 6719d/e (01.01. ~17:xx): Schärfe/Detail-Pass wirksam gemacht (Detailband v2)
+- Befund: Die bestehenden Regler (`detailAmt`, `fsr1Sharpness`, `texRCASFlat/Edge`) waren praktisch tot — HF (Laplacian-RMS) identisch
+  über alle Varianten; Diff mean 0.02–0.05/255; selbst Detail+RCAS komplett aus nur 0.32/255. Ursache: altes Detailband
+  (0.7px-Bilinear vs. 1.8px-Achsentiefpass) liefert in Textur fast nur |D|<0.0015 → Gate `w=smoothstep(0.0015,0.018)` schluckt alles;
+  RCAS adaptiv (flat 0.80/edge 0.22) und `fsr1Sharpness` wirkt nur im nicht-adaptiven Pfad. MetalFX Temporal (up=4) getestet:
+  HF bricht ein (0.042→0.014) = viel zu weich, bestätigt alte Notiz. Bleibt MetalFX Spatial (up=3).
+- Neu `px.detBand=1`: Detailband auf 1-px-Skala (Zentrum − bilateraler 3×3-Nachbarschaftsmittel, 8 Taps), sonst gleiche
+  History-/Kantenlogik; Limits konfigurierbar `px.detMax` (0.005–0.25), `px.detRngK` (0.05–2.0), `px.detMin` (0–0.08),
+  `px.detailAmt` jetzt bis 4.0.
+- Messung (freeze, Stadt-Szene, 2732×1537): HF alle 0.0504 (alt) → **0.0577 (+14.5 %)** mit detBand=1, `detailAmt=1.5,
+  detMax=0.04, detRngK=0.35, detMin=0.006`; Bauten 0.0395→0.0438, Palmen 0.0459→0.0488, Auto 0.0404→0.0453, Strasse
+  0.0228→0.0247. 1.9 % Pixel >6/255 geändert (0.5 % >16). Detail aus: HF 0.0527 (altes Band war sogar leicht weicher als aus).
+  Crop Palmen 1:1: sichtbar knackigere Wedel, keine auffälligen Halos. Stärkere Stufen (v2/v3) sättigen (gleiche HF).
+  GPU live: 12.4–12.7 ms vs. 11.4–12.1 ms Basis = **+0.5–0.8 ms**, 30 fps, gapMax ~41–45.
+- Auf dem Gerät aktiv: `detBand=1, detailAmt=1.5, detMax=0.04, detRngK=0.35, detMin=0.006, tempScaler=0, scalerMode=1,
+  detailEn=1, fsr1Sharpness=0, texAdaptiveRCAS=1, texRCASFlat=0.80, texRCASEdge=0.22`; alles andere sauber aus.
+- Fallstrick: nach langem `px.freeze=1` blieb der Frame trotz `freeze=0` im laufenden Prozess stehen (Decoder lieferte alte Frames);
+  App neu starten + Tap (32767 40790) entsperrt. Nach Freeze-Tests daher immer Live-Check + ggf. Relaunch.
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
