@@ -495,6 +495,13 @@ def build(work):
             shutil.rmtree(piper_dst_dir)
         shutil.copytree(piper_src_dir, piper_dst_dir, ignore=shutil.ignore_patterns('._*'))
         print('    PiperSR_2x_video_720p.mlpackage ins Bundle kopiert', flush=True)
+    esr_src_dir = os.path.join(HERE, 'models', 'RealESRGAN-x4v3.mlpackage')
+    esr_dst_dir = os.path.join(appdir, 'RealESRGAN-x4v3.mlpackage')
+    if os.path.isdir(esr_src_dir):
+        if os.path.exists(esr_dst_dir):
+            shutil.rmtree(esr_dst_dir)
+        shutil.copytree(esr_src_dir, esr_dst_dir, ignore=shutil.ignore_patterns('._*'))
+        print('    RealESRGAN-x4v3.mlpackage ins Bundle kopiert', flush=True)
     os.makedirs(os.path.join(appdir, 'Frameworks'), exist_ok=True)
     shutil.copyfile(dylib, os.path.join(appdir, 'Frameworks', DYLIB_NAME))
     added = patch_load(os.path.join(appdir, 'PlayNation'), '@executable_path/Frameworks/' + DYLIB_NAME)

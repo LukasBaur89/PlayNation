@@ -1648,27 +1648,33 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"}\n"
         @"\n"
         @"\n"
-        @"// 6723: Lanczos-2 (4-Tap, 4 Bilinear-Fetches) als scharfer Rekonstruktionsfilter fuer TSR\n"
+        @"// 6723b: Lanczos-2 (4-Tap, 4 Bilinear-Fetches) mit schneller Polynom-Naeherung (kein sin, keine Schleifen)\n"
+        @"inline float pxO3dFastSinPi(float t) { // t in [0, pi]\n"
+        @"    float t2 = t * t;\n"
+        @"    return t * (1.0 - t2 * (0.16666667 - t2 * (0.0083333338 - t2 * 0.0001984127)));\n"
+        @"}\n"
         @"inline float pxO3dLanc2W(float x) {\n"
         @"    float a = abs(x);\n"
         @"    if (a < 1e-4) return 1.0;\n"
         @"    if (a >= 2.0) return 0.0;\n"
         @"    const float PI = 3.14159265359;\n"
-        @"    float p = PI * a;\n"
-        @"    return (sin(p) / p) * (sin(0.5 * p) / (0.5 * p));\n"
+        @"    float sFull = (a < 1.0) ? pxO3dFastSinPi(PI * a) : -pxO3dFastSinPi(PI * (a - 1.0));\n"
+        @"    float h = 0.5 * PI * a;\n"
+        @"    float sHalf = pxO3dFastSinPi(h);\n"
+        @"    return (sFull / (PI * a)) * (sHalf / h);\n"
         @"}\n"
         @"inline float3 pxO3dLanczos2(texture2d<float, access::sample> t, sampler s, float2 uv, float2 texSize) {\n"
         @"    float2 pos = uv * texSize - 0.5;\n"
         @"    float2 base = floor(pos);\n"
         @"    float2 f = pos - base;\n"
-        @"    float wx[4]; float wy[4];\n"
-        @"    for (int i = 0; i < 4; ++i) { wx[i] = pxO3dLanc2W(float(i - 1) - f.x); wy[i] = pxO3dLanc2W(float(i - 1) - f.y); }\n"
-        @"    float cx1 = wx[0] + wx[1]; float cx2 = wx[2] + wx[3];\n"
-        @"    float cy1 = wy[0] + wy[1]; float cy2 = wy[2] + wy[3];\n"
-        @"    float ux1 = (fabs(cx1) > 1e-5) ? (wx[1] / cx1) : 0.5;\n"
-        @"    float ux2 = (fabs(cx2) > 1e-5) ? (wx[3] / cx2) : 0.5;\n"
-        @"    float uy1 = (fabs(cy1) > 1e-5) ? (wy[1] / cy1) : 0.5;\n"
-        @"    float uy2 = (fabs(cy2) > 1e-5) ? (wy[3] / cy2) : 0.5;\n"
+        @"    float wx0 = pxO3dLanc2W(-1.0 - f.x); float wx1 = pxO3dLanc2W(-f.x); float wx2 = pxO3dLanc2W(1.0 - f.x); float wx3 = pxO3dLanc2W(2.0 - f.x);\n"
+        @"    float wy0 = pxO3dLanc2W(-1.0 - f.y); float wy1 = pxO3dLanc2W(-f.y); float wy2 = pxO3dLanc2W(1.0 - f.y); float wy3 = pxO3dLanc2W(2.0 - f.y);\n"
+        @"    float cx1 = wx0 + wx1; float cx2 = wx2 + wx3;\n"
+        @"    float cy1 = wy0 + wy1; float cy2 = wy2 + wy3;\n"
+        @"    float ux1 = (fabs(cx1) > 1e-5) ? (wx1 / cx1) : 0.5;\n"
+        @"    float ux2 = (fabs(cx2) > 1e-5) ? (wx3 / cx2) : 0.5;\n"
+        @"    float uy1 = (fabs(cy1) > 1e-5) ? (wy1 / cy1) : 0.5;\n"
+        @"    float uy2 = (fabs(cy2) > 1e-5) ? (wy3 / cy2) : 0.5;\n"
         @"    float2 x1 = float2((base.x - 1.0 + ux1) / texSize.x, (base.y - 1.0 + uy1) / texSize.y);\n"
         @"    float2 x2 = float2((base.x + 1.0 + ux2) / texSize.x, (base.y + 1.0 + uy2) / texSize.y);\n"
         @"    float3 sA = t.sample(s, x1, level(0.0)).rgb;\n"
@@ -1678,7 +1684,6 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float3 r = cx1 * cy1 * sA + cx2 * cy1 * sB + cx1 * cy2 * sC + cx2 * cy2 * sD;\n"
         @"    return max(r, float3(0.0));\n"
         @"}\n"
-        @"\n"
         @"// (7) Hintergrund-Schicht (1920x1080): Tiefen-Parallaxe + freigelegte Bereiche\n"
         @"//     aus der inpainted Plate (fill0) statt aus dem Original (kein Doppelbild).\n"
         @"// 6719: bilaterale 3x3-Glaettung des normierten Tiefenfelds (dn = dbg.b, sigma 0.05) fuer stabile FG/BG-Maske\n"
@@ -7504,6 +7509,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 1.0f; if (f > 2.5f) f = 2.5f; [ud2 setFloat:f forKey:@"px.o3d.tsrClamp"];
         } else if ([k isEqualToString:@"o3d.tsrSharp"] || [k isEqualToString:@"px.o3d.tsrSharp"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.8f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.o3d.tsrSharp"];
+        } else if ([k isEqualToString:@"nsr"] || [k isEqualToString:@"px.nsr"]) {
+            [ud2 setBool:([v intValue] != 0) forKey:@"px.nsr"]; // 6724: Neural-SR (RealESRGAN CoreML) Testschalter
         } else if ([k isEqualToString:@"o3d.aoNew"] || [k isEqualToString:@"px.o3d.aoNew"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.aoNew"]; pxFsLog([NSString stringWithFormat:@"PARSE aoNew=%d", [v intValue] != 0 ? 1 : 0]);
         } else if ([k isEqualToString:@"o3d.aoGain"] || [k isEqualToString:@"px.o3d.aoGain"]) {
@@ -13544,6 +13551,52 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
     if (!_ready || !src || outW <= 0 || outH <= 0) { if (completion) completion(nil); return nil; } // 6428
     // 6308: Mess-Freeze. Bei px.freeze=1 wird immer derselbe Quellframe
     // verarbeitet, damit A/B-Vergleiche wirklich dasselbe Bild vergleichen.
+    // 6724: OeSR-Benchmark (RealESRGAN-x4v3 CoreML, 256->1024 Tile) einmalig, Ergebnis -> Documents/nsr.txt
+    {
+        static BOOL sNsrTried = NO;
+        if (!sNsrTried && [[NSUserDefaults standardUserDefaults] boolForKey:@"px.nsr"]) {
+            sNsrTried = YES;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                NSMutableString *lg = [NSMutableString string];
+                @autoreleasepool {
+                    NSURL *u = [[NSBundle mainBundle] URLForResource:@"RealESRGAN-x4v3" withExtension:@"mlpackage"];
+                    [lg appendFormat:@"url=%@\n", u ? u.lastPathComponent : @"nil"];
+                    if (u) {
+                        NSError *err = nil; CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+                        NSURL *compiled = [MLModel compileModelAtURL:u error:&err];
+                        [lg appendFormat:@"compileMs=%.1f err=%@\n", (CFAbsoluteTimeGetCurrent() - t0) * 1000.0, err ? err.localizedDescription : @"ok"];
+                        if (compiled) {
+                            MLModelConfiguration *cfg = [[MLModelConfiguration alloc] init];
+                            if (@available(iOS 16.0, *)) { cfg.computeUnits = MLComputeUnitsAll; }
+                            t0 = CFAbsoluteTimeGetCurrent();
+                            MLModel *m = [MLModel modelWithContentsOfURL:compiled configuration:cfg error:&err];
+                            [lg appendFormat:@"loadMs=%.1f err=%@\n", (CFAbsoluteTimeGetCurrent() - t0) * 1000.0, err ? err.localizedDescription : @"ok"];
+                            if (m) {
+                                MLMultiArray *inp = [[MLMultiArray alloc] initWithShape:@[@1, @3, @256, @256] dataType:MLMultiArrayDataTypeFloat32 error:&err];
+                                [lg appendFormat:@"inp=%@ shape=%@\n", inp ? @"ok" : err.localizedDescription, inp ? inp.shape : @"-"];
+                                if (inp) {
+                                    float *pp = (float *)inp.dataPointer; for (NSUInteger i = 0; i < 3 * 256 * 256; i++) pp[i] = 0.5f;
+                                    MLDictionaryFeatureProvider *prov = [[MLDictionaryFeatureProvider alloc] initWithDictionary:@{@"input": inp} error:&err];
+                                    [lg appendFormat:@"prov=%@\n", prov ? @"ok" : (err ? err.localizedDescription : @"?")];
+                                    if (prov) {
+                                        for (int it = 0; it < 3; ++it) {
+                                            t0 = CFAbsoluteTimeGetCurrent();
+                                            id<MLFeatureProvider> out = [m predictionFromFeatures:prov error:&err];
+                                            double ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
+                                            [lg appendFormat:@"pred%d ms=%.1f err=%@\n", it, ms, err ? err.localizedDescription : @"ok"];
+                                            if (out && it == 0) { MLMultiArray *o = [[out featureValueForName:@"output"] multiArrayValue]; [lg appendFormat:@"outShape=%@\n", o ? o.shape : @"nil"]; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                NSString *docs = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+                if (docs.length) [lg writeToFile:[docs stringByAppendingPathComponent:@"nsr.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            });
+        }
+    }
     BOOL fz = [[NSUserDefaults standardUserDefaults] boolForKey:@"px.freeze"];
     if (fz) {
         if (!_frozen) _frozen = CVPixelBufferRetain(src);

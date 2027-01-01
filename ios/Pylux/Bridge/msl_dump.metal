@@ -3453,27 +3453,33 @@ inline float3 pxO3dCubicRGB(texture2d<float, access::sample> t, sampler s, float
 }
 
 
-// 6723: Lanczos-2 (4-Tap, 4 Bilinear-Fetches) als scharfer Rekonstruktionsfilter fuer TSR
+// 6723b: Lanczos-2 (4-Tap, 4 Bilinear-Fetches) mit schneller Polynom-Naeherung (kein sin, keine Schleifen)
+inline float pxO3dFastSinPi(float t) { // t in [0, pi]
+    float t2 = t * t;
+    return t * (1.0 - t2 * (0.16666667 - t2 * (0.0083333338 - t2 * 0.0001984127)));
+}
 inline float pxO3dLanc2W(float x) {
     float a = abs(x);
     if (a < 1e-4) return 1.0;
     if (a >= 2.0) return 0.0;
     const float PI = 3.14159265359;
-    float p = PI * a;
-    return (sin(p) / p) * (sin(0.5 * p) / (0.5 * p));
+    float sFull = (a < 1.0) ? pxO3dFastSinPi(PI * a) : -pxO3dFastSinPi(PI * (a - 1.0));
+    float h = 0.5 * PI * a;
+    float sHalf = pxO3dFastSinPi(h);
+    return (sFull / (PI * a)) * (sHalf / h);
 }
 inline float3 pxO3dLanczos2(texture2d<float, access::sample> t, sampler s, float2 uv, float2 texSize) {
     float2 pos = uv * texSize - 0.5;
     float2 base = floor(pos);
     float2 f = pos - base;
-    float wx[4]; float wy[4];
-    for (int i = 0; i < 4; ++i) { wx[i] = pxO3dLanc2W(float(i - 1) - f.x); wy[i] = pxO3dLanc2W(float(i - 1) - f.y); }
-    float cx1 = wx[0] + wx[1]; float cx2 = wx[2] + wx[3];
-    float cy1 = wy[0] + wy[1]; float cy2 = wy[2] + wy[3];
-    float ux1 = (fabs(cx1) > 1e-5) ? (wx[1] / cx1) : 0.5;
-    float ux2 = (fabs(cx2) > 1e-5) ? (wx[3] / cx2) : 0.5;
-    float uy1 = (fabs(cy1) > 1e-5) ? (wy[1] / cy1) : 0.5;
-    float uy2 = (fabs(cy2) > 1e-5) ? (wy[3] / cy2) : 0.5;
+    float wx0 = pxO3dLanc2W(-1.0 - f.x); float wx1 = pxO3dLanc2W(-f.x); float wx2 = pxO3dLanc2W(1.0 - f.x); float wx3 = pxO3dLanc2W(2.0 - f.x);
+    float wy0 = pxO3dLanc2W(-1.0 - f.y); float wy1 = pxO3dLanc2W(-f.y); float wy2 = pxO3dLanc2W(1.0 - f.y); float wy3 = pxO3dLanc2W(2.0 - f.y);
+    float cx1 = wx0 + wx1; float cx2 = wx2 + wx3;
+    float cy1 = wy0 + wy1; float cy2 = wy2 + wy3;
+    float ux1 = (fabs(cx1) > 1e-5) ? (wx1 / cx1) : 0.5;
+    float ux2 = (fabs(cx2) > 1e-5) ? (wx3 / cx2) : 0.5;
+    float uy1 = (fabs(cy1) > 1e-5) ? (wy1 / cy1) : 0.5;
+    float uy2 = (fabs(cy2) > 1e-5) ? (wy3 / cy2) : 0.5;
     float2 x1 = float2((base.x - 1.0 + ux1) / texSize.x, (base.y - 1.0 + uy1) / texSize.y);
     float2 x2 = float2((base.x + 1.0 + ux2) / texSize.x, (base.y + 1.0 + uy2) / texSize.y);
     float3 sA = t.sample(s, x1, level(0.0)).rgb;
@@ -3483,7 +3489,6 @@ inline float3 pxO3dLanczos2(texture2d<float, access::sample> t, sampler s, float
     float3 r = cx1 * cy1 * sA + cx2 * cy1 * sB + cx1 * cy2 * sC + cx2 * cy2 * sD;
     return max(r, float3(0.0));
 }
-
 // (7) Hintergrund-Schicht (1920x1080): Tiefen-Parallaxe + freigelegte Bereiche
 //     aus der inpainted Plate (fill0) statt aus dem Original (kein Doppelbild).
 // 6719: bilaterale 3x3-Glaettung des normierten Tiefenfelds (dn = dbg.b, sigma 0.05) fuer stabile FG/BG-Maske
