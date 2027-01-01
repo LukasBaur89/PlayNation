@@ -145,6 +145,23 @@ Screenshots 6709/6710: `shot_6709.png` (Strasse), `shot_6710.png` (Graffiti-Wand
   bei fps 30 (sporadische Frame-Hitches im Stream, evtl. Ursache des „haengt kurz"-Gefuehls).
 - Offen: nach 6714 pruefen (Menue still? Screenshots gingen 01:04–01:07 nicht: rc=1, 0 Bytes — Tablet evtl. gesperrt).
 
+### 6714 deployed (01.01. ~01:18, Run 53060103501, sha 2765ee96 → `b6714\PlayNation-6714-signed.ipa`)
+- Build lief durch; wait_build-Download war abgebrochen, weil **E: voll lief (0 MB frei)** → `6714.zip` abgeschnitten.
+  Aufgeraeumt: `sr001\b67xx`-Altbauten (32 Ordner), `img_*`-Ordner, alte `b6711/6712/6713`-Zips/IPAs, alte
+  `iosBuilds\PlayNation-hot-*.ipa`, alte `o3d\live\shot_*.png` → ~1,3 GB frei. Artifact per `fetch_art.py` neu
+  geladen, dann zsign/install/tap/Params ueber `deploy6712.py 6714`.
+- Version 6714 auf dem Geraet, Stream laeuft: gpuAvg ~13,0–13,3 ms, fps 30 (in Bewegung `hold=0`).
+- **Standbild-Test mit `px.freeze=1`**: `hold=373` nach 2 s (Zaehler laeuft) und gpuAvg **10,7 ms** (Tiefen-Pipeline/
+  Prep/Pop/Gain/GTAO/LumBlur uebersprungen) → Mechanik funktioniert; `freeze=0` danach zurueckgesetzt (hold=0).
+  Menue-Stillstand selbst noch vom Nutzer pruefen lassen (Screenshots gehen wieder; 01:04–01:17 dvt rc=1 vermutlich
+  gesperrtes Tablet).
+- Achtung bei manuellen Pullen: `pxlib.pull_doc` nutzt `dl_<tag>.txt` — parallele Watcher nutzen `pt` (ptime_loop)
+  und `ring` (ring_loop); manuell andere Tags verwenden (sonst WinError 32).
+- Watcher laufen: `ring_loop.py` (stick_ring_events.txt), `ptime_loop.py` (ptime_log.txt; Alarme gapMax>55,
+  fps<24, >33ms>5). ptime_log 01:14–01:21: gapMax haeufig 55–64 ms (einzelne Frame-Hitches, fps im Mittel 30),
+  teils 37–48 ms; Ursache offen (Watcher-AFC-Traffic? App-Ring-Writes 2/s? Stream-Jitter?) — testen indem Watcher
+  kurz pausieren und pxtime manuell (eigener Tag!) vergleichen.
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
