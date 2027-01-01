@@ -3474,19 +3474,26 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
     // Versatzstaerke frame-zu-frame springen -> Kanten flimmerten. Maske aktiv, wenn hudMask.z > 0.5.
     float popS = popS3;
     if (hudMask.z > 0.5) popS = clamp(popT.sample(lin, uv, level(0.0)).r, 0.0, 1.0);
-    // 6716 "weicher Tiefen-Warp" (hudMask.w > 0.5): Staerke aus raeumlich geglaettetem dn (3x3, Abstand 4 Texel
-    // auf dem 960er-Tiefenfeld = ~8 px @1080p) statt binaerer Maske -> Versatzfeld ist stetig (keine harten
-    // Schnittkanten/Linien), Rauschen ~3x kleiner (weniger Flimmern). Amplitude ueber popX/popY/radial.
+    // 6717 "weicher Tiefen-Warp" (hudMask.w > 0.5), nach ChatGPT-Empfehlung: kantenerhaltende Glaettung des
+    // Tiefenfelds (3x3, Abstand 1 Texel im 960er-Feld, bilateral auf dn mit sigma 0.05): ueber Silhouetten
+    // hinweg wird NICHT gemittelt (sonst falsche Objektkante), auf Flaechen schon -> stetiges Versatzfeld
+    // ohne harte Schnittlinien, Rauschen ~3x kleiner. Rampe stetig: smoothstep(popD0, popD1, dnS); keine
+    // binaere Hysterese. Amplitude ueber popX/popY/radial (klein halten!).
     if (hudMask.w > 0.5) {
-        float dnS = 0.0;
-        float2 txb = float2(4.0 / 960.0, 4.0 / 540.0);
+        float dnCe = clamp(db.b, 0.0, 1.0);
+        float sumE = 0.0; float wsumE = 0.0;
+        float2 txb = float2(1.0 / 960.0, 1.0 / 540.0);
+        float inv2s2 = 1.0 / (2.0 * 0.05 * 0.05);
         for (int jj = -1; jj <= 1; jj++) {
             for (int ii = -1; ii <= 1; ii++) {
                 float2 uvn = clamp(uv + float2(float(ii), float(jj)) * txb, float2(0.0), float2(1.0));
-                dnS += clamp(dbg.sample(lin, uvn, level(0.0)).b, 0.0, 1.0);
+                float vE = clamp(dbg.sample(lin, uvn, level(0.0)).b, 0.0, 1.0);
+                float ddE = vE - dnCe;
+                float wE = exp(-(ddE * ddE) * inv2s2);
+                sumE += vE * wE; wsumE += wE;
             }
         }
-        dnS /= 9.0;
+        float dnS = sumE / max(wsumE, 1e-5);
         popS = smoothstep(p3.z, p3.w, dnS);
     }
     float2 popOff3 = p3.xy * popS;
