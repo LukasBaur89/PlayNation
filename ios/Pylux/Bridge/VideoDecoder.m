@@ -2661,6 +2661,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                        texture2d<float, access::write> histOut [[texture(3)]],\n"
         @"                        constant float4 &p0 [[buffer(0)]],\n"
         @"                        constant float4 &p1 [[buffer(1)]],\n"
+        @"                        constant float4 &p2 [[buffer(2)]],\n"
         @"                        uint2 gid [[thread_position_in_grid]]) {\n"
         @"    uint W = dst.get_width(); uint H = dst.get_height();\n"
         @"    if (gid.x >= W || gid.y >= H) return;\n"
@@ -2677,9 +2678,11 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float yD = dot(src.sample(lin, uv + float2(0.0,  1.8) * tx, level(0.0)).rgb, W3);\n"
         @"    float dL = yL - Y; float dR = yR - Y; float dU = yU - Y; float dD = yD - Y;\n"
         @"    float ys, yl;\n"
+        @"    float sigB = (p2.z > 0.001) ? p2.z : 0.040;\n"
+        @"    float sigA = (p2.z > 0.001) ? p2.z : 0.030;\n"
         @"    if (p1.y > 0.5) {\n"
         @"        // 6719e: Detailband v2 auf 1-px-Skala: Zentrum minus bilateraler 3x3-Nachbarschaftsmittel (8 Nachbarn)\n"
-        @"        float inv2s2b = 1.0 / (2.0 * 0.040 * 0.040);\n"
+        @"        float inv2s2b = 1.0 / (2.0 * sigB * sigB);\n"
         @"        float sumN = 0.0; float wsumN = 0.0;\n"
         @"        for (int jj = -1; jj <= 1; jj++) {\n"
         @"            for (int ii = -1; ii <= 1; ii++) {\n"
@@ -2697,8 +2700,8 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"        // eines EINZELNEN Bilinear-Samples bei +(0.7,0.7)px: (0.09 Mitte, 0.21 R, 0.21 D, 0.49 RD)\n"
         @"        // -> 1 Sample statt 4, mathematisch dasselbe Detailband (3 Samples/Pixel gespart).\n"
         @"        ys = dot(src.sample(lin, uv + float2(0.7, 0.7) * tx, level(0.0)).rgb, W3);\n"
-        @"        // Kantengewichteter Achsentiefpass (Luma-Bilateral, sigma 0.030)\n"
-        @"        float inv2s2 = 1.0 / (2.0 * 0.030 * 0.030);\n"
+        @"        // Kantengewichteter Achsentiefpass (Luma-Bilateral, sigma p2.z / Default 0.030)\n"
+        @"        float inv2s2 = 1.0 / (2.0 * sigA * sigA);\n"
         @"        float wL = exp(-(dL * dL) * inv2s2);\n"
         @"        float wR = exp(-(dR * dR) * inv2s2);\n"
         @"        float wU = exp(-(dU * dU) * inv2s2);\n"
@@ -2743,19 +2746,99 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    float rmax = max(max(yL, yR), max(max(yU, yD), Y));\n"
         @"    float rmin = min(min(yL, yR), min(min(yU, yD), Y));\n"
         @"    float rng = rmax - rmin;\n"
-        @"    float lim = p0.y * (1.0 - 0.40 * edgeAmt);\n"
-        @"    // 6719d: Deckel konfigurierbar (p1.z = rngK, p1.w = minLim); Default wie zuvor 0.55 / 0.0045\n"
         @"    float rngK = (p1.z > 0.001) ? p1.z : 0.55;\n"
         @"    float minL = (p1.w > 0.0001) ? p1.w : 0.0045;\n"
-        @"    lim = min(lim, max(minL, rngK * rng));\n"
+        @"    float edgeKd = (p2.w > 0.0001) ? p2.w : 0.40;\n"
+        @"    lim = min(p0.y * (1.0 - edgeKd * edgeAmt), max(minL, rngK * rng));\n"
         @"    float aD = fabs(Dacc);\n"
-        @"    float w = smoothstep(0.0015f, 0.018f, aD);\n"
+        @"    float gLo = p2.x; float gHi = p2.y;\n"
+        @"    if (!(gHi > gLo + 0.0002)) { gLo = 0.0015; gHi = 0.018; }\n"
+        @"    float w = smoothstep(gLo, gHi, aD);\n"
         @"    float delta = clamp(p0.x * Dacc * w, -lim, lim);\n"
         @"    float Yn = max(Y, 1e-4f);\n"
         @"    float3 outC = c * ((Yn + delta) / Yn);\n"
         @"    outC = max(outC, float3(0.0f));\n"
         @"    dst.write(float4(outC, 1.0f), gid);\n"
         @"    histOut.write(float4(Dacc, Y, 0.0f, 1.0f), gid);\n"
+        @"}\n"
+        @"\n"
+        @"// 6720: Screen-Space-Raytracing-Prototyp: Ray-marchte Spiegelungen auf der TDP-Tiefe (2.5D-Pseudogeometrie).\n"
+        @"// Nur aktiv mit px.o3d.ssrt > 0; schreibt unveraendert zurueck wenn aus/kein Treffer.\n"
+        @"kernel void px_o3d_ssrt(texture2d<float, access::sample> src [[texture(0)]],\n"
+        @"                        texture2d<float, access::sample> dbg [[texture(1)]],\n"
+        @"                        texture2d<float, access::write> dst [[texture(2)]],\n"
+        @"                        constant float4 &p0 [[buffer(0)]],\n"
+        @"                        uint2 gid [[thread_position_in_grid]]) {\n"
+        @"    if (gid.x >= 1920u || gid.y >= 1080u) return;\n"
+        @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
+        @"    float2 W = float2(1920.0, 1080.0);\n"
+        @"    float2 uv = (float2(gid) + 0.5) / W;\n"
+        @"    float4 c0 = src.sample(lin, uv, level(0.0));\n"
+        @"    float amount = p0.x;\n"
+        @"    if (amount <= 0.001) { dst.write(c0, gid); return; }\n"
+        @"    float aspect = W.x / W.y;\n"
+        @"    float2 tx = 1.0 / W;\n"
+        @"    // Pseudotiefe: dn 0=fern .. 1=nah -> z 3.5 .. 0.5\n"
+        @"    float d0 = clamp(dbg.sample(lin, uv, level(0.0)).b, 0.0, 1.0);\n"
+        @"    float z0 = 0.5 + (1.0 - d0) * 3.0;\n"
+        @"    float3 P = float3((uv.x - 0.5) * aspect * z0, (uv.y - 0.5) * z0, z0);\n"
+        @"    float2 o = float2(tx.x * 1.5, 0.0);\n"
+        @"    float2 oy = float2(0.0, tx.y * 1.5);\n"
+        @"    float dL = clamp(dbg.sample(lin, clamp(uv - o, float2(0.0), float2(1.0)), level(0.0)).b, 0.0, 1.0);\n"
+        @"    float dR = clamp(dbg.sample(lin, clamp(uv + o, float2(0.0), float2(1.0)), level(0.0)).b, 0.0, 1.0);\n"
+        @"    float dU = clamp(dbg.sample(lin, clamp(uv - oy, float2(0.0), float2(1.0)), level(0.0)).b, 0.0, 1.0);\n"
+        @"    float dD = clamp(dbg.sample(lin, clamp(uv + oy, float2(0.0), float2(1.0)), level(0.0)).b, 0.0, 1.0);\n"
+        @"    float zL = 0.5 + (1.0 - dL) * 3.0; float zR = 0.5 + (1.0 - dR) * 3.0;\n"
+        @"    float zU = 0.5 + (1.0 - dU) * 3.0; float zD = 0.5 + (1.0 - dD) * 3.0;\n"
+        @"    float3 PL = float3((uv.x - tx.x * 1.5 - 0.5) * aspect * zL, (uv.y - 0.5) * zL, zL);\n"
+        @"    float3 PR = float3((uv.x + tx.x * 1.5 - 0.5) * aspect * zR, (uv.y - 0.5) * zR, zR);\n"
+        @"    float3 PU = float3((uv.x - 0.5) * aspect * zU, (uv.y - tx.y * 1.5 - 0.5) * zU, zU);\n"
+        @"    float3 PD = float3((uv.x - 0.5) * aspect * zD, (uv.y + tx.y * 1.5 - 0.5) * zD, zD);\n"
+        @"    float3 N = cross(PR - PL, PD - PU);\n"
+        @"    float nl = length(N);\n"
+        @"    if (!(nl > 1e-8)) { dst.write(c0, gid); return; }\n"
+        @"    N /= nl;\n"
+        @"    float3 V = normalize(-P);\n"
+        @"    if (dot(N, V) < 0.0) N = -N;\n"
+        @"    float3 R = reflect(-V, N);\n"
+        @"    float ndv = clamp(dot(N, V), 0.0, 1.0);\n"
+        @"    float fres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);\n"
+        @"    float hitDbg = 0.0;\n"
+        @"    float3 col = c0.rgb;\n"
+        @"    if (fres > 0.02) {\n"
+        @"        float steps = clamp(p0.y, 4.0, 48.0);\n"
+        @"        float thick = max(p0.z, 0.005);\n"
+        @"        float tMax = 3.2;\n"
+        @"        float dt = tMax / steps;\n"
+        @"        float3 O = P + N * 0.03;\n"
+        @"        float t = dt;\n"
+        @"        float hit = 0.0; float2 huv = uv; float hfade = 0.0;\n"
+        @"        for (int i = 1; i <= 48; ++i) {\n"
+        @"            if (float(i) > steps) break;\n"
+        @"            float3 Q = O + R * t;\n"
+        @"            if (Q.z <= 0.05) break;\n"
+        @"            float2 quv = float2(Q.x / (aspect * Q.z) + 0.5, Q.y / Q.z + 0.5);\n"
+        @"            if (quv.x < 0.0 || quv.x > 1.0 || quv.y < 0.0 || quv.y > 1.0) break;\n"
+        @"            float dq = clamp(dbg.sample(lin, quv, level(0.0)).b, 0.0, 1.0);\n"
+        @"            float zq = 0.5 + (1.0 - dq) * 3.0;\n"
+        @"            float diff = Q.z - zq;\n"
+        @"            // Treffer: Strahl kreuzt die Oberflaeche (vorher davor, jetzt dahinter); Toleranz = Dicke + ein Schritt\n"
+        @"            if (diff > 0.0) {\n"
+        @"                if (diff < thick + dt * max(abs(R.z), 0.05)) { hit = 1.0; huv = quv; hfade = 1.0 - t / tMax; }\n"
+        @"                break;\n"
+        @"            }\n"
+        @"            t += dt;\n"
+        @"        }\n"
+        @"        if (hit > 0.5) {\n"
+        @"            hitDbg = 1.0;\n"
+        @"            float edge = smoothstep(0.0, 0.06, huv.x) * smoothstep(0.0, 0.06, 1.0 - huv.x) * smoothstep(0.0, 0.06, huv.y) * smoothstep(0.0, 0.06, 1.0 - huv.y);\n"
+        @"            float w = amount * fres * edge * clamp(hfade * 1.5, 0.0, 1.0);\n"
+        @"            float3 refl = src.sample(lin, huv, level(0.0)).rgb;\n"
+        @"            col = col * (1.0 - 0.35 * w) + refl * w;\n"
+        @"        }\n"
+        @"    }\n"
+        @"    if (p0.w > 0.5) { dst.write(float4(hitDbg, fres, 1.0 - hitDbg, 1.0), gid); return; }\n"
+        @"    dst.write(float4(col, 1.0), gid);\n"
         @"}\n"
         @"";
 }
@@ -7227,6 +7310,22 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0045f; if (f > 0.08f) f = 0.08f; [ud2 setFloat:f forKey:@"px.detMin"]; // 6719d: Mindest-Deckel in Flaechen
         } else if ([k isEqualToString:@"detBand"] || [k isEqualToString:@"px.detBand"]) {
             [ud2 setInteger:((int)[v integerValue] != 0 ? 1 : 0) forKey:@"px.detBand"]; // 6719e: 0 = altes 0.7/1.8-Band, 1 = 1-px-3x3-Band
+        } else if ([k isEqualToString:@"detGateLo"] || [k isEqualToString:@"px.detGateLo"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0015f; if (f > 0.05f) f = 0.05f; [ud2 setFloat:f forKey:@"px.detGateLo"]; // 6719f: Detail-Gate untere Schwelle
+        } else if ([k isEqualToString:@"detGateHi"] || [k isEqualToString:@"px.detGateHi"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.001f) f = 0.018f; if (f > 0.2f) f = 0.2f; [ud2 setFloat:f forKey:@"px.detGateHi"]; // 6719f: Detail-Gate obere Schwelle
+        } else if ([k isEqualToString:@"detSigma"] || [k isEqualToString:@"px.detSigma"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.005f) f = 0.040f; if (f > 0.2f) f = 0.2f; [ud2 setFloat:f forKey:@"px.detSigma"]; // 6719f: Bilateral-Sigma Detailband
+        } else if ([k isEqualToString:@"detEdgeK"] || [k isEqualToString:@"px.detEdgeK"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.40f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.detEdgeK"]; // 6719f: Kanten-Dämpfung des Deckels
+        } else if ([k isEqualToString:@"o3d.ssrt"] || [k isEqualToString:@"px.o3d.ssrt"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.ssrt"]; // 6720: Screen-Space-Raytracing (Reflexionen) Staerke, 0=aus
+        } else if ([k isEqualToString:@"o3d.ssrtSteps"] || [k isEqualToString:@"px.o3d.ssrtSteps"]) {
+            int iv = (int)[v integerValue]; if (iv < 4) iv = 24; if (iv > 48) iv = 48; [ud2 setInteger:iv forKey:@"px.o3d.ssrtSteps"];
+        } else if ([k isEqualToString:@"o3d.ssrtThick"] || [k isEqualToString:@"px.o3d.ssrtThick"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.005f) f = 0.08f; if (f > 0.3f) f = 0.3f; [ud2 setFloat:f forKey:@"px.o3d.ssrtThick"];
+        } else if ([k isEqualToString:@"o3d.ssrtDbg"] || [k isEqualToString:@"px.o3d.ssrtDbg"]) {
+            [ud2 setInteger:((int)[v integerValue] != 0 ? 1 : 0) forKey:@"px.o3d.ssrtDbg"]; // 6720: Diagnose (R=hit, G=fres, B=kein hit)
         } else if ([k isEqualToString:@"o3d.aoNew"] || [k isEqualToString:@"px.o3d.aoNew"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.aoNew"]; pxFsLog([NSString stringWithFormat:@"PARSE aoNew=%d", [v intValue] != 0 ? 1 : 0]);
         } else if ([k isEqualToString:@"o3d.aoGain"] || [k isEqualToString:@"px.o3d.aoGain"]) {
@@ -11526,7 +11625,8 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
     BOOL _l3dHaveSourceMask; uint64_t _l3dMaskGenApplied; double _l3dLastMaskSubmitT; int _l3dMaskSubmitsLocal;
     BOOL _l3dDnReady;
     // IQ-080 Orbit-3D (O3D)
-    id<MTLComputePipelineState> _o3dTDetPipe, _o3dDetailPipe, _o3dGtaoPipe, _o3dFgCompPipe, _o3dDepthEmaPipe, _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe, _o3dGainPipe, _o3dStaticPipe, _o3dShadowSeedPipe, _o3dBlurHPipe, _o3dBlurVPipe, _o3dEdgePipe, _o3dEdgeShadowPipe, _o3dEshBlurPipe, _o3dAoPipe, _o3dBloomPrePipe, _o3dBloomBlurPipe, _o3dLumBlurPipe, _o3dPopPipe, _o3dStabPipe;
+    id<MTLComputePipelineState> _o3dTDetPipe, _o3dDetailPipe, _o3dGtaoPipe, _o3dFgCompPipe, _o3dDepthEmaPipe, _o3dMinHPipe, _o3dMinVPipe, _o3dPrepPipe, _o3dDownPipe, _o3dPpDownPipe, _o3dPpUpPipe, _o3dBgPipe, _o3dVertPipe, _o3dIdxPipe, _o3dDumpPipe, _o3dGainPipe, _o3dStaticPipe, _o3dShadowSeedPipe, _o3dBlurHPipe, _o3dBlurVPipe, _o3dEdgePipe, _o3dEdgeShadowPipe, _o3dEshBlurPipe, _o3dAoPipe, _o3dBloomPrePipe, _o3dBloomBlurPipe, _o3dLumBlurPipe, _o3dPopPipe, _o3dStabPipe, _o3dSsrtPipe;
+    id<MTLTexture> _o3dSsrtTex;
     id<MTLRenderPipelineState> _o3dMeshPSO;
     id<MTLTexture> _o3dOutTex, _o3dOutTexB, _o3dOutTexC, _o3dDetScratch, _o3dTDetHistA, _o3dTDetHistB, _o3dDepthTex, _o3dDepthEmaA, _o3dDepthEmaB, _o3dDepthEmaCur, _o3dMinA, _o3dMinB, _o3dDbgTex, _o3dPyr[5], _o3dUp[4];
     int _o3dTDetHistIdx; BOOL _o3dTDetInit; // 6706 temporale Detail-History
@@ -12017,6 +12117,7 @@ static void pxVisRun(CVPixelBufferRef pb, int fid) {
             _o3dLumBlurPipe = [self pipeline:dpLib name:@"px_o3d_lumblur"];
             _o3dPopPipe = [self pipeline:dpLib name:@"px_o3d_pop"];
             _o3dStabPipe = [self pipeline:dpLib name:@"px_o3d_stats_stab"];
+            _o3dSsrtPipe = [self pipeline:dpLib name:@"px_o3d_ssrt"]; // 6720 Screen-Space-Raytracing Prototyp
             _o3dBgDownPipe = [self pipeline:dpLib name:@"px_o3d_bgdown"];
             _o3dMeanPipe = [self pipeline:dpLib name:@"px_o3d_mean"];
             _o3dJfInitPipe = [self pipeline:dpLib name:@"px_o3d_jfa_init"];
@@ -14638,6 +14739,13 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         float o3dTlD16719 = [dpUD objectForKey:@"px.o3d.tlD1"] ? [dpUD floatForKey:@"px.o3d.tlD1"] : 0.80f;
                         if (!isfinite(o3dTlD06719) || o3dTlD06719 < 0.0f) o3dTlD06719 = 0.72f; if (o3dTlD06719 > 0.95f) o3dTlD06719 = 0.95f;
                         if (!isfinite(o3dTlD16719) || o3dTlD16719 < o3dTlD06719 + 0.03f) o3dTlD16719 = o3dTlD06719 + 0.03f; if (o3dTlD16719 > 1.0f) o3dTlD16719 = 1.0f;
+                        // 6720: Screen-Space-Raytracing (Reflexionen per Raymarch auf TDP-Tiefe), Default aus
+                        float o3dSsrtAmt = [dpUD objectForKey:@"px.o3d.ssrt"] ? [dpUD floatForKey:@"px.o3d.ssrt"] : 0.0f;
+                        if (!isfinite(o3dSsrtAmt) || o3dSsrtAmt < 0.0f) o3dSsrtAmt = 0.0f; if (o3dSsrtAmt > 1.0f) o3dSsrtAmt = 1.0f;
+                        int o3dSsrtSteps = [dpUD objectForKey:@"px.o3d.ssrtSteps"] ? (int)[dpUD integerForKey:@"px.o3d.ssrtSteps"] : 24;
+                        if (o3dSsrtSteps < 4) o3dSsrtSteps = 24; if (o3dSsrtSteps > 48) o3dSsrtSteps = 48;
+                        float o3dSsrtThick = [dpUD objectForKey:@"px.o3d.ssrtThick"] ? [dpUD floatForKey:@"px.o3d.ssrtThick"] : 0.08f;
+                        if (!isfinite(o3dSsrtThick) || o3dSsrtThick < 0.005f) o3dSsrtThick = 0.08f; if (o3dSsrtThick > 0.3f) o3dSsrtThick = 0.3f;
                         float o3dPopS = [dpUD objectForKey:@"px.o3d.popScale"] ? [dpUD floatForKey:@"px.o3d.popScale"] : 0.0f;
                         if (!isfinite(o3dPopS) || o3dPopS < 0.0f) o3dPopS = 0.0f; if (o3dPopS > 0.12f) o3dPopS = 0.12f;
                         float o3dFgShift = [dpUD objectForKey:@"px.o3d.fgShift"] ? [dpUD floatForKey:@"px.o3d.fgShift"] : 0.5f;
@@ -15264,6 +15372,23 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                             } else { srcTex = o3dMaskFg ? _o3dOutTexC : _o3dOutTex; }
                         } else {
                             srcTex = o3dMaskFg ? _o3dOutTexC : _o3dOutTex;
+                        }
+                        // 6720: Screen-Space-Raytracing Prototyp (Ray-marchte Reflexionen) auf das O3D-Ergebnis
+                        if (o3dSsrtAmt > 0.001f && _o3dSsrtPipe && _o3dDbgTex && srcTex) {
+                            if (!_o3dSsrtTex) {
+                                MTLTextureDescriptor *sdt = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:1920 height:1080 mipmapped:NO];
+                                sdt.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite; sdt.storageMode = MTLStorageModePrivate;
+                                _o3dSsrtTex = [_device newTextureWithDescriptor:sdt];
+                            }
+                            if (_o3dSsrtTex) {
+                                enc = [cb computeCommandEncoder];
+                                [enc setTexture:srcTex atIndex:0]; [enc setTexture:_o3dDbgTex atIndex:1]; [enc setTexture:_o3dSsrtTex atIndex:2];
+                                float ssrtP[4] = { o3dSsrtAmt, (float)o3dSsrtSteps, o3dSsrtThick, ([dpUD integerForKey:@"px.o3d.ssrtDbg"] != 0) ? 1.0f : 0.0f };
+                                [enc setBytes:ssrtP length:sizeof(ssrtP) atIndex:0];
+                                [self dispatch:enc pipe:_o3dSsrtPipe w:1920 h:1080]; [enc endEncoding];
+                                srcTex = _o3dSsrtTex;
+                                atomic_fetch_add(&g_o3dN, 1);
+                            }
                         }
                         combinedOn = YES;
                         atomic_store(&g_o3dOn, 1); atomic_fetch_add(&g_o3dN, 1);
@@ -17169,6 +17294,14 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         if (!isfinite(detRngK6719d) || detRngK6719d < 0.05f) detRngK6719d = 0.55f; if (detRngK6719d > 2.0f) detRngK6719d = 2.0f;
                         float detMin6719d = [udD objectForKey:@"px.detMin"] ? [udD floatForKey:@"px.detMin"] : 0.0045f;
                         if (!isfinite(detMin6719d) || detMin6719d < 0.0f) detMin6719d = 0.0045f; if (detMin6719d > 0.08f) detMin6719d = 0.08f;
+                        float detGateLo6719f = [udD objectForKey:@"px.detGateLo"] ? [udD floatForKey:@"px.detGateLo"] : 0.0015f;
+                        if (!isfinite(detGateLo6719f) || detGateLo6719f < 0.0f) detGateLo6719f = 0.0015f; if (detGateLo6719f > 0.05f) detGateLo6719f = 0.05f;
+                        float detGateHi6719f = [udD objectForKey:@"px.detGateHi"] ? [udD floatForKey:@"px.detGateHi"] : 0.018f;
+                        if (!isfinite(detGateHi6719f) || detGateHi6719f < 0.001f) detGateHi6719f = 0.018f; if (detGateHi6719f > 0.2f) detGateHi6719f = 0.2f;
+                        float detSigma6719f = [udD objectForKey:@"px.detSigma"] ? [udD floatForKey:@"px.detSigma"] : 0.040f;
+                        if (!isfinite(detSigma6719f) || detSigma6719f < 0.005f) detSigma6719f = 0.040f; if (detSigma6719f > 0.2f) detSigma6719f = 0.2f;
+                        float detEdgeK6719f = [udD objectForKey:@"px.detEdgeK"] ? [udD floatForKey:@"px.detEdgeK"] : 0.40f;
+                        if (!isfinite(detEdgeK6719f) || detEdgeK6719f < 0.0f) detEdgeK6719f = 0.40f; if (detEdgeK6719f > 1.0f) detEdgeK6719f = 1.0f;
                         if (detOn && detAmt > 0.001f && _o3dDetailPipe && _texRcas && outW >= 320 && outH >= 180) {
                             if (!_o3dDetScratch || _o3dDetScratch.width != (NSUInteger)outW || _o3dDetScratch.height != (NSUInteger)outH || _o3dDetScratch.pixelFormat != _texRcas.pixelFormat) {
                                 _o3dDetScratch = nil;
@@ -17192,11 +17325,13 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                         id<MTLTexture> hW6706 = (_o3dTDetHistIdx == 0) ? _o3dTDetHistB : _o3dTDetHistA;
                                         float dp6706[4] = { 0.20f * detAmt, detMax6719d, 0.55f, 0.012f };
                                         float di6706[4] = { _o3dTDetInit ? 1.0f : 0.0f, ([udD integerForKey:@"px.detBand"] != 0) ? 1.0f : 0.0f, detRngK6719d, detMin6719d };
+                                        float dp2_6706[4] = { detGateLo6719f, detGateHi6719f, detSigma6719f, detEdgeK6719f };
                                         id<MTLComputeCommandEncoder> tdenc = [cb computeCommandEncoder];
                                         [tdenc setTexture:_texRcas atIndex:0]; [tdenc setTexture:_o3dDetScratch atIndex:1];
                                         [tdenc setTexture:hR6706 atIndex:2]; [tdenc setTexture:hW6706 atIndex:3];
                                         [tdenc setBytes:dp6706 length:sizeof(dp6706) atIndex:0];
                                         [tdenc setBytes:di6706 length:sizeof(di6706) atIndex:1];
+                                        [tdenc setBytes:dp2_6706 length:sizeof(dp2_6706) atIndex:2];
                                         [self dispatch:tdenc pipe:_o3dTDetPipe w:outW h:outH]; [tdenc endEncoding];
                                         _o3dTDetHistIdx = (_o3dTDetHistIdx == 0) ? 1 : 0; _o3dTDetInit = YES;
                                         detOut6705 = _o3dDetScratch; tdetDone6706 = YES;

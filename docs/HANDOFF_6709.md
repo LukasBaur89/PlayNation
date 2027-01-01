@@ -397,6 +397,19 @@ unveraendert: contrast .04 clarity .06 grade .03 vignette .05 temp .04; detailAm
 - Fallstrick: nach langem `px.freeze=1` blieb der Frame trotz `freeze=0` im laufenden Prozess stehen (Decoder lieferte alte Frames);
   App neu starten + Tap (32767 40790) entsperrt. Nach Freeze-Tests daher immer Live-Check + ggf. Relaunch.
 
+### 6720 (01.01. ~18:xx): Screen-Space-Raytracing-Prototyp (px.o3d.ssrt) — erster Lauf nicht lauffaehig, Default aus
+- Code: neuer Kernel `px_o3d_ssrt` (o3d.metal, 1920x1080): 2.5D-Pseudogeometrie aus TDP-dn (z=0.5+(1-dn)*3),
+  Normalen aus Tiefen-Nachbarn, Ray-marchte Spiegelung (bis 48 Schritte, Fresnel-Gewicht, Kanten-Fade), Blend
+  col*(1-0.35w)+refl*w; Host-Pass im O3D-Pfad nach Warp/Mesh (`_o3dSsrtPipe/_o3dSsrtTex`), Params `px.o3d.ssrt` (0..1),
+  `ssrtSteps` (4..48), `ssrtThick` (0.005..0.3), `ssrtDbg` (Diag: R=hit, G=fres, B=kein hit).
+- Erster Test (freeze): alle Varianten ssrt=0/0.3/0.6/1.0 bit-identisch → Pass/Hit-Pfad griff nicht (Hit-Bedingung
+  zu eng: diff>0 && diff<thick bei dt=0.13; danach gelockert auf Kreuzung diff>0 mit Toleranz thick+dt).
+- Zweiter Test: mit ssrt=0.5+Dbg lieferte `dvt screenshot` 0-Byte-Dateien (App weiter am Leben, pushes brauchten
+  Retries, pxtime danach normal) → Kernel bei 48 Schritten x 1920x1080 offenbar viel zu teuer/blockierend (oder GPU-
+  Timeout). Sofort `ssrt=0` gepusht, sauberer Zustand wieder aktiv (GPU ~8.2 ms idle, Stream live).
+- Naechster Ansatz falls weiterverfolgt: halbe Aufloesung (960x540) + 12-16 Schritte + Upsample, oder nur auf
+  Boden-/Flaechenmaske; sonst als negativen Prototyp ablegen. Auf dem Geraet ist SSRT aus.
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)

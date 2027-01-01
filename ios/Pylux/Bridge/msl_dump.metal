@@ -4466,6 +4466,7 @@ kernel void px_o3d_tdet(texture2d<float, access::sample> src [[texture(0)]],
                         texture2d<float, access::write> histOut [[texture(3)]],
                         constant float4 &p0 [[buffer(0)]],
                         constant float4 &p1 [[buffer(1)]],
+                        constant float4 &p2 [[buffer(2)]],
                         uint2 gid [[thread_position_in_grid]]) {
     uint W = dst.get_width(); uint H = dst.get_height();
     if (gid.x >= W || gid.y >= H) return;
@@ -4482,9 +4483,11 @@ kernel void px_o3d_tdet(texture2d<float, access::sample> src [[texture(0)]],
     float yD = dot(src.sample(lin, uv + float2(0.0,  1.8) * tx, level(0.0)).rgb, W3);
     float dL = yL - Y; float dR = yR - Y; float dU = yU - Y; float dD = yD - Y;
     float ys, yl;
+    float sigB = (p2.z > 0.001) ? p2.z : 0.040;
+    float sigA = (p2.z > 0.001) ? p2.z : 0.030;
     if (p1.y > 0.5) {
         // 6719e: Detailband v2 auf 1-px-Skala: Zentrum minus bilateraler 3x3-Nachbarschaftsmittel (8 Nachbarn)
-        float inv2s2b = 1.0 / (2.0 * 0.040 * 0.040);
+        float inv2s2b = 1.0 / (2.0 * sigB * sigB);
         float sumN = 0.0; float wsumN = 0.0;
         for (int jj = -1; jj <= 1; jj++) {
             for (int ii = -1; ii <= 1; ii++) {
@@ -4502,8 +4505,8 @@ kernel void px_o3d_tdet(texture2d<float, access::sample> src [[texture(0)]],
         // eines EINZELNEN Bilinear-Samples bei +(0.7,0.7)px: (0.09 Mitte, 0.21 R, 0.21 D, 0.49 RD)
         // -> 1 Sample statt 4, mathematisch dasselbe Detailband (3 Samples/Pixel gespart).
         ys = dot(src.sample(lin, uv + float2(0.7, 0.7) * tx, level(0.0)).rgb, W3);
-        // Kantengewichteter Achsentiefpass (Luma-Bilateral, sigma 0.030)
-        float inv2s2 = 1.0 / (2.0 * 0.030 * 0.030);
+        // Kantengewichteter Achsentiefpass (Luma-Bilateral, sigma p2.z / Default 0.030)
+        float inv2s2 = 1.0 / (2.0 * sigA * sigA);
         float wL = exp(-(dL * dL) * inv2s2);
         float wR = exp(-(dR * dR) * inv2s2);
         float wU = exp(-(dU * dU) * inv2s2);
@@ -4548,17 +4551,97 @@ kernel void px_o3d_tdet(texture2d<float, access::sample> src [[texture(0)]],
     float rmax = max(max(yL, yR), max(max(yU, yD), Y));
     float rmin = min(min(yL, yR), min(min(yU, yD), Y));
     float rng = rmax - rmin;
-    float lim = p0.y * (1.0 - 0.40 * edgeAmt);
-    // 6719d: Deckel konfigurierbar (p1.z = rngK, p1.w = minLim); Default wie zuvor 0.55 / 0.0045
     float rngK = (p1.z > 0.001) ? p1.z : 0.55;
     float minL = (p1.w > 0.0001) ? p1.w : 0.0045;
-    lim = min(lim, max(minL, rngK * rng));
+    float edgeKd = (p2.w > 0.0001) ? p2.w : 0.40;
+    lim = min(p0.y * (1.0 - edgeKd * edgeAmt), max(minL, rngK * rng));
     float aD = fabs(Dacc);
-    float w = smoothstep(0.0015f, 0.018f, aD);
+    float gLo = p2.x; float gHi = p2.y;
+    if (!(gHi > gLo + 0.0002)) { gLo = 0.0015; gHi = 0.018; }
+    float w = smoothstep(gLo, gHi, aD);
     float delta = clamp(p0.x * Dacc * w, -lim, lim);
     float Yn = max(Y, 1e-4f);
     float3 outC = c * ((Yn + delta) / Yn);
     outC = max(outC, float3(0.0f));
     dst.write(float4(outC, 1.0f), gid);
     histOut.write(float4(Dacc, Y, 0.0f, 1.0f), gid);
+}
+
+// 6720: Screen-Space-Raytracing-Prototyp: Ray-marchte Spiegelungen auf der TDP-Tiefe (2.5D-Pseudogeometrie).
+// Nur aktiv mit px.o3d.ssrt > 0; schreibt unveraendert zurueck wenn aus/kein Treffer.
+kernel void px_o3d_ssrt(texture2d<float, access::sample> src [[texture(0)]],
+                        texture2d<float, access::sample> dbg [[texture(1)]],
+                        texture2d<float, access::write> dst [[texture(2)]],
+                        constant float4 &p0 [[buffer(0)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= 1920u || gid.y >= 1080u) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 W = float2(1920.0, 1080.0);
+    float2 uv = (float2(gid) + 0.5) / W;
+    float4 c0 = src.sample(lin, uv, level(0.0));
+    float amount = p0.x;
+    if (amount <= 0.001) { dst.write(c0, gid); return; }
+    float aspect = W.x / W.y;
+    float2 tx = 1.0 / W;
+    // Pseudotiefe: dn 0=fern .. 1=nah -> z 3.5 .. 0.5
+    float d0 = clamp(dbg.sample(lin, uv, level(0.0)).b, 0.0, 1.0);
+    float z0 = 0.5 + (1.0 - d0) * 3.0;
+    float3 P = float3((uv.x - 0.5) * aspect * z0, (uv.y - 0.5) * z0, z0);
+    float2 o = float2(tx.x * 1.5, 0.0);
+    float2 oy = float2(0.0, tx.y * 1.5);
+    float dL = clamp(dbg.sample(lin, clamp(uv - o, float2(0.0), float2(1.0)), level(0.0)).b, 0.0, 1.0);
+    float dR = clamp(dbg.sample(lin, clamp(uv + o, float2(0.0), float2(1.0)), level(0.0)).b, 0.0, 1.0);
+    float dU = clamp(dbg.sample(lin, clamp(uv - oy, float2(0.0), float2(1.0)), level(0.0)).b, 0.0, 1.0);
+    float dD = clamp(dbg.sample(lin, clamp(uv + oy, float2(0.0), float2(1.0)), level(0.0)).b, 0.0, 1.0);
+    float zL = 0.5 + (1.0 - dL) * 3.0; float zR = 0.5 + (1.0 - dR) * 3.0;
+    float zU = 0.5 + (1.0 - dU) * 3.0; float zD = 0.5 + (1.0 - dD) * 3.0;
+    float3 PL = float3((uv.x - tx.x * 1.5 - 0.5) * aspect * zL, (uv.y - 0.5) * zL, zL);
+    float3 PR = float3((uv.x + tx.x * 1.5 - 0.5) * aspect * zR, (uv.y - 0.5) * zR, zR);
+    float3 PU = float3((uv.x - 0.5) * aspect * zU, (uv.y - tx.y * 1.5 - 0.5) * zU, zU);
+    float3 PD = float3((uv.x - 0.5) * aspect * zD, (uv.y + tx.y * 1.5 - 0.5) * zD, zD);
+    float3 N = cross(PR - PL, PD - PU);
+    float nl = length(N);
+    if (!(nl > 1e-8)) { dst.write(c0, gid); return; }
+    N /= nl;
+    float3 V = normalize(-P);
+    if (dot(N, V) < 0.0) N = -N;
+    float3 R = reflect(-V, N);
+    float ndv = clamp(dot(N, V), 0.0, 1.0);
+    float fres = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
+    float hitDbg = 0.0;
+    float3 col = c0.rgb;
+    if (fres > 0.02) {
+        float steps = clamp(p0.y, 4.0, 48.0);
+        float thick = max(p0.z, 0.005);
+        float tMax = 3.2;
+        float dt = tMax / steps;
+        float3 O = P + N * 0.03;
+        float t = dt;
+        float hit = 0.0; float2 huv = uv; float hfade = 0.0;
+        for (int i = 1; i <= 48; ++i) {
+            if (float(i) > steps) break;
+            float3 Q = O + R * t;
+            if (Q.z <= 0.05) break;
+            float2 quv = float2(Q.x / (aspect * Q.z) + 0.5, Q.y / Q.z + 0.5);
+            if (quv.x < 0.0 || quv.x > 1.0 || quv.y < 0.0 || quv.y > 1.0) break;
+            float dq = clamp(dbg.sample(lin, quv, level(0.0)).b, 0.0, 1.0);
+            float zq = 0.5 + (1.0 - dq) * 3.0;
+            float diff = Q.z - zq;
+            // Treffer: Strahl kreuzt die Oberflaeche (vorher davor, jetzt dahinter); Toleranz = Dicke + ein Schritt
+            if (diff > 0.0) {
+                if (diff < thick + dt * max(abs(R.z), 0.05)) { hit = 1.0; huv = quv; hfade = 1.0 - t / tMax; }
+                break;
+            }
+            t += dt;
+        }
+        if (hit > 0.5) {
+            hitDbg = 1.0;
+            float edge = smoothstep(0.0, 0.06, huv.x) * smoothstep(0.0, 0.06, 1.0 - huv.x) * smoothstep(0.0, 0.06, huv.y) * smoothstep(0.0, 0.06, 1.0 - huv.y);
+            float w = amount * fres * edge * clamp(hfade * 1.5, 0.0, 1.0);
+            float3 refl = src.sample(lin, huv, level(0.0)).rgb;
+            col = col * (1.0 - 0.35 * w) + refl * w;
+        }
+    }
+    if (p0.w > 0.5) { dst.write(float4(hitDbg, fres, 1.0 - hitDbg, 1.0), gid); return; }
+    dst.write(float4(col, 1.0), gid);
 }
