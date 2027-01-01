@@ -234,6 +234,30 @@ unveraendert: contrast .04 clarity .06 grade .03 vignette .05 temp .04; detailAm
   pop 6/−2 + radial .03; popD1 variieren) → selbst auf Linien/Flimmern pruefen, dann erst aktivieren.
   Alternative saubere „Dolly"-Option: `px.o3d.bgZoom` (1.0–1.1, statischer Zoom um Bildmitte, 0 Linien).
 
+### 6717/6718 (01.01. ~02:50): ChatGPT-Konsultation + weicher Tiefen-Warp (kantenerhaltend) getestet
+- ChatGPT (Chat "Layer-Pop Diagnose (2)", mit Nachdenken+Websuche) empfahl: Soft-Warp nur als kleiner
+  kontrollierter Test (Pop 1.5 px @1080p, radial 0.3 %, popD0 0.35, popD1 0.80, 3×3-Tiefenglättung
+  kantenerhaltend, EMA 0.65–0.75, keine binaere Hysterese; Abbruch bei Linie/UI-Versatz/Nachziehen/verformter
+  Kontur; nicht blind auf 6–12 px erhoehen). Favoriten fuer „Drin-Gefuehl": (1) tiefenabhaengige
+  Normalenbeleuchtung (aus Tiefengradient, subtiles Licht ueber Fassaden/Stämme/Strassen), (2) gezielte
+  Kontakt-AO nur an Beruehrungspunkten (nicht global), (3) richtungsabhaengige lokale Kontrastmodellierung
+  (Strasse/Fassade/Vegetation getrennt). Z-Buffer-Mesh derzeit nicht bauen (Tiefe 10–30 Hz, Nachhinken).
+- 6717 (`ea84a507`): softWarp-Glaettung bilateral (3×3, 1 Texel, sigma 0.05 auf dn) statt 4-Texel-Box.
+- 6718 (`c0ae3caa`): `px.freeze` schaltet den Statik-Hold aus (sonst fadet sWarpScale im Freeze auf 0 →
+  Warp-A/B waere wirkungslos). Beide Builds deployed (6718 seit ~02:47).
+- **A/B eingefroren, softWarp=1, popD 0.35–0.80, depthEma 0.7** (gleicher Frame, vs. pop=0/radial=0):
+  - pop 1.5 px + radial 0.3 %: Diff mean 0.50, 1.2 % > 6/255
+  - pop 3.0 px + radial 0.6 %: mean 0.88, 3.3 % > 6
+  - pop 6.0 px + radial 1.2 %: mean 1.48, 7.5 % > 6 — 1:1-Crop `cmp_c_w60_water.jpg`: sauber, keine harten
+    Linien/Doppelkonturen (weiches Feld). Schriften `w0/w15/w30/w60.png`, Diffs `d_w15/30/60.jpg`.
+  - `sw_on` vs `sw_off` (Glaettung an/aus) bei 1.5 px: mean 0.295 (0.53 % > 6) → Glaettung aendert kaum,
+    der Versatz selbst ist bei 1.5 px winzig. GPU softWarp: ~14.4–15.2 ms (vs 13.1 ohne) also +1.3 ms.
+- **Aktiv auf dem Geraet (Teststufe)**: `softWarp=1, popX=3.5, popY=-1.2, radial=0.007, popD0=0.35, popD1=0.80,
+  depthEma=0.70, mesh=0, haze/bgDim/bgDesat/bloom/contact/cast=0, freeze=0`. Rueckfall: softWarp=0 + pop/radial 0.
+- Offen: Nutzer-Feedback zu Sichtbarkeit/Flimmern bei 3.5 px; wenn nicht spuerbar → Warp als Hauptweg beenden,
+  weiter mit tiefenabhaengiger Normalenbeleuchtung (nrmLight wirkte frueher nicht: Diff 0.04/255 → neu angehen)
+  und gezielter Kontakt-AO.
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
