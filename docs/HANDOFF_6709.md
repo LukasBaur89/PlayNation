@@ -162,6 +162,40 @@ Screenshots 6709/6710: `shot_6709.png` (Strasse), `shot_6710.png` (Graffiti-Wand
   teils 37–48 ms; Ursache offen (Watcher-AFC-Traffic? App-Ring-Writes 2/s? Stream-Jitter?) — testen indem Watcher
   kurz pausieren und pxtime manuell (eigener Tag!) vergleichen.
 
+### 6715 (01.01. ~01:35): 2D-Menue/Karte wird von der binären Pop-Maske zerschnitten
+- Nutzer: „irgendwas stimmt mit dem Bild nicht" (Beispiel: Pause-Map-Menue). Screenshot `shot_check0.png`:
+  im linken Menue-Panel (x≈500–580 px) eine diagonale **Schnittkante** quer durch den gewaehlten Balken
+  („Lucias Fahrzeug") und die Kartenlinien (Crop `c_map_list.jpg`). Ursache: `px.o3d.popStable` (binaere
+  Pop-Maske aus TDP-Fake-Tiefe) — auf 2D-UI liefert der Tiefenschaetzer beliebige Tiefen-Inseln, die
+  Maskenkante schneidet mit vollem Pop-/Radial-Versatz hart durchs Menue. Beweis: `px.o3d.popStable=0`
+  (weicher dn-Verlauf) → Balken wieder sauber/abgerundet (`c_map_ps0.jpg` vs `c_map_ps1.jpg`),
+  Diff `d_ps_menu.jpg` (mean 2.35, 7.3 % > 6).
+- Fix 6715: Im Standbild (`o3dHoldDepth6714`, also Menue/Pause/Karte) wird der Tiefen-Warp (Pop + Radial)
+  weich auf 0 gefadet: `sWarpScale6715` (−0.06/Frame solange hold, +0.10/Frame beim Weiterbewegen);
+  `o3dBg3.xy = popXY*scale`, `o3dBg2.w = radial*scale`. Menue dann ungewarpet (scharf, gerade Kanten);
+  in Gameplay (hold=0) volle Wirkung. `pxtime` hat jetzt `ws=…` (1=voll, 0=aus).
+- Build 6715 dispatched (auto_build6711.py 6715).
+
+### 6715 deployed (01.01. ~01:35, Run 53062406521, sha 3ab54f44) + Warp vorerst per Params aus
+- Version 6715 auf dem Geraet (gpuAvg ~12.5–13.2 ms, 30 fps, `hold=0 ws=1.00` in Bewegung).
+- Nutzer-Feedback danach: „(Menue) sah normal aus, aber wenn ich mich bewege im Menue dann wieder so … im Spiel
+  sieht man diese komischen Linien oder dass etwas durchs Bild faehrt". → Das sind die harten Kanten der
+  **binaeren Pop-Maske** (Versatz springt um bis zu 12–20 px): in Bewegung (hold=0, ws=1) auch im Menue und
+  im Gameplay als Linie/Schnitt sichtbar (auf 2D-UI besonders; im Spiel an Masken-Inseln auf Boden/Waenden).
+- **Sofortmassnahme (Params, auf dem Geraet aktiv)**: `px.o3d.popX=0`, `px.o3d.popY=0`, `px.o3d.radial=0`
+  → kein geometrischer Versatz mehr, Linien/Schnittkanten weg (auch im bewegten Menue; `shot_6715_clean0.png`).
+  Aktiv bleiben: Static-Look (grade/contrast/clarity/vignette/temp…), `o3d.haze=0.04`, AO/GTAO, Relief,
+  Detail-Pass/tdet, `mesh=0`. → **Immersion ohne Warp**; ein neuer Warp muesste weiche, breite Uebergaenge
+  haben (oder ganz andere Technik), nicht binaere Masken.
+- **Linkszieh-Ausbrecher im Ring gefunden (Rohdaten!)**: z. B. Ring 01:37:33: `rawLx` springt in EINEM Sample
+  von −0.044 auf −0.426 (GameController-Rohwert `leftThumbstick.xAxis.value`), bleibt ~0.3 s bei −0.42…−0.65
+  (rawLy wackelt 0.01–0.11), springt dann auf −0.104 → 0.000. Mehrfach 01:34–01:38 (Zielwerte meist ≈ −0.43),
+  rechter Stick/andere Achsen unauffaellig; `sent` ist immer Deadzone(raw) → App-Pfad reicht nur durch.
+  Controller-Meldungen kommen effektiv mit ~30 Hz (jeder Rohwert ~4 Polls identisch bei 120 Hz Poll).
+  → Ursache liegt VOR der App: linker Stick des Controllers (Sensor/Wackler) oder BT/GameController.
+  Empfehlung an Nutzer: anderen Controller testen / neu koppeln; wenn nur dieser Controller → Hardware.
+  Ein App-Filter kann einen 0.3-s-Rechtecksprung nicht sicher von echtem schnellem Lenken trennen.
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
