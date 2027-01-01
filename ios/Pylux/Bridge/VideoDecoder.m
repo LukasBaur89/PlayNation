@@ -13197,7 +13197,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             CVPixelBufferUnlockBaseAddress(src, kCVPixelBufferLock_ReadOnly);
         }
         if (frameStatic6714) { if (sStaticN6714 < 100000) sStaticN6714++; } else sStaticN6714 = 0;
-        BOOL o3dHoldDepth6714 = (sStaticN6714 >= 8);
+        // 6718: px.freeze=1 (eingefrorener A/B-Test) schaltet den Statik-Hold AUS - sonst wuerde der Warp
+        // (sWarpScale6715) im Freeze auf 0 faden und ein Warp-A/B waere wirkungslos (freeze on == off).
+        BOOL o3dHoldDepth6714 = (sStaticN6714 >= 8) && !fz;
         // 6715: Im Standbild (Pause-/Menue-/Kartenschirm) den Tiefen-Warp (Pop + Radial) weich auf 0 fahren.
         // Auf 2D-UI liefert der Tiefenschaetzer beliebige "Tiefen-Inseln" -> die binaere Pop-Maske schneidet
         // sichtbare Kanten durch Menue-Balken/Text ("Bild stimmt nicht"). Ohne Warp ist das Menue sauber;
