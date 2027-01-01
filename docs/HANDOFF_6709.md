@@ -272,6 +272,25 @@ unveraendert: contrast .04 clarity .06 grade .03 vignette .05 temp .04; detailAm
   oder den Z-Buffer-Mesh-Weg (hohes Risiko). Kontakt-AO aus Tiefenkanten = contact/cast (hatten bei 0.25/0.15
   „Nachschatten" erzeugt) → nur sehr niedrig dosieren oder aus lassen.
 
+### 6719 (01.01. ~03:2x): Soft-Warp-Test negativ → aus; ChatGPT-Plan: zuerst Tiefenkarte verbessern
+- Nutzer zu softWarp 3.5px/0.7% live: „nichts sichtbar, ich merke nichts" → Warp aus (softWarp=0, popX/popY/radial=0,
+  haze/bgDim/bgDesat/bloom/contact/cast/nrmLight=0) = sauberer Zustand, GPU 13.2 ms / 30 fps.
+- ChatGPT (2. Antwort im selben Strang) auf die negativen Messwerte: **kein weiterer Warp, kein Dolly, kein
+  Z-Buffer-Mesh**; zuerst eine bessere, zeitlich stabile, kantenkonsistente **Tiefenkarte**:
+  1. Depth-Anything-V2-Small nicht auf 30 Hz treiben (Inferenz ~54 ms @518×392); Modell alle 2 echten Quellframes
+     (~15 Hz bei 30-fps-Quelle).
+  2. Zwischenframes: letzte Tiefenkarte per Optical Flow auf den aktuellen Frame propagieren.
+  3. Kantenkorrektur anhand aktueller RGB-Kanten (Tiefe nicht ueber Objektgrenzen mischen).
+  4. Confidence: bei grossem Flow-Fehler/Disocclusion/Szenenwechsel propagierte Tiefe lokal verwerfen, auf
+     letzte Modellkarte zurueckfallen.
+  5. Perzentil-Normalisierung zeitlich stabil halten (nicht pro Inferenz neu).
+  6. Erster Schritt: isolierter Depth-Propagation-Test mit 3 Ausgaben: A = Modellkarte (TDP-Ausgabe),
+     B = flow-propagierte Karte, C = RGB-kantenkorrigierte Karte; Sequenz mit Auto, Palmen, Fassaden, bewegten
+     Objekten; pruefen: Konturen auf Objektkanten? Flaechen stabil? Geister an bewegten Objekten? plausible
+     Tiefenverteilung bei Kamerabewegung? Erst wenn C nachweisbar besser als A → neuer 3D-Look-Test.
+- Bestand im Code: `ios/Pylux/Services/DepthParallax.swift` (DepthAnythingV2SmallF16.mlmodelc, PXDepthParallax*),
+  TDP-/Flow-Pipes in VideoDecoder.m (`tdpVisionFlow`, `_tdFlowPipe`, `_mvEstPipe`, `_depthJbuPipe` …).
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
