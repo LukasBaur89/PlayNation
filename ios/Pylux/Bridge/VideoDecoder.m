@@ -1729,13 +1729,26 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"                    if (xl >= 0.0) {\n"
         @"                        float2 uq = float2(xl / W2.x, uv.y);\n"
         @"                        float dq = clamp(dbg.sample(lin, uq, level(0.0)).b, 0.0, 1.0);\n"
-        @"                        if (smoothstep(dLo, dHi, dq) < 0.5) { fill = srcOrig.sample(lin, uq, level(0.0)).rgb; fv = 1.0; break; }\n"
+        @"                        if (smoothstep(dLo, dHi, dq) < 0.5) {\n"
+        @"                            // Spiegelung an der BG-Kante (xl - (k-1)) statt Wiederholspalte -> keine Streifen\n"
+        @"                            float xm = clamp(xl - float(k - 1), 0.0, W2.x);\n"
+        @"                            float2 um = float2(xm / W2.x, uv.y);\n"
+        @"                            float dm = clamp(dbg.sample(lin, um, level(0.0)).b, 0.0, 1.0);\n"
+        @"                            float2 uuse = (smoothstep(dLo, dHi, dm) < 0.5) ? um : uq;\n"
+        @"                            fill = srcOrig.sample(lin, uuse, level(0.0)).rgb; fv = 1.0; break;\n"
+        @"                        }\n"
         @"                    }\n"
         @"                    float xr = pPx2.x + float(k);\n"
         @"                    if (xr <= W2.x) {\n"
         @"                        float2 uq = float2(xr / W2.x, uv.y);\n"
         @"                        float dq = clamp(dbg.sample(lin, uq, level(0.0)).b, 0.0, 1.0);\n"
-        @"                        if (smoothstep(dLo, dHi, dq) < 0.5) { fill = srcOrig.sample(lin, uq, level(0.0)).rgb; fv = 1.0; break; }\n"
+        @"                        if (smoothstep(dLo, dHi, dq) < 0.5) {\n"
+        @"                            float xm = clamp(xr + float(k - 1), 0.0, W2.x);\n"
+        @"                            float2 um = float2(xm / W2.x, uv.y);\n"
+        @"                            float dm = clamp(dbg.sample(lin, um, level(0.0)).b, 0.0, 1.0);\n"
+        @"                            float2 uuse = (smoothstep(dLo, dHi, dm) < 0.5) ? um : uq;\n"
+        @"                            fill = srcOrig.sample(lin, uuse, level(0.0)).rgb; fv = 1.0; break;\n"
+        @"                        }\n"
         @"                    }\n"
         @"                }\n"
         @"            }\n"
@@ -3201,6 +3214,21 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "            float2 puv = float2(0.0); float pd = 1.0;\n"
     "            if (cut) fail = 1;\n"
     "            else {\n"
+    "                // 6719: Zwei-Layer: Platte unter FG zuerst an GLEICHER Position weiterhalten (Kamera fast statisch, BG hinter FG)\n"
+    "                if (p0.w > 0.05) {\n"
+    "                    uint2 pg0 = uint2(clamp(int(uv.x * 960.0), 0, 959), clamp(int(uv.y * 540.0), 0, 539));\n"
+    "                    float pv0 = histPrevV.read(pg0).r;\n"
+    "                    float pd0 = histPrevD.read(pg0).r;\n"
+    "                    if (pv0 >= 0.5 && isfinite(pd0) && pd0 < d - p0.y) {\n"
+    "                        carried = true;\n"
+    "                        float4 pc0 = histPrevC.sample(s, uv);\n"
+    "                        histCurC.write(pc0, gid);\n"
+    "                        histCurD.write(float4(pd0, 0.0, 0.0, 1.0), gid);\n"
+    "                        histCurV.write(float4(1.0, 0.0, 0.0, 1.0), gid);\n"
+    "                        atomic_fetch_add_explicit(&tgCarry, 1u, memory_order_relaxed);\n"
+    "                    }\n"
+    "                }\n"
+    "                if (!carried) {\n"
     "                float2 fl = flowTex.sample(s, uv).rg;\n"
     "                float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);\n"
     "                puv = uv + fl / float2(259.0, 196.0);\n"
@@ -3220,6 +3248,7 @@ static NSString *PXDepthParallaxShaderSource(void) {
     "                        histCurV.write(float4(1.0, 0.0, 0.0, 1.0), gid);\n"
     "                        atomic_fetch_add_explicit(&tgCarry, 1u, memory_order_relaxed);\n"
     "                    }\n"
+    "                }\n"
     "                }\n"
     "            }\n"
     "            if (!carried) {\n"
@@ -7062,7 +7091,11 @@ static void PXApplyLiveParams(void) {
         } else if ([k isEqualToString:@"o3d.lfg"] || [k isEqualToString:@"px.o3d.lfg"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.0f; if (f < 0.0f) f = 0.0f; if (f > 24.0f) f = 24.0f; [ud2 setFloat:f forKey:@"px.o3d.lfg"]; // 6719: FG-Versatz px @1920 (Default 12, Test max 18)
         } else if ([k isEqualToString:@"o3d.lfillR"] || [k isEqualToString:@"px.o3d.lfillR"]) {
-            int iv = (int)[v integerValue]; if (iv < 0) iv = 12; if (iv > 24) iv = 24; [ud2 setInteger:iv forKey:@"px.o3d.lfillR"]; // 6719: max. horizontale Restloch-Fuellung px @1920
+            int iv = (int)[v integerValue]; if (iv < 0) iv = 0; if (iv > 24) iv = 24; [ud2 setInteger:iv forKey:@"px.o3d.lfillR"]; // 6719: max. horizontale Restloch-Fuellung px @1920
+        } else if ([k isEqualToString:@"o3d.tlD0"] || [k isEqualToString:@"px.o3d.tlD0"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.70f; if (f < 0.0f) f = 0.0f; if (f > 0.95f) f = 0.95f; [ud2 setFloat:f forKey:@"px.o3d.tlD0"]; // 6719: FG-Maske untere Schwelle (dn), schmal halten (sonst Doppelbilder)
+        } else if ([k isEqualToString:@"o3d.tlD1"] || [k isEqualToString:@"px.o3d.tlD1"]) {
+            float f = [v floatValue]; if (!isfinite(f)) f = 0.78f; if (f < 0.03f) f = 0.03f; if (f > 1.0f) f = 1.0f; [ud2 setFloat:f forKey:@"px.o3d.tlD1"]; // 6719: FG-Maske obere Schwelle (dn)
         } else if ([k isEqualToString:@"o3d.popD0"] || [k isEqualToString:@"px.o3d.popD0"]) {
             float f = [v floatValue]; if (!isfinite(f)) f = 0.45f; if (f < 0.0f) f = 0.0f; if (f > 0.9f) f = 0.9f; [ud2 setFloat:f forKey:@"px.o3d.popD0"];
         } else if ([k isEqualToString:@"o3d.popD1"] || [k isEqualToString:@"px.o3d.popD1"]) {
@@ -14568,8 +14601,13 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         BOOL o3dTwoLayer6719 = [dpUD objectForKey:@"px.o3d.twoLayer"] ? [dpUD boolForKey:@"px.o3d.twoLayer"] : NO;
                         float o3dLfg6719 = [dpUD objectForKey:@"px.o3d.lfg"] ? [dpUD floatForKey:@"px.o3d.lfg"] : 12.0f;
                         if (!isfinite(o3dLfg6719) || o3dLfg6719 < 0.0f) o3dLfg6719 = 12.0f; if (o3dLfg6719 > 24.0f) o3dLfg6719 = 24.0f;
-                        int o3dLfillR6719 = [dpUD objectForKey:@"px.o3d.lfillR"] ? (int)[dpUD integerForKey:@"px.o3d.lfillR"] : 12;
-                        if (o3dLfillR6719 < 0) o3dLfillR6719 = 12; if (o3dLfillR6719 > 24) o3dLfillR6719 = 24;
+                        int o3dLfillR6719 = [dpUD objectForKey:@"px.o3d.lfillR"] ? (int)[dpUD integerForKey:@"px.o3d.lfillR"] : 0;
+                        if (o3dLfillR6719 < 0) o3dLfillR6719 = 0; if (o3dLfillR6719 > 24) o3dLfillR6719 = 24;
+                        // 6719b: FG-Maske schmal halten (breite Rampe 0.35-0.80 blendete halbtransparent ueber die ganze Szene -> Doppelbilder)
+                        float o3dTlD06719 = [dpUD objectForKey:@"px.o3d.tlD0"] ? [dpUD floatForKey:@"px.o3d.tlD0"] : 0.72f;
+                        float o3dTlD16719 = [dpUD objectForKey:@"px.o3d.tlD1"] ? [dpUD floatForKey:@"px.o3d.tlD1"] : 0.80f;
+                        if (!isfinite(o3dTlD06719) || o3dTlD06719 < 0.0f) o3dTlD06719 = 0.72f; if (o3dTlD06719 > 0.95f) o3dTlD06719 = 0.95f;
+                        if (!isfinite(o3dTlD16719) || o3dTlD16719 < o3dTlD06719 + 0.03f) o3dTlD16719 = o3dTlD06719 + 0.03f; if (o3dTlD16719 > 1.0f) o3dTlD16719 = 1.0f;
                         float o3dPopS = [dpUD objectForKey:@"px.o3d.popScale"] ? [dpUD floatForKey:@"px.o3d.popScale"] : 0.0f;
                         if (!isfinite(o3dPopS) || o3dPopS < 0.0f) o3dPopS = 0.0f; if (o3dPopS > 0.12f) o3dPopS = 0.12f;
                         float o3dFgShift = [dpUD objectForKey:@"px.o3d.fgShift"] ? [dpUD floatForKey:@"px.o3d.fgShift"] : 0.5f;
@@ -15085,7 +15123,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 id<MTLTexture> hCurV2 = _bghFlip ? _bghValidA : _bghValidB;
                                 float bConfMin = [dpUD objectForKey:@"px.bgHistConfMin"] ? [dpUD floatForKey:@"px.bgHistConfMin"] : 0.5f; if (!isfinite(bConfMin)) bConfMin = 0.5f; if (bConfMin < 0.0f) bConfMin = 0.0f; if (bConfMin > 1.0f) bConfMin = 1.0f;
                                 float bDMargin = [dpUD objectForKey:@"px.bgHistDepthMargin"] ? [dpUD floatForKey:@"px.bgHistDepthMargin"] : 0.02f; if (!isfinite(bDMargin)) bDMargin = 0.02f; if (bDMargin < 0.0f) bDMargin = 0.0f; if (bDMargin > 0.5f) bDMargin = 0.5f;
-                                float bP[4] = { bConfMin, bDMargin, _bghPrimed ? 0.0f : 1.0f, o3dPopD0 }; // 6719: p0.w = dLo (FG-Schwelle aus dn)
+                                float bP[4] = { bConfMin, bDMargin, _bghPrimed ? 0.0f : 1.0f, o3dTlD06719 }; // 6719: p0.w = dLo (FG-Schwelle aus dn)
                                 enc = [cb computeCommandEncoder];
                                 [enc setBuffer:_bghCtrBuf offset:0 atIndex:0];
                                 [self dispatch:enc pipe:_bghClearPipe w:16 h:1]; [enc endEncoding];
@@ -15125,7 +15163,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                         [enc setBytes:o3dBg3 length:sizeof(o3dBg3) atIndex:5];
                         // 6719: Zwei-Layer-Parameter: q0 = {aktiv, FG-Versatz px(@1920, mit Standbild-Fade), 0, 0}; q1 = {dLo, dHi, fillR, 0}
                         float o3dBgQ0[4] = { (o3dTwoLayerOn6719 && o3dPlateC6719 && o3dPlateV6719) ? 1.0f : 0.0f, o3dLfg6719 * sWarpScale6715, 0.0f, 0.0f };
-                        float o3dBgQ1[4] = { o3dPopD0, o3dPopD1, (float)o3dLfillR6719, 0.0f };
+                        float o3dBgQ1[4] = { o3dTlD06719, o3dTlD16719, (float)o3dLfillR6719, 0.0f };
                         [enc setBytes:o3dBgQ0 length:sizeof(o3dBgQ0) atIndex:6];
                         [enc setBytes:o3dBgQ1 length:sizeof(o3dBgQ1) atIndex:7];
                         [self dispatch:enc pipe:_o3dBgPipe w:1920 h:1080]; [enc endEncoding];

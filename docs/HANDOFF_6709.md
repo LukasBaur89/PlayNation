@@ -342,6 +342,26 @@ unveraendert: contrast .04 clarity .06 grade .03 vignette .05 temp .04; detailAm
 - Aktueller Zustand auf dem Geraet: `twoLayer=1, lfg=12, lfillR=12, freeze=0`, sonst sauber (haze/bg/bloom/contact/cast/
   nrmLight=0, softWarp=0, popX/popY/radial=0, mesh=0).
 
+### 6719b (01.01. ~14:0x): Doppelbilder-Fix (schmale FG-Maske 0.72/0.80) + Streifen-Fix (lfillR=0, Spiegel-Fill verworfen)
+- Nutzer zu 6719a (popD0/1 = 0.35/0.80 als Maske): „alles was ich sehe sind doppelte texturen überall im ganzen Bild".
+  Ursache: breite dn-Rampe 0.35–0.80 → fast die ganze Szene halbtransparenter Blend aus verschobener FG-Kopie und BG
+  (Doppelbild). Fix: eigene Maskenschwellen `px.o3d.tlD0/tlD1` Default 0.72/0.80 (schmal, fuer Comp und BG-Platte).
+  Freeze-A/B danach: Diff mean 1.97 (vorher 4.76), 10 % >6; 1:1-Crop: Radfahrerin sauber verschoben, aber links am
+  Koerper ein 12-px-Streifen mit horizontalen Wiederholspalten (Fallback-Suche).
+- Live (Bewegung, hold=0): gleiche Streifen/Ausreisser am linken Rand der Radfahrerin bzw. Mann im Cutscene-Bild —
+  BG-Platte an freigelegten Kanten ungueltig (dort war nie BG zu sehen; Flow an bewegten FG-Kanten unzuverlaessig).
+  Versuch: gleiches-Pixel-Carry in `px_bghist_update` (p0.w>0.05: Platte unter FG an gleicher Position halten, erst
+  dann Flow-Carry) → Platte blieb am Rand trotzdem leer. Versuch Spiegel-Fill → ergab helle ausgefranste
+  Himmel/Sand-Kontur („gerissenes Papier") um die Figur → verworfen.
+- **Loesung fuer sauberes Bild**: Fallback bei ungueltiger Platte = FG-Stretch (src(q), also alte FG-Kante stehen
+  lassen; kein BG-Fill) → `px.o3d.lfillR=0` als Default. Live-Crop Mann (Cutscene): Kontur sauber, kein Halo, keine
+  Doppelbilder; nur leichte 12-px-Verbreiterung der Silhouette nach links (kaum sichtbar). A/B live (off/on):
+  Mann-Region mean 5.11 (13 % >6), BG-Ecke 0.54/0.000 (nur Meeresbewegung), ganzes Bild mean 1.75, 4.1 % >6.
+- GPU live zweiLayer=1 lfg=12 lfillR=0: 13.0–13.5 ms avg, fps 30. Auf dem Geraet aktiv: `twoLayer=1, lfg=12,
+  lfillR=0, tlD0=0.72, tlD1=0.80, freeze=0`. (Default lfillR im Parser jetzt 0.)
+- Offen: Rueckmeldung Nutzer, ob die 12-px-FG-Verschiebung live als Tiefe wirkt; Plate-Nutzen (echter BG-Fund)
+  nur bei Kamera-Pan/History sichtbar; Materialkontrast/AO unveraendert.
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)

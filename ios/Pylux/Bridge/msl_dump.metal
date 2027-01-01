@@ -446,9 +446,17 @@ kernel void px_bghist_update(texture2d<float, access::sample> src [[texture(0)]]
         float q67 = stats[1];
         float layerValid = stats[4];
         float soft = 0.08;
+        // 6719: optionaler FG-Schwellwert aus normiertem dn (p0.w = dLo, 0 = alter q67-Modus fuer Layered-Pfad)
+        if (p0.w > 0.05) {
+            float qLo = (stats[10] > 0.0 || stats[11] > 0.0) ? stats[10] : stats[8];
+            float qHi = (stats[10] > 0.0 || stats[11] > 0.0) ? stats[11] : stats[9];
+            float sp = max(qHi - qLo, 0.05);
+            q67 = qLo + p0.w * sp;
+            soft = max(sp * 0.12, 0.01);
+        }
         float t0 = q67 - 0.5 * soft; float t1 = q67 + 0.5 * soft;
         float d = clamp(depthRef.read(gid).r, 0.0, 1.0);
-        bool okLayer = isfinite(q67) && q67 > 0.02 && q67 < 0.98 && layerValid > 0.5;
+        bool okLayer = isfinite(q67) && q67 > 0.02 && q67 < 0.98 && (p0.w > 0.05 || layerValid > 0.5);
         bool isFG = okLayer ? (smoothstep(t0, t1, d) >= 0.5) : false;
         bool cut = p0.z > 0.5;
         if (!cut) { float c = cutTex.sample(s, float2(0.5, 0.5)).r; if (c > 0.5) cut = true; }
@@ -464,6 +472,21 @@ kernel void px_bghist_update(texture2d<float, access::sample> src [[texture(0)]]
             float2 puv = float2(0.0); float pd = 1.0;
             if (cut) fail = 1;
             else {
+                // 6719: Zwei-Layer: Platte unter FG zuerst an GLEICHER Position weiterhalten (Kamera fast statisch, BG hinter FG)
+                if (p0.w > 0.05) {
+                    uint2 pg0 = uint2(clamp(int(uv.x * 960.0), 0, 959), clamp(int(uv.y * 540.0), 0, 539));
+                    float pv0 = histPrevV.read(pg0).r;
+                    float pd0 = histPrevD.read(pg0).r;
+                    if (pv0 >= 0.5 && isfinite(pd0) && pd0 < d - p0.y) {
+                        carried = true;
+                        float4 pc0 = histPrevC.sample(s, uv);
+                        histCurC.write(pc0, gid);
+                        histCurD.write(float4(pd0, 0.0, 0.0, 1.0), gid);
+                        histCurV.write(float4(1.0, 0.0, 0.0, 1.0), gid);
+                        atomic_fetch_add_explicit(&tgCarry, 1u, memory_order_relaxed);
+                    }
+                }
+                if (!carried) {
                 float2 fl = flowTex.sample(s, uv).rg;
                 float cf = clamp(confTex.sample(s, uv).r, 0.0, 1.0);
                 puv = uv + fl / float2(259.0, 196.0);
@@ -483,6 +506,7 @@ kernel void px_bghist_update(texture2d<float, access::sample> src [[texture(0)]]
                         histCurV.write(float4(1.0, 0.0, 0.0, 1.0), gid);
                         atomic_fetch_add_explicit(&tgCarry, 1u, memory_order_relaxed);
                     }
+                }
                 }
             }
             if (!carried) {
@@ -3510,13 +3534,26 @@ kernel void px_o3d_bg(texture2d<float, access::sample> srcOrig [[texture(0)]],
                     if (xl >= 0.0) {
                         float2 uq = float2(xl / W2.x, uv.y);
                         float dq = clamp(dbg.sample(lin, uq, level(0.0)).b, 0.0, 1.0);
-                        if (smoothstep(dLo, dHi, dq) < 0.5) { fill = srcOrig.sample(lin, uq, level(0.0)).rgb; fv = 1.0; break; }
+                        if (smoothstep(dLo, dHi, dq) < 0.5) {
+                            // Spiegelung an der BG-Kante (xl - (k-1)) statt Wiederholspalte -> keine Streifen
+                            float xm = clamp(xl - float(k - 1), 0.0, W2.x);
+                            float2 um = float2(xm / W2.x, uv.y);
+                            float dm = clamp(dbg.sample(lin, um, level(0.0)).b, 0.0, 1.0);
+                            float2 uuse = (smoothstep(dLo, dHi, dm) < 0.5) ? um : uq;
+                            fill = srcOrig.sample(lin, uuse, level(0.0)).rgb; fv = 1.0; break;
+                        }
                     }
                     float xr = pPx2.x + float(k);
                     if (xr <= W2.x) {
                         float2 uq = float2(xr / W2.x, uv.y);
                         float dq = clamp(dbg.sample(lin, uq, level(0.0)).b, 0.0, 1.0);
-                        if (smoothstep(dLo, dHi, dq) < 0.5) { fill = srcOrig.sample(lin, uq, level(0.0)).rgb; fv = 1.0; break; }
+                        if (smoothstep(dLo, dHi, dq) < 0.5) {
+                            float xm = clamp(xr + float(k - 1), 0.0, W2.x);
+                            float2 um = float2(xm / W2.x, uv.y);
+                            float dm = clamp(dbg.sample(lin, um, level(0.0)).b, 0.0, 1.0);
+                            float2 uuse = (smoothstep(dLo, dHi, dm) < 0.5) ? um : uq;
+                            fill = srcOrig.sample(lin, uuse, level(0.0)).rgb; fv = 1.0; break;
+                        }
                     }
                 }
             }
