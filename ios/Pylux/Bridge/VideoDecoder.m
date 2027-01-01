@@ -13141,6 +13141,39 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
         OSType fmt = CVPixelBufferGetPixelFormatType(src);
         BOOL tenBit = (fmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
                        fmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange);
+        // 6714: Standbild-Erkennung (Pause-/Menue-Screen, stehende Cutscene). Grobes 48x27-Raster der Y-Ebene,
+        // mittlere |Aenderung| zwischen Folge-Frames. Ist das Bild >= 8 Frames (~0.27 s) praktisch identisch,
+        // werden die Tiefen-Updates angehalten (o3dHoldDepth6714): Der Tiefenschaetzer (TDP) und die
+        // Perzentil-Normalisierung pumpen sonst auf eingefrorenem/unscharfem Material leicht weiter ->
+        // Pop-Maske, Haze, BG-Tonung und Warp-Versatz wandern im Menue sichtbar ("da bewegt sich staendig was").
+        static float sPrevY6714[48 * 27]; static int sPrevValid6714 = 0; static int sStaticN6714 = 0;
+        BOOL frameStatic6714 = NO;
+        {
+            CVPixelBufferLockBaseAddress(src, kCVPixelBufferLock_ReadOnly);
+            const uint8_t *yb6714 = (const uint8_t *)CVPixelBufferGetBaseAddressOfPlane(src, 0);
+            size_t bpr6714 = CVPixelBufferGetBytesPerRowOfPlane(src, 0);
+            if (yb6714 && bpr6714 > 0 && sw >= 48 && sh >= 27) {
+                float sum6714 = 0.0f; float cur6714[48 * 27];
+                float inv6714 = tenBit ? (1.0f / 1023.0f) : (1.0f / 255.0f);
+                for (int gy = 0; gy < 27; gy++) {
+                    int sy = (int)(((float)gy + 0.5f) * (float)sh / 27.0f); if (sy >= sh) sy = sh - 1;
+                    for (int gx = 0; gx < 48; gx++) {
+                        int sx = (int)(((float)gx + 0.5f) * (float)sw / 48.0f); if (sx >= sw) sx = sw - 1;
+                        float v;
+                        if (tenBit) v = (float)((const uint16_t *)(yb6714 + (size_t)sy * bpr6714))[sx] * inv6714;
+                        else v = (float)yb6714[(size_t)sy * bpr6714 + sx] * inv6714;
+                        int idxS = gy * 48 + gx;
+                        cur6714[idxS] = v;
+                        if (sPrevValid6714) sum6714 += fabsf(v - sPrevY6714[idxS]);
+                    }
+                }
+                memcpy(sPrevY6714, cur6714, sizeof(cur6714)); sPrevValid6714 = 1;
+                frameStatic6714 = ((sum6714 / (48.0f * 27.0f)) < 0.0012f);
+            }
+            CVPixelBufferUnlockBaseAddress(src, kCVPixelBufferLock_ReadOnly);
+        }
+        if (frameStatic6714) { if (sStaticN6714 < 100000) sStaticN6714++; } else sStaticN6714 = 0;
+        BOOL o3dHoldDepth6714 = (sStaticN6714 >= 8);
         int dnHdrA51 = (tenBit && _useLinYuv && _p010LinPipe) ? 1 : 0; // A51: HDR-Flag fuer px_denoise (PQ-Flatness; SDR unveraendert)
         BOOL a61MinA61 = [[NSUserDefaults standardUserDefaults] objectForKey:@"px.a61Minimal"] ? [[NSUserDefaults standardUserDefaults] boolForKey:@"px.a61Minimal"] : NO; // A61: isolierter Minimal-Rekonstruktionspfad (Prototyp)
         // A62: rein diagnostischer Feature-Probe (VTFrameProcessor Optical Flow + Low-Latency SR); veraendert den Renderpfad nicht.
@@ -14568,7 +14601,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                                 }
                             }
                         }
-                        BOOL o3dNewDepth = (dpCopied != 0) || tdpRan;
+                        BOOL o3dNewDepth = ((dpCopied != 0) || tdpRan) && !o3dHoldDepth6714; // 6714: im Standbild keine Tiefen-Updates (kein Pumpen von Pop/Haze/BG-Tonung im Menue)
                         if (o3dNewDepth) {
                             { static BOOL sFsWasOnX = NO; if (!o3dFast && sFsWasOnX) pxFsResetState(); sFsWasOnX = o3dFast; }
                             // IQ-091 6766s: Tiefenfeld zeitlich glaetten (EMA) -> stabiler Parallax, kein Flimmern
@@ -16871,7 +16904,7 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
             int nS = g_rendRingN6478; double sumS = 0, maxS = 0; int over33 = 0, over25 = 0;
             for (int iS = 0; iS < nS && iS < 240; iS++) { double vS = g_rendRing6478[iS]; sumS += vS; if (vS > maxS) maxS = vS; if (vS > 33.3) over33++; if (vS > 25.0) over25++; }
             double avgS = nS ? sumS / nS : 0;
-            NSString *st6704 = [NSString stringWithFormat:@"frames=%d fps=%.1f gapAvg=%.1fms gapMax=%.1fms late>22ms=%d gpuAvg=%.2f gpuMax=%.2f gpu>25ms=%d/%d >33ms=%d cpu=%.2f last=%.2f ov33=%llu ov40=%llu ov50=%llu sp1=%llu sp2=%llu ph=%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f dso=%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f phm=%d\n", nF6704, fps6704, gapAvg6704, gapMax6704, lateN6704, avgS, maxS, over25, nS, over33, g_rendCpuMs, g_pSecRenderMs, (unsigned long long)g_rendOver33W6478, (unsigned long long)g_rendOver40W6478, (unsigned long long)g_rendOver50W6478, (unsigned long long)g_spike1_6441, (unsigned long long)g_spike2_6441, g_ptPhaseMs6525[0], g_ptPhaseMs6525[1], g_ptPhaseMs6525[2], g_ptPhaseMs6525[3], g_ptPhaseMs6525[4], g_ptPhaseMs6525[5], g_ptPhaseMs6525[6], g_ptPhaseMs6525[7], g_pxDbgMs6708[0], g_pxDbgMs6708[1], g_pxDbgMs6708[2], g_pxDbgMs6708[3], g_pxDbgMs6708[4], g_pxDbgMs6708[5], g_pxDbgMs6708[6], g_pxDbgMs6708[7], g_pxDbgMs6708[8], g_pxDbgMs6708[9], g_pxDbgMs6708[10], g_pxDbgMs6708[11], g_pxDbgMask6708]; // 6708: Phasen-Diagnose (nur bei px.perfPassSplit=1)
+            NSString *st6704 = [NSString stringWithFormat:@"frames=%d fps=%.1f gapAvg=%.1fms gapMax=%.1fms late>22ms=%d gpuAvg=%.2f gpuMax=%.2f gpu>25ms=%d/%d >33ms=%d cpu=%.2f last=%.2f ov33=%llu ov40=%llu ov50=%llu sp1=%llu sp2=%llu ph=%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f dso=%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f phm=%d hold=%d\n", nF6704, fps6704, gapAvg6704, gapMax6704, lateN6704, avgS, maxS, over25, nS, over33, g_rendCpuMs, g_pSecRenderMs, (unsigned long long)g_rendOver33W6478, (unsigned long long)g_rendOver40W6478, (unsigned long long)g_rendOver50W6478, (unsigned long long)g_spike1_6441, (unsigned long long)g_spike2_6441, g_ptPhaseMs6525[0], g_ptPhaseMs6525[1], g_ptPhaseMs6525[2], g_ptPhaseMs6525[3], g_ptPhaseMs6525[4], g_ptPhaseMs6525[5], g_ptPhaseMs6525[6], g_ptPhaseMs6525[7], g_pxDbgMs6708[0], g_pxDbgMs6708[1], g_pxDbgMs6708[2], g_pxDbgMs6708[3], g_pxDbgMs6708[4], g_pxDbgMs6708[5], g_pxDbgMs6708[6], g_pxDbgMs6708[7], g_pxDbgMs6708[8], g_pxDbgMs6708[9], g_pxDbgMs6708[10], g_pxDbgMs6708[11], g_pxDbgMask6708, sStaticN6714]; // 6708: Phasen-Diagnose (nur bei px.perfPassSplit=1); 6714: hold=Standbild-Zaehler
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
               [st6704 writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/pxtime.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
             });
