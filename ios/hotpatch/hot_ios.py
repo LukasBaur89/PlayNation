@@ -487,6 +487,14 @@ def build(work):
     if os.path.isfile(ms_pe_src):
         shutil.copy2(ms_pe_src, ms_pe_dst)
         print('    mobile_sam_pe.json ins Bundle kopiert', flush=True)
+    # 6722: PiperSR (ANE-Super-Resolution) mit ins Bundle, damit piperOnA46 im Hot-Build testbar ist
+    piper_src_dir = os.path.join(HERE, '..', 'Pylux', 'Bridge', 'PiperSR_2x_video_720p.mlpackage')
+    piper_dst_dir = os.path.join(appdir, 'PiperSR_2x_video_720p.mlpackage')
+    if os.path.isdir(piper_src_dir):
+        if os.path.exists(piper_dst_dir):
+            shutil.rmtree(piper_dst_dir)
+        shutil.copytree(piper_src_dir, piper_dst_dir, ignore=shutil.ignore_patterns('._*'))
+        print('    PiperSR_2x_video_720p.mlpackage ins Bundle kopiert', flush=True)
     os.makedirs(os.path.join(appdir, 'Frameworks'), exist_ok=True)
     shutil.copyfile(dylib, os.path.join(appdir, 'Frameworks', DYLIB_NAME))
     added = patch_load(os.path.join(appdir, 'PlayNation'), '@executable_path/Frameworks/' + DYLIB_NAME)

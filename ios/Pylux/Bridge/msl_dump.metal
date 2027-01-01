@@ -4702,3 +4702,67 @@ kernel void px_o3d_struct(texture2d<float, access::sample> src [[texture(0)]],
     outC = max(outC, float3(0.0));
     dst.write(float4(outC, 1.0), gid);
 }
+
+
+// 6722: Eigenes Temporal-Super-Resolution (DLSS-Prinzip, selbst implementiert):
+// Jitter-Sampling des 1080p-Eingangs (bikubisch) + bewegungskompensierte History-Reprojektion (TDP-Flow),
+// Tiefen-Disocclusion-Check, Neighborhood-Clamp (5-Tap-Box, Gamma), Confidence- und Cut-Gate.
+kernel void px_o3d_tsr(texture2d<float, access::sample> src [[texture(0)]],
+                       texture2d<float, access::sample> histPrev [[texture(1)]],
+                       texture2d<float, access::sample> flowTex [[texture(2)]],
+                       texture2d<float, access::sample> confTex [[texture(3)]],
+                       texture2d<float, access::sample> cutTex [[texture(4)]],
+                       texture2d<float, access::sample> depthTex [[texture(5)]],
+                       texture2d<float, access::write> dst [[texture(6)]],
+                       texture2d<float, access::write> histOut [[texture(7)]],
+                       constant float4 &p0 [[buffer(0)]],
+                       constant float4 &p1 [[buffer(1)]],
+                       constant float4 &p2 [[buffer(2)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    uint W = dst.get_width(); uint H = dst.get_height();
+    if (gid.x >= W || gid.y >= H) return;
+    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
+    float2 Wf = float2(float(W), float(H));
+    float2 uv = (float2(gid) + 0.5) / Wf;
+    // 6722b: aktueller Frame = jitterbikubische Abtastung des MetalFX-Spatial-Outputs (bleibt scharf)
+    float2 srcUV = clamp(uv + float2(p0.z, p0.w) / Wf, float2(0.0), float2(1.0));
+    float3 cur = pxO3dCubicRGB(src, lin, srcUV, Wf);
+    // Nachbarschafts-Box (5 bilineare Taps um uv im Spatial-Output)
+    float2 itx = float2(1.5 / Wf.x, 0.0); float2 ity = float2(0.0, 1.5 / Wf.y);
+    float3 cC = src.sample(lin, clamp(uv, float2(0.0), float2(1.0)), level(0.0)).rgb;
+    float3 cL = src.sample(lin, clamp(uv - itx, float2(0.0), float2(1.0)), level(0.0)).rgb;
+    float3 cR = src.sample(lin, clamp(uv + itx, float2(0.0), float2(1.0)), level(0.0)).rgb;
+    float3 cU = src.sample(lin, clamp(uv - ity, float2(0.0), float2(1.0)), level(0.0)).rgb;
+    float3 cD = src.sample(lin, clamp(uv + ity, float2(0.0), float2(1.0)), level(0.0)).rgb;
+    float3 mn = min(min(cL, cR), min(min(cU, cD), cC));
+    float3 mx = max(max(cL, cR), max(max(cU, cD), cC));
+    float3 ext = (mx - mn) * (0.5 * p1.z) + float3(1e-4);
+    mn -= ext; mx += ext;
+    if (p0.x < 0.5) { dst.write(float4(cur, 1.0), gid); histOut.write(float4(cur, 1.0), gid); return; }
+    float cut = cutTex.sample(lin, float2(0.5, 0.5), level(0.0)).r;
+    float2 fl = flowTex.sample(lin, uv, level(0.0)).rg;
+    float conf = clamp(confTex.sample(lin, uv, level(0.0)).r, 0.0, 1.0);
+    // 6722: Jitter-Kompensation zwischen den Frames (History liegt auf dem Jitter-Raster des Vorframes)
+    float2 jitCur = float2(p0.z, p0.w);
+    float2 jitPrev = float2(p2.y, p2.z);
+    float2 prevUV = uv + fl / float2(259.0, 196.0) + (jitCur - jitPrev) / Wf;
+    bool ok = (cut < 0.5) && (prevUV.x >= 0.0 && prevUV.x <= 1.0 && prevUV.y >= 0.0 && prevUV.y <= 1.0) && (conf > p1.x);
+    if (ok) {
+        float dC = depthTex.sample(lin, uv, level(0.0)).r;
+        float dP = depthTex.sample(lin, prevUV, level(0.0)).r;
+        if (!(isfinite(dC) && isfinite(dP))) ok = false;
+        else if (dC > dP + p1.y) ok = false; // neues nahes Objekt (Disocclusion)
+        // zu grosse Fluss-Spruenge (Flow-Artefakt) ablehnen
+        if (ok && (abs(fl.x) > 60.0 || abs(fl.y) > 60.0)) ok = false;
+    }
+    float alpha = 0.0; float3 hcol = cur;
+    if (ok) {
+        hcol = histPrev.sample(lin, prevUV, level(0.0)).rgb;
+        hcol = clamp(hcol, mn, mx);
+        float cw = clamp((conf - p1.x) / max(1.0 - p1.x, 0.05), 0.0, 1.0);
+        alpha = clamp(p0.y * cw, 0.0, 0.92);
+    }
+    float3 outc = mix(cur, hcol, alpha);
+    dst.write(float4(outc, 1.0), gid);
+    histOut.write(float4(outc, 1.0), gid);
+}

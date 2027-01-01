@@ -436,6 +436,29 @@ unveraendert: contrast .04 clarity .06 grade .03 vignette .05 temp .04; detailAm
 - Lehre: Bei „alle Varianten identisch" immer zuerst `o3d_lib_error.txt` + Plattenplatz pruefen; nicht als „GPU zu
   langsam" oder „Hit-Logik" fehldeuten.
 
+### 6721b: Nutzer-Feedback struct=0.7 → „künstlicher, Kanten stark, vorher besser" → reverted
+- struct=0.7 live bewertet: Bild wirkt künstlicher, Kanten zu stark; klasse Filter (Unsharp-artige Luma-Bänder) kann den
+  DLSS-5-Look (neuronale Textur-/Mikrodetail-Rekonstruktion) nicht nachahmen, es betont nur Kanten/Kontrast.
+  → `px.o3d.struct=0` (Default bleibt aus), `ssrt=0`; Zustand zurück auf vorher: `detBand=1, detailAmt=1.5, detMax=0.04,
+  detRngK=0.35, detMin=0.006, Gate-Defaults`, GPU 10.8 ms, 30 fps. Kein weiteres Kanten-/Schärfe-Tuning mit dieser Art Filter.
+
+
+### 6722 (01.01. ~21:xx): Eigenes Temporal-SR (px_o3d_tsr) implementiert — laeuft, bringt aber (noch) keinen Detailgewinn
+- Neuer Kernel px_o3d_tsr (o3d.metal) + Host-Block vor dem Detail-Pass: Halton-Jitter, bikutische Abtastung,
+  History-Pingpong (RGBA16F outW x outH), Reprojektion mit TDP-Flow (fl/vec2(259,196)), Jitter-Kompensation,
+  Tiefen-Disocclusion (dC > dP + margin), Confidence-Gate, Cut-Gate, 5-Tap-Neighborhood-Clamp mit Gamma, Blend curt/hist.
+  Params px.o3d.tsr, 	srAmt (0..0.95), 	srJit (0..0.8), 	srConfMin, 	srDepthMargin, 	srClamp. Default aus.
+- Variante A (Sample aus 1080p-Eingang per Catmull-Rom): HF 0.0326 -> 0.0168 (-48 %) selbst bei tsrAmt=0 → MetalFX
+  Spatial liefert viel mehr Schärfe als reines Cubic-Upscaling (nicht brauchbar).
+- Variante B (MetalFX Spatial schreibt in _o3dTsrSpatial; TSR jittert/akkumuliert darauf und schreibt _texRcas):
+  freeze A/B: off HF 0.0324; tsr Amt 0.7/Jit 0.45 -> HF 0.0276 (-14.7 %), Diff mean 0.80, 0.74 % >6;
+  Amt 0.85/Jit 0.65 -> 0.0264 (-18.3 %). Live GPU 12.0-12.4 ms (+~1 ms), fps 30, gapMax 37-44 ms.
+  → Laeuft technisch sauber, aber auf Standbild/gefrorenem Frame verliert es Schärfe (Akkumulation bereits
+  gesharpt er Spatial-Frames bringt kein echtes Detail, verwischt minimal). Auf Bewegung/Kamerafahrt noch nicht
+  belastbar geprueft (TDP-Flow nur 33x25-Bloecke -> Ghosting-Risiko). Auf dem Geraet wieder 	sr=0.
+- Erkenntnis: Detailgewinn muss VOR/IM Spatial-Sampling entstehen (Subpixel-Phasen des 1080p-Eingangs mit scharfem
+  Rekonstruktionsfilter + vertrauenswuerdige Motion), nicht durch Nach-Akkumulation des fertigen Spatial-Bilds.
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
