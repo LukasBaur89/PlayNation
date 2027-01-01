@@ -1647,6 +1647,38 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    return c1.x * c1.y * sA + c2.x * c1.y * sB + c1.x * c2.y * sC + c2.x * c2.y * sD;\n"
         @"}\n"
         @"\n"
+        @"\n"
+        @"// 6723: Lanczos-2 (4-Tap, 4 Bilinear-Fetches) als scharfer Rekonstruktionsfilter fuer TSR\n"
+        @"inline float pxO3dLanc2W(float x) {\n"
+        @"    float a = abs(x);\n"
+        @"    if (a < 1e-4) return 1.0;\n"
+        @"    if (a >= 2.0) return 0.0;\n"
+        @"    const float PI = 3.14159265359;\n"
+        @"    float p = PI * a;\n"
+        @"    return (sin(p) / p) * (sin(0.5 * p) / (0.5 * p));\n"
+        @"}\n"
+        @"inline float3 pxO3dLanczos2(texture2d<float, access::sample> t, sampler s, float2 uv, float2 texSize) {\n"
+        @"    float2 pos = uv * texSize - 0.5;\n"
+        @"    float2 base = floor(pos);\n"
+        @"    float2 f = pos - base;\n"
+        @"    float wx[4]; float wy[4];\n"
+        @"    for (int i = 0; i < 4; ++i) { wx[i] = pxO3dLanc2W(float(i - 1) - f.x); wy[i] = pxO3dLanc2W(float(i - 1) - f.y); }\n"
+        @"    float cx1 = wx[0] + wx[1]; float cx2 = wx[2] + wx[3];\n"
+        @"    float cy1 = wy[0] + wy[1]; float cy2 = wy[2] + wy[3];\n"
+        @"    float ux1 = (fabs(cx1) > 1e-5) ? (wx[1] / cx1) : 0.5;\n"
+        @"    float ux2 = (fabs(cx2) > 1e-5) ? (wx[3] / cx2) : 0.5;\n"
+        @"    float uy1 = (fabs(cy1) > 1e-5) ? (wy[1] / cy1) : 0.5;\n"
+        @"    float uy2 = (fabs(cy2) > 1e-5) ? (wy[3] / cy2) : 0.5;\n"
+        @"    float2 x1 = float2((base.x - 1.0 + ux1) / texSize.x, (base.y - 1.0 + uy1) / texSize.y);\n"
+        @"    float2 x2 = float2((base.x + 1.0 + ux2) / texSize.x, (base.y + 1.0 + uy2) / texSize.y);\n"
+        @"    float3 sA = t.sample(s, x1, level(0.0)).rgb;\n"
+        @"    float3 sB = t.sample(s, float2(x2.x, x1.y), level(0.0)).rgb;\n"
+        @"    float3 sC = t.sample(s, float2(x1.x, x2.y), level(0.0)).rgb;\n"
+        @"    float3 sD = t.sample(s, x2, level(0.0)).rgb;\n"
+        @"    float3 r = cx1 * cy1 * sA + cx2 * cy1 * sB + cx1 * cy2 * sC + cx2 * cy2 * sD;\n"
+        @"    return max(r, float3(0.0));\n"
+        @"}\n"
+        @"\n"
         @"// (7) Hintergrund-Schicht (1920x1080): Tiefen-Parallaxe + freigelegte Bereiche\n"
         @"//     aus der inpainted Plate (fill0) statt aus dem Original (kein Doppelbild).\n"
         @"// 6719: bilaterale 3x3-Glaettung des normierten Tiefenfelds (dn = dbg.b, sigma 0.05) fuer stabile FG/BG-Maske\n"
@@ -2919,10 +2951,13 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);\n"
         @"    float2 Wf = float2(float(W), float(H));\n"
         @"    float2 uv = (float2(gid) + 0.5) / Wf;\n"
-        @"    // 6722b: aktueller Frame = jitterbikubische Abtastung des MetalFX-Spatial-Outputs (bleibt scharf)\n"
-        @"    float2 srcUV = clamp(uv + float2(p0.z, p0.w) / Wf, float2(0.0), float2(1.0));\n"
-        @"    float3 cur = pxO3dCubicRGB(src, lin, srcUV, Wf);\n"
-        @"    // Nachbarschafts-Box (5 bilineare Taps um uv im Spatial-Output)\n"
+        @"    // 6722c: Jitter VOR dem Upscaling: 1080p-Eingang mit Catmull-Rom + Rekonstruktions-Schaerfung (p2.w) sampeln,\n"
+        @"    // danach temporaere Akkumulation ueber Subpixel-Phasen (super-resolution), Flow-History + Clamp.\n"
+        @"    float sw = max(p1.w, 1.0); float sh = max(p2.x, 1.0);\n"
+        @"    float2 srcUV = clamp(uv + float2(p0.z, p0.w) / float2(sw, sh), float2(0.0), float2(1.0));\n"
+        @"    float3 curC = pxO3dLanczos2(src, lin, srcUV, float2(sw, sh));\n"
+        @"    float3 curB = src.sample(lin, srcUV, level(0.0)).rgb;\n"
+        @"    float3 cur = curC + max(p2.w, 0.0) * (curC - curB);\n"
         @"    float2 itx = float2(1.5 / Wf.x, 0.0); float2 ity = float2(0.0, 1.5 / Wf.y);\n"
         @"    float3 cC = src.sample(lin, clamp(uv, float2(0.0), float2(1.0)), level(0.0)).rgb;\n"
         @"    float3 cL = src.sample(lin, clamp(uv - itx, float2(0.0), float2(1.0)), level(0.0)).rgb;\n"
@@ -2940,7 +2975,7 @@ static NSString *PXOrbit3DShaderSource(void) {
         @"    // 6722: Jitter-Kompensation zwischen den Frames (History liegt auf dem Jitter-Raster des Vorframes)\n"
         @"    float2 jitCur = float2(p0.z, p0.w);\n"
         @"    float2 jitPrev = float2(p2.y, p2.z);\n"
-        @"    float2 prevUV = uv + fl / float2(259.0, 196.0) + (jitCur - jitPrev) / Wf;\n"
+        @"    float2 prevUV = uv + fl / float2(259.0, 196.0) + (jitCur - jitPrev) / float2(sw, sh);\n"
         @"    bool ok = (cut < 0.5) && (prevUV.x >= 0.0 && prevUV.x <= 1.0 && prevUV.y >= 0.0 && prevUV.y <= 1.0) && (conf > p1.x);\n"
         @"    if (ok) {\n"
         @"        float dC = depthTex.sample(lin, uv, level(0.0)).r;\n"
@@ -7467,6 +7502,8 @@ static void PXApplyLiveParams(void) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.005f) f = 0.06f; if (f > 0.4f) f = 0.4f; [ud2 setFloat:f forKey:@"px.o3d.tsrDepthMargin"];
         } else if ([k isEqualToString:@"o3d.tsrClamp"] || [k isEqualToString:@"px.o3d.tsrClamp"]) {
             float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 1.0f; if (f > 2.5f) f = 2.5f; [ud2 setFloat:f forKey:@"px.o3d.tsrClamp"];
+        } else if ([k isEqualToString:@"o3d.tsrSharp"] || [k isEqualToString:@"px.o3d.tsrSharp"]) {
+            float f = [v floatValue]; if (!isfinite(f) || f < 0.0f) f = 0.8f; if (f > 2.0f) f = 2.0f; [ud2 setFloat:f forKey:@"px.o3d.tsrSharp"];
         } else if ([k isEqualToString:@"o3d.aoNew"] || [k isEqualToString:@"px.o3d.aoNew"]) {
             [ud2 setBool:([v intValue] != 0) forKey:@"px.o3d.aoNew"]; pxFsLog([NSString stringWithFormat:@"PARSE aoNew=%d", [v intValue] != 0 ? 1 : 0]);
         } else if ([k isEqualToString:@"o3d.aoGain"] || [k isEqualToString:@"px.o3d.aoGain"]) {
@@ -17466,6 +17503,8 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     if (!isfinite(tsrDepthMargin) || tsrDepthMargin < 0.005f) tsrDepthMargin = 0.06f; if (tsrDepthMargin > 0.4f) tsrDepthMargin = 0.4f;
                     float tsrClamp = [udTSR objectForKey:@"px.o3d.tsrClamp"] ? [udTSR floatForKey:@"px.o3d.tsrClamp"] : 1.0f;
                     if (!isfinite(tsrClamp) || tsrClamp < 0.0f) tsrClamp = 1.0f; if (tsrClamp > 2.5f) tsrClamp = 2.5f;
+                    float tsrSharp = [udTSR objectForKey:@"px.o3d.tsrSharp"] ? [udTSR floatForKey:@"px.o3d.tsrSharp"] : 0.8f;
+                    if (!isfinite(tsrSharp) || tsrSharp < 0.0f) tsrSharp = 0.8f; if (tsrSharp > 2.0f) tsrSharp = 2.0f;
                     if (!sTsrPrimed6722) sTsrJitIdx6722 = 0;
                     int ji6722 = sTsrJitIdx6722++;
                     float hx6722 = 0.0f, hy6722 = 0.0f;
@@ -17475,9 +17514,9 @@ static int g_a47TOutBuilt = -1; // A47: _tOut1080-Wert, fuer den der aktuelle Te
                     if (!sTsrPrimed6722) { sTsrPrevJx6722 = 0.0f; sTsrPrevJy6722 = 0.0f; }
                     float tp0[4] = { sTsrPrimed6722 ? 1.0f : 0.0f, tsrAmt, tsrJx6722, tsrJy6722 };
                     float tp1[4] = { tsrConfMin, tsrDepthMargin, tsrClamp, (float)sw };
-                    float tp2[4] = { (float)sh, sTsrPrevJx6722, sTsrPrevJy6722, 0.0f };
+                    float tp2[4] = { (float)sh, sTsrPrevJx6722, sTsrPrevJy6722, tsrSharp };
                     enc = [cb computeCommandEncoder];
-                    [enc setTexture:_o3dTsrSpatial atIndex:0]; [enc setTexture:hR atIndex:1]; [enc setTexture:_flowTex atIndex:2]; [enc setTexture:_confTex atIndex:3];
+                    [enc setTexture:srcTex atIndex:0]; [enc setTexture:hR atIndex:1]; [enc setTexture:_flowTex atIndex:2]; [enc setTexture:_confTex atIndex:3];
                     [enc setTexture:_cutTex atIndex:4]; [enc setTexture:_depthRefinedTex atIndex:5]; [enc setTexture:_texRcas atIndex:6]; [enc setTexture:hW atIndex:7];
                     [enc setBytes:tp0 length:sizeof(tp0) atIndex:0]; [enc setBytes:tp1 length:sizeof(tp1) atIndex:1]; [enc setBytes:tp2 length:sizeof(tp2) atIndex:2];
                     [self dispatch:enc pipe:_o3dTsrPipe w:outW h:outH]; [enc endEncoding];

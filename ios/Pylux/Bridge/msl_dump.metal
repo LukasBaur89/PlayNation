@@ -3452,6 +3452,38 @@ inline float3 pxO3dCubicRGB(texture2d<float, access::sample> t, sampler s, float
     return c1.x * c1.y * sA + c2.x * c1.y * sB + c1.x * c2.y * sC + c2.x * c2.y * sD;
 }
 
+
+// 6723: Lanczos-2 (4-Tap, 4 Bilinear-Fetches) als scharfer Rekonstruktionsfilter fuer TSR
+inline float pxO3dLanc2W(float x) {
+    float a = abs(x);
+    if (a < 1e-4) return 1.0;
+    if (a >= 2.0) return 0.0;
+    const float PI = 3.14159265359;
+    float p = PI * a;
+    return (sin(p) / p) * (sin(0.5 * p) / (0.5 * p));
+}
+inline float3 pxO3dLanczos2(texture2d<float, access::sample> t, sampler s, float2 uv, float2 texSize) {
+    float2 pos = uv * texSize - 0.5;
+    float2 base = floor(pos);
+    float2 f = pos - base;
+    float wx[4]; float wy[4];
+    for (int i = 0; i < 4; ++i) { wx[i] = pxO3dLanc2W(float(i - 1) - f.x); wy[i] = pxO3dLanc2W(float(i - 1) - f.y); }
+    float cx1 = wx[0] + wx[1]; float cx2 = wx[2] + wx[3];
+    float cy1 = wy[0] + wy[1]; float cy2 = wy[2] + wy[3];
+    float ux1 = (fabs(cx1) > 1e-5) ? (wx[1] / cx1) : 0.5;
+    float ux2 = (fabs(cx2) > 1e-5) ? (wx[3] / cx2) : 0.5;
+    float uy1 = (fabs(cy1) > 1e-5) ? (wy[1] / cy1) : 0.5;
+    float uy2 = (fabs(cy2) > 1e-5) ? (wy[3] / cy2) : 0.5;
+    float2 x1 = float2((base.x - 1.0 + ux1) / texSize.x, (base.y - 1.0 + uy1) / texSize.y);
+    float2 x2 = float2((base.x + 1.0 + ux2) / texSize.x, (base.y + 1.0 + uy2) / texSize.y);
+    float3 sA = t.sample(s, x1, level(0.0)).rgb;
+    float3 sB = t.sample(s, float2(x2.x, x1.y), level(0.0)).rgb;
+    float3 sC = t.sample(s, float2(x1.x, x2.y), level(0.0)).rgb;
+    float3 sD = t.sample(s, x2, level(0.0)).rgb;
+    float3 r = cx1 * cy1 * sA + cx2 * cy1 * sB + cx1 * cy2 * sC + cx2 * cy2 * sD;
+    return max(r, float3(0.0));
+}
+
 // (7) Hintergrund-Schicht (1920x1080): Tiefen-Parallaxe + freigelegte Bereiche
 //     aus der inpainted Plate (fill0) statt aus dem Original (kein Doppelbild).
 // 6719: bilaterale 3x3-Glaettung des normierten Tiefenfelds (dn = dbg.b, sigma 0.05) fuer stabile FG/BG-Maske
@@ -4724,10 +4756,13 @@ kernel void px_o3d_tsr(texture2d<float, access::sample> src [[texture(0)]],
     constexpr sampler lin(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 Wf = float2(float(W), float(H));
     float2 uv = (float2(gid) + 0.5) / Wf;
-    // 6722b: aktueller Frame = jitterbikubische Abtastung des MetalFX-Spatial-Outputs (bleibt scharf)
-    float2 srcUV = clamp(uv + float2(p0.z, p0.w) / Wf, float2(0.0), float2(1.0));
-    float3 cur = pxO3dCubicRGB(src, lin, srcUV, Wf);
-    // Nachbarschafts-Box (5 bilineare Taps um uv im Spatial-Output)
+    // 6722c: Jitter VOR dem Upscaling: 1080p-Eingang mit Catmull-Rom + Rekonstruktions-Schaerfung (p2.w) sampeln,
+    // danach temporaere Akkumulation ueber Subpixel-Phasen (super-resolution), Flow-History + Clamp.
+    float sw = max(p1.w, 1.0); float sh = max(p2.x, 1.0);
+    float2 srcUV = clamp(uv + float2(p0.z, p0.w) / float2(sw, sh), float2(0.0), float2(1.0));
+    float3 curC = pxO3dLanczos2(src, lin, srcUV, float2(sw, sh));
+    float3 curB = src.sample(lin, srcUV, level(0.0)).rgb;
+    float3 cur = curC + max(p2.w, 0.0) * (curC - curB);
     float2 itx = float2(1.5 / Wf.x, 0.0); float2 ity = float2(0.0, 1.5 / Wf.y);
     float3 cC = src.sample(lin, clamp(uv, float2(0.0), float2(1.0)), level(0.0)).rgb;
     float3 cL = src.sample(lin, clamp(uv - itx, float2(0.0), float2(1.0)), level(0.0)).rgb;
@@ -4745,7 +4780,7 @@ kernel void px_o3d_tsr(texture2d<float, access::sample> src [[texture(0)]],
     // 6722: Jitter-Kompensation zwischen den Frames (History liegt auf dem Jitter-Raster des Vorframes)
     float2 jitCur = float2(p0.z, p0.w);
     float2 jitPrev = float2(p2.y, p2.z);
-    float2 prevUV = uv + fl / float2(259.0, 196.0) + (jitCur - jitPrev) / Wf;
+    float2 prevUV = uv + fl / float2(259.0, 196.0) + (jitCur - jitPrev) / float2(sw, sh);
     bool ok = (cut < 0.5) && (prevUV.x >= 0.0 && prevUV.x <= 1.0 && prevUV.y >= 0.0 && prevUV.y <= 1.0) && (conf > p1.x);
     if (ok) {
         float dC = depthTex.sample(lin, uv, level(0.0)).r;

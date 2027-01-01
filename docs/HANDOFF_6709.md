@@ -459,6 +459,15 @@ unveraendert: contrast .04 clarity .06 grade .03 vignette .05 temp .04; detailAm
 - Erkenntnis: Detailgewinn muss VOR/IM Spatial-Sampling entstehen (Subpixel-Phasen des 1080p-Eingangs mit scharfem
   Rekonstruktionsfilter + vertrauenswuerdige Motion), nicht durch Nach-Akkumulation des fertigen Spatial-Bilds.
 
+
+### 6723: TSR mit Lanczos-2-Rekonstruktion (+ tsrSharp)
+- Neuer Helper pxO3dLanczos2 (4-Tap, 4 Bilinear-Fetches) in o3d.metal; TSR sampelt 1080p-Eingang jitterbikubisch jetzt
+  per Lanczos2 + zusaetzlicher Schaerfung curC + tsrSharp*(curC-bilinear). Params unveraendert + px.o3d.tsrSharp (0..2).
+- Freeze A/B (2751x1537): off (MetalFX Spatial) HF 0.0313; TSR sharp=0.8 → 0.0183 (-42 %); sharp=1.4 → 0.0314 (+0.3 %,
+  Diff mean 6.5, 27.8 % >6); sharp=2.0 → 0.0511 (+63 %, 33.3 % >6 — Overshoot/Ringing-Risiko). 1:1-Crop CAFE-Fassade:
+  sharp=1.4 gleich scharf wie Spatial, sauber, kein sichtbares Ringing. Live GPU ~11.8 ms (+~0.6), 30 fps.
+- Auf dem Geraet aktuell tsr=0 (noch kein Bewegungstest; History/Flow bei Bewegung + Ghosting noch offen).
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
