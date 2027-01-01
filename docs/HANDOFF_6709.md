@@ -258,6 +258,20 @@ unveraendert: contrast .04 clarity .06 grade .03 vignette .05 temp .04; detailAm
   weiter mit tiefenabhaengiger Normalenbeleuchtung (nrmLight wirkte frueher nicht: Diff 0.04/255 → neu angehen)
   und gezielter Kontakt-AO.
 
+### 6719-Test (01.01. ~03:0x): Tiefen-Normalenbeleuchtung (ChatGPT-Favorit) geprueft
+- `nrmLight` (px_o3d_static, aus dbg.b-Gradienten, Licht von oben-links) eingefroren A/B: 0.25@k60 / k150 / k200
+  vs 0: Diff mean 0.63 / 0.79 / 0.76 (nur 0.3–0.5 % Pixel > 6/255). Diff-Bild `d_n200.jpg`: Aenderung NUR
+  entlang der Silhouetten (Palmwedel, Lampe, Frau, Baumkronen) — die TDP-Tiefe hat kaum Flaechenneigung,
+  also Rim-Licht statt plastischer Oberflaechen. 1:1 `c_nrm_palm.jpg`: minimal hellere Wedelraender.
+  → bringt das gewuenschte „plastische" nicht; zurueck auf `nrmLight=0, nrmK=60` (Halo-Risiko in dunklen Szenen).
+- Stand auf dem Geraet: `softWarp=1, popX=3.5, popY=-1.2, radial=0.007, popD0=0.35, popD1=0.80, depthEma=0.70`,
+  `mesh=0`, haze/bgDim/bgDesat/bloom/contact/cast=0, nrmLight=0, relief .12, aoGain 1.5, ssao .07,
+  detailEn=1; GPU ~12.5–15 ms, fps 30. Watcher (ring_loop, ptime_loop) nach Server-Neustart wieder aktiv.
+- Lehre: Mit der heuristischen TDP-Tiefe (10–30 Hz, grob) sind Parallax-Warp (weich) und Normalenlicht nur
+  schwach wirksam; echte „Drin"-Wirkung braucht eine deutlich bessere Tiefenkarte (dichter, 30 Hz, kantenkonsistent)
+  oder den Z-Buffer-Mesh-Weg (hohes Risiko). Kontakt-AO aus Tiefenkanten = contact/cast (hatten bei 0.25/0.15
+  „Nachschatten" erzeugt) → nur sehr niedrig dosieren oder aus lassen.
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
