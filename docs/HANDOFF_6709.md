@@ -362,6 +362,22 @@ unveraendert: contrast .04 clarity .06 grade .03 vignette .05 temp .04; detailAm
 - Offen: Rueckmeldung Nutzer, ob die 12-px-FG-Verschiebung live als Tiefe wirkt; Plate-Nutzen (echter BG-Fund)
   nur bei Kamera-Pan/History sichtbar; Materialkontrast/AO unveraendert.
 
+### 6719c (01.01. ~16:1x): Zwei-Layer in Bewegung = wieder Doppeltexturen → zurückgenommen; ChatGPT: Ende mit dieser Tiefenkarte
+- Nutzer live: „indem die texturen wieder doppelt sind" (mit schmaler Maske 0.72/0.80, lfg=12, lfillR=0). Ursache:
+  TDP-Tiefe trennt keine einzelne Vordergrundschicht — in einer Stadt-Szene haben 26 % aller Pixel dn>0.72
+  (Gebäude, Bäume, Autos, Personen alle „nah"); 12-px-Versatz erzeugt an jeder dieser Grenzen Doppelkonturen;
+  BG-Platte an freigelegten Kanten ungültig/stale. Im Standbild ist der Versatz per Hold-Fade ohnehin 0.
+- Alles zurückgenommen: `twoLayer=0, freeze=0`, haze/bg/bloom/contact/cast/nrmLight=0, softWarp=0, popX/Y/radial=0,
+  mesh=0 → sauberes Bild, GPU ~11,2 ms, 30 fps (auch der Test-Hintergrund-Job hatte zwischenzeitlich freeze=1
+  gesetzt → danach explizit freeze=0 gepusht).
+- ChatGPT (Nachdenken+Websuche, Deep-Research-App lieferte in diesem UI leere Antworten): **Nein** — kein weiterer
+  Build mit dieser Tiefenkarte; keine weiteren Regler/Lichtmodelle stapeln. Ohne Pixelversatz/zweite Ansicht/
+  Kopfbewegung fehlt Parallaxe/Stereoskopie; Helligkeit/Schatten/Kontrast sind schon im Original; ungenaue Tiefe
+  kann sie nicht in Oberflächenplastik wandeln (Normalenlicht nur Silhouetten-Rim, Schatten künstlich,
+  View-Synthesis = DIBR-Doppelkonturen). Deutlich stärkeres „Drin-Gefühl" bräuchte echte Stereo-Ausgabe,
+  verlässliche 3D-Geometrie oder View-Synthesis mit korrekten Objektmasken + Hintergrunddaten.
+- Empfehlung: sauberen Bildpfad behalten, 3D-Effekt-Entwicklung mit dieser Tiefenkarte stoppen.
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
