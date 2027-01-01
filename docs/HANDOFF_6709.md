@@ -116,6 +116,17 @@ Screenshots 6709/6710: `shot_6709.png` (Strasse), `shot_6710.png` (Graffiti-Wand
   ~2.6 s links-oben (rawLx −0.50..−0.90) plus rechter Stick — normales Lenken. Kein Abschnitt mit
   „links haengt, Y≈0, konstant" gefunden (`scan_const.py`). Vorfall also noch nicht im Ring; Watcher laeuft.
 
+### 6713 deployed (01.01. ~00:57, Run 53058084376, sha bfac2edb → `b6713\PlayNation-6713-signed.ipa`)
+- Version 6713 auf dem Geraet, Stream laeuft; pxtime gpuAvg ~12.7–13.3 ms / 29.6–30 fps.
+- Prefs aktiv: soft-Profil, `o3d.mesh=0`, `o3d.radial=0.025`, `o3d.haze=0.04`, `o3d.popStable=True`,
+  `o3d.popLo=0.64`, `o3d.popHi=0.94`, `detailEn=1`, `freeze=0`, `perfPassSplit=0`.
+- Kontrolle: `shot_6713_live.png` (Spiel: Auto vor Maschendrahtzaun, Palmen, Minimap) + Crop `c_6713_bl.jpg`
+  (Minimap-Ecke): kein Rechteck-Seam mehr sichtbar (HUD-Zone wird mitgewarpt). Eingefrorenes A/B
+  `ps_on.png` (Maske) vs `ps_off.png` (rohes dn), Diff `d_ps.jpg` (mean 8.3, 20.6 % > 6/255 — Pop-Region
+  deutlich anders, Maske wirkt); 1:1 `c_ps_rail.jpg` sauber.
+- Offen: Rueckmeldung zum Flimmern (im Standbild nicht messbar; Maske sollte es stark reduzieren, falls
+  noch: `o3d.radial` runter auf 0.012–0.015, `o3d.depthEma` 0.5→0.65, `o3d.popLo/Hi` anpassen).
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
