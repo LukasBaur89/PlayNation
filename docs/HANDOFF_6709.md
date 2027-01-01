@@ -196,6 +196,27 @@ Screenshots 6709/6710: `shot_6709.png` (Strasse), `shot_6710.png` (Graffiti-Wand
   Empfehlung an Nutzer: anderen Controller testen / neu koppeln; wenn nur dieser Controller → Hardware.
   Ein App-Filter kann einen 0.3-s-Rechtecksprung nicht sicher von echtem schnellem Lenken trennen.
 
+### 6716 (01.01. ~02:10): Immersion-Paket ohne geometrischen Warp (nur Params, auf dem Geraet aktiv)
+- Nach Warp-aus (popX/popY/radial=0) neue Tiefen-Cues gesetzt und in Gameplay-Shots geprueft
+  (`shot_imm_final.png` – Strassenszene mit Van, Truck, Gebaeude, Palme, Baumschatten; sauber, keine Linien):
+```
+o3d.haze=0.06        Luftperspektive: ferne Tiefe (dn<0.5..0.04) leicht kuehler Dunst + Lift
+o3d.bgDim=0.08       Hintergrund (dn<0.55..0.25) leicht abgedunkelt -> FG/BG-Trennung
+o3d.bgDesat=0.12     Hintergrund leicht entsaettigt
+o3d.bloom=0.05 thr=0.80  dezentes Highlight-Gluehen (Sonne/Lichter)
+o3d.contactAmt=0.12  o3d.castAmt=0.06  Kontakt-/Wurfschatten (aus Tiefenkanten, 960er)
+o3d.relief=0.15  o3d.aoGain=1.6  o3d.ssao=0.08  Form/AO etwas praesenter
+unveraendert: contrast .04 clarity .06 grade .03 vignette .05 temp .04; detailAmt 1.5; popX/PopY/radial 0; mesh 0
+```
+- GPU-Kosten (Menue-/Gameplay-Messung): Basis 13.1 ms; Kontaktschatten +0.6; Bloom ~1.4; relief/aoGain/ssao
+  ~1.7; Paket frisch ~17.3–17.9 ms bei fps 30–34 (Budget 33 ms; Thermik-Drossel kann ~1.4x drauflegen →
+  ~24–25 ms, noch im Budget). Falls zu teuer/zu stark: bloom 0.03–0.04, contactAmt 0.08, relief 0.12.
+- Naechste Immersion-Ideen (sauber, ohne Linien): Haze/bg-Tonung staerker staffeln; Bloom-Farbe/Schwelle;
+  Kontaktschatten-Guete; ggf. weicher Mini-Parallax mit sehr breiter Rampe (nicht binaer!) — nur mit A/B.
+- Hinweis: A/B im eingefrorenen Stand (`freeze=1`) testet nur Parameter, die im `px_o3d_static`-Kernel direkt
+  gelesen werden (haze/bgDim/bgDesat/ssao); bloom/contact/relief/aoGain werden im tiefen-gebundenen Prep-Block
+  gerechnet und sind bei `hold` (Standbild) eingefroren → solche Parameter live testen (freeze=0).
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
