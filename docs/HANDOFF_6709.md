@@ -291,6 +291,18 @@ unveraendert: contrast .04 clarity .06 grade .03 vignette .05 temp .04; detailAm
 - Bestand im Code: `ios/Pylux/Services/DepthParallax.swift` (DepthAnythingV2SmallF16.mlmodelc, PXDepthParallax*),
   TDP-/Flow-Pipes in VideoDecoder.m (`tdpVisionFlow`, `_tdFlowPipe`, `_mvEstPipe`, `_depthJbuPipe` …).
 
+### 6719 Depth-Dump-Kontrolle (01.01. ~03:4x)
+- `px.o3d.dump=1/2` -> `Documents/o3d_00_depth.jpg` (960x540, RGBA8) gezogen (`E:\pxplay\o3d\live\dl_o3d_00_depth.jpg`):
+  Tiefenkarte ist brauchbar: Auto hell/nah, Strasse mit Verlauf, Baeume/Masten, Personen; keine offensichtlichen
+  Loecher. Zwei Folge-Depth-Frames (`o3d_00/01_depth.jpg`, Diff `d_depth01.jpg`, mean 13.0): Aenderungen folgen
+  den bewegten Silhouetten (kohaerente Verschiebung, kein Rauschmuster erkennbar) — TDP laeuft also plausibel.
+- Bestand: TDP implementiert ChatGPTs Vorschlag bereits (DepthAnythingV2SmallF16 Keyframes ~15 Hz ueber
+  PXDepthParallaxSubmitV2/jobID, Block-/Vision-Flow 30 Hz, `_confTex`, `_cutTex`, `tEdgeProt`, `tdpPropPipe`
+  518x392, JBU -> `_depthRefinedTex` 960x540). Ein komplettes Depth-Rewrite ist damit nicht der fehlende Baustein;
+  die Effekte darauf (weicher Warp 1.5–6 px, nrmLight, contact/cast, haze/bg) sind das Problem: unsichtbar oder
+  artefaktbehaftet. Sauberer Endzustand aktiv: Warp aus, haze/bg/bloom/contact/cast/nrmLight 0, Detail-Pass an,
+  AO/GTAO 1.5/0.07, GPU ~12.5–13.2 ms, 30 fps. Watcher (ring_loop/ptime_loop) laufen.
+
 ## 2) Code-Aenderungen
 
 ### VideoDecoder.m + o3d.metal (hot, committet `01abf44a`)
